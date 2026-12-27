@@ -30,8 +30,8 @@ is a separate native and Web application pinned to published `0.280.0-beta`.
 
 You will build a small window, make one button change a number and check
 what happens when the number cannot grow any further. You need ordinary Rust
-and Cargo. This path uses the native **0.292.0-beta source checkout** at
-`29388647dd6dc9e5bbea177c94b09425194b16c4`, including `settle_with`.
+and Cargo. This path uses the current native **0.293.0-beta source checkout**
+with default features, including `settle_with` and `LocalCommandProjection::checked`.
 The dated package instructions below have their own dependency and examples.
 
 Run [Hello World](../../examples/hello_world.rs) from the checkout root.
@@ -117,7 +117,7 @@ of the same kind of control has a new identity. **Retained** means
 the tree keeps the installed controls between updates. A click can
 change a label without constructing a new window, button or label.
 
-Here is the body of the column builder in [`HelloWorld::mount`](../../examples/hello_world.rs#L59-L74).
+Here is the body of the column builder in [`HelloWorld::mount`](../../examples/hello_world.rs#L44-L59).
 
 ~~~rust
 scope.mount(widget(Label::new("Hello, world!")))?;
@@ -156,21 +156,28 @@ The handle identifies one installed Label and cannot keep it alive after removal
    two operations to the receiver.
 
 ~~~rust
-let result = self
-    .commands
-    .settle_with(cx, &mut self.counter, Counter::increment, |counter, cx| counter.project(cx, status));
+let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
+    LocalCommandProjection::checked(
+        cx,
+        |tree| tree.set_label_text(status, counter.text()),
+        |error| eprintln!("Hello World projection refused: {error}"),
+    )
+};
+
+// Recovery projects the current counter without incrementing it again.
+let result = self.commands.settle_with(cx, &mut self.counter, Counter::increment, project);
 ~~~
 
-`Counter::increment` adds one using checked arithmetic. `Counter::project`
-shows the current count or failure message through `WidgetTree::set_label_text`.
-If the view needs a later retry, only `project` runs. The same click cannot add
-one twice.
+`Counter::increment` adds one using checked arithmetic. It uses only
+application state. The screen's `project` closure owns the Label write and the
+typed-error diagnostic. When settlement offers a later retry, it runs only
+`project`, so the same click cannot add one twice.
 
-A successful projection means the label has the right text. Layout
-can then measure the new string and paint can describe how to draw it.
-The checked setter leaves equal text alone and marks changed text for
-ordinary layout and paint. The Button and Label stay mounted. `take_rebuild_flag` returns
-`false` and the example needs no separate `update` call to display the count.
+`checked` returns `Complete` both when the label already has the text and
+when the setter installs new text. The setter leaves equal text alone and
+marks changed text for ordinary layout and paint. The Button and Label stay
+mounted. `take_rebuild_flag` returns `false`; settlement writes the count
+without a separate `update` call.
 
 ### Why the example uses expect
 
@@ -225,23 +232,25 @@ For the repository examples, return to the checkout root with `cd ..`. Continue 
 [validate a form](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field).
 For a window with several panels, try
 [a resizable workspace](application-structure.md#build-a-resizable-workspace).
-The [examples index](examples-index.md#current-source-command-settlement-2026-12-26)
+The [examples index](examples-index.md#current-source-checked-command-projection-2026-12-27)
 lists the commands. [Hosted TODO](../../examples/hosted_todo/README.md)
 covers the separate case of embedding a child screen.
 
 ### Source contract and qualification scope
 
-[HAL425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
-defines how the receiver accepts and settles commands. The
-[local-command owner tests](../../src/tests/app/local_commands_tests.rs)
-verified on 2026-12-26 that three routed clicks produce **Clicks: 3** on the
-same Label and that overflow preserves the count. The checkout example
-passed its locked compile check and both counter tests.
-At the source revision above the separate copy with the two-step increment
-also passed an offline check and both modified-program tests on macOS arm64.
-These are build and state checks. Only the original checkout program is
-covered by the routed click test. The separate app and
-native window observations below belong to their dated revisions.
+[HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
+defines command settlement and the checked projection adapter. The
+[local-command owner tests](../../src/tests/app/local_commands_tests.rs#L363)
+exercise three routed clicks on the retained Label and check overflow.
+The [local-command guide](local-commands.md#trace-a-failed-projection) follows
+a failed write through recovery.
+
+On 2026-12-26 the earlier `0.292.0-beta` example at
+`29388647dd6dc9e5bbea177c94b09425194b16c4` passed a locked compile check,
+two counter tests and the routed click test. At that revision the separate
+copy with the two-step increment passed an offline check and both
+modified-program tests on macOS arm64. Those results belong to the earlier
+programs. The current checkout commands above use the checked projection adapter.
 
 #### Historical source qualification (2026-12-09 and 2026-12-04)
 

@@ -34,8 +34,10 @@ Halcyon checkout. You can go straight to the task you need.
 | GPU integration | [Compose two objects with shared depth](shared-depth-viewport.md) | What work changes when only the camera moves? |
 | Rendering and input | [Test a hit without a window](shared-depth-viewport.md#prove-the-timing-without-a-window) | Is a hit still valid between requesting and preparing a new frame? |
 
-The native exercises in this table use default features and the `0.292.0-beta`
-source revision `29388647dd6dc9e5bbea177c94b09425194b16c4`. Run Cargo commands
+The counter and local-command paths use the current `0.293.0-beta` checkout
+with default features. The other dated exercises in this table keep the
+`0.292.0-beta` source revision `29388647dd6dc9e5bbea177c94b09425194b16c4`.
+Run Cargo commands
 from the repository root unless an exercise puts you in its own project.
 [Examples by source file](examples-index.md#practice-on-a-complete-application)
 lists the programs. Earlier walkthroughs, including Experiment Editors,
@@ -126,8 +128,8 @@ or settle contradictions.
   development history, architecture, participation, licensing, security
   reporting, and project status.
 - **Build a first application:** [Getting started](getting-started.md#current-source-your-first-native-application)
-  begins with the current 0.292 checkout counter, a separate Cargo application,
-  explicit state, weak command emission and retained projection. Continue with
+  begins with the current `0.293.0-beta` checkout counter, a separate Cargo
+  application, weak command emission and checked retained output. Continue with
   [ordered commands, independent counters and editor settlement](local-commands.md). The [published-package recipe](getting-started.md#published-package-native-and-web)
   uses exactly published 0.280.0-beta with the same typed construction and
   checked projection, qualified separately for native and Web.
@@ -210,7 +212,7 @@ advanced. The `stale` marker records that revision difference. The checks in eac
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| [local-commands.md](local-commands.md) | first-class | `stale` · Delivery, domain refusal, panic boundary and retry. Three native targets compiled and routed application tests passed | `b6945ecbf40837cd08723d8a7588f087657851c2` (failure cases), `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-27 (failure cases), 2026-12-26 | SPEC-HAL-407/409/410/425F | Command order, receipts, failed label writes and projection-only recovery |
+| [local-commands.md](local-commands.md) | first-class | Current `0.293.0-beta` checkout recipe. Earlier `0.292.0-beta` compile and routed evidence retained | `b6945ecbf40837cd08723d8a7588f087657851c2` (failure cases), `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-27 (failure cases), 2026-12-26 | SPEC-HAL-407/409/410/425F | Command order, receipts, checked writes and projection-only recovery |
 | [document-workspace.md](document-workspace.md) | first-class | `stale` · Native example compiled, workspace and replacement tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/408/409/410/420 | Edit a record, switch its view and close or reopen its document |
 | [background-jobs.md](background-jobs.md) | first-class | `stale` · Native example compiled, model and worker tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/409/410/411 | Check late results, release capacity and wake the UI |
 | [shared-depth-viewport.md](shared-depth-viewport.md) | first-class | `stale` · Native example compiled, headless GPU and association tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-266A/295A/357 | Move an embedded plane and query the committed target |

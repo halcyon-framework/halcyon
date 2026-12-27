@@ -39,6 +39,13 @@ impl CounterState {
             }
         }
     }
+
+    fn text(&self, title: &str) -> String {
+        match self.failure {
+            Some(message) => format!("{title}: {} — {message}", self.count),
+            None => format!("{title}: {}", self.count),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -85,9 +92,11 @@ impl Counter {
             return;
         };
 
-        let result = self
-            .commands
-            .settle_with(cx, &mut self.state, CounterState::reduce, |state, cx| project_counter(cx, output, title, state));
+        let project = |state: &mut CounterState, cx: &mut ScreenContext<'_>| {
+            LocalCommandProjection::checked(cx, |tree| tree.set_label_text(output, state.text(title)), |error| eprintln!("Counter projection refused: {error}"))
+        };
+
+        let result = self.commands.settle_with(cx, &mut self.state, CounterState::reduce, project);
 
         match result {
             Ok(settlement) => {
@@ -114,28 +123,8 @@ impl Counter {
             }
         }
 
-        if project_counter(cx, output, title, &self.state) == LocalCommandProjection::Refused {
+        if project(&mut self.state, cx) == LocalCommandProjection::Refused {
             eprintln!("Counter failure presentation unavailable");
-        }
-    }
-}
-
-fn project_counter(cx: &mut ScreenContext<'_>, output: &WidgetHandle<Label>, title: &str, state: &CounterState) -> LocalCommandProjection {
-    let Some(tree) = cx.tree.as_deref_mut() else {
-        return LocalCommandProjection::Refused;
-    };
-
-    let text = match state.failure {
-        Some(message) => format!("{title}: {} — {message}", state.count),
-        None => format!("{title}: {}", state.count),
-    };
-
-    match tree.set_label_text(output, text) {
-        Ok(_) => LocalCommandProjection::Complete,
-        Err(error) => {
-            eprintln!("Counter projection refused: {error}");
-
-            LocalCommandProjection::Refused
         }
     }
 }
@@ -247,6 +236,7 @@ impl Editor {
             ..
         } = self;
 
+        let mut projected = false;
         let result = commands.settle(cx, |work, cx| {
             match work {
                 LocalCommandWork::Command(EditorCommand::Submit) => submitted.clone_from(draft),
@@ -257,12 +247,14 @@ impl Editor {
                 LocalCommandWork::ProjectOnly => {}
             }
 
+            projected = true;
             project_editor(cx, field.as_ref(), output.as_ref(), draft, submitted, replace_field, *failure)
         });
 
-        match result {
+        let report_failed = match result {
             Ok(settlement) => {
-                if settlement.report.has_failures() {
+                let report_failed = settlement.report.has_failures();
+                if report_failed {
                     *failure = Some("Editor reported an error");
                 }
 
@@ -271,6 +263,12 @@ impl Editor {
 
                     return;
                 }
+
+                if settlement.state == LocalCommandSettlementState::Retired {
+                    return;
+                }
+
+                report_failed
             }
             Err(LocalCommandSettleError::Suspended) => return,
             Err(error) => {
@@ -279,10 +277,14 @@ impl Editor {
 
                 return;
             }
+        };
+
+        // The callback already wrote the output unless a new receipt changed it.
+        if projected && !report_failed {
+            return;
         }
 
-        // Value-only changes use the same checked projection; equality is owned
-        // by the retained setters, not a second displayed-value mirror.
+        // Value-only changes also reach the retained setters.
         if project_editor(cx, field.as_ref(), output.as_ref(), draft, submitted, replace_field, *failure) == LocalCommandProjection::Refused {
             failure.get_or_insert("Editor view unavailable");
         }
@@ -298,40 +300,35 @@ fn project_editor(
     replace_field: &mut bool,
     failure: Option<&str>,
 ) -> LocalCommandProjection {
-    let Some(tree) = cx.tree.as_deref_mut() else {
-        return LocalCommandProjection::Refused;
-    };
-
     if *replace_field {
         let Some(field) = field else {
             return LocalCommandProjection::Refused;
         };
 
-        match tree.set_text_field_text(field, draft) {
-            Ok(_) => *replace_field = false,
-            Err(error) => {
-                eprintln!("Editor replacement refused: {error}");
+        let replacement =
+            LocalCommandProjection::checked(cx, |tree| tree.set_text_field_text(field, draft), |error| eprintln!("Editor replacement refused: {error}"));
 
-                return LocalCommandProjection::Refused;
-            }
+        if replacement == LocalCommandProjection::Refused {
+            return replacement;
         }
+
+        // Clear this progress marker even if the required readout later refuses.
+        *replace_field = false;
     }
 
     let Some(output) = output else {
         return LocalCommandProjection::Refused;
     };
 
-    let text =
-        failure.map_or_else(|| format!("Draft: {draft}\nSubmitted: {submitted}"), |message| format!("Draft: {draft}\nSubmitted: {submitted}\n{message}"));
-
-    match tree.set_label_text(output, text) {
-        Ok(_) => LocalCommandProjection::Complete,
-        Err(error) => {
-            eprintln!("Editor readout refused: {error}");
-
-            LocalCommandProjection::Refused
-        }
-    }
+    LocalCommandProjection::checked(
+        cx,
+        |tree| {
+            let text = failure
+                .map_or_else(|| format!("Draft: {draft}\nSubmitted: {submitted}"), |message| format!("Draft: {draft}\nSubmitted: {submitted}\n{message}"));
+            tree.set_label_text(output, text)
+        },
+        |error| eprintln!("Editor readout refused: {error}"),
+    )
 }
 
 #[derive(Default)]

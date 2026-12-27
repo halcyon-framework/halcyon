@@ -55,7 +55,10 @@
 
 #![deny(missing_docs, rustdoc::broken_intra_doc_links)]
 
-use crate::core::app::{ScreenContext, local_commands::CommandScope};
+use crate::core::{
+    app::{ScreenContext, local_commands::CommandScope},
+    widget_tree::{WidgetAccessError, WidgetTree},
+};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -453,6 +456,47 @@ pub enum LocalCommandProjection {
     /// Required projection could not complete; already delivered commands stay delivered.
     /// The scope blocks dependent input and awaits a lawful projection-only retry.
     Refused,
+}
+
+impl LocalCommandProjection {
+    /// Report one ordinary checked widget write as a projection outcome (HAL-425F §9.1.2).
+    ///
+    /// Borrows the supplied context for this call. Without a tree, returns
+    /// [`Refused`](Self::Refused) and skips both callbacks. With a tree, calls
+    /// `write` once. Either `Ok(false)` (already current) or `Ok(true)` (changed)
+    /// returns [`Complete`](Self::Complete). On error, ends the tree reborrow,
+    /// passes the original [`WidgetAccessError`] to `on_error` once, and returns
+    /// `Refused`. The caller decides how to handle the error.
+    ///
+    /// The adapter allocates and retains nothing. The checked write owns access
+    /// validation, mutation and invalidation. For multiple required writes, the
+    /// caller propagates refusal and keeps any needed progress. Earlier writes
+    /// survive a later refusal. Returning the outcome from [`LocalCommands::settle`]
+    /// or [`LocalCommands::settle_with`] gives it checkpoint meaning. The adapter
+    /// itself does no settlement, scheduling or retry.
+    #[must_use]
+    pub fn checked(
+        cx: &mut ScreenContext<'_>,
+        write: impl FnOnce(&mut WidgetTree) -> Result<bool, WidgetAccessError>,
+        on_error: impl FnOnce(WidgetAccessError),
+    ) -> Self {
+        let result = {
+            let Some(tree) = cx.tree.as_deref_mut() else {
+                return Self::Refused;
+            };
+
+            write(tree)
+        };
+
+        match result {
+            Ok(_) => Self::Complete,
+            Err(error) => {
+                on_error(error);
+
+                Self::Refused
+            }
+        }
+    }
 }
 
 /// Remaining work at a settlement boundary, separate from domain success.

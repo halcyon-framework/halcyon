@@ -47,21 +47,6 @@ impl Count {
             None => format!("Count: {}", self.value),
         }
     }
-
-    fn project(&self, cx: &mut ScreenContext<'_>, output: &WidgetHandle<Label>) -> LocalCommandProjection {
-        let Some(tree) = cx.tree.as_deref_mut() else {
-            return LocalCommandProjection::Refused;
-        };
-
-        match tree.set_label_text(output, self.text()) {
-            Ok(_) => LocalCommandProjection::Complete,
-            Err(error) => {
-                eprintln!("Command Order projection refused: {error}");
-
-                LocalCommandProjection::Refused
-            }
-        }
-    }
 }
 
 #[derive(Default)]
@@ -94,9 +79,15 @@ impl Screen for CommandOrder {
             return;
         };
 
-        let result = self
-            .commands
-            .settle_with(cx, &mut self.count, Count::apply, |count, cx| count.project(cx, output));
+        let project = |count: &mut Count, cx: &mut ScreenContext<'_>| {
+            LocalCommandProjection::checked(
+                cx,
+                |tree| tree.set_label_text(output, count.text()),
+                |error| eprintln!("Command Order projection refused: {error}"),
+            )
+        };
+
+        let result = self.commands.settle_with(cx, &mut self.count, Count::apply, project);
 
         match result {
             Ok(settlement) if !settlement.report.has_failures() => return,
@@ -114,7 +105,7 @@ impl Screen for CommandOrder {
             }
         }
 
-        if self.count.project(cx, output) == LocalCommandProjection::Refused {
+        if project(&mut self.count, cx) == LocalCommandProjection::Refused {
             eprintln!("Command Order failure presentation unavailable");
         }
     }

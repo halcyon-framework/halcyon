@@ -13,17 +13,16 @@ governing-specs:
 
 # Examples Index
 
-## Current source: command settlement (2026-12-26)
+## Current source: checked command projection (2026-12-27)
 
-Use the native checkout at `29388647dd6dc9e5bbea177c94b09425194b16c4`
-(`0.292.0-beta`, default features). The commands below run from the repository
-root. Historical counts and package versions keep their original scope.
+Use the current native `0.293.0-beta` checkout with default features.
+The commands below run from the repository root.
 
 | Example | Next step |
 | --- | --- |
-| [hello_world](../../examples/hello_world.rs) | Explicit counter state, a weak emitter and separate reduction/projection |
+| [hello_world](../../examples/hello_world.rs) | Pure counter rules, a weak emitter and a checked Label write |
 | [command_order](../../examples/command_order.rs) | Add1, Double and Reset preserve observable per-scope order |
-| [local_commands](../../examples/local_commands.rs) | Independent counters and the editor's values-before-command/full retry protocol |
+| [local_commands](../../examples/local_commands.rs) | Independent counters, values-before-command and recovery after an editor readout fails |
 
 ~~~sh
 cargo run --locked --example hello_world
@@ -33,14 +32,15 @@ cargo run --locked --example local_commands
 
 Start with [the first application](getting-started.md#current-source-your-first-native-application)
 and continue through [the progressive local-command recipe](local-commands.md).
-All three targets passed a locked compile check on 2026-12-26. The application
-tests checked the retained counts and the editor's Clear and Submit behavior.
-Earlier examples below retain their own source and build dates.
+The earlier `0.292.0-beta` examples at `29388647dd6dc9e5bbea177c94b09425194b16c4`
+passed a locked compile check on 2026-12-26. Their application tests checked
+the retained counts and the editor's Clear and Submit behavior. Earlier
+examples below retain their own source and build dates.
 
 ### Practice on a complete application
 
-These native example targets also passed `cargo check --locked` at the
-same revision. Run each target with the command in its walkthrough.
+These native example targets also passed `cargo check --locked` at that
+0.292 source revision. Run each target with the command in its walkthrough.
 
 | Source | Exercise |
 | --- | --- |
@@ -93,7 +93,7 @@ cargo run --locked -p halcyon-rs --example listview_basic
 cargo run --locked -p halcyon-rs --example treeview_basic
 ```
 
-For the current 0.292 checkout counter, use the [command-settlement progression](#current-source-command-settlement-2026-12-26)
+For the current 0.293 checkout counter, use the [command-settlement progression](#current-source-checked-command-projection-2026-12-27)
 above. The [typed update guide](data-and-update-patterns.md#current-source-update-a-mounted-widget)
 retains its own dated source scope. This does not repin the historical inventories
 below or claim that the API exists in the published `0.274.0-beta` crate.

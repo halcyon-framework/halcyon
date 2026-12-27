@@ -287,7 +287,7 @@ requires a particular directory structure.
 
 The complete program built as a separate native binary and its state
 test passed on macOS arm64 on 2026-12-26. An additional check in a
-temporary copy used the [application input fixture](../../src/tests/app/local_commands_tests.rs#L83-L237)
+temporary copy used the [application input fixture](../../src/tests/app/local_commands_tests.rs#L89)
 to route Back and Next for both quantities. It verified the captions
 and the identity of the installed label at both ends of the sequence.
 The desktop walkthrough is manual.
@@ -299,7 +299,7 @@ contracts are **binding** and **implemented** in the cited scope.
 | Operation | Contract | Source |
 | --- | --- | --- |
 | Mount, settle and retain controls | [HAL-410 sections 2–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md), [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [`Screen` callbacks](../../src/core/app/screen.rs#L145-L275) |
-| Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L707), [`settle_with`](../../src/model/local_commands.rs#L880-L896) |
+| Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L707), [`settle_with`](../../src/model/local_commands.rs#L924) |
 | Update an installed label | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Checked label write](data-and-update-patterns.md#follow-one-write) |
 
 ## Where does the application live?
@@ -404,13 +404,14 @@ see [what the reducer can report](local-commands.md#what-if-the-reducer-cannot-f
 
 ### How much separation earns its keep?
 
-Start with the call site. A function that takes `&Stock` and returns
-a caption can be tested without constructing a tree. A function
-that takes `&mut ScreenContext` and a `WidgetHandle<Label>` does view
-work even if it is named `Counter::project` and lives in `impl Counter`.
-In the [small counter](../../examples/hello_world.rs#L20-L49),
-`Counter::text` and `Counter::project` share a type. In the review, `Step::caption`
-already has no UI dependencies. The screen does the checked write.
+Start with the call site. In the current `0.293.0-beta` checkout,
+[`Counter::increment` and `Counter::text`](../../examples/hello_world.rs#L20-L34)
+need only counter state. [The Screen's `project` closure](../../examples/hello_world.rs#L66)
+borrows the Screen's handle and uses `LocalCommandProjection::checked` to write the caption
+and report failure. The [local-command recipe](local-commands.md#1-connect-a-click-to-a-counter)
+shows both operations in the same `settle_with` call. In the pinned review
+program above, `Step::caption` likewise derives text from application values
+and the screen performs the checked write.
 
 Extract a view when the same controls appear twice or a group of
 handles must be replaced together. Separate an application operation

@@ -29,6 +29,9 @@ struct Observed {
     labels:    Vec<WidgetHandle<Label>>,
     updates:   usize,
     escapes:   usize,
+
+    editor_readout:      Option<WidgetHandle<Label>>,
+    next_editor_readout: Option<WidgetHandle<Label>>,
 }
 
 struct PublicScreen {
@@ -51,9 +54,14 @@ impl Screen for PublicScreen {
             .extend([self.ordinary.editor.submit.clone().unwrap(), self.ordinary.editor.clear.clone().unwrap()]);
         observed.field = self.ordinary.editor.field.clone();
         observed.labels = self.ordinary.counters.iter().map(|counter| counter.output.clone().unwrap()).collect();
+        observed.editor_readout = self.ordinary.editor.output.clone();
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        if let Some(readout) = self.observed.borrow_mut().next_editor_readout.take() {
+            self.ordinary.editor.output = Some(readout);
+        }
+
         self.ordinary.flush_pending_actions(cx);
         let mut observed = self.observed.borrow_mut();
         observed.counts = self.ordinary.counters.each_ref().map(|counter| counter.state.count);
@@ -303,6 +311,55 @@ fn editor_clear_projects_before_later_same_batch_input_without_an_extra_update()
 }
 
 #[test]
+fn ordinary_editor_recovers_only_the_readout_after_clear_replaces_the_field() {
+    let mut f = Fixture::new();
+    let (field, clear, readout) = {
+        let observed = f.observed.borrow();
+        (observed.field.clone().unwrap(), observed.buttons[5].clone(), observed.editor_readout.clone().unwrap())
+    };
+    let field_node = f.tree.resolve_widget(&field).unwrap();
+    let readout_node = f.tree.resolve_widget(&readout).unwrap();
+    f.click_point(f.center(&field));
+    f.frame();
+    f.text("ab");
+    f.frame();
+    let previous = f.tree.read_widget(&readout, |label| label.text.clone()).unwrap();
+    assert_eq!(previous, "Draft: ab\nSubmitted: ");
+
+    let mut wrong_tree = WidgetTree::new();
+    let wrong_node = wrong_tree.create_root(Box::new(Label::new("Other tree")), None, 0);
+    f.observed.borrow_mut().next_editor_readout = Some(wrong_tree.widget_handle(wrong_node).unwrap());
+    f.click(&clear);
+    f.frame();
+
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::ProjectionRefused);
+    assert!(f.observed.borrow().draft.is_empty(), "Clear reduced the actual draft");
+    assert!(f.tree.read_widget(&field, |field| field.text().is_empty()).unwrap(), "the first retained write succeeded");
+    assert_eq!(f.tree.read_widget(&readout, |label| label.text.clone()).unwrap(), previous);
+    assert!(!f.app.has_pending_local_commands());
+
+    // A checked programmatic write leaves the draft alone. Repeating Clear or
+    // its already completed field write would overwrite this probe on recovery.
+    let probe = "Retained field probe";
+    assert!(f.tree.set_text_field_text(&field, probe).unwrap());
+    f.observed.borrow_mut().next_editor_readout = Some(readout.clone());
+    f.checkpoint();
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::ProjectionRefused);
+    assert_eq!(f.tree.read_widget(&readout, |label| label.text.clone()).unwrap(), previous);
+
+    // Fresh routed input supplies a lawful ProjectOnly opportunity.
+    f.escape();
+    f.frame();
+    assert_ne!(f.app.local_command_input_fence(), local_commands::InputFence::ProjectionRefused);
+    assert!(f.observed.borrow().draft.is_empty());
+    assert_eq!(f.tree.read_widget(&field, |field| field.text().to_owned()).unwrap(), probe);
+    assert_eq!(f.tree.read_widget(&readout, |label| label.text.clone()).unwrap(), "Draft: \nSubmitted: \nEditor view unavailable");
+    assert_eq!(f.tree.resolve_widget(&field).unwrap(), field_node);
+    assert_eq!(f.tree.resolve_widget(&readout).unwrap(), readout_node);
+    assert!(!f.app.has_pending_local_commands());
+}
+
+#[test]
 fn hello_world_routes_real_clicks_retains_output_and_shows_checked_overflow() {
     let mut f = Fixture::with_screen(Box::new(hello::tests::screen(0)), Rc::default());
     let children = f.tree.children(f.app.base_screen_node.unwrap());
@@ -333,6 +390,69 @@ fn hello_world_routes_real_clicks_retains_output_and_shows_checked_overflow() {
     overflow.frame();
     assert_eq!(overflow.tree.read_widget(&output, |label| label.text.clone()).unwrap(), format!("Clicks: {} — Count limit reached", u64::MAX));
     assert!(!overflow.app.has_pending_local_commands());
+}
+
+#[test]
+fn checked_projection_reports_absence_changed_equal_and_original_widget_error() {
+    use crate::core::widget_tree::WidgetAccessError;
+
+    let mut app = AppContext::new(Theme::light());
+    let mut screens = ScreenStack::new();
+    let mut modals = ModalStack::new();
+    let mut writes = 0;
+    let mut errors = Vec::new();
+    let mut absent = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
+    let outcome = LocalCommandProjection::checked(
+        &mut absent,
+        |_| {
+            writes += 1;
+            Ok(true)
+        },
+        |error| errors.push(error),
+    );
+    assert_eq!(outcome, LocalCommandProjection::Refused);
+    assert_eq!(writes, 0);
+    assert!(errors.is_empty());
+
+    let mut tree = WidgetTree::new();
+    let node = tree.create_root(Box::new(Label::new("7")), None, 0);
+    let handle = tree.widget_handle::<Label>(node).unwrap();
+    let mut foreign = WidgetTree::new();
+    let foreign_node = foreign.create_root(Box::new(Label::new("Foreign")), None, 0);
+    let foreign_handle = foreign.widget_handle::<Label>(foreign_node).unwrap();
+    let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+
+    for (prior_writes, changed) in [true, false].into_iter().enumerate() {
+        let outcome = LocalCommandProjection::checked(
+            &mut cx,
+            |tree| {
+                writes += 1;
+                let result = tree.set_label_text(&handle, "8");
+                assert_eq!(result, Ok(changed));
+
+                result
+            },
+            |error| errors.push(error),
+        );
+        assert_eq!(outcome, LocalCommandProjection::Complete);
+        assert_eq!(writes, prior_writes + 1);
+        assert!(errors.is_empty());
+    }
+
+    let outcome = LocalCommandProjection::checked(
+        &mut cx,
+        |tree| {
+            writes += 1;
+            tree.set_label_text(&foreign_handle, "9")
+        },
+        |error| errors.push(error),
+    );
+    assert_eq!(outcome, LocalCommandProjection::Refused);
+    assert_eq!(writes, 3);
+    assert_eq!(errors, [WidgetAccessError::WrongTree]);
+    assert_eq!(tree.resolve_widget(&handle).unwrap(), node);
+    assert_eq!(tree.read_widget(&handle, |label| label.text.clone()).unwrap(), "8");
+    assert_eq!(foreign.read_widget(&foreign_handle, |label| label.text.clone()).unwrap(), "Foreign");
 }
 
 #[test]

@@ -31,21 +31,6 @@ impl Counter {
             None => format!("Clicks: {}", self.clicks),
         }
     }
-
-    fn project(&self, cx: &mut ScreenContext<'_>, status: &WidgetHandle<Label>) -> LocalCommandProjection {
-        let Some(tree) = cx.tree.as_deref_mut() else {
-            return LocalCommandProjection::Refused;
-        };
-
-        match tree.set_label_text(status, self.text()) {
-            Ok(_) => LocalCommandProjection::Complete,
-            Err(error) => {
-                eprintln!("Hello World projection refused: {error}");
-
-                LocalCommandProjection::Refused
-            }
-        }
-    }
 }
 
 #[derive(Default)]
@@ -78,10 +63,16 @@ impl Screen for HelloWorld {
             return;
         };
 
+        let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
+            LocalCommandProjection::checked(
+                cx,
+                |tree| tree.set_label_text(status, counter.text()),
+                |error| eprintln!("Hello World projection refused: {error}"),
+            )
+        };
+
         // Recovery projects the current counter without incrementing it again.
-        let result = self
-            .commands
-            .settle_with(cx, &mut self.counter, Counter::increment, |counter, cx| counter.project(cx, status));
+        let result = self.commands.settle_with(cx, &mut self.counter, Counter::increment, project);
 
         match result {
             Ok(settlement) if !settlement.report.has_failures() => return,
@@ -99,7 +90,7 @@ impl Screen for HelloWorld {
             }
         }
 
-        if self.counter.project(cx, status) == LocalCommandProjection::Refused {
+        if project(&mut self.counter, cx) == LocalCommandProjection::Refused {
             eprintln!("Hello World failure presentation unavailable");
         }
     }

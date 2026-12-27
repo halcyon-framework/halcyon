@@ -17,10 +17,9 @@ A click changes the count from 7 to 8. The label still says 7 because
 the view could not accept an update. What should the next attempt do?
 It should write **8**. Adding one again would invent a click.
 
-This guide shows where to put those two operations. It uses the native
-`0.292.0-beta` source at `29388647dd6dc9e5bbea177c94b09425194b16c4`
-with default features. All three examples include their complete imports
-and application entry point.
+This guide shows where to put those two operations. Use the current native
+`0.293.0-beta` source checkout with default features. All three examples
+include their complete imports and application entry point.
 
 Run these three programs from the checkout root in order.
 
@@ -60,15 +59,28 @@ In `flush_pending_actions`, Hello World first checks that the status Label has
 mounted. Then it passes explicit state and two operations to `settle_with`.
 
 ~~~rust
-let result = self
-    .commands
-    .settle_with(cx, &mut self.counter, Counter::increment, |counter, cx| counter.project(cx, status));
+let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
+    LocalCommandProjection::checked(
+        cx,
+        |tree| tree.set_label_text(status, counter.text()),
+        |error| eprintln!("Hello World projection refused: {error}"),
+    )
+};
+
+// Recovery projects the current counter without incrementing it again.
+let result = self.commands.settle_with(cx, &mut self.counter, Counter::increment, project);
 ~~~
 
-For each delivered command, `Counter::increment` applies checked addition and
-`Counter::project` publishes the resulting text with `WidgetTree::set_label_text`.
-An overflow keeps the last count and shows **Count limit reached**. The error
-message can be fully displayed even though the increment failed.
+For each delivered command, `Counter::increment` uses checked addition.
+An overflow keeps the last count and records **Count limit reached**.
+`Counter::text` derives the caption from that state. The screen's `project`
+closure writes the caption through `WidgetTree::set_label_text` and reports
+any typed error.
+
+`LocalCommandProjection::checked` calls the write once when the context has a
+tree. Both a changed write and an equal write return `Complete`. A failed
+write delivers the original error to the callback and returns `Refused`.
+With no tree it returns `Refused` and skips both callbacks.
 
 The two callbacks solve a practical problem. If the count changes but the
 Label cannot yet be updated, a later retry must show that same count without
@@ -90,7 +102,7 @@ can offer another opportunity before a later input in the same frame.
 | Question | Where to look | Example answer |
 | --- | --- | --- |
 | Did the application accept the operation? | Your state after `Counter::increment` | The count was already at `u64::MAX`. The counter recorded an error. |
-| Can the view now be used? | `LocalCommandProjection` from `Counter::project` | The label shows the limit message, so projection is `Complete`. |
+| Is the required view state current? | `LocalCommandProjection` from the screen's `project` | The label has the limit message, so projection is `Complete`. |
 | What work remains for this receiver? | `LocalCommandSettlement.state` on `Ok` | With an empty queue and that message in place, settlement is also `Complete`. |
 
 A delivery count of one means one transfer to application code. It says
@@ -144,15 +156,14 @@ The state holds the count and any failure message. Both callbacks use that
 same state during settlement.
 
 ~~~rust
-let result = self
-    .commands
-    .settle_with(cx, &mut self.state, CounterState::reduce, |state, cx| project_counter(cx, output, title, state));
+let result = self.commands.settle_with(cx, &mut self.state, CounterState::reduce, project);
 ~~~
 
 `CounterState::reduce` increments the count or resets both fields.
-`project_counter` reads the result and updates that counter's Label. The
-adapter borrows the state only for this call and requires no framework trait,
-`'static`, `Clone`, `Debug` or `Default` bound.
+`CounterState::text` derives that counter's caption. Each view's `project`
+closure uses the same checked write pattern as Hello World with its own
+handle and title. `settle_with` borrows the state only for this call and
+requires no framework trait, `'static`, `Clone`, `Debug` or `Default` bound.
 
 ## 4. Editor values and the full projection-only protocol
 
@@ -162,6 +173,7 @@ output, finishes that storage borrow and applies the owned draft. Then it
 settles Submit and Clear.
 
 ~~~rust
+let mut projected = false;
 let result = commands.settle(cx, |work, cx| {
     match work {
         LocalCommandWork::Command(EditorCommand::Submit) => submitted.clone_from(draft),
@@ -172,6 +184,7 @@ let result = commands.settle(cx, |work, cx| {
         LocalCommandWork::ProjectOnly => {}
     }
 
+    projected = true;
     project_editor(cx, field.as_ref(), output.as_ref(), draft, submitted, replace_field, *failure)
 });
 ~~~
@@ -184,11 +197,13 @@ Try this in the lower editor. Begin with an empty draft.
 | Press Clear | empty | `ab` |
 | Type `x` and press Submit | `x` | `x` |
 
-`replace_field` records one unfinished write. In
-[`project_editor`](../../examples/local_commands.rs#L292-L333), a successful
-field write clears that flag before the label write. If the label alone
-fails, a retry can finish it without resetting the editor again. This is
-why the full callback receives `ProjectOnly` even when it has no new command.
+`replace_field` records the unfinished TextField write. In
+[`project_editor`](../../examples/local_commands.rs#L294), a refused field
+write leaves that flag set. A successful write clears it before the checked
+Label write. If only the readout fails, `ProjectOnly` finishes the readout
+while keeping the field's completed effect. The flag `projected` is local to
+this flush. It lets the caller skip an already completed readout and still
+show value-only changes or a new receipt message.
 
 Clear publishes the required TextField replacement before later input is
 interpreted. Submit sees the current draft. Typing `ab`, clicking Clear and
@@ -214,10 +229,7 @@ Three outcomes matter here. The application refused the reservation.
 The view accepted the new status. The receiver finished its work. All
 three statements can be true at the same time.
 
-Use the native `0.292.0-beta` checkout at
-`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
-
-Read [the call in Hello World](../../examples/hello_world.rs#L76-L105) aloud
+Read [the call in Hello World](../../examples/hello_world.rs#L61) aloud
 as “for each delivered click, change the counter, then make the label agree
 with the counter”. A recovery attempt can start at the second step.
 The word *reducer* here just names the function that applies one command
@@ -236,14 +248,14 @@ It returns `()`. It has no separate success channel.
 
 Assume one eligible command, no other work or delivery failures, and a
 live scope. Start at the maximum count. The first row describes one click in the
-[overflow case](../../src/tests/app/local_commands_tests.rs#L306-L338).
+[overflow case](../../src/tests/app/local_commands_tests.rs#L363).
 The remaining rows describe what changing the callbacks would mean.
 
 | What the application does | Next call | What the caller can observe |
 | --- | --- | --- |
 | Keeps the count, records the limit and returns normally | Project the limit message | A successful write permits `Ok` with one delivery and state `Complete`. |
 | Returns early after changing only part of its state | Project that state | Same protocol. Halcyon cannot infer that the application left a field inconsistent. |
-| Updates state, then cannot write a required label | Projector returns `Refused` | One delivery and state `ProjectionRefused`. Recovery can redo the writes. |
+| Updates state, then cannot write a required label | Projector returns `Refused` | One delivery and state `ProjectionRefused`. Recovery finishes the outstanding writes. |
 | Panics inside reduction | Control leaves the call | No normal projection or settlement result from this call. With panic abort the process terminates. |
 
 Follow the path that visits the projector twice for one delivered
@@ -260,7 +272,7 @@ flowchart TD
     F -.->|"ProjectOnly"| C
 ~~~
 
-The [delivery loop and adapter](../../src/model/local_commands.rs#L821-L896)
+The [delivery loop and adapter](../../src/model/local_commands.rs#L865-L938)
 remove the command and charge delivery **before** calling your code.
 There is no transaction around it. Returning a domain error from a helper
 is useful only if the reducer handles it. An unwind supplies no rollback
@@ -323,13 +335,14 @@ universal subject destructor.
 
 ### Trace a failed projection
 
-Assume one accepted command, an empty queue behind it and a view that can
-recover. This trace isolates one receiver.
+The counter starts at 7 and has one accepted increment. The first label write
+fails. Once the view can accept the write, the next eligible checkpoint
+projects the same count.
 
-| Opportunity | Reducer calls | Projector calls | `delivered` | Remaining state |
-| --- | ---: | ---: | ---: | --- |
-| Increment runs, label write refused | 1 | 1 | 1 | `ProjectionRefused` |
-| A later eligible retry succeeds | 0 | 1 | 0 | `Complete` |
+| Opportunity | Count | Label | Reducer calls | Projector calls | `delivered` | Remaining state |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Increment runs, checked write is refused | 8 | 7 | 1 | 1 | 1 | `ProjectionRefused` |
+| A later eligible retry writes 8 | 8 | 8 | 0 | 1 | 0 | `Complete` |
 
 `Pending` means queued work remains, for example after using the available
 budget. `Retired` means this receiver's original scope has ended. Rebinding
@@ -341,22 +354,27 @@ Run the application-level checks from the same checkout.
 cargo test --locked --lib local_commands_tests
 ~~~
 
-Look for `settle_with_keeps_call_scoped_state_fifo_receipts_guards_and_projection_only_retry`
-and `editor_clear_projects_before_later_same_batch_input_without_an_extra_update`.
-The first separates retry from delivery. The second catches a particularly
-subtle bug where the next keystroke uses the text from before Clear.
+The [adapter test](../../src/tests/app/local_commands_tests.rs#L396) covers
+no tree, changed and equal writes, and the original wrong-tree error.
+The [editor recovery test](../../src/tests/app/local_commands_tests.rs#L314)
+lets the TextField replacement succeed and makes the Label write fail. After
+recovery the Label updates and the already replaced field stays mounted and
+keeps its current content. The same-batch Clear test verifies that the next
+keystroke uses the cleared field.
 
 ## Source and qualification boundary
 
-At the revision in the header, the contract is **binding** and these operations
-are **implemented**. See [HAL-425F sections 9.1.1 and 9.4](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
-and [`LocalCommandWork` through `LocalCommandSettlement`](../../src/model/local_commands.rs#L432-L490).
-[`LocalCommands::settle` and `settle_with`](../../src/model/local_commands.rs#L761-L896)
-show the retry branch and callback order. The counter's arithmetic policy belongs
-to the [example](../../examples/hello_world.rs#L20-L49).
+The current checkout implements the **binding**
+[HAL-425F checked projection contract](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md#912-dec-425f-checked---report-checked-widget-projection).
+See [`LocalCommandProjection::checked`](../../src/model/local_commands.rs#L478)
+for the adapter and [`LocalCommands::settle`](../../src/model/local_commands.rs#L805)
+for the retry branch. The counter's arithmetic policy belongs to the
+[example](../../examples/hello_world.rs#L20-L34).
 
-On 2026-12-26 all three checkout examples passed `cargo check --locked`.
-All 25 tests selected by the command above passed on macOS arm64.
+On 2026-12-26, the three earlier `0.292.0-beta` examples at the revision
+in the header passed `cargo check --locked` and all 25 selected application
+tests on macOS arm64. The failure and lifetime exercises at
+`b6945ecbf40837cd08723d8a7588f087657851c2` also used `0.292.0-beta`.
 The [application tests](../../src/tests/app/local_commands_tests.rs) routed
 clicks through the ordinary input path and checked the retained counts,
 the two command orders and Clear followed by typing and Submit. They also

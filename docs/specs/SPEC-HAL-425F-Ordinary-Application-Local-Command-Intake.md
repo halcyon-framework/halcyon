@@ -2,8 +2,8 @@
 
 - **Author:** JC
 - **Date:** 2026-12-20
-- **Revision:** 5
-- **Revised:** 2026-12-26
+- **Revision:** 6
+- **Revised:** 2026-12-27
 - **Status:** ACCEPTED / ACTIVE - technical contract adopted for implementation. Delivery remains unqualified until section 8 is satisfied; adoption is not a claim that the capability is present.
 - **Layer:** Ordinary application command emission and existing Screen settlement.
 - **Depends on:** HAL-002/002A, HAL-406, HAL-407, HAL-408, HAL-409, HAL-410 and HAL-425.
@@ -493,6 +493,34 @@ This is an ergonomic adapter over the existing settle operation, not a second dr
 The explicit state reference is call-scoped and need not be static or implement any framework trait, Clone, Debug or Default. Application state, command meaning and required projection remain application-owned. Domain refusal is represented by that application's state; Complete certifies required projection only. project may update application-owned projection bookkeeping; it does not gain any widget/editor authority absent from the supplied lawful context.
 
 The full settlement Result and report are returned unchanged. The caller still observes failure, suspension and retirement under its declared policy; the adapter cannot discard receipts, invent success, replay a reduced command, retry autonomously or certify rendering.
+
+### 9.1.2 DEC-425F-CHECKED - Report checked widget projection
+
+LocalCommandProjection additionally exposes this associated function:
+
+```rust
+pub fn checked(
+    cx: &mut ScreenContext<'_>,
+    write: impl FnOnce(&mut WidgetTree) -> Result<bool, WidgetAccessError>,
+    on_error: impl FnOnce(WidgetAccessError),
+) -> Self
+```
+
+This function translates an ordinary HAL-407 checked property write into the
+existing required projection outcome. It borrows only the supplied context for
+the call. Without a tree it returns Refused and invokes neither callback.
+With a tree it invokes write once. Both Ok(false) and Ok(true) mean Complete.
+The boolean describes change, and equal output is already current. On Err,
+end the tree reborrow, pass the original WidgetAccessError to on_error once,
+then return Refused. The application owns the error disposition.
+
+For several writes the caller must propagate each required failure and keep
+any necessary progress. Earlier successful effects survive a later refusal.
+The adapter performs no validation of its own, grants no editor or mutation
+authority, retains nothing and does not invalidate, log, schedule, retry or
+settle work. Only returning the outcome through settle or settle_with gives
+it the checkpoint meaning in section 9.4. Application success, rendering and
+presentation remain separate facts.
 
 ### 9.2 DEC-425F-SCOPE - Actual owner and fresh receiving scope
 
