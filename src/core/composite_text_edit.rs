@@ -619,23 +619,28 @@ mod tests {
 
 impl WidgetTree {
     pub(crate) fn assemble_composite_editor(&mut self, host_node: crate::core::widget_tree::NodeId) {
+        // A choice owner may register without having a text-editor construction seed.
         let is_choice_owner = self.node_mut(host_node).is_some_and(|node| node.widget.composite_choice_owner_mut().is_some());
         if is_choice_owner {
             let owner = self.node(host_node).unwrap().id;
             let mount = self.concrete_mount(owner).unwrap();
             self.composite_editors.get_or_insert_with(Default::default).choice_owners.push((owner, mount));
         }
+
+        // Only the closed seed path installs a child editor.
         let Some(seed) = self
             .node(host_node)
             .and_then(|node| crate::widgets::composite_edit_host::construction_seed(node.widget.as_ref()))
         else {
             return;
         };
+
         let host = self.node(host_node).unwrap().id;
         let child_node = self.add_child(host_node, Box::new(crate::widgets::text_field::TextField::from_composite_seed(seed)), None, 0);
         let child = self.node(child_node).unwrap().id;
         let host_mount = self.concrete_mount(host).expect("installed composite host");
         let child_mount = self.concrete_mount(child).expect("installed composite child");
+
         let registry = self.composite_editors.get_or_insert_with(Default::default);
         registry.next_relation = registry.next_relation.checked_add(1).expect("HAL-101 composite relation generation exhausted");
         let id = CompositeEditorId {
@@ -651,6 +656,7 @@ impl WidgetTree {
             delegated: false,
             ready:     true,
         });
+
         self.node_mut(child_node).unwrap().composite_editor_child = true;
         let host_widget = self.node_mut(host_node).unwrap().widget.as_mut();
         let seeded_selection = host_widget
@@ -660,6 +666,7 @@ impl WidgetTree {
             .map(|_| id.clone());
         let bound = crate::widgets::composite_edit_host::bind(host_widget, id, child_node);
         assert!(bound, "HAL-101 composite construction cannot publish an unbound child");
+
         if let Some(id) = seeded_selection {
             // Capture the new child's canonical revision before its first host projection.
             let snapshot = self.composite_editor_snapshot(&id).expect("newly bound child");
@@ -669,21 +676,29 @@ impl WidgetTree {
     }
 
     pub(crate) fn retire_composite_editor(&mut self, node: crate::core::widget_tree::NodeId) {
+        // Resolve the current node owner before borrowing the registry;
+        // neither a missing node nor a missing registry has retirement work.
         let Some(owner) = self.node(node).map(|node| node.id) else {
             return;
         };
+
         let Some(registry) = self.composite_editors.as_mut() else {
             return;
         };
+
+        // Collect this host's children before removing its registry entries.
         let children: Vec<_> = registry
             .relations
             .iter()
             .filter(|relation| relation.id.host == owner)
             .map(|relation| relation.id.child)
             .collect();
+
         registry.relations.retain(|relation| relation.id.host != owner && relation.id.child != owner);
         registry.choice_owners.retain(|(id, _)| *id != owner);
         registry.manifests.remove(&owner);
+
+        // Child removal follows registry retirement.
         for child in children {
             if let Some(child) = self.find_by_id(child) {
                 self.remove_node(child);
@@ -703,12 +718,17 @@ impl WidgetTree {
     }
 
     pub(crate) fn validate_composite_editor(&self, id: &CompositeEditorId) -> Result<(), CompositeEditOutcome> {
+        // Retired tokens cannot name a current association.
         if !id.host_mount.is_live() || !id.child_mount.is_live() {
             return Err(CompositeEditOutcome::Retired);
         }
+
+        // Live tokens must still match the installed concrete mounts.
         if self.concrete_mount(id.host).as_ref() != Some(&id.host_mount) || self.concrete_mount(id.child).as_ref() != Some(&id.child_mount) {
             return Err(CompositeEditOutcome::Stale);
         }
+
+        // The exact relation must remain registered.
         if !self
             .composite_editors
             .as_ref()
@@ -716,17 +736,22 @@ impl WidgetTree {
         {
             return Err(CompositeEditOutcome::Retired);
         }
+
+        // A layout lease temporarily borrows the host widget; otherwise its binding must agree.
         let host = self.find_by_id(id.host).ok_or(CompositeEditOutcome::Retired)?;
         let host_node = self.node(host).ok_or(CompositeEditOutcome::Retired)?;
         if !host_node.widget_layout_lease && crate::widgets::composite_edit_host::bound_id(host_node.widget.as_ref()) != Some(id) {
             return Err(CompositeEditOutcome::Stale);
         }
+
+        // The child must remain a direct TextField in the host's internal editor role.
         let child = self
             .node(self.find_by_id(id.child).ok_or(CompositeEditOutcome::Retired)?)
             .ok_or(CompositeEditOutcome::Retired)?;
         if child.parent != Some(host) || !child.composite_editor_child || !child.widget.as_any().is::<crate::widgets::text_field::TextField>() {
             return Err(CompositeEditOutcome::Stale);
         }
+
         Ok(())
     }
 
@@ -737,6 +762,7 @@ impl WidgetTree {
 
     pub(crate) fn composite_editor_snapshot(&self, id: &CompositeEditorId) -> Result<CompositeEditSnapshot, CompositeEditOutcome> {
         self.validate_composite_editor(id)?;
+
         let relation = self
             .composite_editors
             .as_ref()
@@ -773,17 +799,23 @@ impl WidgetTree {
     ) -> Option<CompositeDelegationFacts> {
         let relation = self.composite_editors.as_ref()?.relations.iter().find(|relation| relation.id.child == child)?;
         self.validate_composite_editor(&relation.id).ok()?;
+
+        // Require host editing eligibility, then its active mode, and finally
+        // readiness/delegation plus keyboard, window and domain appearance.
         let host_facts = appearance.for_owner(relation.id.host);
         let host = self.find_by_id(relation.id.host).and_then(|host| self.node(host))?;
         if !crate::widgets::composite_edit_host::editing_policy(host.widget.as_ref())?.enabled {
             return None;
         }
+
         if !crate::widgets::composite_edit_host::active(host.widget.as_ref()) {
             return None;
         }
+
         if !relation.ready || !relation.delegated || !host_facts.keyboard_captured() || !host_facts.window_active() || !host_facts.interaction_domain_active() {
             return None;
         }
+
         Some(CompositeDelegationFacts {
             relation: relation.id.relation,
             session: relation.session,
@@ -800,18 +832,26 @@ impl WidgetTree {
         cx: &mut crate::core::widget::EventContext,
         event: Option<&crate::core::event::Event>,
     ) -> CompositeEditReply {
+        // Validate three distinct admission requirements before child mutation:
+        // the current association, the exact event child, and its owner authority.
         if let Err(error) = self.validate_composite_editor(id) {
             return CompositeEditReply::failure_for(id, error);
         }
+
         if cx.widget_id != id.child {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Stale);
         }
+
         if !cx.composite_edit_authority().is_some_and(|(authority, _, _)| authority == id) {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::WrongPhase);
         }
+
+        // Current input requires capture and readiness. Host choice separately
+        // requires readiness and accepts only observation or resolver reset.
         if cx.composite_edit_origin() == Some(CompositeEditOrigin::CurrentInput) && (!cx.composite_edit_has_capture() || !self.composite_editor_ready(id)) {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Unavailable);
         }
+
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if cx.composite_edit_origin() == Some(CompositeEditOrigin::HostChoice)
             && (!self.composite_editor_ready(id)
@@ -819,10 +859,13 @@ impl WidgetTree {
         {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Unavailable);
         }
+
         let policy = self
             .node(self.find_by_id(id.host).unwrap())
             .and_then(|node| crate::widgets::composite_edit_host::editing_policy(node.widget.as_ref()));
         let before = self.composite_editor_snapshot(id).unwrap();
+
+        // Update the session and delegation before borrowing the child mutably.
         let relation = self
             .composite_editors
             .as_mut()
@@ -848,6 +891,7 @@ impl WidgetTree {
             _ => {}
         }
         let session = relation.session;
+
         let child = self.find_by_id(id.child).unwrap();
         let field = self
             .node_mut(child)
@@ -856,13 +900,18 @@ impl WidgetTree {
             .as_any_mut()
             .downcast_mut::<crate::widgets::text_field::TextField>()
             .unwrap();
+
+        // Apply host availability only on a difference, then execute the closed operation once.
         if let Some(policy) = policy {
             if field.is_enabled() != policy.enabled || field.is_read_only() != policy.read_only {
                 field.apply_availability_policy(policy.enabled, policy.read_only);
             }
         }
+
         let (outcome, handled) = field.run_composite_operation(operation, cx, event);
         let snapshot = field.composite_snapshot(id.clone(), session);
+
+        // Canonical changes control layout dirtiness and whether Applied is reported as Unchanged.
         let changed = before.text != snapshot.text
             || before.cursor != snapshot.cursor
             || before.selection_anchor != snapshot.selection_anchor
@@ -870,6 +919,7 @@ impl WidgetTree {
         if changed {
             self.mark_layout_dirty(child);
         }
+
         CompositeEditReply {
             id: Some(id.clone()),
             session: Some(session),
@@ -895,6 +945,7 @@ impl WidgetTree {
 
     pub(crate) fn set_composite_editor_ready(&mut self, id: &CompositeEditorId, ready: bool) -> Result<(), CompositeEditOutcome> {
         self.validate_composite_editor(id)?;
+
         let relation = self
             .composite_editors
             .as_mut()
@@ -905,12 +956,16 @@ impl WidgetTree {
             .unwrap();
         let changed = relation.ready != ready;
         relation.ready = ready;
+
+        // Unready revokes delegation; a changed transition to unready advances the session.
         if !ready {
             relation.delegated = false;
             if changed {
                 relation.session = relation.session.checked_add(1).expect("HAL-101 composite session generation exhausted");
             }
         }
+
+        // Apply host effects after readiness bookkeeping and the mutable relation borrow.
         if changed {
             if let Some(host) = self.find_by_id(id.host) {
                 if !ready
@@ -920,10 +975,12 @@ impl WidgetTree {
                 {
                     combo.retire_cell_choice_popup_input();
                 }
+
                 self.mark_layout_dirty(host);
                 self.mark_subtree_paint_dirty(host);
             }
         }
+
         Ok(())
     }
 
