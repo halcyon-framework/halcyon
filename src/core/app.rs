@@ -97,16 +97,9 @@ pub use ui_scale::{
 #[cfg(target_arch = "wasm32")]
 pub use web_navigation::{WebContextMenuPolicyError, WebNavigation, WebNavigationIntentSink, WebNavigationRequestError, WebRouteError};
 
-// ============================================================================
-// SPEC-HAL-131A Stage 16: Anchor Resolution Phase Tracking
-// ============================================================================
-//
-// Thread-local flag to detect if realization is attempted during anchor resolution.
-// INV-SCROLL-DIRTY-3: Anchor resolution MUST NOT trigger realization.
-//
-// Set to true during post_layout_resolve_scroll_anchors(), false otherwise.
-// List::layout() checks this flag and panics if true (debug builds only).
-
+// The post-layout pass reads realized geometry without triggering realization
+// (SPEC-HAL-131A INV-REALIZE-ORDER-2) or marking virtualization dirty
+// (SPEC-HAL-131A Stage 16, INV-SCROLL-DIRTY-3). This flag only records the interval.
 thread_local! {
     static ANCHOR_RESOLUTION_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
@@ -308,12 +301,11 @@ fn increment_layout_epoch() {
     LAYOUT_EPOCH.with(|e| e.set(e.get().wrapping_add(1)));
 }
 
-/// SPEC-HAL-131A Stage 16: Check if anchor resolution is currently active.
+/// Returns the calling thread's diagnostic flag for the engine's anchor pass.
 ///
-/// Used by realization code (e.g., List::layout()) to assert that realization
-/// is not being triggered during anchor resolution phase.
-///
-/// INV-SCROLL-DIRTY-3: Anchor resolution MUST NOT trigger realization.
+/// The engine sets this flag before collecting scroll requests and clears it on
+/// normal return after processing layout anchors. All trees on the thread share
+/// the flag. Nested calls or a caught panic can leave it out of sync with the pass.
 #[inline]
 pub fn is_anchor_resolution_active() -> bool {
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.get())
@@ -5148,12 +5140,20 @@ where
     }
 }
 
-/// Perform layout on the entire widget tree
-/// SPEC-HAL-024: Layout computes ONLY relative coordinates
-/// SPEC-HAL-024 Stage 2: Also computes absolute_xy for each node after layout
-/// SPEC-HAL-024 Stage 3: Also computes absolute_paint_rect for each node after layout
-/// SPEC-HAL-026: Honors dirty flags for incremental layout
-/// SPEC-HAL-088 Stage 2: Also computes viewport for each node after absolute rects
+/// Lays out the subtree at `root` and returns its size under `constraints`.
+///
+/// A clean root with matching constraints and a cached size returns immediately
+/// (SPEC-HAL-026). Otherwise the caller must hold layout authority. The engine
+/// checks and seals deferred wiring before the first widget layout (SPEC-HAL-154).
+///
+/// Widgets produce relative geometry. The engine then computes absolute positions
+/// and logical paint rectangles (SPEC-HAL-024), followed by viewport propagation
+/// (SPEC-HAL-088 Stage 2). The frame resolves scroll anchors separately after layout.
+///
+/// # Panics
+///
+/// Panics if required wiring is incomplete or geometry is written without layout
+/// authority. In debug builds, a second uncached pass in the same frame also panics.
 pub fn layout_tree(
     tree: &mut WidgetTree,
     root: NodeId,
@@ -5206,7 +5206,7 @@ pub fn layout_tree(
     // SPEC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
     compute_absolute_positions(tree, root, Point::zero());
 
-    // SPEC-HAL-024 Stage 3B: absolute_paint_rect (visual position + scroll)
+    // SPEC-HAL-024 Stage 3B records logical paint rectangles. SPEC-HAL-086 Stage 7 applies scroll in the scene.
     compute_absolute_paint_rects(tree, root, Point::zero());
 
     // SPEC-HAL-088 Stage 2: viewport propagation (ancestor clipping)
