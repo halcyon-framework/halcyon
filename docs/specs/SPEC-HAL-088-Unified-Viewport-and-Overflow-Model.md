@@ -431,13 +431,30 @@ architectural dependencies.
 
 ## Problem
 
-`ScrollArea` only finalizes scroll metrics (max_scroll, content extent, etc.) when it receives a **final/tight** layout pass (`constraints.min == constraints.max`). When `ScrollArea` is mounted as a screen root (or otherwise receives only loose constraints), it will **never** hit final-pass → `max_scroll` stays `0` even when `content_h > viewport_h`. This silently breaks wheel scrolling.
+A provisional measurement cannot finalize the scroll range. If no tight allocation follows it, an overflowing `ScrollArea` can retain a zero maximum offset. The deciding condition is the final constraint pair on each axis. A root receiving tight constraints can scroll.
 
 ## Invariant Statement (INV-SCROLL-TIGHT-CONSTRAINTS)
 
 **ScrollArea MUST receive at least one tight-constraint layout pass per frame when content exceeds viewport.**
 
-Finalization of scroll metrics occurs only on final/tight pass. Embedders/screens must structure layout so ScrollArea gets at least one tight pass per frame. Mounting ScrollArea as screen-root without a tight parent is **invalid** and will not scroll.
+The host or parent must supply the allocation. A finite rectangle written to the tree alone does not deliver that allocation to the child.
+
+### Non-wrapping Flex and nested scrollports
+
+**INV-SCROLL-FIXED-ALLOCATION.** When a non-wrapping Flex measures its
+children with an unbounded main axis, a finite positive basis with zero
+growth and shrinkage still assigns a fixed main extent. If both assigned
+dimensions are finite, deliver the allocated rectangle as tight constraints
+in the existing allocation pass. This applies to either axis. Preserve
+natural measurement for automatic slots, including zero measurement
+results from fill children (SPEC-PM-005 R1 and R3).
+
+**INV-SCROLL-NESTED-EXTENT.** A child reporting a scroll viewport through
+`LayoutResult::scroll` owns its internal content extent. In non-wrapping
+Flex the child contributes its allocated viewport to the enclosing content
+extent. Changes inside the viewport alone must not extend an ancestor's
+scroll range. Ordinary children still contribute their logical content
+extent under SPEC-PM-005 R2.
 
 ## Correct Structure
 
@@ -454,7 +471,7 @@ tree.set_flex(scroll_area, FlexParams::flexible(1.0));
 ## Invalid Structure
 
 ```rust
-// WRONG: ScrollArea as screen root - only receives loose constraints
+// Invalid if the root receives only loose measurement and no tight allocation.
 let scroll_area = cx.mount_child(Box::new(ScrollArea::new(flow_grid)));
 // max_scroll will stay 0, scrolling will not work
 ```

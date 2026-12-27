@@ -670,6 +670,229 @@ fn projected_hit_preserves_explicit_offset() {
     assert_eq!(installed.hit_test(12.0, 32.0).unwrap().logical_id, LogicalItemId::new(42));
 }
 
+struct FixedFlexViewportProbe {
+    id:             WidgetInternalId,
+    natural_size:   Size,
+    needs_viewport: bool,
+    offers:         Vec<Constraints>,
+}
+
+impl FixedFlexViewportProbe {
+    fn new(natural_size: Size) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            natural_size,
+            needs_viewport: false,
+            offers: Vec::new(),
+        }
+    }
+
+    fn from_tree(tree: &WidgetTree, node: NodeId) -> &Self {
+        tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
+    }
+}
+
+impl WidgetDowncast for FixedFlexViewportProbe {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for FixedFlexViewportProbe {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        self.offers.push(constraints);
+        let size = constraints.constrain(self.natural_size);
+        let content = Size::new(size.width.max(self.natural_size.width), size.height.max(self.natural_size.height));
+        LayoutResult::new(size, content)
+    }
+
+    fn needs_viewport_constraint(&self) -> bool {
+        self.needs_viewport
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+}
+
+fn mount_fixed_flex_viewport(tree: &mut WidgetTree, column: NodeId, content: Box<dyn Widget>) -> (NodeId, NodeId, NodeId) {
+    tree.add_child(column, Box::new(FixedFlexViewportProbe::new(Size::new(240.0, 60.0))), None, 0);
+    let inner = tree.add_child(column, Box::new(ScrollArea::new_unwired()), None, 0);
+    tree.set_flex(inner, FlexParams::fixed(80.0));
+    let content = tree.add_child(inner, content, None, 0);
+    scroll_mut(tree, inner).wire_content(content);
+    let tail = tree.add_child(column, Box::new(FixedFlexViewportProbe::new(Size::new(240.0, 120.0))), None, 0);
+    (inner, content, tail)
+}
+
+#[test]
+fn fixed_flex_viewport_scrolls_inside_an_unbounded_column() {
+    use crate::core::{app::RetainedSceneTestHarness, icon::IconRegistry, input_projection::LogicalItemId, rect_authority::UpdateAuthorityGuard};
+
+    let (mut tree, outer, column) = mount_scroll_content(Box::new(Flex::column().with_align_items(Alignment::Stretch)));
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_height(20.0);
+    list.set_item_count(10);
+    let (inner, content, tail) = mount_fixed_flex_viewport(&mut tree, column, Box::new(list));
+
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(240.0, 100.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let mut frame = |tree: &mut WidgetTree| {
+        assert!(harness.frame(tree, outer, constraints, &theme, &mut text_engine, &icons).scene_built);
+    };
+    frame(&mut tree);
+    scroll_mut(&mut tree, outer).scroll_to_y(30.0);
+    scroll_mut(&mut tree, inner).scroll_to_y(23.0);
+    for _ in 0..64 {
+        if !tree.any_scroll_needs_animation() {
+            break;
+        }
+        {
+            let _authority = UpdateAuthorityGuard::enter();
+            tree.update_scroll_animations(1.0 / 60.0);
+        }
+        frame(&mut tree);
+    }
+    assert!(!tree.any_scroll_needs_animation());
+
+    let outer_y = scroll(&tree, outer).visual_scroll_y();
+    let inner_y = scroll(&tree, inner).visual_scroll_y();
+    assert_eq!((outer_y, inner_y), (30.0, 23.0), "the inner allocation must finalize its own scroll range");
+    let inner_rect = RectF::new(0.0, 60.0, 240.0, 80.0);
+    assert_eq!(tree.get_rect(inner), Some(inner_rect));
+    assert_eq!(scroll(&tree, inner).clip_bounds(), Some(RectF::new(0.0, 0.0, 240.0, 80.0)));
+    let inherited_viewport = Some(RectF::new(0.0, 60.0, 240.0, 40.0));
+    assert_eq!(tree.get_viewport(inner), inherited_viewport);
+    assert_eq!(tree.get_viewport(content), inherited_viewport);
+    assert_eq!(scroll(&tree, inner).content_extent_height(), 200.0);
+    assert_eq!(scroll(&tree, outer).content_extent_height(), 260.0);
+    assert_eq!(tree.get_rect(tail), Some(RectF::new(0.0, 140.0, 240.0, 120.0)));
+
+    let list_node = tree.node(content).unwrap();
+    let list_id = list_node.id();
+    assert_eq!(list_node.widget.as_any().downcast_ref::<List>().unwrap().scroll_y(), inner_y);
+    let (x, y) = (inner_rect.x + 12.0, inner_rect.y - outer_y + 19.0);
+    let ordinary = tree.hit_test(x, y).expect("hit inside both scrollports");
+    assert_eq!(ordinary.widget_id, list_id);
+    assert!((ordinary.local_pos.1 - 42.0).abs() < 0.001);
+
+    let installed = tree.get_input_projection(content).unwrap();
+    assert_eq!(installed.viewport_bounds, inner_rect);
+    assert_eq!(installed.scroll_offset, (0.0, 23.0));
+    let projected = tree.hit_test_projected(x, y).expect("hit inside the visible List row");
+    assert_eq!((projected.container_id, projected.logical_index, projected.logical_item_id), (list_id, Some(2), Some(LogicalItemId::new(3))));
+    assert_eq!(projected.item_bounds, RectF::new(0.0, 40.0, 240.0, 20.0));
+    assert!((projected.local_pos.0 - 12.0).abs() < 0.001);
+    assert!((projected.local_pos.1 - 2.0).abs() < 0.001);
+
+    tree.set_flex(inner, FlexParams::fixed(120.0));
+    frame(&mut tree);
+    let resized = RectF::new(0.0, 60.0, 240.0, 120.0);
+    assert_eq!(tree.get_rect(inner), Some(resized));
+    assert_eq!(scroll(&tree, inner).clip_bounds(), Some(RectF::new(0.0, 0.0, 240.0, 120.0)));
+    assert_eq!(tree.get_viewport(content), inherited_viewport);
+    let installed = tree.get_input_projection(content).unwrap();
+    assert_eq!(installed.viewport_bounds, resized);
+    assert_eq!(installed.scroll_offset, (0.0, 23.0));
+    assert_eq!(scroll(&tree, inner).content_extent_height(), 200.0);
+    assert_eq!(scroll(&tree, inner).visual_scroll_y(), 23.0);
+    assert_eq!(scroll(&tree, inner).target_scroll_y(), 23.0);
+    assert_eq!(scroll(&tree, outer).content_extent_height(), 300.0);
+    scroll_mut(&mut tree, outer).scroll_to_y(1000.0);
+    assert_eq!(scroll(&tree, outer).target_scroll_y(), 200.0);
+}
+
+#[test]
+fn fixed_flex_viewport_confines_its_own_scroll_extent() {
+    let extents = [Size::new(320.0, 200.0), Size::new(420.0, 340.0)].map(|private_extent| {
+        let mut tree = WidgetTree::new();
+        let column = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+        let (inner, _, tail) = mount_fixed_flex_viewport(&mut tree, column, Box::new(FixedFlexViewportProbe::new(private_extent)));
+        layout_scroll_fixture(&mut tree, column, Size::new(240.0, 260.0));
+
+        assert_eq!(tree.get_rect(inner), Some(RectF::new(0.0, 60.0, 240.0, 80.0)));
+        assert_eq!(tree.get_content_size(inner), Some(private_extent));
+        assert_eq!(scroll(&tree, inner).content_extent_height(), private_extent.height);
+        scroll_mut(&mut tree, inner).scroll_to_y(1000.0);
+        assert_eq!(scroll(&tree, inner).target_scroll_y(), private_extent.height - 80.0);
+        let tail = tree.get_rect(tail).unwrap();
+        assert_eq!(tail, RectF::new(0.0, 140.0, 240.0, 120.0));
+        (tree.get_content_size(column).unwrap(), Size::new(tail.width, tail.y + tail.height))
+    });
+    let parent_extent = Size::new(240.0, 260.0);
+    assert_eq!(extents, [(parent_extent, parent_extent); 2], "only the visible slots contribute to the column's extent");
+}
+
+#[test]
+fn fixed_flex_viewport_allocates_both_axes_without_tightening_auto() {
+    let row_measure = Constraints::loose(Size::new(f32::INFINITY, 40.0));
+    let column_measure = Constraints::loose(Size::new(80.0, f32::INFINITY));
+    let row_sizes = [Size::new(60.0, 40.0), Size::new(25.0, 40.0), Size::new(0.0, 40.0)];
+    let column_sizes = [Size::new(80.0, 50.0), Size::new(80.0, 25.0), Size::new(80.0, 0.0)];
+    let offers = [
+        (Flex::row().with_align_items(Alignment::Center), row_measure, 60.0, row_sizes),
+        (Flex::column().with_align_items(Alignment::Stretch), column_measure, 50.0, column_sizes),
+    ]
+    .map(|(flex, measurement, basis, natural)| {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(flex), None, 0);
+        let fixed = tree.add_child(root, Box::new(FixedFlexViewportProbe::new(natural[0])), None, 0);
+        tree.set_flex(fixed, FlexParams::fixed(basis));
+        let automatic = tree.add_child(root, Box::new(FixedFlexViewportProbe::new(natural[1])), None, 0);
+        let mut fill = FixedFlexViewportProbe::new(natural[2]);
+        fill.needs_viewport = true;
+        let fill = tree.add_child(root, Box::new(fill), None, 0);
+        tree.set_flex(fill, FlexParams::new(1.0, 0.0, 0.0));
+
+        test_begin_frame_layout_tracking();
+        {
+            let _authority = LayoutAuthorityGuard::enter();
+            layout_tree(&mut tree, root, measurement, &Theme::default(), &mut FontManagerTextEngine::new(), None);
+        }
+
+        for (node, expected) in [fixed, automatic, fill].into_iter().zip(natural) {
+            let rect = tree.get_rect(node).unwrap();
+            assert_eq!(Size::new(rect.width, rect.height), expected);
+        }
+        for node in [automatic, fill] {
+            assert_eq!(FixedFlexViewportProbe::from_tree(&tree, node).offers, [measurement]);
+        }
+        FixedFlexViewportProbe::from_tree(&tree, fixed).offers.clone()
+    });
+    assert_eq!(
+        offers,
+        [
+            vec![row_measure, Constraints::tight(Size::new(60.0, 40.0))],
+            vec![column_measure, Constraints::tight(Size::new(80.0, 50.0))],
+        ],
+        "matching measured dimensions still need the tight fixed allocation",
+    );
+}
+
+#[test]
+fn fixed_flex_viewport_preserves_ordinary_overflow() {
+    let mut tree = WidgetTree::new();
+    let column = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+    let large = tree.add_child(column, Box::new(FixedFlexViewportProbe::new(Size::new(320.0, 140.0))), None, 0);
+    tree.set_flex(large, FlexParams::fixed(60.0));
+    let sibling = tree.add_child(column, Box::new(FixedFlexViewportProbe::new(Size::new(240.0, 40.0))), None, 0);
+    layout_scroll_fixture(&mut tree, column, Size::new(240.0, 100.0));
+
+    assert_eq!(tree.get_rect(large), Some(RectF::new(0.0, 0.0, 240.0, 60.0)));
+    assert_eq!(tree.get_content_size(large), Some(Size::new(320.0, 140.0)));
+    assert_eq!(tree.get_rect(sibling), Some(RectF::new(0.0, 60.0, 240.0, 40.0)));
+    assert_eq!(tree.get_content_size(column), Some(Size::new(320.0, 180.0)));
+}
+
 #[test]
 #[should_panic(expected = "post-layout anchors: invalid ScrollArea content pair")]
 fn post_layout_realize_guard_rejects_missing_wired_content() {

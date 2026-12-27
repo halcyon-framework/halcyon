@@ -1,8 +1,8 @@
 // Flex layout widgets (FlexRow / FlexColumn)
 //
-// Invariants:
-// - INV-FLEX-MEASURE-UNBOUNDED: All children measured unbounded;
-//   grow distributes free space after measurement.
+// INV-FLEX-MEASURE-UNBOUNDED keeps natural measurement separate from allocation.
+// In non-wrapping Flex, a child can request a viewport constraint for its probe
+// (SPEC-PM-005 §7).
 
 use crate::{
     core::{
@@ -256,23 +256,13 @@ impl Flex {
         for &child_id in children {
             let flex = cx.tree.get_flex(child_id);
 
-            // INV-FLEX-MEASURE-UNBOUNDED: ALL children are measured with
-            // unbounded main-axis constraints regardless of grow value.
-            // Grow distribution operates on natural sizes, not bounded
-            // measurements. Bounded measurement for grow>0 children causes
-            // false overflow → shrink crushes grow=0 siblings.
-            // See: Port/Timeout/Protocol row bug (2026-05-10).
+            // INV-FLEX-MEASURE-UNBOUNDED uses natural main-axis measurements for distribution.
+            // Bounding growable children here creates false overflow and can let shrink crush
+            // fixed siblings, as in the Port/Timeout/Protocol row.
             //
-            // SPEC-PM-005 §7 EXCEPTION: fill-style widgets that declare
-            // `needs_viewport_constraint = true` (SplitPane, ScrollArea,
-            // virtualizing widgets) have no intrinsic main-axis size.
-            // Measuring them unbounded returns 0 (their `min_*` fallback),
-            // which then propagates as `Constraints::tight(W, 0)` from the
-            // pass-2 relayout below and corrupts every descendant rect.
-            // For these children only, bound the main axis at measurement.
-            // INV-FLEX-MEASURE-UNBOUNDED continues to apply unchanged to
-            // every grow-distributable widget (Label, Button, nested Flex,
-            // etc.) where unbounded measurement yields natural sizes.
+            // SPEC-PM-005 §7 follows the child's viewport-constraint declaration.
+            // When the parent itself offers no bound, a ScrollArea probe can return
+            // a finite zero on that axis (SPEC-HAL-088 INV-SCROLL-FINITE-MEASURE).
             let needs_bounded_main = cx.tree.node(child_id).map(|n| n.widget.needs_viewport_constraint()).unwrap_or(false);
             let child_constraints = match self.axis {
                 Axis::Horizontal => {
@@ -454,51 +444,50 @@ impl Flex {
             cursor += it.final_main + gap;
         }
 
-        // Second layout pass: re-layout children with TIGHT constraints based on computed rects.
-        // This ensures children know their assigned size (critical for ScrollArea viewport).
-        // For Vertical (column): width tight (cross), height tight (main)
-        // For Horizontal (row): width tight (main), height tight (cross)
-        //
-        // SPEC-PM-005: keep natural main-axis measurement unbounded. Fill
-        // children can have sentinel base_main=0, which must not become a
-        // tight main allocation. A finite Stretch cross allocation still
-        // needs to reach descendants, independently of main-axis sizing.
+        // Use the existing allocation pass (SPEC-HAL-158 INV-TREE-4).
         let bounded_main = main_max_space.is_finite();
-        // Stretch still propagates its finite cross allocation during natural
-        // main-axis measurement; never tighten a sentinel main extent to zero.
-        if bounded_main || (self.align_items == Alignment::Stretch && cross_size_final.is_finite()) {
-            for it in &items {
-                if let Some(rect) = cx.tree.get_rect(it.node) {
-                    if bounded_main {
-                        // HAL-026: equal dimensions do not make loose measurement
-                        // equivalent to final allocation for nested viewport owners.
-                        let size = cx.layout_child(it.node, Constraints::new(rect.width, rect.width, rect.height, rect.height));
-                        cx.set_child_rect(it.node, RectF::new(rect.x, rect.y, size.width, size.height));
-                        continue;
-                    }
-
-                    // Natural main-axis probes retain the existing Stretch path.
-                    let allocated_cross = match self.axis {
-                        Axis::Horizontal => rect.height,
-                        Axis::Vertical => rect.width,
-                    };
-                    let basis_neutral = (it.base_main - it.measured_main).abs() < 0.5;
-                    let main_unchanged = (it.final_main - it.measured_main).abs() < 0.5;
-                    let cross_unchanged = (allocated_cross - it.cross).abs() < 0.5;
-                    let needs_viewport = cx.tree.node(it.node).map(|n| n.widget.needs_viewport_constraint()).unwrap_or(false);
-                    if basis_neutral && main_unchanged && cross_unchanged && !needs_viewport {
-                        continue;
-                    }
-                    if cross_unchanged {
-                        continue;
-                    }
-                    let constraints = match self.axis {
-                        Axis::Horizontal => Constraints::new(0.0, f32::INFINITY, rect.height, rect.height),
-                        Axis::Vertical => Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY),
-                    };
-                    cx.relayout_child_with_constraints(it.node, constraints);
-                }
+        let stretch_cross = self.align_items == Alignment::Stretch && cross_size_final.is_finite();
+        for it in &items {
+            let Some(rect) = cx.tree.get_rect(it.node) else {
+                continue;
+            };
+            // SPEC-HAL-088 INV-SCROLL-FIXED-ALLOCATION delivers a finite fixed slot even on an unbounded axis.
+            let tight_allocation = bounded_main || {
+                let basis = cx.tree.get_flex(it.node).basis;
+                basis.is_finite() && basis > 0.0 && it.grow == 0.0 && it.shrink == 0.0 && rect.width.is_finite() && rect.height.is_finite()
+            };
+            if tight_allocation {
+                // SPEC-HAL-088 INV-SCROLL-TIGHT-CONSTRAINTS lets ScrollArea finalize its range here.
+                // Matching dimensions alone cannot reuse a loose probe (SPEC-HAL-026).
+                let size = cx.layout_child(it.node, Constraints::new(rect.width, rect.width, rect.height, rect.height));
+                cx.set_child_rect(it.node, RectF::new(rect.x, rect.y, size.width, size.height));
+                continue;
             }
+
+            // Stretch can deliver a finite cross allocation while keeping the main axis natural.
+            // A zero fill measurement remains provisional (SPEC-PM-005 R1 and R3).
+            if !stretch_cross {
+                continue;
+            }
+            let allocated_cross = match self.axis {
+                Axis::Horizontal => rect.height,
+                Axis::Vertical => rect.width,
+            };
+            let basis_neutral = (it.base_main - it.measured_main).abs() < 0.5;
+            let main_unchanged = (it.final_main - it.measured_main).abs() < 0.5;
+            let cross_unchanged = (allocated_cross - it.cross).abs() < 0.5;
+            let needs_viewport = cx.tree.node(it.node).map(|n| n.widget.needs_viewport_constraint()).unwrap_or(false);
+            if basis_neutral && main_unchanged && cross_unchanged && !needs_viewport {
+                continue;
+            }
+            if cross_unchanged {
+                continue;
+            }
+            let constraints = match self.axis {
+                Axis::Horizontal => Constraints::new(0.0, f32::INFINITY, rect.height, rect.height),
+                Axis::Vertical => Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY),
+            };
+            cx.relayout_child_with_constraints(it.node, constraints);
         }
 
         // INV-FLEX-NOWRAP-REPOSITION: Reposition children after second pass.
@@ -560,14 +549,19 @@ impl Flex {
         // Constrained size (clamped to constraints) - what we render as
         let constrained_size = constraints.constrain(bm.size);
 
-        // Full content size (unclamped) - for scroll extent calculation
-        // Aggregate children's content_sizes to get true scroll extent
+        // Aggregate the child extents for the enclosing scroll range.
         let mut total_content_main = 0.0;
         let mut max_content_cross = 0.0f32;
         for (idx, it) in items.iter().enumerate() {
-            if let Some(child_content_size) = cx.tree.get_content_size(it.node) {
-                let child_main = main_size(child_content_size, self.axis);
-                let child_cross = cross_size(child_content_size, self.axis);
+            // SPEC-HAL-088 INV-SCROLL-NESTED-EXTENT counts only the allocated rect for a child scrollport.
+            let extent = if cx.tree.node(it.node).is_some_and(|node| node.layout_scroll_offset.is_some()) {
+                cx.tree.get_rect(it.node).map(|rect| Size::new(rect.width, rect.height))
+            } else {
+                cx.tree.get_content_size(it.node)
+            };
+            if let Some(extent) = extent {
+                let child_main = main_size(extent, self.axis);
+                let child_cross = cross_size(extent, self.axis);
                 total_content_main += child_main;
                 max_content_cross = max_content_cross.max(child_cross);
                 if idx + 1 < items.len() {
@@ -575,12 +569,8 @@ impl Flex {
                 }
             }
         }
-        // Use the larger of actual size and aggregated content_size for scroll extent
-        // PM-005-R1: Report pre-shrink natural size as content_size.
-        // total_base is the measurement-pass total (natural child sizes + spacing).
-        // When shrink compresses children, actual_content_main and total_content_main
-        // reflect compressed sizes. ScrollArea needs the natural extent to detect
-        // overflow and enable scrolling.
+        // SPEC-PM-005 R2 retains the bases and spacing before shrink as a floor.
+        // The enclosing scroll owner needs the logical extent even when children compress.
         let full_content_main = total_content_main.max(actual_content_main).max(total_base);
         let full_content_cross = max_content_cross.max(cross_size_final);
         let full_content = size_from_axes(full_content_main, full_content_cross, self.axis);
