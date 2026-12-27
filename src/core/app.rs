@@ -1707,9 +1707,8 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
         // Read bounds and IDs for all logical indices. The range limits widget lookup.
         let realized_range = provider.realized_range();
 
-        // SPEC-HAL-134 Phase 3: Downstream consumers MUST treat realized_range as authoritative.
-        // INV-VIRT-DECOUPLE-1: realized_range is derived ONLY from visible_range + prefetch.
-        // This function MUST NOT recompute, clamp, supplement, or reinterpret the range.
+        // The provider derives its range from visible range, item count and prefetch under SPEC-HAL-131B INV-VIRT-DECOUPLE-1.
+        // Use the supplied range unchanged under SPEC-HAL-134 §16.
         debug_assert!(
             realized_range.start <= realized_range.end,
             "SPEC-HAL-134/131B: realized_range must be well-formed (start <= end). \
@@ -1728,6 +1727,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
                 // SPEC-HAL-131C INV-PROJECTION-CONSUMER-1 bounds widget lookup by the provider's unchanged range.
                 let realized_widget = if realized_range.contains(&i) { provider.realized_widget_for_item(i) } else { None };
 
+                // Logical entries can participate in projected input without a realized widget.
                 projection.add_entry(InputProjectionEntry {
                     logical_id: id,
                     content_bounds: bounds,
@@ -1743,20 +1743,18 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
     }
 }
 
-/// Reveal a focused widget by scrolling the nearest ancestor ScrollArea.
+/// Requests a reveal for `focus_widget_id` after layout. The caller owns
+/// focus selection, mount qualification and frame admission.
 ///
-/// Called after layout to ensure focused widgets are visible in their scroll container.
-/// This is the engine-level "focus follow scroll" mechanism for non-List widgets.
+/// A missing target, geometry or ancestor scroll area ends the request.
+/// Drag mode and a dirty ordinary anchor take precedence. The nearest
+/// owner receives the rectangle in content coordinates and uses
+/// [`ScrollArea::resolve_reveal_rect`] with `Nearest` alignment. Its reveal
+/// and competing-scroll rules determine whether to move.
 ///
-/// Requirements:
-/// - `focus_widget_id`: The widget that just gained focus
-/// - Finds the nearest ancestor ScrollArea (if any)
-/// - Computes widget rect in ScrollArea's content coordinate space
-/// - Calls resolve_reveal_rect() with ScrollAlign::Nearest
-///
-/// Input arbitration:
-/// - If the ScrollArea is in drag mode (active scroll gesture), skip reveal
-/// - If the ScrollArea has a pending anchor this frame, skip reveal
+/// A composed TabBar requires navigation to be enabled. It uses the current
+/// enabled roving tab's primary rectangle, excluding its Close suffix.
+/// A focused Close button uses its own widget allocation.
 pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id: TreeWidgetId) {
     use crate::core::{event::ScrollAlign, scroll_container::ScrollInputMode};
 
@@ -1764,8 +1762,6 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         return;
     };
 
-    // Get the focused widget's absolute rect (computed during layout)
-    // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
     let Some(mut focus_rect) = tree.get_absolute_paint_rect(focus_node_id) else {
         return;
     };
@@ -1774,6 +1770,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         .and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>())
         .filter(|bar| bar.is_composed())
     {
+        // SPEC-HAL-420 uses the current primary region for the bar. A real Close has its own widget allocation.
         if !bar.navigation_enabled() {
             return;
         }
@@ -1783,7 +1780,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         focus_rect = primary.translate(focus_rect.x, focus_rect.y);
     }
 
-    // Walk up the tree to find the nearest ancestor ScrollArea
+    // The nearest scroll owner supplies the content coordinate basis.
     let mut current_id = tree.parent(focus_node_id);
     let mut scroll_area_id: Option<NodeId> = None;
 
@@ -1800,12 +1797,9 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
     }
 
     let Some(scroll_node_id) = scroll_area_id else {
-        // No ancestor ScrollArea found - nothing to do
         return;
     };
 
-    // Get ScrollArea info: absolute rect, whether it's in drag mode, has pending anchor
-    // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
     let Some(scroll_abs_rect) = tree.get_absolute_paint_rect(scroll_node_id) else {
         return;
     };
@@ -1827,27 +1821,20 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         (in_drag, has_anchor)
     };
 
-    // Input arbitration: Skip if active scroll gesture in progress
+    // Drag takes precedence here under SPEC-HAL-131A INV-SCROLL-ARBITRATION-1. The owner checks competing input below.
     if in_drag_mode {
         return;
     }
 
-    // Skip if ScrollArea has pending anchor this frame
+    // A dirty ordinary anchor retains precedence over a focus reveal.
     if has_pending_anchor {
         return;
     }
 
-    // Compute the focused widget rect in ScrollArea's content coordinate space.
-    //
-    // absolute_paint_rect is computed during LAYOUT (not paint), so scroll transforms
-    // have NOT been applied. It represents the widget's position in content space,
-    // offset by the ScrollArea's screen position.
-    //
-    // Content-relative position = focus_rect - scroll_abs_rect
-    // (No need to add scroll offset - that's only relevant during paint)
+    // The allocations are unscrolled under SPEC-HAL-141 INV-RECT-SCROLL-NO-LAYOUT-MUTATION.
+    // Subtract the owner's origin. The owner evaluates the resulting content rectangle with its own offset.
     let content_rect = RectF::new(focus_rect.x - scroll_abs_rect.x, focus_rect.y - scroll_abs_rect.y, focus_rect.width, focus_rect.height);
 
-    // Call resolve_reveal_rect on the ScrollArea
     if let Some(scroll_node) = tree.node_mut(scroll_node_id) {
         if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
             scroll.resolve_reveal_rect(content_rect, ScrollAlign::Nearest);
@@ -1855,8 +1842,6 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
     }
 }
 
-/// The existing post-layout reveal owner consumes a qualified strip request
-/// once. A real Close focus wins; coincident focus and roving reveal once.
 struct TabStripRevealContext<'a> {
     domains:    &'a InteractionDomains,
     window:     WindowId,
@@ -1874,6 +1859,7 @@ fn qualify_tab_strip_reveal(
     request: &crate::core::event_router::TabStripReveal,
     context: TabStripRevealContext<'_>,
 ) -> Option<TreeWidgetId> {
+    // SPEC-HAL-420 rechecks deferred strip reveal in the current window, input domain and admitted layout.
     if context.domains.active_window() != Some(context.window) {
         return None;
     }
@@ -1888,6 +1874,7 @@ fn qualify_tab_strip_reveal(
     }
     let input_root = tree.find_by_id(context.input_root.owner())?;
     let owner = request.mount.owner();
+    // A real Close can now own focus, which makes the old strip request stale.
     if !request.mount.is_live() || state.focus_manager.focused_mount(tree).as_ref() != Some(&request.mount) {
         return None;
     }
@@ -1899,6 +1886,7 @@ fn qualify_tab_strip_reveal(
     if !bar.is_composed() || !bar.navigation_enabled() || bar.roving_target() != Some(request.tab) || bar.primary_rect(request.tab).is_none() {
         return None;
     }
+    // The bar must still be the viewport's immediate content on the matching axis.
     let viewport = tree.parent(node)?;
     tree.node(viewport)
         .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
@@ -1914,12 +1902,12 @@ fn post_layout_reveal_requests(
     state: Option<&crate::core::event::InteractionDomainState>,
     strip_context: Option<TabStripRevealContext<'_>>,
 ) {
-    // Applicability precedes coalescing. A rejected item request has no
-    // fallback, and cannot consume an independent ordinary focus request.
+    // SPEC-HAL-420 checks applicability before coalescing. A stale strip request has no fallback and leaves ordinary focus available.
     let strip_owner = strip
         .as_ref()
         .zip(strip_context)
         .and_then(|(request, context)| qualify_tab_strip_reveal(tree, root, request, context));
+    // Coincident qualified requests share a single reveal.
     let coincident = strip_owner.is_some() && focus == strip_owner;
     if let Some(owner) = focus.filter(|owner| !coincident && state.is_none_or(|state| state.focus_manager.focused() == Some(*owner))) {
         if tree.find_by_id(owner).is_some_and(|node| tree.is_descendant_or_same(node, root)) {
@@ -4068,48 +4056,11 @@ fn prepare_scene_paint(
     };
     #[cfg(test)]
     custom_render_presentation_bindings.reset_for_test();
-    // =========================================================================
-    // SPEC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
-    // =========================================================================
-    // The following sequence is a STABLE INVARIANT. Reordering is forbidden
-    // (except for pre-layout sync which is a targeted fix for virtualization).
-    //
-    //   0a. pre_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets BEFORE layout
-    //   1. layout_tree()                           — compute widget geometry
-    //   2. post_layout_populate_input_projections()— build input projection snapshots
-    //   3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
-    //   4. post_layout_reveal_focused_widget()     — scroll focused widget into view (non-List)
-    //   5. post_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets (for anchor changes)
-    //   6. paint_tree()                            — build scene graph
-    //
-    // PRE-LAYOUT INTENT RESOLUTION (step 0a): Resolves ScrollIntents from keyboard
-    // navigation to ScrollArea offsets BEFORE pre_layout_sync runs. This ensures
-    // Lists see the correct scroll offset for virtualization.
-    //
-    // PRE-LAYOUT SYNC (step 0b): Ensures List.visible_range matches current scroll_y
-    // BEFORE layout runs. This prevents the "1-frame lag" where children are
-    // positioned at old visible_range, then scroll transform moves them off-screen.
-    //
-    // POST-LAYOUT SYNC (step 4): Catches scroll changes from anchor resolution.
-    // If anchor resolution changed scroll_y, Lists get updated for next frame.
-    //
-    // Anchor resolution MUST occur between layout and paint:
-    // - Anchors depend on layout results (content extent, item positions)
-    // - Paint depends on resolved scroll offset (no anchor access in paint)
-    //
-    // Input projection MUST occur after layout but before paint:
-    // - INV-PROJECTION-SNAPSHOT-1: Computed during layout phase, read-only after
-    // - INV-INPUT-PROJECTION-1: Input queries projection snapshot, not realized tree
-    //
-    // INV-ANCHOR-RESOLVE-1: Anchor resolved before layout callback fires
-    // INV-ANCHOR-RESOLVE-2: Paint consumes resolved logical_offset only
-    // =========================================================================
-
-    // 0a. Pre-layout scroll→List sync (ensures visible_range matches scroll_y BEFORE layout)
+    // Sample current scroll after input so layout can avoid gaps from a stale visible window (SPEC-HAL-131A §L.4).
     pre_layout_sync_scroll_to_lists(widget_tree);
 
-    // 0c. Per-frame widget update (time-based state changes like auto-scroll)
-    // SPEC-HAL-146: Update phase is the only legal time for visual state mutations.
+    // Timed widget Update precedes Layout under SPEC-HAL-042 §3.2.
+    // SPEC-HAL-146 §G governs geometry order from layout through presentation.
     let mut presentation = retained_cache.presentation.take();
     if presentation.is_none() && widget_tree.presentation_inbox.is_some() {
         presentation = Some(Box::new(PresentationRuntime::default()));
@@ -4217,13 +4168,16 @@ fn prepare_scene_paint(
     // HAL_DUMP_LAYOUT / HAL_ASSERT_CONTAINMENT: Post-layout analysis
     dump_layout_snapshot(widget_tree, root);
     assert_containment(widget_tree, root);
-    // 2. Post-layout input projection population (SPEC-HAL-131C)
+    // SPEC-HAL-131B INV-PROJECTION-SNAPSHOT-1 refers to the layout-time virtualization snapshot.
+    // Publish the completed input snapshot after layout under SPEC-HAL-131C §F INV-PROJECTION-SNAPSHOT-1.
+    // Projected hit tests read this snapshot under SPEC-HAL-131C INV-INPUT-PROJECTION-1.
     post_layout_populate_input_projections(widget_tree);
 
-    // 3. Post-layout anchor resolution (SPEC-HAL-131A Stage 14)
+    // Resolve against realized geometry here, as in SPEC-HAL-131A stages 14–15 and §L.4.
+    // SPEC-HAL-131A INV-ANCHOR-RESOLVE-1 states the conflicting before-layout order.
+    // Paint consumes resolved scroll state and leaves resolution here under SPEC-HAL-131A INV-ANCHOR-RESOLVE-2.
     post_layout_resolve_scroll_anchors(widget_tree);
 
-    // 4. Post-layout focus reveal (scroll focused widget into view)
     let strip = gesture_source.as_mut().and_then(|access| access.router.take_pending_tab_strip_reveal());
     let state = gesture_source
         .as_ref()
@@ -4235,9 +4189,10 @@ fn prepare_scene_paint(
             input_root: access.strip_input_root.as_ref()?,
         })
     });
+    // The reveal pass follows layout-change anchoring under SPEC-HAL-352 INV-352-FOCUS-2.
     post_layout_reveal_requests(widget_tree, root, pending_focus_reveal, strip, state, strip_context);
 
-    // 5. Post-layout scroll→List sync (SPEC-HAL-134)
+    // Resample after anchors and reveal so changed offsets can feed the next realization cycle (SPEC-HAL-134 §21.4).
     let post_layout_scroll_sync = post_layout_sync_scroll_to_lists(widget_tree);
     if let Some(access) = gesture_source.as_ref() {
         if let Some(state) = access
