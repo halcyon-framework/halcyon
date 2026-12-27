@@ -1902,16 +1902,18 @@ fn post_layout_reveal_requests(
     }
 }
 
-/// Cloneable, comparable snapshot of already-resolved tooltip paint input.
+/// Content and top-left position for one tooltip, ready to paint.
 ///
-/// The ordinary frame/window owner supplies this to paint; it carries no manager,
-/// window identity, visibility gate, clock or new placement authority.
+/// Pass this snapshot as `tooltip_render` to [`build_scene`] or its variants.
+/// The caller decides when the tooltip is visible and where it belongs. The
+/// snapshot carries no timer, widget identity or window association. A root
+/// with modal composition suppresses this unowned tooltip.
 #[derive(Clone, PartialEq)]
 pub struct TooltipRenderState {
-    /// Resolved top-left anchor in the coordinate space consumed by tooltip paint.
+    /// Top-left position of the tooltip in the coordinate space used by paint.
     pub anchor: crate::core::math::Point,
 
-    /// Owned informational content to paint at the resolved anchor.
+    /// Informational content to draw at that position.
     pub content: crate::model::tooltip::TooltipPayload,
 }
 
@@ -1944,8 +1946,9 @@ impl TooltipSceneInput<'_> {
         };
         let target = visible_target?;
         let current = triggers.iter().find(|trigger| trigger.trigger_rect.contains(pointer))?;
-        // Preserve the manager's widget+region dwell identity. Paint only derives
-        // current output; a changed region settles at the next legal Update.
+        // Two regions of one widget can have different tips. Keep the manager's
+        // dwell only for the same widget and rectangle, then use the current text
+        // and placement. A different target must wait for the next Update.
         if current.widget_id != target.widget_id || current.trigger_rect != target.trigger_rect {
             return None;
         }
@@ -1980,8 +1983,10 @@ fn advance_tooltip_manager(
 
 fn publish_tooltip_triggers(manager: &mut crate::model::tooltip::TooltipManager, triggers: Vec<crate::model::tooltip::TooltipTrigger>, pointer: Point) -> bool {
     let previous = manager.hover_target_snapshot();
-    // A completed empty snapshot retires the last declaration. This publication
-    // is consumed by the manager at the next pre-layout checkpoint.
+    // Even a reused scene contributes its tooltip regions (SPEC-HAL-354 §3).
+    // Replace the entire set, including an empty one, so removed regions cannot
+    // survive. The next Update reconciles hover. A change in content or placement
+    // alone requests that check without making this a different dwell target.
     *manager.triggers_mut() = triggers;
     match (previous.as_ref(), manager.find_trigger_at(pointer.x, pointer.y)) {
         (None, None) => false,
@@ -1999,8 +2004,14 @@ fn should_suppress_tooltips(widget_tree: &WidgetTree, keyboard_mode: KeyboardAut
     keyboard_mode == KeyboardAuthorityMode::Capture || any_pointer_captured || active_drag || widget_tree.has_blocking_overlay_hit_region()
 }
 
-/// Legacy scene entry without domain-qualified appearance facts. Use
-/// `build_scene_with_appearance` for consumers of the framework publication.
+/// Builds a scene without a window's interaction domains.
+///
+/// Use [`build_scene_with_appearance`] when controls such as buttons need the
+/// window's focus and capture state to resolve their appearance.
+///
+/// Pass an empty `tooltip_triggers` vector to collect this scene's hover regions.
+/// The builder appends regions even when `tooltip_render` is `None`. Supply a
+/// [`TooltipRenderState`] separately to request a visible tooltip.
 pub fn build_scene(
     widget_tree: &mut WidgetTree,
     root: NodeId,
@@ -2131,12 +2142,15 @@ fn prepare_canonical_sdf_materials(renderer: &mut WgpuRenderer, tree: &WidgetTre
     }
 }
 
-/// Build a scene with the same authoritative appearance publication as App.
-/// Consumers such as Button require this source; the legacy snapshot-free
-/// helper cannot establish window/domain/capture truth.
-/// Begin each genuinely separate frame once through `EngineTicker` and pass that
-/// frame's returned timing here. This helper consumes the begun frame; it does
-/// not begin a frame or reset layout accounting.
+/// Builds a scene using the window's interaction domains for control appearance.
+///
+/// Unlike [`build_scene`], this entry point supplies the window and domain state
+/// needed to paint controls such as buttons. Begin each frame once through
+/// `EngineTicker` and pass the returned timing here. This call does not reset
+/// layout accounting or start another frame.
+///
+/// As in [`build_scene`], `tooltip_triggers` collects hover regions and
+/// `tooltip_render` supplies an independently positioned tooltip.
 #[allow(clippy::too_many_arguments)]
 pub fn build_scene_with_appearance(
     widget_tree: &mut WidgetTree,
@@ -3775,8 +3789,11 @@ fn geometry_effect_checkpoint(
     router.retire_invalid_absolute_geometry(tree, state);
 }
 
-/// Consume one frame already begun by EngineTicker, including opted-in gesture
-/// retirement after the normal Update and before Layout. This does not begin a frame.
+/// Builds a scene with gesture session retirement after Update and before Layout.
+///
+/// Pass timing from a frame already begun through `EngineTicker`. As in
+/// [`build_scene`], the builder appends hover regions to `tooltip_triggers`
+/// and takes the optional tooltip to paint from `tooltip_render`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_scene_with_gesture_sessions(
     widget_tree: &mut WidgetTree,
