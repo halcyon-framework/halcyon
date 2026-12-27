@@ -164,6 +164,21 @@ Algorithm:
 3. If projection found, hit-test within projection
 4. Return logical identity (even for unrealized items)
 
+### G.3 Installed projection lifetime
+
+**INV-PROJECTION-MOUNT-1.** A projection installed on a live node belongs
+to that concrete container mount. Removal retires the installations of all
+removed nodes. Replacement retires the replaced node's installation even
+when its tree widget ID survives. A temporary layout lease preserves it.
+Other live containers keep their snapshots.
+
+**INV-PROJECTION-MOUNT-2.** A realized widget ID is a hint for the concrete
+widget present when the snapshot was installed (SPEC-HAL-131B T.8).
+A tree hit omits a retired hint and keeps the entry's logical ID, index
+and geometry. Layout-transition conflict checks use the same membership
+rule (SPEC-HAL-078B). A later installation can name the new mount.
+Reading the original snapshot still returns its recorded entries.
+
 ---
 
 ## SECTION H — Implementation

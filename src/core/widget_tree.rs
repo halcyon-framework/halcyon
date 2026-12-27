@@ -640,8 +640,9 @@ struct PendingTextHandoff {
 }
 
 struct InstalledInputProjection {
-    snapshot:     InputProjection,
-    engine_built: bool,
+    snapshot:               InputProjection,
+    engine_built:           bool,
+    publication_generation: u64,
 }
 
 /// The widget tree - manages all widgets and their relationships.
@@ -2266,8 +2267,8 @@ impl WidgetTree {
 
     /// Remove a node and its linked descendants from this tree.
     ///
-    /// Each removed widget's concrete mount is retired before its `on_unmount`
-    /// hook runs. The node slots become reusable. Use [`Self::drain_pending_removals`]
+    /// Each removed widget's concrete mount and installed projection retire
+    /// before its `on_unmount` hook. The node slots become reusable. Use [`Self::drain_pending_removals`]
     /// and [`Self::drain_pending_node_removals`] to obtain the IDs for their
     /// respective cleanup owners.
     ///
@@ -2376,6 +2377,8 @@ impl WidgetTree {
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 removed_any = true;
                 node.concrete_mount.retire();
+                // SPEC-HAL-131C INV-PROJECTION-MOUNT-1 retires each removed owner's installation.
+                self.input_projections.remove(&current_id);
                 node.widget.on_unmount();
 
                 self.id_to_node.remove(&node.id);
@@ -5053,8 +5056,8 @@ impl WidgetTree {
 
     /// Replace a node's widget while retaining its `TreeWidgetId` and stored rectangle.
     ///
-    /// Retires the old concrete mount and calls `on_unmount` before installing
-    /// the replacement. The replacement gets a new concrete mount before its
+    /// Retires the old concrete mount and its installed projection before
+    /// calling `on_unmount`. The replacement gets a new concrete mount before its
     /// `on_mount` hook. The tree refreshes registrations and marks layout dirty,
     /// so a placeholder can be replaced while layout still owns the next rectangle.
     ///
@@ -5117,6 +5120,8 @@ impl WidgetTree {
         // Retire the old concrete instance before installing and mounting its replacement.
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             node.concrete_mount.retire();
+            // SPEC-HAL-131C INV-PROJECTION-MOUNT-1 retires the installation despite the retained widget ID.
+            self.input_projections.remove(&node_id);
             node.widget.on_unmount();
 
             node.widget = widget;
@@ -5241,8 +5246,9 @@ impl WidgetTree {
         self.input_projections.insert(
             container_id,
             InstalledInputProjection {
-                snapshot:     projection,
-                engine_built: false,
+                snapshot:               projection,
+                engine_built:           false,
+                publication_generation: self.next_concrete_mount_generation,
             },
         );
     }
@@ -5254,10 +5260,19 @@ impl WidgetTree {
         self.input_projections.insert(
             container_id,
             InstalledInputProjection {
-                snapshot:     projection,
-                engine_built: true,
+                snapshot:               projection,
+                engine_built:           true,
+                publication_generation: self.next_concrete_mount_generation,
             },
         );
+    }
+
+    fn qualify_projection_realization(&self, installed: &InstalledInputProjection, owner: TreeWidgetId) -> Option<TreeWidgetId> {
+        let node = self.node(self.find_by_id(owner)?)?;
+        let mount = &node.concrete_mount;
+        // SPEC-HAL-131C INV-PROJECTION-MOUNT-2 limits hints to mounts present at publication.
+        let present_at_publication = mount.generation != 0 && mount.generation <= installed.publication_generation;
+        (node.id == owner && mount.tree_lifetime.as_ref() == Some(&self.tree_lifetime) && present_at_publication).then_some(owner)
     }
 
     fn direct_projection_scroll(&self, node_id: NodeId) -> Option<(NodeId, (f32, f32))> {
@@ -5268,6 +5283,9 @@ impl WidgetTree {
     }
 
     /// Borrows the snapshot installed under the container's `NodeId`, if present.
+    ///
+    /// Its entries retain the widget IDs recorded at installation. Projected hits
+    /// qualify those realization hints against current concrete mounts.
     pub fn get_input_projection(&self, container_id: NodeId) -> Option<&InputProjection> {
         self.input_projections.get(&container_id).map(|installed| &installed.snapshot)
     }
@@ -5281,9 +5299,11 @@ impl WidgetTree {
     /// with [`Self::set_input_projection`] use the supplied offset. Both check
     /// entries in reverse insertion order.
     ///
-    /// Returns the matching entry's logical ID, index and optional realized
-    /// widget ID, with item-local coordinates and content bounds. The container
-    /// ID comes from the projection if present, or from the ordinary hit's widget ID.
+    /// Returns the matching entry's logical ID and index, with item-local
+    /// coordinates and content bounds. A realized widget hint is included if
+    /// its concrete mount was present at installation and is still attached.
+    /// The container ID comes from the projection if present, or from the
+    /// ordinary hit's widget ID.
     /// Returns `None` if routing finds no hit, the node cannot be resolved or
     /// no installed entry matches.
     ///
@@ -5325,10 +5345,11 @@ impl WidgetTree {
                 if let Some(entry) = projection.hit_test_content(content_x, content_y) {
                     // SPEC-HAL-131B INV-INPUT-PROJ-1 takes the logical target from the matched entry.
                     // SPEC-HAL-131B INV-INPUT-PROJ-2 takes identity from the matched entry across slot reuse.
+                    let realized_widget_id = entry.realized_widget.and_then(|owner| self.qualify_projection_realization(installed, owner));
                     return Some(ProjectedHitResult {
                         logical_item_id:    Some(entry.logical_id),
                         logical_index:      Some(entry.logical_index),
-                        realized_widget_id: entry.realized_widget,
+                        realized_widget_id,
                         container_id:       projection.container_id.unwrap_or(hit.widget_id),
                         local_pos:          (content_x - entry.content_bounds.x, content_y - entry.content_bounds.y),
                         item_bounds:        entry.content_bounds,
@@ -6196,9 +6217,9 @@ impl WidgetTree {
     /// Prepare the tree's layout-transition conflict metadata (HAL-078B).
     ///
     /// Clears `out` and inserts flags keyed by tree widget ID for each occupied
-    /// node slot. The flags record scroll ancestry, realized-widget membership
-    /// in input projections, overlay hit-region membership and pending-anchor
-    /// ancestry. Both ancestry checks include the node itself.
+    /// node slot. The flags record scroll ancestry, realization hints qualified
+    /// against current concrete mounts, overlay hit-region membership and
+    /// pending-anchor ancestry. Both ancestry checks include the node itself.
     ///
     /// Each call builds three temporary membership sets and walks parent links
     /// for the ancestry flags. The pending-anchor set samples scroll containers
@@ -6206,11 +6227,16 @@ impl WidgetTree {
     pub fn compute_conflict_flags(&self, out: &mut HashMap<TreeWidgetId, ConflictFlags>) {
         out.clear();
 
-        // Index realized input-projection IDs and overlay-region IDs for the flag scan.
+        // SPEC-HAL-131C INV-PROJECTION-MOUNT-2 shares projected hit membership with the flag scan.
         let virtualized_ids: HashSet<TreeWidgetId> = self
             .input_projections
             .values()
-            .flat_map(|installed| installed.snapshot.entries().iter().filter_map(|e| e.realized_widget))
+            .flat_map(|installed| {
+                installed.snapshot.entries().iter().filter_map(move |entry| {
+                    let owner = entry.realized_widget?;
+                    self.qualify_projection_realization(installed, owner)
+                })
+            })
             .collect();
 
         let overlay_ids: HashSet<TreeWidgetId> = self.overlay_hit_regions.iter().map(|entry| entry.region.widget_id).collect();
@@ -6508,6 +6534,277 @@ mod tests {
         }
         assert!(token.is_live());
         assert_eq!(tree.concrete_mount(owner), Some(token));
+    }
+
+    #[test]
+    fn projected_owner_removal_retires_nested_snapshots() {
+        use crate::core::{
+            app::{compute_absolute_paint_rects, compute_absolute_positions},
+            input_projection::{InputProjectionEntry, LogicalItemId},
+        };
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        let branch = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        let descendant = tree.add_child(branch, Box::new(TestWidget::new(3)), None, 0);
+        let sibling = tree.add_child(root, Box::new(TestWidget::new(4)), None, 0);
+        let removed = [branch, descendant];
+        let owners = removed.map(|node| tree.node(node).unwrap().id());
+        let place = |tree: &mut WidgetTree, branch, descendant| {
+            let _layout = LayoutAuthorityGuard::enter();
+            tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
+            tree.set_rect(branch, RectF::new(8.0, 8.0, 90.0, 80.0));
+            tree.set_rect(descendant, RectF::new(10.0, 10.0, 30.0, 30.0));
+            tree.set_rect(sibling, RectF::new(110.0, 8.0, 50.0, 40.0));
+            compute_absolute_positions(tree, root, Point::zero());
+            compute_absolute_paint_rects(tree, root, Point::zero());
+            tree.compute_viewports(root);
+        };
+        place(&mut tree, branch, descendant);
+        for (node, id) in [(branch, 101), (descendant, 102), (sibling, 103)] {
+            let mut snapshot = InputProjection::new();
+            let bounds = tree.get_absolute_paint_rect(node).unwrap();
+            snapshot.set_container(tree.node(node).unwrap().id(), bounds);
+            snapshot.add_entry(InputProjectionEntry {
+                logical_id:      LogicalItemId::new(id),
+                content_bounds:  RectF::new(0.0, 0.0, bounds.width, bounds.height),
+                realized_widget: None,
+                logical_index:   0,
+            });
+            tree.set_input_projection(node, snapshot);
+        }
+        assert_eq!(tree.hit_test_projected(11.0, 11.0).unwrap().logical_item_id, Some(LogicalItemId::new(101)));
+        assert_eq!(tree.hit_test_projected(21.0, 21.0).unwrap().logical_item_id, Some(LogicalItemId::new(102)));
+        assert_eq!(tree.hit_test_projected(115.0, 11.0).unwrap().logical_item_id, Some(LogicalItemId::new(103)));
+
+        tree.remove_node(branch);
+        assert!(removed.iter().all(|&node| tree.node(node).is_none()));
+        let clear_on_removal = removed.map(|node| tree.get_input_projection(node).is_none());
+        let new_branch = tree.add_child(root, Box::new(TestWidget::new(5)), None, 0);
+        let new_descendant = tree.add_child(new_branch, Box::new(TestWidget::new(6)), None, 0);
+        assert_ne!(new_branch, new_descendant);
+        assert!([new_branch, new_descendant].iter().all(|node| removed.contains(node)));
+        let new_owners = removed.map(|node| tree.node(node).unwrap().id());
+        assert!(new_owners.iter().all(|owner| !owners.contains(owner)));
+        place(&mut tree, new_branch, new_descendant);
+        let clear_on_reuse = removed.map(|node| tree.get_input_projection(node).is_none());
+        let hits_clear = [11.0, 21.0].map(|point| tree.hit_test_projected(point, point).is_none());
+        let sibling_snapshot = tree.get_input_projection(sibling).unwrap();
+        assert_eq!(sibling_snapshot.hit_test(5.0, 3.0).unwrap().logical_id, LogicalItemId::new(103));
+        assert_eq!(tree.hit_test_projected(115.0, 11.0).unwrap().logical_item_id, Some(LogicalItemId::new(103)));
+        assert_eq!(
+            (clear_on_removal, clear_on_reuse, hits_clear),
+            ([true; 2], [true; 2], [true; 2]),
+            "removal and slot reuse must retire both owner snapshots"
+        );
+    }
+
+    #[test]
+    fn projected_owner_replacement_retires_only_its_snapshot() {
+        use crate::core::input_projection::{InputProjectionEntry, LogicalItemId};
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        let node = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        let neighbor = tree.add_child(root, Box::new(TestWidget::new(3)), None, 0);
+        let owner = tree.node(node).unwrap().id();
+        let mount = tree.concrete_mount(owner).unwrap();
+        let snapshot = |id| {
+            let mut projection = InputProjection::new();
+            projection.add_entry(InputProjectionEntry {
+                logical_id:      LogicalItemId::new(id),
+                content_bounds:  RectF::new(0.0, 0.0, 80.0, 20.0),
+                realized_widget: None,
+                logical_index:   0,
+            });
+            projection
+        };
+        let lookup = |tree: &WidgetTree, node| {
+            tree.get_input_projection(node)
+                .and_then(|projection| projection.hit_test(4.0, 6.0))
+                .map(|entry| entry.logical_id)
+        };
+        tree.install_engine_input_projection(node, snapshot(10));
+        tree.set_input_projection(neighbor, snapshot(20));
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            let (widget, _, rect) = tree.take_widget(node).unwrap();
+            assert_eq!(lookup(&tree, node), Some(LogicalItemId::new(10)));
+            tree.restore_widget(node, widget, rect);
+        }
+        assert!(mount.is_live());
+        assert_eq!(tree.concrete_mount(owner), Some(mount.clone()));
+        assert_eq!(lookup(&tree, node), Some(LogicalItemId::new(10)));
+        assert_eq!(lookup(&tree, neighbor), Some(LogicalItemId::new(20)));
+
+        tree.replace_widget_only(node, Box::new(TestWidget::new(4)));
+        assert_eq!(tree.node(node).unwrap().id(), owner);
+        assert!(!mount.is_live());
+        assert_ne!(tree.concrete_mount(owner), Some(mount));
+        let after_replacement = lookup(&tree, node);
+        assert_eq!(lookup(&tree, neighbor), Some(LogicalItemId::new(20)));
+        tree.install_engine_input_projection(node, snapshot(30));
+        assert_eq!(lookup(&tree, node), Some(LogicalItemId::new(30)));
+        assert_eq!(lookup(&tree, neighbor), Some(LogicalItemId::new(20)));
+        assert_eq!(after_replacement, None, "a same-ID replacement must retire the old owner snapshot");
+    }
+
+    #[test]
+    fn projected_realization_does_not_transfer_to_a_replacement() {
+        use crate::{
+            core::{
+                app::{compute_absolute_paint_rects, compute_absolute_positions, post_layout_populate_input_projections},
+                input_projection::{InputProjectionProvider, LogicalItemId},
+            },
+            utils::id::WidgetInternalId,
+        };
+
+        struct ProjectedRows {
+            id:    WidgetInternalId,
+            hints: [Option<TreeWidgetId>; 2],
+        }
+
+        impl WidgetDowncast for ProjectedRows {
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+        }
+
+        impl Widget for ProjectedRows {
+            fn id(&self) -> WidgetInternalId {
+                self.id
+            }
+
+            fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+                LayoutResult::fit(constraints.constrain(Size::new(80.0, 40.0)))
+            }
+
+            fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+            fn hit_testable(&self) -> bool {
+                true
+            }
+
+            fn as_input_projection_provider(&self) -> Option<&dyn InputProjectionProvider> {
+                Some(self)
+            }
+        }
+
+        impl InputProjectionProvider for ProjectedRows {
+            fn logical_item_count(&self) -> usize {
+                self.hints.len()
+            }
+
+            fn logical_item_bounds(&self, index: usize) -> Option<RectF> {
+                self.hints.get(index).map(|_| RectF::new(0.0, index as f32 * 20.0, 80.0, 20.0))
+            }
+
+            fn logical_item_id(&self, index: usize) -> Option<LogicalItemId> {
+                self.hints.get(index).map(|_| LogicalItemId::new(201 + index as u64))
+            }
+
+            fn realized_widget_for_item(&self, index: usize) -> Option<TreeWidgetId> {
+                self.hints.get(index).copied().flatten()
+            }
+
+            fn realized_range(&self) -> std::ops::Range<usize> {
+                0..self.hints.len()
+            }
+
+            fn content_width(&self) -> f32 {
+                80.0
+            }
+        }
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        let container = tree.add_child(
+            root,
+            Box::new(ProjectedRows {
+                id:    WidgetInternalId::new(),
+                hints: [None; 2],
+            }),
+            None,
+            0,
+        );
+        let first = tree.add_child(container, Box::new(TestWidget::new(3)), None, 0);
+        let second = tree.add_child(container, Box::new(TestWidget::new(4)), None, 0);
+        let [first_owner, second_owner] = [first, second].map(|node| tree.node(node).unwrap().id());
+        let container_owner = tree.node(container).unwrap().id();
+        let rows = tree
+            .node_mut(container)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ProjectedRows>()
+            .unwrap();
+        rows.hints = [Some(first_owner), Some(second_owner)];
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
+            tree.set_rect(container, RectF::new(10.0, 12.0, 80.0, 40.0));
+            tree.set_rect(first, RectF::new(0.0, 0.0, 80.0, 20.0));
+            tree.set_rect(second, RectF::new(0.0, 20.0, 80.0, 20.0));
+            compute_absolute_positions(&mut tree, root, Point::zero());
+            compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+        post_layout_populate_input_projections(&mut tree);
+
+        let row_hint = |tree: &WidgetTree, index: usize| {
+            let row_y = index as f32 * 20.0;
+            let hit = tree.hit_test_projected(18.0, 19.0 + row_y).expect("logical row hit");
+            assert_eq!(hit.logical_item_id, Some(LogicalItemId::new(201 + index as u64)));
+            assert_eq!(hit.logical_index, Some(index));
+            assert_eq!(hit.container_id, container_owner);
+            assert_eq!(hit.local_pos, (8.0, 7.0));
+            assert_eq!(hit.item_bounds, RectF::new(0.0, row_y, 80.0, 20.0));
+            hit.realized_widget_id
+        };
+        let mut flags = HashMap::new();
+        assert_eq!(row_hint(&tree, 0), Some(first_owner));
+        assert_eq!(row_hint(&tree, 1), Some(second_owner));
+        tree.compute_conflict_flags(&mut flags);
+        assert!(flags[&first_owner].is_virtualized && flags[&second_owner].is_virtualized);
+        assert!(tree.node(first).unwrap().concrete_mount.live.get().is_none());
+
+        tree.add_child(root, Box::new(TestWidget::new(5)), None, 0);
+        assert_eq!(row_hint(&tree, 0), Some(first_owner));
+        assert_eq!(row_hint(&tree, 1), Some(second_owner));
+        tree.compute_conflict_flags(&mut flags);
+        assert!(flags[&first_owner].is_virtualized && flags[&second_owner].is_virtualized);
+
+        let old_generation = tree.node(first).unwrap().concrete_mount.generation;
+        tree.replace_widget_only(first, Box::new(TestWidget::new(6)));
+        assert_eq!(tree.node(first).unwrap().id(), first_owner);
+        assert!(tree.node(first).unwrap().concrete_mount.generation > old_generation);
+        let raw = tree.get_input_projection(container).unwrap();
+        assert_eq!(raw.find_by_index(0).unwrap().realized_widget, Some(first_owner));
+        assert_eq!(raw.find_by_index(1).unwrap().realized_widget, Some(second_owner));
+        tree.compute_conflict_flags(&mut flags);
+        assert_eq!(row_hint(&tree, 1), Some(second_owner));
+        assert!(flags[&second_owner].is_virtualized);
+        assert_eq!(
+            (row_hint(&tree, 0), flags[&first_owner].is_virtualized),
+            (None, false),
+            "the successor must not inherit the published hint or conflict membership"
+        );
+        assert!(tree.node(first).unwrap().concrete_mount.live.get().is_none());
+
+        post_layout_populate_input_projections(&mut tree);
+        assert_eq!(row_hint(&tree, 0), Some(first_owner));
+        tree.compute_conflict_flags(&mut flags);
+        assert!(flags[&first_owner].is_virtualized);
+        tree.remove_node(first);
+        assert_eq!(row_hint(&tree, 0), None);
+        assert_eq!(row_hint(&tree, 1), Some(second_owner));
+        assert_eq!(tree.get_input_projection(container).unwrap().find_by_index(0).unwrap().realized_widget, Some(first_owner));
+        tree.compute_conflict_flags(&mut flags);
+        assert!(!flags.contains_key(&first_owner) && flags[&second_owner].is_virtualized);
     }
 
     #[test]

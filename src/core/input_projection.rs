@@ -186,6 +186,9 @@ pub struct ProjectedHitResult {
     pub logical_index: Option<usize>,
 
     /// The realized widget ID recorded in the entry, if any.
+    ///
+    /// The tree returns the hint only for a currently attached mount that was
+    /// present when the snapshot was installed.
     pub realized_widget_id: Option<TreeWidgetId>,
 
     /// The container widget ID recorded by the projection. If the projection
