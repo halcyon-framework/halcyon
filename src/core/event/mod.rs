@@ -3336,13 +3336,14 @@ impl GestureRegistry {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-009: Double-Click Detection
-// ============================================================================
-
 use web_time::Instant;
 
-/// Click tracker for double-click detection
+/// Standalone click-pair detector with one previous sample.
+///
+/// Matching uses the supplied button and position and a timestamp sampled
+/// at each call. Supply positions in one consistent coordinate space.
+/// Desktop input counts presses separately in
+/// [`PointerFusionState`](crate::core::input_fusion::PointerFusionState).
 pub struct ClickTracker {
     last_click_time:    Option<Instant>,
     last_click_pos:     Option<(f32, f32)>,
@@ -3352,6 +3353,7 @@ pub struct ClickTracker {
 }
 
 impl ClickTracker {
+    /// Creates a tracker with no previous sample.
     pub fn new() -> Self {
         Self {
             last_click_time:    None,
@@ -3362,7 +3364,12 @@ impl ClickTracker {
         }
     }
 
-    /// Check if a Down event should be classified as DoubleClick
+    /// Samples `Instant::now()` and checks whether this click completes a pair.
+    ///
+    /// Returns `true` when the button matches, elapsed whole milliseconds
+    /// are below 250, and Euclidean distance is below 4 coordinate units.
+    /// A match consumes the pair, so the next call starts fresh. Every miss
+    /// replaces the previous sample, including a call with a different button.
     pub fn check_double_click(&mut self, button: PointerButton, pos: (f32, f32)) -> bool {
         let now = Instant::now();
 
@@ -3374,7 +3381,7 @@ impl ClickTracker {
                 let distance = (dx * dx + dy * dy).sqrt();
 
                 if time_diff < self.threshold_time_ms && distance < self.threshold_distance {
-                    // Reset tracker after double-click
+                    // A third click starts a new pair.
                     self.last_click_time = None;
                     self.last_click_pos = None;
                     self.last_button = None;
@@ -3383,7 +3390,6 @@ impl ClickTracker {
             }
         }
 
-        // Record this click
         self.last_click_time = Some(now);
         self.last_click_pos = Some(pos);
         self.last_button = Some(button);
@@ -3392,6 +3398,7 @@ impl ClickTracker {
 }
 
 impl Default for ClickTracker {
+    /// Returns a tracker with no previous sample, as in [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -3918,7 +3925,11 @@ pub enum FusedInputEvent {
         /// Framework button role that was pressed.
         button: PointerButton,
 
-        /// Click count classified by fusion; carrying the count does not activate a widget.
+        /// Desktop press count classified by
+        /// [`PointerFusionState`](crate::core::input_fusion::PointerFusionState).
+        ///
+        /// Fusion emits counts from 1 to 3. Routing decides how to use the
+        /// count. Native touch reports 1 on its separate `TouchDown` event.
         click_count: u8,
     },
 

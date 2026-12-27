@@ -29,11 +29,7 @@ use std::{
 };
 use web_time::Instant;
 
-// ============================================================================
-// Configuration Constants
-// ============================================================================
-
-/// SPEC-HAL-036 Phase 5: Fast double-click window (milliseconds)
+// Desktop press matching includes this whole-millisecond limit.
 const DOUBLE_CLICK_THRESHOLD_MS: u128 = 200;
 
 // ============================================================================
@@ -56,7 +52,7 @@ impl From<RawButtonState> for ButtonState {
     }
 }
 
-/// Distance threshold for multi-click detection (logical pixels)
+// Click matching uses a strict distance bound in window-logical pixels.
 const CLICK_DISTANCE_THRESHOLD: f32 = 4.0;
 
 /// Distance threshold for drag recognition (logical pixels)
@@ -68,7 +64,7 @@ const MOUSE_WHEEL_PIXELS_PER_LINE: f32 = 56.0;
 /// Touchpad uses raw/minimal gain for fine-grained control
 const TOUCHPAD_PIXELS_PER_LINE: f32 = 1.0;
 
-/// Maximum click count before reset
+// The next matching press after this count wraps to one.
 const MAX_CLICK_COUNT: u8 = 3;
 
 /// SPEC-HAL-036: Time threshold for scroll burst detection (milliseconds)
@@ -143,11 +139,6 @@ struct PendingDragUpdate {
     time:      Instant,
 }
 
-// ============================================================================
-// Pointer Fusion State
-// ============================================================================
-
-/// State for tracking active drag operation
 #[derive(Debug, Clone)]
 struct ActiveDrag {
     button:   PointerButton,
@@ -155,14 +146,10 @@ struct ActiveDrag {
     last_pos: Point,
 }
 
-/// Per-button click tracking state
-/// SPEC-HAL-DoubleClick: Coordinates stored in RAW WINDOW-LOGICAL space.
-/// This space is invariant across capture/layout cycles.
+// Keep the incoming window-logical position before widget-local transforms.
 #[derive(Debug, Clone)]
 struct ButtonClickState {
     last_click_time:    Option<Instant>,
-    /// Position in raw window-logical coordinates (NOT widget-local, NOT layout-relative).
-    /// Computed as physical_pos / scale_factor in platform thread BEFORE any layout transforms.
     last_click_pos_raw: Option<Point>,
     click_count:        u8,
 }
@@ -177,51 +164,56 @@ impl Default for ButtonClickState {
     }
 }
 
-/// Per-button state including potential drag
+// Press facts for drag classification are tracked separately from click history.
 #[derive(Debug, Clone, Default)]
 struct ButtonDragState {
-    /// Press position for potential drag start
     press_pos:  Option<Point>,
-    /// Press time for potential drag start
     press_time: Option<Instant>,
 }
 
-/// State backing InputFusion's absolute pointer position, button roles, per-device/button
-/// click history and threshold-classified drag. Creating it does not poll hardware,
-/// reserve a physical press, arbitrate a gesture or acquire capture.
+/// Stores desktop pointer position, button state, click history and drag
+/// tracking for [`InputFusion`].
+///
+/// This state keeps separate press history for each device category and
+/// button role. The categories are `Mouse` and `Touchpad`. The roles are
+/// `Primary`, `Secondary` and `Auxiliary`. History for a pair survives
+/// pointer session teardown and presses on other pairs.
+///
+/// Fusion compares the supplied timestamp and raw window-logical position
+/// with the latest press for that pair. A match needs at most 200 elapsed
+/// whole milliseconds and a Euclidean distance below 4 logical pixels.
+/// A miss starts the count at 1. Matches cycle through 1, 2, 3 and back
+/// to 1, with each press supplying the next comparison sample.
+///
+/// Gesture arbitration and pointer capture belong to routing.
 #[derive(Debug)]
 pub struct PointerFusionState {
-    /// Current pointer position
     current_pos: Point,
-    /// Current button states
     buttons:     PointerButtonsState,
-    /// Click tracking per (device, button) - [Mouse, Touchpad] × [Primary, Secondary, Auxiliary]
-    /// SPEC-HAL-DoubleClick: Decoupled from capture/session lifecycle.
-    /// This ensures multi-click detection survives pointer capture teardown.
+    // Click history is independent of drag and capture lifetimes.
     click_state: [[ButtonClickState; 3]; 2],
-    /// Drag tracking per button
     drag_state:  [ButtonDragState; 3],
-    /// Active drag if any
     active_drag: Option<ActiveDrag>,
-    /// Current device type
     device:      PointerDevice,
 }
 
 impl Default for PointerFusionState {
-    /// Constructs the same cleared pointer state as `Self::new`.
+    /// Returns the initial desktop pointer state described by [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl PointerFusionState {
-    /// Constructs zero position, cleared button/click/drag state and the Mouse device category.
-    /// No device state is queried and no pointer or gesture owner is installed.
+    /// Starts at zero position with all buttons released, empty click and
+    /// drag tracking, and `Mouse` as the stored device category.
+    ///
+    /// These are local defaults. Device observations come from supplied input.
     pub fn new() -> Self {
         Self {
             current_pos: Point::zero(),
             buttons:     PointerButtonsState::default(),
-            click_state: Default::default(), // [[ButtonClickState; 3]; 2] - all None/0
+            click_state: Default::default(),
             drag_state:  Default::default(),
             active_drag: None,
             device:      PointerDevice::Mouse,
@@ -243,24 +235,12 @@ impl PointerFusionState {
         }
     }
 
-    /// Check and update click count, returns click count for this press.
-    /// SPEC-HAL-DoubleClick: Now per-device AND per-button to survive capture teardown.
-    /// INVARIANT: `pos_raw` must be in raw window-logical coordinates (physical / scale_factor).
-    /// This coordinate space is invariant across capture/layout/scroll cycles.
-    /// Multi-click detection invariant:
-    /// "Multi-click spans multiple pointer sessions.
-    ///  Session teardown MUST NOT affect click history."
-    ///
-    /// Click state resets ONLY when:
-    /// - Time threshold exceeded (>200ms between clicks)
-    /// - Distance threshold exceeded (>4px between click positions)
-    /// - Device or button changes (tracked separately per device/button)
+    // Compare the supplied press with the latest sample for just this device and button.
     fn check_click(&mut self, device: PointerDevice, button: PointerButton, pos_raw: Point, time: Instant) -> u8 {
         let dev_idx = Self::device_index(device);
         let btn_idx = Self::button_index(button);
         let state = &mut self.click_state[dev_idx][btn_idx];
 
-        // PROOF LOG: Show state BEFORE check to diagnose multi-click failure
         let has_prior = state.last_click_time.is_some() && state.last_click_pos_raw.is_some();
         tracing::debug!("[FUSION] check_click: has_prior={} prev_count={}", has_prior, state.click_count);
 
@@ -268,9 +248,9 @@ impl PointerFusionState {
             let time_diff = time.duration_since(last_time).as_millis();
             let distance = pos_raw.distance(last_pos_raw);
 
+            // The time cutoff includes equality. The distance cutoff is strict.
             let result = time_diff <= DOUBLE_CLICK_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD;
 
-            // PROOF LOG: Show thresholds and result
             tracing::debug!(
                 "[FUSION] multi-click: dt={}ms (max={}) dist={:.1}px (max={:.1}) → {}",
                 time_diff,
@@ -289,17 +269,17 @@ impl PointerFusionState {
         if is_multi_click {
             state.click_count = (state.click_count % MAX_CLICK_COUNT) + 1;
         } else {
-            // PROOF LOG: Document why click history is being reset
+            // A miss starts a new sequence for this pair only.
             if state.click_count > 0 {
                 tracing::debug!("[FUSION] click_count RESET: was {} → 1 (threshold exceeded or first click)", state.click_count);
             }
             state.click_count = 1;
         }
 
+        // The latest press becomes the comparison sample even after wrapping.
         state.last_click_time = Some(time);
         state.last_click_pos_raw = Some(pos_raw);
 
-        // PROOF LOG: Final result
         tracing::debug!(
             "[FUSION] check_click result: click_count={} → {}",
             state.click_count,
@@ -1502,8 +1482,7 @@ impl InputFusion {
         position: Point,
         out: &mut impl FusionOutput,
     ) {
-        // SPEC-HAL-036 Phase 4: Hard-flush all coalesced batches before any button event
-        // This ensures crisp click/double-click detection without delay
+        // Flush pending pointer, scroll and drag updates before the button event.
         self.flush_pending_pointer(out);
         self.flush_pending_scroll(out);
         self.flush_pending_drag_update(out);
@@ -1514,20 +1493,18 @@ impl InputFusion {
 
         match state {
             ButtonState::Pressed => {
+                // Retain any qualified incoming press for subsequent emissions.
                 self.physical_presses[idx] = self.incoming_press.take();
-                // Log fusion_id on EVERY PointerDown to prove persistence
                 tracing::debug!("[FUSION {}] PointerDown device={:?} button={:?}", self.fusion_id, device, button);
 
                 self.pointer_state.buttons.set(button, true);
 
-                // Record for potential drag
                 self.pointer_state.drag_state[idx] = ButtonDragState {
                     press_pos:  Some(position),
                     press_time: Some(time),
                 };
 
-                // Check click count
-                // SPEC-HAL-DoubleClick: Pass device for per-device click tracking
+                // Classify at the supplied press time before emitting PointerDown.
                 let click_count = self.pointer_state.check_click(device, button, position, time);
 
                 out.emit_native(
@@ -1545,11 +1522,9 @@ impl InputFusion {
             }
             ButtonState::Released => {
                 self.pointer_state.buttons.set(button, false);
-
-                // Clear drag state for this button
                 self.pointer_state.drag_state[idx] = ButtonDragState::default();
 
-                // If active drag exists for this button, end it
+                // A matching drag ends before the button's PointerUp.
                 if let Some(ref drag) = self.pointer_state.active_drag {
                     if drag.button == button {
                         out.emit_native(
@@ -1579,6 +1554,8 @@ impl InputFusion {
                     self.physical_presses[idx].clone(),
                     self.incoming_native.clone(),
                 );
+
+                // Mark the held physical press released after emitting PointerUp.
                 if let Some(press) = self.physical_presses[idx].take() {
                     press.physical_release.set(true);
                 }
