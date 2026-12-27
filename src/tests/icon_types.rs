@@ -72,6 +72,45 @@ fn test_icon_registry_empty() {
     assert_eq!(registry.len(), 0);
     assert!(registry.get(IconId(0)).is_none());
     assert!(registry.get(IconId(1)).is_none());
+    let mut entries = registry.iter();
+    assert_eq!(entries.len(), 0);
+    assert!(entries.next().is_none());
+}
+
+#[test]
+fn test_icon_registry_iter_preserves_duplicates_order_and_borrowed_identity() {
+    let mut repeated = make_dummy_definition(42);
+    repeated.name = "repeated-id";
+    let defs = Box::leak(Box::new([make_dummy_definition(42), make_dummy_definition(7), repeated]));
+    let registry = IconRegistry::new(defs);
+    let independent_defs = Box::leak(Box::new([make_dummy_definition(512)]));
+    let independent = IconRegistry::new(independent_defs);
+
+    let mut left = registry.iter();
+    let mut right = registry.iter();
+    assert_eq!(left.len(), registry.len());
+    assert!(std::ptr::eq(left.next().unwrap(), &defs[0]));
+    assert_eq!(left.len(), 2);
+    assert_eq!(right.len(), 3);
+    assert!(std::ptr::eq(independent.iter().next().unwrap(), &independent_defs[0]));
+    assert!(independent.get(IconId(42)).is_none());
+
+    for (index, expected) in defs.iter().enumerate() {
+        assert_eq!(right.len(), defs.len() - index);
+        assert!(std::ptr::eq(right.next().unwrap(), expected));
+    }
+
+    assert_eq!(right.len(), 0);
+    assert!(right.next().is_none());
+    assert!(std::ptr::eq(left.next().unwrap(), &defs[1]));
+    assert_eq!(left.len(), 1);
+    let repeated = left.next().unwrap();
+    assert!(std::ptr::eq(repeated, &defs[2]));
+    assert_eq!(repeated.id, defs[0].id);
+    assert_ne!(repeated.name, defs[0].name);
+    assert_eq!(left.len(), 0);
+    assert!(std::ptr::eq(registry.get(IconId(42)).unwrap(), &defs[0]));
+    assert!(registry.get(IconId(999)).is_none());
 }
 
 #[test]

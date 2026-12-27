@@ -32,7 +32,7 @@ does not need to construct a rasterizer, manage the glyph atlas, or obtain
 the renderer to display text.
 
 The startup and typography examples use the revision in the metadata.
-The pixel and icon exercises below have their own source pin.
+The pixel and icon exercises below use separate source checkouts.
 The typed startup-error entry below is an unreleased source addition; the
 published `0.274.0-beta` package does not provide it. The complete program
 below requires
@@ -471,14 +471,31 @@ Changing RGB to BGR cannot correct a layout or spacing error.
 
 ### Would a single-channel mask help SVG icons?
 
-First find the texture you intend to shrink. Run
-`cargo run --locked --example icon_gallery` and follow a symbol from
-[its definition](../../src/core/icons/mod.rs) through
-[gallery paint](../../examples/icon_gallery.rs#L137-L149) to
-[`push_icon`](../../src/core/scene/mod.rs#L2473-L2485). The scene
-builder snaps the origin, transforms the path for each layer, resolves
-its color and emits a path with its fill rule. This route never looks
-up the symbol in the glyph atlas.
+First find the texture you intend to shrink. Use the `0.294.0-beta`
+source checkout for the gallery. The text exercises keep their separate
+`0.292.0-beta` pin.
+
+~~~sh
+cargo run --locked --example icon_gallery
+cargo test --locked --example icon_gallery
+~~~
+
+The [installed registry](../../src/core/icons/mod.rs#L332-L360) supplies
+the definitions. [Gallery paint](../../examples/icon_gallery.rs#L111-L123)
+borrows them through [`IconRegistry::iter`](../../src/core/icon.rs#L284) for
+each of the 12, 16 and 20 logical-pixel sizes. It computes a cell from
+the allocated rectangle and passes the definition directly to the sink.
+
+~~~rust
+for (icon_index, definition) in cx.icon_registry.iter().enumerate() {
+    let dest = grid.icon_rect(size_index, icon_index);
+    cx.scene.push_icon(definition, dest.x, dest.y, dest.width, color, LAYER_CONTENT);
+}
+~~~
+
+[`push_icon`](../../src/core/scene/mod.rs#L2473-L2485) snaps the origin,
+transforms each layer, resolves its color and emits a path with its fill
+rule. The icon path stays separate from glyph-atlas sampling.
 
 For your own geometry, [`icon_from_svg`](../../src/core/svg_import.rs#L10-L32)
 takes **path data** from an SVG `d` attribute. Supply the viewbox size
@@ -502,15 +519,20 @@ cargo test --locked --lib glyph_atlas::tests
 
 The import tests cover valid and invalid paths. Scene tests check the
 emitted geometry and missing-ID behavior. Atlas tests cover keying and
-packing. At this pin the gallery draws 20 icons at three sizes. The
-[registry](../../src/core/icons/mod.rs#L332-L361) contains 24. The
-gallery's own completeness test still expects 20 and fails. Use the
-registry for the full list.
+packing. The gallery tests check 72 distinct built-in sample cells at
+the default window size, the paths emitted by the gallery widget, and
+the Light and Dark theme colors.
+
+At `b6945ecbf40837cd08723d8a7588f087657851c2` (`0.292.0-beta`), the
+gallery constructor expected 20 definitions and failed against the
+24-entry registry before drawing. The separate geometry check used the
+former 20-entry list.
 
 These paths were checked in source. The examples built on macOS arm64.
 Other platform rows describe the selected code, without cross-platform
-visual verification. The implemented icon route is described by the
-[HAL-265 proposal](../specs/SPEC-HAL-265-Iconography-System-and-Vector-Symbol-Architecture.md).
+visual verification. The
+[scoped HAL-265 amendment](../specs/SPEC-HAL-265-Iconography-System-and-Vector-Symbol-Architecture.md#scoped-read-only-icon-registry-traversal--2026-12-27)
+governs the borrowed traversal. The gallery tests exercise scene output.
 For texture capacity and the CPU mirror, see
 [estimating memory](diagnosing-a-frame.md#how-much-memory-does-the-atlas-use).
 

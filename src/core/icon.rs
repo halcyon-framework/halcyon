@@ -268,6 +268,23 @@ impl IconRegistry {
         self.definitions.iter().find(|d| d.id == id)
     }
 
+    /// Borrows all definitions in the order supplied to [`Self::new`].
+    ///
+    /// Each iterator starts independently with [`Self::len`] entries. An empty
+    /// registry yields no entries. Repeated IDs keep their separate definitions,
+    /// and [`Self::get`] still returns the first match. Iteration requires no
+    /// allocation or geometry copy.
+    ///
+    /// ```
+    /// use halcyon::core::icons::builtin_registry;
+    ///
+    /// let registry = builtin_registry();
+    /// assert_eq!(registry.iter().count(), registry.len());
+    /// ```
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &IconDefinition> + '_ {
+        self.definitions.iter()
+    }
+
     /// Returns the number of entries in the backing slice.
     pub fn len(&self) -> usize {
         self.definitions.len()

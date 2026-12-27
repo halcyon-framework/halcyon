@@ -15,7 +15,9 @@ governing-specs:
 
 ## Current source: checked command projection (2026-12-27)
 
-Use the current native `0.293.0-beta` checkout with default features.
+Use the native `0.293.0-beta` source at
+`e8628c41e27af72b94fb3bf746615ff47d9b3994` with default features.
+Use this checkout for all four examples below and [Async Analysis](background-jobs.md).
 The commands below run from the repository root.
 
 | Example | Next step |
@@ -71,9 +73,15 @@ exercise. Each link on the right explains what to look for.
 | [spatial_viewport](../../examples/spatial_viewport.rs) | [Showcase Viewport 3D](../../examples/showcase/tab_viewport_3d.rs) | [Which event starts a drag?](input-events-focus-and-actions.md#who-gets-a-click-over-a-3d-viewport) |
 | [spatial_domains_3d](../../examples/spatial_domains_3d.rs) | [Showcase with cadence counters](diagnosing-a-frame.md) | [Did changing the camera require new object data?](shared-depth-viewport.md#diagnose-the-expensive-and-the-misleading-cases) |
 
-The icon gallery is a subset at this revision. Its geometry test
-passes, but its completeness test still assumes 20 registered icons
-where the registry has 24. For a separate, headless application
+At the pinned `0.292.0-beta` revision above, the gallery constructor
+expected 20 definitions and failed against the 24-entry registry before
+drawing. Its separate geometry test used the former 20-entry list.
+Run `cargo run --locked --example icon_gallery` from the `0.294.0-beta`
+source checkout for the repaired gallery. The
+[icon walkthrough](text-and-typography.md#would-a-single-channel-mask-help-svg-icons)
+shows the borrowed registry and scene checks.
+
+For a separate, headless application
 test, [create the triangle project](custom-render-pass.md). It uses
 `test-harness` and lives outside the example targets.
 
@@ -95,7 +103,7 @@ cargo run --locked -p halcyon-rs --example listview_basic
 cargo run --locked -p halcyon-rs --example treeview_basic
 ```
 
-For the current 0.293 checkout counter, use the [command-settlement progression](#current-source-checked-command-projection-2026-12-27)
+For the `0.293.0-beta` checkout counter, use the [command-settlement progression](#current-source-checked-command-projection-2026-12-27)
 above. The [typed update guide](data-and-update-patterns.md#current-source-update-a-mounted-widget)
 retains its own dated source scope. This does not repin the historical inventories
 below or claim that the API exists in the published `0.274.0-beta` crate.

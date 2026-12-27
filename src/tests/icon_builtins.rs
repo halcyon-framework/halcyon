@@ -63,6 +63,21 @@ fn test_builtin_registry_count() {
 }
 
 #[test]
+fn test_builtin_registry_iter_matches_expected_order() {
+    let registry = builtin_registry();
+    let mut definitions = registry.iter();
+    assert_eq!(definitions.len(), BUILTIN_IDS.len());
+
+    for expected in BUILTIN_IDS {
+        let definition = definitions.next().unwrap();
+        assert_eq!(definition.id, expected);
+        assert!(std::ptr::eq(registry.get(expected).unwrap(), definition));
+    }
+
+    assert!(definitions.next().is_none());
+}
+
+#[test]
 fn test_builtin_ids_unique() {
     let registry = builtin_registry();
     let unique: HashSet<_> = builtin_definitions(&registry).map(|def| def.id).collect();

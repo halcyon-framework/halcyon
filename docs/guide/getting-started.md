@@ -30,8 +30,9 @@ is a separate native and Web application pinned to published `0.280.0-beta`.
 
 You will build a small window, make one button change a number and check
 what happens when the number cannot grow any further. You need ordinary Rust
-and Cargo. This path uses the current native **0.293.0-beta source checkout**
-with default features, including `settle_with` and `LocalCommandProjection::checked`.
+and Cargo. The native counter example was checked at **0.293.0-beta**
+(`ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`) with default features.
+It uses `settle_with` and `LocalCommandProjection::checked`.
 The dated package instructions below have their own dependency and examples.
 
 Run [Hello World](../../examples/hello_world.rs) from the checkout root.
@@ -250,7 +251,7 @@ On 2026-12-26 the earlier `0.292.0-beta` example at
 two counter tests and the routed click test. At that revision the separate
 copy with the two-step increment passed an offline check and both
 modified-program tests on macOS arm64. Those results belong to the earlier
-programs. The current checkout commands above use the checked projection adapter.
+programs. The source recipe above uses the checked projection adapter.
 
 #### Historical source qualification (2026-12-09 and 2026-12-04)
 

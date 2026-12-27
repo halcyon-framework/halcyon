@@ -762,3 +762,32 @@ For HAL-223 §5, admit canonical CHEVRON_LEFT as IconId(21), name "chevron-left"
 **INV-265-NO-LOCAL-GLYPH-PATCH.** Correct common authored geometry or a source-established defect in its existing projection owner. Widgets shall not compensate with bespoke glyph paths, textual emoji, larger hit targets, or out-of-clip ink. Preserve the existing theme colors, state distinction, coordinate conversion and vector/cache/resource contracts. Any projection defect requiring a changed rendering contract returns to Primary with exact evidence before semantic expansion.
 
 **REQ-265-BUILTIN-LEGIBILITY.** Inspect one compact sheet from the actual existing icon rendering path for the current builtin set at the ordinary 12/14/16 logical sizes in Light/Dark and representative 1x/2x scales. Confirm readable strokes/silhouettes and comparable optical weight without clipped ink. Retain the connected Apply/chevron/file witnesses, and existing icon identity/geometry guards where changed. Broader claims about proposed icon specifications are not inferred.
+
+## Scoped read-only icon registry traversal — 2026-12-27
+
+**Status** Adopted and binding for this amendment alone. The broader
+proposal, including sorting in §5.5, keeps its previous status.
+
+**INV-265-REGISTRY-ORDER.** `IconRegistry::iter(&self)` returns
+`impl ExactSizeIterator<Item = &IconDefinition> + '_`. Each call starts
+at the first entry and borrows the definitions in the order supplied to
+`IconRegistry::new`. The initial length equals `len()`. Empty registries
+yield no entries. Traversal preserves every entry, including distinct
+definitions carrying the same ID. `get(id)` continues to return the first
+match. Iteration neither sorts nor deduplicates entries. It requires no
+allocation, geometry copy, ID range assumption or registry mutation.
+
+**INV-265-REGISTRY-BORROW.** An ordinary widget displaying the installed
+collection can enumerate `PaintContext::icon_registry` and pass each
+borrowed definition to the existing paint sink in the same call. The
+registry remains the owner of lookup and traversal. Geometry, theme,
+paint, clipping and renderer contracts stay with their existing owners.
+
+**REQ-265-REGISTRY-TRAVERSAL.** Check empty and independent registries,
+sparse out-of-order IDs, repeated IDs, first-match lookup and borrowed
+entry identity. Compare the built-in inventory with the independently
+expected IDs. Exercise the public gallery through real paint at all
+three advertised sizes. Check the actual emitted layers and allocated
+bounds at the default window size, including a translated origin. The
+same consumer must also handle an empty registry and a different
+inventory without retaining definitions from an earlier paint.

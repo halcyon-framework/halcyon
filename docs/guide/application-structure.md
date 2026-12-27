@@ -304,9 +304,10 @@ contracts are **binding** and **implemented** in the cited scope.
 
 ## Review and reserve a shipment
 
-Run [`shipment_review`](../../examples/shipment_review.rs) from the current native
-`0.293.0-beta` checkout with default features. The three-step lesson above
-keeps its dated `0.292.0-beta` source pin.
+Run [`shipment_review`](../../examples/shipment_review.rs) from the native
+`0.293.0-beta` source at `e8628c41e27af72b94fb3bf746615ff47d9b3994`
+with default features. The three-step lesson above keeps its dated
+`0.292.0-beta` source pin.
 
 ~~~sh
 cargo run --locked --example shipment_review
@@ -462,7 +463,8 @@ see [what the reducer can report](local-commands.md#what-if-the-reducer-cannot-f
 
 ### How much separation earns its keep?
 
-Start with the call site. In the current `0.293.0-beta` checkout,
+Start with the call site. In the `0.293.0-beta` counter source at
+`ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`,
 [`Counter::increment` and `Counter::text`](../../examples/hello_world.rs#L20-L34)
 need only counter state. [The Screen's `project` closure](../../examples/hello_world.rs#L66)
 borrows the Screen's handle and uses `LocalCommandProjection::checked` to write the caption
