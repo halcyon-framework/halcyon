@@ -25,7 +25,7 @@ SPEC-HAL-131A is locked and requires a new SPEC for future behavior changes. Thi
 
 `ScrollArea` remains the sole owner of scroll state. Disclosure headers and collapsible controllers do not acquire scroll authority. A caller may explicitly open a layout-change anchoring transaction before applying staged state to the live tree in a way that changes layout participation; `WidgetTree` binds that request to the nearest owning `ScrollArea`, and the engine resolves it after layout from authoritative geometry.
 
-SPEC-HAL-131A contains early prose requiring anchor resolution before layout and later locked implementation stages requiring engine-owned resolution after layout and before paint. This SPEC follows the implemented Stage 13/14 placement because layout-change anchoring requires the post-mutation geometry produced by the single layout pass. It does not move ordinary realization into the post-layout phase or permit resolution during widget layout.
+SPEC-HAL-131A Stages 14–15 and §L.4 place engine-owned anchor resolution after layout and before paint. Layout-change anchoring needs the post-mutation geometry produced by the single layout pass. Realization stays in layout. The engine resolves ordinary anchors and then layout-change transactions in the post-layout pass described below.
 
 ---
 

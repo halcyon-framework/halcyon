@@ -3,13 +3,10 @@
 // Tests for anchor-based scrolling with TextArea widgets.
 // These tests verify the public contract of AnchorResolver.
 //
-// Key invariants tested:
-// - INV-ANCHOR-RESOLVE-1: Anchor must be resolved to logical_offset before layout
-// - INV-ANCHOR-2: If anchor target is removed, fallback to nearest or absolute mode
-// - Viewport offset preserved when anchor is clamped
-//
-// NOTE: Full integration testing of anchor resolution requires the render loop
-// to trigger layout. These tests verify the contract and math without that.
+// These isolated checks cover resolver availability, target arithmetic and
+// the nearest-line calculation for SPEC-HAL-131A INV-ANCHOR-2, including viewport offset preservation.
+// The retained-frame test in src/tests/scroll_layout_anchor.rs exercises SPEC-HAL-131A INV-ANCHOR-RESOLVE-1.
+// It runs the engine's frame path. These calculations do not establish phase ordering.
 
 use halcyon::{
     core::{

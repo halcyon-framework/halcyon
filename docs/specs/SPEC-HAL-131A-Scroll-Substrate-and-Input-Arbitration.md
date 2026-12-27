@@ -70,10 +70,16 @@ INV-ANCHOR-2
     If anchor target is removed, anchor falls back to nearest valid target or absolute mode.
 
 INV-ANCHOR-RESOLVE-1
-    ScrollAnchor MUST be resolved to logical_offset before layout for the frame.
+    The engine MUST attempt to resolve a dirty ScrollAnchor with an available
+    content resolver after layout and realization, once the input projection
+    has been built and before focus reveal and paint (Section J, Stages 14–15,
+    and L.4). Success commits logical_offset. Pre-layout synchronization
+    samples the existing scroll position without resolving the anchor.
 
 INV-ANCHOR-RESOLVE-2
-    Paint MUST consume resolved logical_offset only and MUST NOT resolve anchors.
+    Paint MUST use the scroll owner's resolved presentation offset. It MUST NOT
+    resolve anchors. The owner derives the presentation offset from scroll
+    state under the applicable smoothing and effective-offset rules.
 
 ────────────────────────────────────────────────────────────────────────────────
 
@@ -396,8 +402,9 @@ FORBID-SCROLL-REALIZATION
     Correct: Scroll math depends only on logical_offset, content_extent, viewport_extent.
 
 FORBID-SCROLL-LATE-RESOLVE
-    Anchor resolution occurring at paint time or after layout.
-    Correct: Anchor MUST be resolved to logical_offset before layout begins.
+    Deferring frame anchor resolution to paint or later is forbidden.
+    The engine uses completed geometry in the post-layout pass. Resolving
+    during widget layout would violate INV-LAYOUT-CONTEXT-PURITY.
 
 FORBID-SCROLL-FOCUS-ENTRY
     Scroll mutations originating from focus entry.
@@ -785,7 +792,7 @@ SECTION K: Acceptance Criteria
 SPEC-HAL-131A is complete when:
 
 [ ] ScrollState clamping passes: offset = clamp(offset, 0, max(0, content - viewport))
-[ ] Anchor resolution test: anchor → logical_offset computed before layout callback fires
+[ ] A frame with a resolvable dirty anchor builds the input projection after layout, resolves the anchor before paint, and commits the expected logical_offset.
 [ ] Scrollbar thumb position = logical_offset / (content_extent - viewport_extent)
 [ ] Scrollbar thumb size = viewport_extent / content_extent (clamped to min)
 [ ] Gesture priority test: programmatic scroll rejected while thumb drag active
@@ -794,7 +801,7 @@ SPEC-HAL-131A is complete when:
 [ ] IME test: scroll permitted, caret geometry unchanged
 [ ] No ScrollState fields reference realization, slots, or widget bounds
 [ ] LayoutContext is sole delivery mechanism for scroll info to content
-[ ] Paint receives only resolved logical_offset, never anchor
+[ ] Paint consumes the scroll owner's resolved presentation offset and performs no anchor resolution.
 [ ] Reconstructed ScrollArea restores retained Y on first tight layout and first paint
 [ ] Fresh pre-layout scroll intent cancels a pending retained-Y restore
 

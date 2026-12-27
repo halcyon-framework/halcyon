@@ -1,12 +1,6 @@
-// SPEC-HAL-131A Stage 13: Anchor Resolution Placement (Frame Pipeline Wiring) Tests
-//
-// Tests validating the pipeline placement definition for anchor resolution.
-//
-// Invariants tested:
-// - INV-ANCHOR-PIPELINE-1: Anchor resolution is allowed ONLY at post-layout, pre-paint
-//   - Resolution does NOT occur automatically
-//   - Resolution only occurs when pipeline hook is explicitly called
-//   - Hook delegates to resolve_anchor_if_needed (no new behavior)
+// These tests exercise the explicit ScrollArea hook and its dirty cycle.
+// SPEC-HAL-131A Stage 14 (local INV-ANCHOR-PIPELINE-1) delegates to resolve_anchor_if_needed.
+// The retained-frame test in src/tests/scroll_layout_anchor.rs checks placement in the engine.
 
 use halcyon::{
     core::{
@@ -70,7 +64,7 @@ fn resolution_does_not_occur_automatically() {
     let resolver = TestResolver::new(Point::new(0.0, 500.0));
     let offset_before = scroll_area.logical_offset();
 
-    // INV-ANCHOR-PIPELINE-1: Without explicit hook call, NO resolution occurs
+    // No implicit resolution before the handoff (SPEC-HAL-131A Stage 14, local INV-ANCHOR-PIPELINE-1).
     // Simulate "frame passes" without calling the hook
     // (In real code, this would be the frame loop NOT calling the hook)
 
@@ -98,7 +92,7 @@ fn resolution_occurs_when_hook_called() {
 
     let resolver = TestResolver::new(Point::new(0.0, 500.0));
 
-    // INV-ANCHOR-PIPELINE-1: Explicit hook call triggers resolution
+    // The explicit handoff attempts the dirty anchor (SPEC-HAL-131A Stage 14, local INV-ANCHOR-PIPELINE-1).
     scroll_area.post_layout_resolve_anchors(&resolver);
 
     // Verify: resolver called, offset updated, anchor clean

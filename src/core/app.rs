@@ -4056,6 +4056,7 @@ fn prepare_scene_paint(
     };
     #[cfg(test)]
     custom_render_presentation_bindings.reset_for_test();
+
     // Sample current scroll after input so layout can avoid gaps from a stale visible window (SPEC-HAL-131A §L.4).
     pre_layout_sync_scroll_to_lists(widget_tree);
 
@@ -4168,14 +4169,14 @@ fn prepare_scene_paint(
     // HAL_DUMP_LAYOUT / HAL_ASSERT_CONTAINMENT: Post-layout analysis
     dump_layout_snapshot(widget_tree, root);
     assert_containment(widget_tree, root);
+
     // SPEC-HAL-131B INV-PROJECTION-SNAPSHOT-1 refers to the layout-time virtualization snapshot.
     // Publish the completed input snapshot after layout under SPEC-HAL-131C §F INV-PROJECTION-SNAPSHOT-1.
     // Projected hit tests read this snapshot under SPEC-HAL-131C INV-INPUT-PROJECTION-1.
     post_layout_populate_input_projections(widget_tree);
 
-    // Resolve against realized geometry here, as in SPEC-HAL-131A stages 14–15 and §L.4.
-    // SPEC-HAL-131A INV-ANCHOR-RESOLVE-1 states the conflicting before-layout order.
-    // Paint consumes resolved scroll state and leaves resolution here under SPEC-HAL-131A INV-ANCHOR-RESOLVE-2.
+    // The target may have acquired its geometry only in this layout (SPEC-HAL-131A INV-ANCHOR-RESOLVE-1).
+    // Stages 14–15 and §L.4 leave paint to consume the resolved offset (SPEC-HAL-131A INV-ANCHOR-RESOLVE-2).
     post_layout_resolve_scroll_anchors(widget_tree);
 
     let strip = gesture_source.as_mut().and_then(|access| access.router.take_pending_tab_strip_reveal());
@@ -4189,6 +4190,7 @@ fn prepare_scene_paint(
             input_root: access.strip_input_root.as_ref()?,
         })
     });
+
     // The reveal pass follows layout-change anchoring under SPEC-HAL-352 INV-352-FOCUS-2.
     post_layout_reveal_requests(widget_tree, root, pending_focus_reveal, strip, state, strip_context);
 

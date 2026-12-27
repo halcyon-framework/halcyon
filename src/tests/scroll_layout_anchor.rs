@@ -175,6 +175,175 @@ fn post_layout_realize_guard_resolves_realized_list() {
 }
 
 #[test]
+fn retained_frame_resolves_anchor_after_projection_before_paint() {
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            icon::IconRegistry,
+            input_projection::{InputProjectionProvider, LogicalItemId},
+            math::Point,
+            scroll_state::{AnchorId, AnchorResolver, ScrollAnchor},
+        },
+        utils::id::TreeWidgetId,
+    };
+    use std::cell::RefCell;
+
+    const TARGET: u64 = 4;
+    const CONTENT_HEIGHT: f32 = 200.0;
+
+    #[derive(Debug, PartialEq)]
+    enum Observation {
+        Layout,
+        Projection(RectF),
+        Resolve(Option<RectF>),
+        Paint,
+    }
+
+    struct Probe {
+        id:           WidgetInternalId,
+        target:       Option<RectF>,
+        observations: RefCell<Vec<Observation>>,
+    }
+
+    impl WidgetDowncast for Probe {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for Probe {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+            let size = constraints.constrain(Size::new(240.0, CONTENT_HEIGHT));
+            let extent = Size::new(size.width, size.height.max(CONTENT_HEIGHT));
+            self.target = Some(RectF::new(0.0, extent.height * 2.0 / 5.0, extent.width, 20.0));
+            self.observations.get_mut().push(Observation::Layout);
+            LayoutResult::new(size, extent)
+        }
+
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+            self.observations.borrow_mut().push(Observation::Paint);
+        }
+
+        fn as_input_projection_provider(&self) -> Option<&dyn InputProjectionProvider> {
+            Some(self)
+        }
+
+        fn as_anchor_resolver(&self) -> Option<&dyn AnchorResolver> {
+            Some(self)
+        }
+    }
+
+    impl InputProjectionProvider for Probe {
+        fn logical_item_count(&self) -> usize {
+            1
+        }
+
+        fn logical_item_bounds(&self, index: usize) -> Option<RectF> {
+            if index != 0 {
+                return None;
+            }
+            let bounds = self.target?;
+            self.observations.borrow_mut().push(Observation::Projection(bounds));
+            Some(bounds)
+        }
+
+        fn logical_item_id(&self, index: usize) -> Option<LogicalItemId> {
+            (index == 0).then_some(LogicalItemId::new(TARGET))
+        }
+
+        fn realized_widget_for_item(&self, _index: usize) -> Option<TreeWidgetId> {
+            None
+        }
+
+        fn realized_range(&self) -> std::ops::Range<usize> {
+            0..0
+        }
+
+        fn content_width(&self) -> f32 {
+            self.target.map_or(0.0, |bounds| bounds.width)
+        }
+    }
+
+    impl AnchorResolver for Probe {
+        fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
+            self.observations.borrow_mut().push(Observation::Resolve(self.target));
+            let bounds = self.target.filter(|_| anchor.target_id == AnchorId::new(TARGET))?;
+            Some(Point::new(bounds.x + anchor.target_offset.x, bounds.y + anchor.target_offset.y))
+        }
+
+        fn find_nearest_anchor(&self, _anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
+            None
+        }
+    }
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+    let scroll_id = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+    tree.set_flex(scroll_id, FlexParams::fixed(80.0));
+    let content = Box::new(Probe {
+        id:           WidgetInternalId::new(),
+        target:       None,
+        observations: RefCell::new(Vec::new()),
+    });
+    let content_id = tree.add_child(scroll_id, content, None, 0);
+    {
+        let owner = scroll_mut(&mut tree, scroll_id);
+        owner.wire_content(content_id);
+        owner.set_anchor_at_viewport_y(TARGET, 10.0);
+        owner.mark_anchor_dirty();
+        assert!(owner.is_anchor_dirty());
+        assert_eq!(owner.logical_offset().y, 0.0);
+        assert!(!owner.deferred_wiring().unwrap().is_sealed());
+    }
+
+    let frame = RetainedSceneTestHarness::new().frame(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(240.0, 80.0)),
+        &Theme::default(),
+        &mut FontManagerTextEngine::new(),
+        &IconRegistry::new(&[]),
+    );
+    assert!(frame.scene_built);
+    let owner = scroll(&tree, scroll_id);
+    assert!(owner.deferred_wiring().unwrap().is_sealed());
+    assert_eq!(owner.content_extent_height(), CONTENT_HEIGHT);
+    assert_eq!(owner.logical_offset().y, 70.0);
+    assert!(!owner.is_anchor_dirty());
+
+    let bounds = RectF::new(0.0, 80.0, tree.get_rect(content_id).unwrap().width, 20.0);
+    let snapshot = tree.get_input_projection(content_id).expect("frame installed the input projection");
+    assert_eq!(snapshot.entries().len(), 1);
+    let entry = &snapshot.entries()[0];
+    assert_eq!(entry.logical_id, LogicalItemId::new(TARGET));
+    assert_eq!(entry.logical_index, 0);
+    assert_eq!(entry.content_bounds, bounds);
+
+    let probe = tree.node(content_id).unwrap().widget.as_any().downcast_ref::<Probe>().unwrap();
+    let observations = probe.observations.borrow();
+    let mut resolutions = observations.iter().enumerate().filter(|(_, step)| matches!(step, Observation::Resolve(_)));
+    let (resolve_index, resolved) = resolutions.next().expect("frame resolved the dirty anchor");
+    assert_eq!(*resolved, Observation::Resolve(Some(bounds)));
+    assert!(resolutions.next().is_none(), "{observations:?}");
+
+    let last_layout = observations
+        .iter()
+        .rposition(|step| *step == Observation::Layout)
+        .expect("content was laid out");
+    let first_paint = observations.iter().position(|step| *step == Observation::Paint).expect("content was painted");
+    assert!(last_layout < resolve_index && resolve_index < first_paint, "{observations:?}");
+    assert!(observations[last_layout + 1..resolve_index].contains(&Observation::Projection(bounds)), "{observations:?}");
+}
+
+#[test]
 #[should_panic(expected = "post-layout anchors: invalid ScrollArea content pair")]
 fn post_layout_realize_guard_rejects_missing_wired_content() {
     let (mut tree, scroll_id, content_id) = mount_scroll_content(Box::new(AnchorTestWidget::new()));

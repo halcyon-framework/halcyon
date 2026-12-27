@@ -2059,8 +2059,8 @@ impl ScrollArea {
     /// clean/absent anchors do nothing, success clears dirty demand and failure retains it.
     /// No automatic invocation, layout pass or visual synchronization is introduced here.
     pub fn post_layout_resolve_anchors(&mut self, resolver: &dyn AnchorResolver) {
-        // INV-ANCHOR-PIPELINE-1: This is the single pipeline hook.
-        // Delegates to resolve_anchor_if_needed, which handles dirty checking.
+        // The frame hands off after realization and before paint (SPEC-HAL-131A Stage 14, local INV-ANCHOR-PIPELINE-1).
+        // Keep the dirty check in resolve_anchor_if_needed so a clean anchor never queries the resolver.
         self.resolve_anchor_if_needed(resolver);
     }
 
