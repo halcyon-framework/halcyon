@@ -24,7 +24,7 @@ Halcyon checkout. You can go straight to the task you need.
 | --- | --- | --- |
 | First window | [Change the counter](getting-started.md#make-one-change-then-continue) | Can you make three clicks produce six and check overflow without opening a window? |
 | Interaction | [Follow a click into a label](data-and-update-patterns.md#follow-one-write) and [reverse two commands](local-commands.md#2-try-add1-double-and-reset-in-different-orders) | Why can the same label write happen twice while a click counts once? |
-| Forms | [Validate a title](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) | Which string gets checked when Save follows the last keystroke? |
+| Forms | [Validate a title](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) | Which title does Save check if another letter follows in the same batch? |
 | Application structure | [Build a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps) or [review and reserve a shipment](application-structure.md#review-and-reserve-a-shipment) | Can you change the shipping decision and test it without creating a window? |
 | Reusable components | [Extract a two-label readout](data-and-update-patterns.md#extract-a-reusable-readout) | When is it safe to record a revision as displayed? |
 | Layout | [Resize a workspace](layout-scrolling-and-geometry.md#keep-an-inspector-usable-in-a-small-window) | Which divider position should survive a canceled drag? |
@@ -38,6 +38,7 @@ The counter and local-command paths, the editable shipment review, and the
 [background-jobs input-repair exercise](background-jobs.md#repair-an-edit-without-reviving-an-old-preview)
 use the `0.293.0-beta` source checkout at
 `e8628c41e27af72b94fb3bf746615ff47d9b3994` with default features.
+The title exercise uses the [Save-checkpoint `0.294.0-beta` source](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field).
 The other dated exercises in this table keep the
 `0.292.0-beta` source revision `29388647dd6dc9e5bbea177c94b09425194b16c4`.
 Run Cargo commands
@@ -140,7 +141,8 @@ or settle contradictions.
   shows checked Label and TextField updates, scoped effects and dynamic target
   retirement using the complete Hello World counter and retained editors.
 - **Show a validation error beside an input.** [Current-source form field](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field)
-  uses a complete standalone example for a caption, wrapping help and checked feedback without replacing the input.
+  uses a complete standalone example with wrapping help and checked feedback
+  for the title at Save. The input stays mounted while you revise it.
 - **Place interactive content beside a toolbar button.** [Current-source Popover](input-events-focus-and-actions.md#current-source-open-a-filter-panel-beside-its-button)
   shows a scroll-clipped trigger, ordinary filter controls and Apply without
   leaking outside clicks to the list.

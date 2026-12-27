@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Validate Form Field titles at the Save checkpoint and retain the last feedback while typing.
 - Add a Shipment Review example that validates an editable quantity and reserves stock once through ordinary local commands.
 - Keep canceled Async Analysis previews from reappearing when a rejected edit is repaired to the same source bytes.
 - Reflow Button Appearance at narrow window sizes so both comparisons, instructions, and live Toolbar controls remain visible and usable.

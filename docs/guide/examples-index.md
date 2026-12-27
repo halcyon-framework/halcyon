@@ -45,10 +45,11 @@ examples below retain their own source and build dates.
 
 These native example targets also passed `cargo check --locked` at that
 0.292 source revision. Run each target with the command in its walkthrough.
+The Form Field walkthrough uses the Save-checkpoint `0.294.0-beta` checkout.
 
 | Source | Exercise |
 | --- | --- |
-| [form_field](../../examples/form_field.rs) | [Show and clear a validation error](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) |
+| [form_field](../../examples/form_field.rs) | [Validate at Save and keep the result while typing](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) |
 | [split_pane](../../examples/split_pane.rs) | [Resize a workspace](application-structure.md#build-a-resizable-workspace) |
 | [listview_basic](../../examples/listview_basic.rs) and [treeview_basic](../../examples/treeview_basic.rs) | [Locate a file by ID and add a tree node](tabular-and-hierarchical-views.md#find-the-same-record-after-a-sort) |
 | [records_workspace](../../examples/records_workspace.rs) | [Preserve the draft when the user changes tabs](document-workspace.md) |
@@ -114,13 +115,14 @@ For same-surface Z order, run `cargo run --locked -p halcyon-rs --example compos
 
 ## Current source: Form Field (2026-12-09)
 
-Run `cargo run --locked --example form_field` in the source checkout.
-The complete [Form Field example](../../examples/form_field.rs) puts
-application-owned validation beside a retained TextField. See
+Run `cargo run --locked --example form_field` with default features from
+the native `0.294.0-beta` checkout containing the
+[Save checkpoint](../../examples/form_field.rs#L90-L116). The complete
+[Form Field example](../../examples/form_field.rs) puts application-owned
+validation beside a retained TextField. See
 [the field composition and feedback flow](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field)
-for the verified source revision and API availability. The example uses
-the source-only API from `7792d8cb619a8dc32694c872299d05838dd8052e`. This does not update
-the historical inventory counts or certify a published package.
+for the routed exercise and source qualification. The field composition
+API was first qualified at `7792d8cb619a8dc32694c872299d05838dd8052e`.
 
 ## Current source: Filter Popover (2026-12-09)
 

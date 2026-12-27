@@ -2462,3 +2462,118 @@ fn shipment_review_edited_confirmation_requires_another_review() {
     assert_shipment_view(&f, &form, "3", "5", "Reserved 3. 5 left. Back starts a new request.");
     assert!(!f.app.has_pending_local_commands());
 }
+
+#[path = "../../../examples/form_field.rs"]
+mod title_form;
+
+struct FormFieldWidgets {
+    title:    WidgetHandle<TextField>,
+    help:     WidgetHandle<crate::widgets::text_block::TextBlock>,
+    feedback: WidgetHandle<crate::widgets::text_block::TextBlock>,
+    save:     WidgetHandle<Button>,
+}
+
+fn mounted_form_field() -> (Fixture, FormFieldWidgets) {
+    let f = Fixture::with_screen(Box::new(title_form::TitleScreen::new()), Rc::default());
+    let children = f.tree.children(f.app.base_screen_node.unwrap());
+    assert_eq!(children.len(), 2);
+    let field = f.tree.children(children[0]);
+    assert_eq!(field.len(), 4);
+    let widgets = FormFieldWidgets {
+        title:    f.tree.widget_handle(field[1]).unwrap(),
+        help:     f.tree.widget_handle(field[2]).unwrap(),
+        feedback: f.tree.widget_handle(field[3]).unwrap(),
+        save:     f.tree.widget_handle(children[1]).unwrap(),
+    };
+    assert_eq!(f.tree.read_widget(&widgets.save, |button| button.text.clone()).unwrap().as_deref(), Some("Save"));
+
+    (f, widgets)
+}
+
+#[test]
+fn form_field_save_preserves_the_submitted_title_decision_in_one_batch() {
+    let (mut f, form) = mounted_form_field();
+    assert!(f.tree.read_widget(&form.help, |help| !help.text().is_empty()).unwrap());
+    assert!(f.tree.read_widget(&form.title, |field| field.text().is_empty()).unwrap());
+    assert!(f.tree.read_widget(&form.feedback, |message| message.text().is_empty()).unwrap());
+    f.click_point(f.center(&form.title));
+    f.frame();
+
+    let title_node = f.tree.resolve_widget(&form.title).unwrap();
+    let rect = f.tree.get_absolute_paint_rect(title_node).unwrap();
+    let after_title = Point::new(rect.right() - 8.0, rect.center().y);
+
+    f.text("ab");
+    f.click(&form.save);
+    f.click_point(after_title);
+    f.text("c");
+    f.frame();
+
+    let title = f.tree.read_widget(&form.title, |field| field.text().to_owned()).unwrap();
+    assert_eq!(title, "abc");
+    let feedback = f.tree.read_widget(&form.feedback, |message| message.text().to_owned()).unwrap();
+    assert!(!feedback.is_empty(), "Save of ab lost its diagnostic after the retained title became {title:?}");
+
+    f.click(&form.save);
+    f.frame();
+    assert_eq!(f.tree.read_widget(&form.title, |field| field.text().to_owned()).unwrap(), "abc");
+    assert!(f.tree.read_widget(&form.feedback, |message| message.text().is_empty()).unwrap());
+    assert!(!f.app.has_pending_local_commands());
+}
+
+#[test]
+fn form_field_save_keeps_padded_title_and_last_feedback_until_another_save() {
+    let (mut f, form) = mounted_form_field();
+    let title_node = f.tree.resolve_widget(&form.title).unwrap();
+    let feedback_node = f.tree.resolve_widget(&form.feedback).unwrap();
+    let title_text = |f: &Fixture| f.tree.read_widget(&form.title, |field| field.text().to_owned()).unwrap();
+    let feedback = |f: &Fixture| {
+        f.tree
+            .read_widget(&form.feedback, |message| (message.text().to_owned(), message.text().as_ptr() as usize))
+            .unwrap()
+    };
+    assert_eq!(f.tree.read_widget(&form.help, |help| help.text().to_owned()).unwrap(), "Use at least 3 characters.");
+    f.click_point(f.center(&form.title));
+    f.frame();
+
+    f.text("  ab  ");
+    f.click(&form.save);
+    f.frame();
+    assert_eq!(title_text(&f), "  ab  ");
+    let invalid = feedback(&f);
+    assert_eq!(invalid.0, "Enter at least 3 characters.");
+
+    f.click(&form.save);
+    f.frame();
+    assert_eq!(title_text(&f), "  ab  ");
+    assert_eq!(feedback(&f), invalid);
+
+    let rect = f.tree.get_absolute_paint_rect(title_node).unwrap();
+    f.click_point(Point::new(rect.right() - 8.0, rect.center().y));
+    for _ in 0..2 {
+        for state in [KeyState::Down, KeyState::Up] {
+            f.raw(RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Left,
+                physical_key: PhysicalKeyCode::ArrowLeft,
+                reservation: None,
+                state,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            });
+        }
+    }
+    f.text("c");
+    f.frame();
+    assert_eq!(title_text(&f), "  abc  ");
+    assert_eq!(feedback(&f), invalid);
+
+    f.click(&form.save);
+    f.frame();
+    assert_eq!(title_text(&f), "  abc  ");
+    assert!(feedback(&f).0.is_empty());
+    assert_eq!(f.tree.resolve_widget(&form.title), Ok(title_node));
+    assert_eq!(f.tree.resolve_widget(&form.feedback), Ok(feedback_node));
+    assert!(!f.app.has_pending_local_commands());
+}

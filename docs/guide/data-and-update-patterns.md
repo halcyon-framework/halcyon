@@ -186,8 +186,9 @@ job keeps its own outcome.
 
 Start with the complete [Hello World counter](../../examples/hello_world.rs)
 in the `0.292.0-beta` checkout at `29388647dd6dc9e5bbea177c94b09425194b16c4`.
-The counter, handle tests and [form exercise](#current-source-show-validation-beside-a-retained-field)
-use that revision. Earlier TextField and editor material retains its own
+The counter and handle tests use that revision. The [form exercise](#current-source-show-validation-beside-a-retained-field)
+uses the Save-checkpoint `0.294.0-beta` checkout described below.
+Earlier TextField and editor material retains its own
 `3b3af11f4ccee84d1b92a55609d9801162b5c64d` scope. The historical
 `0.274.0-beta` package predates these checked updates. For a published
 dependency, follow the [separate registry recipe](getting-started.md#published-package-native-and-web).
@@ -396,13 +397,12 @@ editor operations. Internal editor snapshots and changes continue through
 ## Current source: show validation beside a retained field
 
 Start with the complete [Form Field example](../../examples/form_field.rs).
-Enter fewer than three characters, press Save, then edit the same input and
-press Save again. The error appears beside the title field and clears when
-the application accepts the corrected value. The field stays mounted between
-submissions.
+Use a native `0.294.0-beta` source checkout with the
+[Save checkpoint](../../examples/form_field.rs#L90-L116) below and default
+features. Run it from the checkout root.
 
-Use the native `0.292.0-beta` source at `29388647dd6dc9e5bbea177c94b09425194b16c4`
-for this exercise. The form recipe was also available at
+The earlier `0.292.0-beta` source at `29388647dd6dc9e5bbea177c94b09425194b16c4`
+used a submit flag. The form recipe and feedback were qualified at
 `7792d8cb619a8dc32694c872299d05838dd8052e`
 under [HAL-414 section 7](../specs/SPEC-HAL-414-Form-Field-Composition.md#7-adopted-first-profile---todo-field-composition-2026-12-09).
 The earlier check included an independent Rust application using the
@@ -414,29 +414,37 @@ cargo run --locked --example form_field
 
 ### Try two inputs that look almost identical
 
-1. Replace the field with `  ab  ` and choose **Save**. Expect
-   **Enter at least three characters.**
-2. Type a third letter so that the field contains `  abc  `. The message
-   stays visible while you edit. Choose **Save** again to clear it.
-3. Put the caret in the middle and change one letter. Save once more.
-   The example validates the value and leaves the field in place.
+1. Type `ab` and choose **Save**. Click the title field again and add
+   `c` at the end. The title is now `abc`. **Enter at least 3 characters.** still shows
+   the decision for `ab`. Choose **Save** again to clear it.
+2. Put two spaces on each side of `ab` so the title is `  ab  ` and
+   choose **Save**. The field keeps the spaces and shows the same diagnostic. Choose
+   **Save** again without editing to keep the same message.
+3. Insert `c` before the trailing spaces so the title is `  abc  `.
+   The message stays visible while you edit. Choose **Save** to accept
+   the padded title and clear the message in the same mounted field.
 
-Why the spaces matter becomes clear in
-[`TitleScreen::flush_pending_actions`](../../examples/form_field.rs#L69-L84).
-The screen takes the last emitted string from the form before reading the
-submit flag. `trim().chars().count()` counts Unicode scalar values after
-trimming the ends. Trimming here affects the check only. The example
-neither rewrites the input nor persists anything to disk.
+Typing supplies the latest title through the value slot. Save requests
+a check of that title. The screen takes the pending text before settling
+the request. [The validation rule](../../examples/form_field.rs#L32-L39)
+uses `trim().chars().count()` to count Unicode scalar values after trimming
+the ends. The stored title keeps its original bytes. Save only validates
+in memory.
 
-Try changing the minimum to five in **three** places in your own copy.
-Update the threshold, the help text and the refusal message. Test four and
-five letters with leading spaces. A changed rule with old help text gives a
-user the wrong instructions even when validation works.
+Change only [`MIN_TITLE_CHARS`](../../examples/form_field.rs#L17) to `5` and
+run the example again. The help reads **Use at least 5 characters.**
+Save `  abcd  ` to see **Enter at least 5 characters.** Insert a fifth
+letter before the trailing spaces and Save again to clear it.
 
-A check in a temporary copy used the [input fixture](../../src/tests/app/local_commands_tests.rs#L180-L236)
-to deliver text followed by a click on Save in the same frame.
-Both strings kept their spaces in the same mounted field. The first
-produced the error and the second cleared it.
+The [one-batch test](../../src/tests/app/local_commands_tests.rs#L2494)
+routes `ab`, Save and the later `c` before one frame. The
+[padded-title test](../../src/tests/app/local_commands_tests.rs#L2525)
+checks both strings, equal feedback and retained identities. Restore
+the default of `3` before running both.
+
+```sh
+cargo test --locked -p halcyon-rs --lib core::app::local_commands_tests::form_field_save
+```
 
 To check the field's lifetime and layout, run the four [composition tests](../../tests/composition_tests.rs#L594-L802)
 with `cargo test --locked --test composition_tests form_field`. They cover
@@ -447,14 +455,15 @@ documents](document-workspace.md#process-the-old-editor-before-switching).
 
 ### Attach feedback to the field
 
-Here is the field expression from the [complete composition](../../examples/form_field.rs#L40-L67).
+The [field composition](../../examples/form_field.rs#L67-L88) uses the same
+minimum for help.
 
 ```rust
 form_field("Title", widget(input))
-    .with_help("Use at least three characters.")
+    .with_help(format!("Use at least {MIN_TITLE_CHARS} characters."))
     .with_spacing(4.0)
     .with_align_items(Alignment::Stretch)
-    .with_feedback(&self.error)
+    .with_feedback(&self.draft.message)
 ```
 
 The recipe uses the input you supply. Without `with_feedback`, it returns
@@ -468,13 +477,13 @@ the usual checked `WidgetHandle<TextField>`. The
 that capture, and the [TODO inspector](../../examples/todo/views/inspector.rs)
 uses plain fields around existing choice and date controls.
 
-The Save callback only records a request. The Screen handles that request
-alongside its current owned values, decides whether the title is valid and
-puts the result in its error text. Its ordinary update then calls
-`feedback.set_error(tree, self.error.as_str())`. No direct control
-mutation or layout invalidation call is required for the message. An empty
-string clears it. A changed message follows normal wrapping and layout.
-An equal message leaves the retained state and effects untouched.
+The [Save callback](../../examples/form_field.rs#L83) only sends a request.
+At settlement, `settle_with` runs `TitleDraft::validate` and the checked
+projection writes `form.feedback.set_error(tree, draft.message.as_str())`.
+The widget's checked write handles any layout effect. An empty string
+clears the error, and an equal message preserves the retained state.
+A projection-only retry can write the same decision without running
+validation again.
 
 The feedback handle addresses the mounted message, not the current
 application draft. If validation is asynchronous, check that the answer
