@@ -1433,14 +1433,7 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
     result
 }
 
-/// Per-frame widget update for time-based state changes.
-///
-/// Called before layout_tree() to allow widgets to update scroll, animation,
-/// or other time-dependent state based on real frame delta time.
-///
-/// INV-UPDATE-1: Runs once per frame, before layout.
-/// INV-UPDATE-2: Widgets receive real dt (seconds since last frame).
-/// INV-UPDATE-3: This is the only place for time-based scroll mutation.
+// Optional 3D transfer collector with an optional frame-attempt ID.
 type FlatViewport3DFrameTransfer<'a> =
     Option<(&'a mut crate::three_d::transfer::FlatViewport3DTransfers, Option<crate::core::frame_realization::AppFrameAttemptId>)>;
 
@@ -1495,14 +1488,16 @@ fn pre_layout_update_widgets_for_allocations(
         Some((transfers, frame)) => (Some(transfers), frame),
         None => (None, None),
     };
-    // HAL-021/101: settle retired concrete owners before any successor Update.
-    // The existing single Timeline advance and terminal observation window remain.
+    // SPEC-HAL-021 §5.2 cancels playback for retired mounts before successors update and keeps cancellation observable this frame.
+    // The caller's single Timeline advance owns time and retirement of terminal observations.
     transition_layer.animation_context().cancel_retired_widget_owners();
     let mut cx = UpdateContext::with_theme(Some(transition_layer.animation_context()), theme);
     cx.set_flat_viewport3d_transfers(transfers.as_deref_mut());
+    // SPEC-HAL-411 §4.1 shares one timed Update traversal across admitted allocations before Layout (local INV-UPDATE-1).
     update_widget_recursive(tree, root, dt, &mut cx, appearance, layout_transitions, scale_factor, allocations);
-    // INV-354-G1-CUTOFF: the entire timed traversal and all producer borrows end
-    // before the sole owner transfer, still inside the caller's Update authority.
+
+    // At most one eligible owner transfer runs under the caller's Update authority, before Layout.
+    // SPEC-HAL-354 INV-354-G1-CUTOFF ends producer borrows here after the sole traversal (FORBID-354-G1-SECOND-PASS).
     drop(cx);
     if let Some(transfers) = transfers {
         if transfers.has_active_for_tree(tree) {
@@ -1522,6 +1517,7 @@ fn update_widget_recursive(
     allocations: &[(NodeId, Option<FrameworkAppearanceSnapshot>, f32)],
 ) {
     let allocation = allocations.iter().find(|(host, _, _)| *host == node_id);
+    // Multi-target Update prunes omitted allocated host subtrees. SPEC-HAL-162 §17.1 governs Closing at admission.
     if !allocations.is_empty() && tree.allocated_host(node_id) == Some(node_id) && allocation.is_none() {
         return;
     }
@@ -1537,6 +1533,7 @@ fn update_widget_recursive(
         cx.set_appearance_facts(appearance.map(|snapshot| snapshot.for_owner(owner)));
         cx.set_composite_delegation(appearance.and_then(|snapshot| tree.composite_delegation(owner, snapshot)));
         let mut geometry = tree.own_presentation_geometry(node_id, scale_factor);
+        // Withhold own geometry while an active transition on this node or an ancestor leaves its bounds unsettled.
         if let Some(transitions) = layout_transitions.filter(|transitions| transitions.has_active()) {
             let mut ancestor = Some(node_id);
             while let Some(id) = ancestor {
@@ -1553,7 +1550,11 @@ fn update_widget_recursive(
         }
         cx.set_own_presentation_geometry(geometry);
         if let Some((widget, mount)) = tree.widget_with_animation_mount_mut(node_id) {
+            // SPEC-HAL-101 INV-101-CT-UPDATE gives composite children their own concrete-mount Update context.
             let mut own_cx = cx.for_widget_update(owner, mount);
+            // SPEC-HAL-042 §5.4 forwards the caller's delta in seconds unchanged (local INV-UPDATE-2).
+            // SPEC-HAL-042 §3.2 places widget-owned timed work here, including TextArea drag autoscroll (local INV-UPDATE-3).
+            // Engine-owned scroll visuals advance before routing.
             widget.update(dt, &mut own_cx);
             invalidations = own_cx.take_widget_invalidations();
             needs_animation = widget.needs_animation();
