@@ -229,12 +229,14 @@ impl TextBlock {
         true
     }
 
-    /// Replace source/cache, then synchronize the delegated selection's byte basis.
+    /// Replace the source and clear the local cache even when its bytes are unchanged.
+    ///
+    /// Synchronize the delegated selection independently of that cache invalidation.
     fn replace_text(&mut self, text: String) {
         self.text = text;
         self.invalidate_cache();
 
-        // INV-315-4: Changed bytes retire selection/drag; identical source preserves them.
+        // SPEC-HAL-315 INV-315-4: Changed bytes retire selection/drag; identical source preserves them.
         if let Some(ref mut sel) = self.text_selection {
             sel.set_text(self.text.clone());
         }

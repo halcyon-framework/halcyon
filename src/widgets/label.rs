@@ -176,14 +176,17 @@ impl Label {
 
     /// Replace the text and synchronize an installed read-only selection.
     ///
-    /// Different text bytes clear the existing selection; identical text preserves it.
+    /// The selection owner preserves its range and ongoing drag for identical
+    /// bytes, or clears both on replacement. An installed selection receives a
+    /// text clone on every call, including identical input.
     ///
     /// This method does not request layout or paint invalidation itself. For a
     /// mounted label, use [`WidgetTree::set_label_text`](crate::core::widget_tree::WidgetTree::set_label_text).
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
 
-        // INV-315-1: Synchronize selection text; changed bytes clear selection, identical text preserves it.
+        // SPEC-HAL-315 INV-315-4: Delegate the source-byte comparison to selection.
+        // Clearing stale offsets on change protects UTF-8 safety (SPEC-HAL-315 INV-315-1).
         if let Some(ref mut sel) = self.text_selection {
             sel.set_text(self.text.clone());
         }

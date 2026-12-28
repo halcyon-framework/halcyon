@@ -53,15 +53,16 @@ enum SelectionDrag {
     Line,
 }
 
-/// Read-only text selection state for a single text region.
+/// Read-only selection over one source string supplied by its widget.
 ///
-/// SPEC-HAL-315 §4.2
+/// SPEC-HAL-315 §4.2. Owns the string and reuses [`Selection`] for anchor/head
+/// positions measured in UTF-8 bytes. The widget supplies source updates through
+/// [`Self::set_text`]. Positions stay on UTF-8 scalar boundaries
+/// (SPEC-HAL-315 INV-315-1).
 ///
-/// Reuses `core::editing::Selection` (anchor/head byte offsets).
-/// The text content is stored for clipboard extraction. Updated
-/// by the widget whenever the underlying text changes.
-///
-/// INV-315-1: anchor and head are always UTF-8 boundaries in the stored text.
+/// [`Self::selected_text`] borrows a substring of that string.
+/// [`Self::copy_to_clipboard`] returns an owned copy for the caller to write
+/// to the clipboard.
 pub struct ReadOnlyTextSelection {
     selection: Selection,
     text:      String,
@@ -85,8 +86,34 @@ impl ReadOnlyTextSelection {
         Self::new(TextSelectionPolicy::Disabled, String::new())
     }
 
-    /// Clear the selection and end the drag when the source bytes change.
+    /// Takes ownership of a supplied source string.
+    ///
+    /// Identical bytes keep the stored string, selection range and ongoing drag.
+    /// Changed bytes replace the stored string, collapse the range to `(0, 0)`
+    /// and end the drag. The comparison uses byte equality without normalization.
+    ///
+    /// # Examples
+    ///
+    /// This gesture selects `β` from the original string. The widget can refresh
+    /// its source before the pointer is released.
+    ///
+    /// ```rust
+    /// use halcyon::core::text_selection::{ReadOnlyTextSelection, TextSelectionPolicy};
+    ///
+    /// let mut selection = ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "aβ".into());
+    /// assert!(selection.pointer_down(1, 1, false, false, false));
+    /// selection.pointer_move("aβ".len());
+    ///
+    /// selection.set_text("aβ".into());
+    /// assert_eq!(selection.selected_text(), "β");
+    /// assert!(selection.is_dragging());
+    ///
+    /// selection.set_text("x".into());
+    /// assert_eq!(selection.range(), (0, 0));
+    /// assert!(!selection.is_dragging());
+    /// ```
     pub fn set_text(&mut self, text: String) {
+        // SPEC-HAL-315 INV-315-4: An equal source refresh must keep an in-progress drag.
         if self.text != text {
             self.text = text;
             self.clear();
@@ -122,6 +149,7 @@ impl ReadOnlyTextSelection {
             return false;
         }
 
+        // SPEC-HAL-315 INV-315-1: Keep the byte position safe for slicing the stored text.
         let offset = self.text.floor_char_boundary(byte_offset);
 
         match click_count {
@@ -160,6 +188,7 @@ impl ReadOnlyTextSelection {
     /// Idle and select-all states leave the range unchanged. The policy
     /// is checked when the gesture starts.
     pub fn pointer_move(&mut self, byte_offset: usize) {
+        // SPEC-HAL-315 INV-315-1: Normalize the drag head before it can become a slice boundary.
         let offset = self.text.floor_char_boundary(byte_offset);
 
         match self.drag {
