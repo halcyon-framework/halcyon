@@ -15,6 +15,7 @@ governing-specs:
   - SPEC-HAL-408
   - SPEC-HAL-410
   - SPEC-HAL-420
+  - SPEC-HAL-425E
 ---
 
 # Theme and density
@@ -23,7 +24,8 @@ Choose an application theme with `Theme`, then pass it to
 `AppConfig::with_theme`. Start with a stock light or dark configuration;
 choose a density explicitly when the application's layout calls for one.
 
-The toolbar exercise has its own source pin. For the original theme
+The toolbar exercise and the [live-theme section](#change-a-running-applications-theme)
+have separate source pins and verification scopes. For the original theme
 program at the revision in the metadata, use the separate project in
 [Getting Started](getting-started.md#current-source-your-first-native-application)
 with the indicated revision.
@@ -302,55 +304,88 @@ This guide does not qualify every material, target or decorative capability.
 
 ## Change a running application's theme
 
-`AppConfig::with_theme` selects the startup configuration.
-`AppContext::set_theme` replaces the application's selected Theme and raises
-the existing change notification. `ScreenContext::set_theme` delegates to
-that operation. Use the application's ordinary update or action path.
+This section describes the native `0.299.0-beta` source checkout with
+default features at `8b14b7b082c7388b100d817e428c66f71a39a696`,
+reviewed on 2026-12-29.
 
-The existing App frame path or UI worker consumes that notification before
-layout, takes the new theme for the frame and marks the existing root
-subtree dirty for layout, paint and composition. It retains the mounted
-nodes and does not itself request a Screen rebuild. An application does not
-need to copy the engine loop to propagate a theme. The setter raises the
-notification even for an equal replacement and does not itself wake the
-loop; this is not a promise of immediate output or a minimal paint-only
-update.
+| Your choice | Public operation |
+| --- | --- |
+| Start with a chosen appearance | Pass a complete Theme to `AppConfig::with_theme`. Leaving it unset uses stock graphite Dark. |
+| Select an explicit theme while running | Call `AppContext::set_theme` or its `ScreenContext::set_theme` delegate from the ordinary update or action path. |
+| Follow System while running | Call `AppContext::follow_system_theme(light, dark)` with two complete application-authored themes. |
 
-Calling `set_theme` also exits the following policy established by
-`AppContext::follow_system_theme(light, dark)`. That following operation
-holds two complete application-authored themes and selects from them using
-the observed primary-window scheme. Supplying a manual replacement clears
-the pair while retaining the last scheme observation. Startup
-`AppConfig::with_theme` simply supplies one theme; it does not enable this
-following policy.
+The [TODO theme-selection match](../../examples/todo/screens/home.rs#L525-L529)
+shows all three menu choices. Light and Dark call `set_theme`;
+System calls `follow_system_theme`.
 
-`Theme::toggle` changes a local Theme value. It replaces that value with the
-opposite stock light/dark configuration and preserves **density and Button
-material policy only**. Custom palette values, typography and other
-customizations are not merged into the opposite stock theme. An application
-with its own light and dark configurations should select its intended
-complete configuration explicitly, then publish it through the context.
+System selects a supplied slot using the latest primary-window scheme
+observation. If none is known, it uses the current theme's Light/Dark class
+until an observation arrives. Unknown remains unknown.
+Calling `set_theme` exits System following and retains the last observation.
+The app continues recording observations during explicit selection.
+Use `is_system_theme()` to distinguish the policy from the visible palette.
 
-The accepted contract keeps widget identity, input, focus, capture,
-selection and domain state with their existing owners. It requires
-invalidation according to the actual dependency change. The current broad
-subtree invalidation described above does not establish a dependency-minimal
-implementation of the complete contract.
+Both live setters mark the selection pending, including an equal
+replacement, and attempt a wake if an attached waker exists. Neither returns
+the wake outcome or confirms immediate rendering. Request changes through
+these setters. Leave `take_theme_changed` to the runtime, since reading it
+consumes the pending flag.
 
-Sources at the recorded revision:
+The ordinary App frame path and UI worker share `publish_pending_theme`.
+Each consumes the pending selection once at its normal pre-layout cutoff.
+It compares the final requested Theme with the last published Theme using
+exact equality of the complete value, including colors, geometry,
+typography, density and material policy. An equal result adds no
+theme-caused layout, paint or composition work. Idle frames without a
+pending selection perform no full-theme comparison or traversal.
 
-- [AppConfig and AppContext](../../src/core/app.rs):
-  `with_theme` at line 9860, `set_theme` at line 8485,
-  `follow_system_theme` at line 8493 and `take_theme_changed` at line 8538;
-  `ScreenContext::set_theme` at line 8928.
-- [Ordinary App frame path](../../src/core/app/run.rs), notification
-  consumption at line 2195; [UI worker](../../src/core/app/ui_loop.rs),
-  corresponding consumption at line 799.
-- [WidgetTree](../../src/core/widget_tree.rs),
-  `mark_subtree_dirty` at line 3926; [Theme](../../src/core/theme.rs),
-  `toggle` at line 3498.
-- [HAL-012 §§5, 8 and 13](../specs/SPEC-HAL-012-Theming.md) for the governing
-  configuration, phase and ownership contract.
+| If a switch seems ineffective | What to check |
+| --- | --- |
+| Published Dark, then Light → the same Dark before publication | The final value equals the published one, so there is no theme-caused invalidation. |
+| Light is published in one frame, then Dark is requested for a later frame | Each actual change reaches publication separately. |
+| Following System, then explicitly selecting the currently published Theme | Following ends even though the appearance can stay identical. |
+
+A changed Theme invalidates paint and composition across the existing
+subtree. Layout stays conservative for each widget unless its
+`theme_change_requires_layout` guarantee proves its own layout inputs
+unaffected. Children, ancestors, changed constraints and other dirty work
+retain their independent requirements. Mounted widgets stay installed.
+A color change alone cannot establish that layout is unaffected.
+
+`Theme::toggle` changes a local value to the opposite stock Light/Dark
+configuration. It preserves **density and Button material policy only**.
+For custom palettes or typography, select the intended complete authored
+theme, then submit it through the context setter.
+
+The following links locate the implementation owners at this section's revision.
+
+- [AppConfig::with_theme](../../src/core/app.rs#L9789) selects startup appearance.
+  [AppContext's live setters and publication](../../src/core/app.rs#L8740-L8837)
+  own selection, following and comparison. The
+  [ScreenContext delegate](../../src/core/app.rs#L9299) uses the same setter.
+- The [App frame path](../../src/core/app/run.rs#L2383) and
+  [UI worker](../../src/core/app/ui_loop.rs#L704) call that publication owner.
+- [WidgetTree::invalidate_theme](../../src/core/widget_tree.rs#L4287-L4315)
+  applies subtree paint/composition and qualified local layout requirements.
+  The [Widget default](../../src/core/widget/mod.rs#L3700) requires layout.
+  [Theme::toggle](../../src/core/theme.rs#L3946) reconstructs the stock value.
+
+The governing boundaries are [HAL-012](../specs/SPEC-HAL-012-Theming.md)
+§§5, 8 and 13, [HAL-018 §20](../specs/SPEC-HAL-018-App-Framework.md#20-app-local-system-color-scheme-following-2026-12-02)
+and [scoped HAL-425E](../specs/SPEC-HAL-425E-Live-Theme-Publication-and-Layout-Invalidation.md#1-scope).
+
+From the repository root, `cargo test -p halcyon-rs hal425e_` checks the
+native default-feature path without opening an app.
+The [round-trip test](../../src/core/app/hal425e_theme_tests.rs#L157),
+`hal425e_equal_and_round_trip_selection_preserve_all_retained_work`, and the
+[qualified-layout test](../../src/core/app/hal425e_theme_tests.rs#L240),
+`hal425e_qualified_color_paint_and_real_metrics_use_existing_layout_owner`,
+cover equal requests, retained reuse, actual paint changes and layout
+requirements. The prior graphite qualification at
+`76c55cb6a315c1ef6f6007f0320d9720e7474858` passed nine tests on 2026-12-28.
+That state/retained-output evidence is separate from the historical
+startup-window observations below. This section adds source and link
+review, with no new test run or UI observation.
 
 ## Configuration authority and implementation evidence
 
@@ -368,7 +403,7 @@ to the superseded Draft “Theming 2.0” are not current architecture.
 | Application-owned startup and replacement configuration | **binding**: HAL-012 §§1, 5 and 8; existing HAL-002 owner boundaries | **implemented** for the described constructors and App configuration methods, at the exact source locators above. |
 | Stock light/dark and explicit density selection | **binding**: selected configuration under HAL-012 | **implemented**: current `DensityMode`, Theme constructors and `set_density`; density does not override explicit application allocations. |
 | Theme-selected Button material policy and admission seam | **binding**: HAL-012's adopted scoped extension of November 22, 2026 | **implemented** for the described Theme field and Button selection interface; complete target/rendering qualification is outside this guide. |
-| Runtime replacement retains mounted nodes and invalidates their layout, paint and composition | **binding**: HAL-012 §§5, 8 and 13; existing retained invalidation authority | **implemented**: current `AppContext::set_theme`, App/UI-worker notification consumption and `WidgetTree::mark_subtree_dirty`, located above. This is broad subtree invalidation. |
+| Live theme publication retains mounts and skips theme work for equal final values | **binding**: HAL-012 §§5, 8 and 13, HAL-018 §20 and scoped HAL-425E | **implemented** at the live section's pin: shared `publish_pending_theme` compares complete values. `WidgetTree::invalidate_theme` repaints the subtree and requests layout conservatively unless each owner qualifies preservation. |
 | Complete HAL-012 conformance | **binding**: adopted contract and explicit conformance requirements in §18 | **unknown** from this guide's bounded review. HAL-012 declares the complete contract not yet implemented; no whole-contract completion is claimed. |
 
 ## Consumer qualification
