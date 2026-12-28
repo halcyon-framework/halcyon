@@ -17,6 +17,25 @@ use crate::{
 ///
 /// Font size and color follow the theme unless overridden. Text selection is
 /// absent by default and can be installed with [`Self::with_selection_policy`].
+///
+/// For text derived from the current model, declare a source with
+/// [`ViewBuilder::label`](crate::core::composition::ViewBuilder::label).
+/// [`ViewBuilder::text`](crate::core::composition::ViewBuilder::text) declares
+/// literal text. Source computation and formatting precede checked equality.
+/// Choose [`View::required`](crate::core::composition::View::required) when
+/// later input depends on the output.
+///
+/// For an explicitly composed mount, use
+/// [`WidgetTree::set_label_text`](crate::core::widget_tree::WidgetTree::set_label_text)
+/// with its exact [`WidgetHandle`](crate::core::widget_tree::WidgetHandle).
+/// WidgetTree owns installed controls, and both View and explicit updates use
+/// that checked owner. It returns `Result<bool, WidgetAccessError>`.
+/// `Ok(true)` changes text, clears prior selection and requests local layout
+/// and paint. `Ok(false)` preserves equal text, selection and existing dirtiness.
+/// An access refusal returns the original
+/// [`WidgetAccessError`](crate::core::widget_tree::WidgetAccessError).
+/// Ordinary borrowed text is copied only on change. An owned `String` can move
+/// into the label, retaining the setter's existing selection-synchronization costs.
 pub struct Label {
     id: WidgetInternalId,
 
@@ -130,8 +149,8 @@ impl Label {
     ///
     /// Different text bytes clear the existing selection; identical text preserves it.
     ///
-    /// This method does not request layout or paint invalidation itself. Use the
-    /// tree's checked update owner when changing a mounted label.
+    /// This method does not request layout or paint invalidation itself. For a
+    /// mounted label, use [`WidgetTree::set_label_text`](crate::core::widget_tree::WidgetTree::set_label_text).
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
 

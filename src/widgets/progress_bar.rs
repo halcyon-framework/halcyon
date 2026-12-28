@@ -48,6 +48,21 @@ use crate::{
 /// and owns no timing, smoothing, task, or polling. Setters alone do not
 /// invalidate a mounted tree or request frames (SPEC-HAL-211).
 /// [`Default`] uses [`Self::new`].
+///
+/// For a model-driven value, declare an `f32` source with
+/// [`ViewBuilder::progress`](crate::core::composition::ViewBuilder::progress).
+/// A separate [`ViewBuilder::label`](crate::core::composition::ViewBuilder::label)
+/// can derive text from that same model. The built-in label configured with
+/// [`Self::with_label`] remains explicit owned text.
+///
+/// WidgetTree owns installed controls. Both View sources and explicit mounted
+/// updates use [`WidgetTree::set_progress_value`](crate::core::widget_tree::WidgetTree::set_progress_value).
+/// This checked owner validates the exact handle before property access and
+/// returns `Result<bool, WidgetAccessError>`. It compares effective clamped
+/// values using `f32` equality, including NaN remaining unequal. `Ok(true)`
+/// requests paint only. `Ok(false)` adds no invalidation and preserves existing
+/// dirty work. An error is the original
+/// [`WidgetAccessError`](crate::core::widget_tree::WidgetAccessError).
 pub struct ProgressBar {
     /// Widget identity allocated by construction.
     id: WidgetInternalId,
@@ -89,6 +104,9 @@ impl ProgressBar {
     ///
     /// This does not validate finiteness, emit a change, invalidate mounted
     /// geometry/paint, or request a new frame.
+    /// For a mounted bar, use
+    /// [`WidgetTree::set_progress_value`](crate::core::widget_tree::WidgetTree::set_progress_value)
+    /// for checked access and paint invalidation.
     pub fn set_value(&mut self, value: f32) {
         self.value = Self::clamp_value(value);
     }

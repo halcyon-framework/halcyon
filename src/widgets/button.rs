@@ -420,6 +420,15 @@ enum ButtonMaterialSelection {
 /// standalone text. Constructors use enabled policy, theme padding, centered
 /// captions and no local callback or binding. Managed action enrollment uses
 /// the same activation owner and requires authored local effects to be absent.
+///
+/// For a handler over View state, declare the button with
+/// [`ViewBuilder::button`](crate::core::composition::ViewBuilder::button) and
+/// [`ViewButton::on_click`](crate::core::composition::ViewButton::on_click).
+/// View stores `Fn(&mut M)` and calls it during existing command delivery and
+/// settlement. In this path the real Button captures only the weak command
+/// emitter and immutable mapping identity. An explicit custom Screen ordinarily
+/// uses [`Self::on_click`] to forward intent through
+/// [`LocalCommands`](crate::model::local_commands::LocalCommands).
 pub struct Button {
     id:               WidgetInternalId,
     enabled:          bool,
@@ -978,6 +987,13 @@ impl Button {
     ///
     /// If a boolean binding is also configured, the callback runs before its
     /// emission. Managed action enrollment requires both local effects to be absent.
+    ///
+    /// In a View, use [`ViewBuilder::button`](crate::core::composition::ViewBuilder::button)
+    /// and [`ViewButton::on_click`](crate::core::composition::ViewButton::on_click)
+    /// for an `Fn(&mut M)` handler at command delivery during settlement.
+    /// This primitive method installs `FnMut()` for local activation. Explicit
+    /// Screens ordinarily forward intent through
+    /// [`LocalCommands`](crate::model::local_commands::LocalCommands).
     pub fn on_click<F>(mut self, callback: F) -> Self
     where
         F: FnMut() + 'static,
