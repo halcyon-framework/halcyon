@@ -544,9 +544,33 @@ fn paint_marker(cx: &mut PaintContext, rect: RectF, marker: SectionBandMarker) {
     }
 }
 
+/// Adjacent graphite bands share a seam, then an interior highlight. The
+/// existing header bounds and text baseline stay fixed (SPEC-HAL-012 INV-012-GRAPHITE-PIXELS).
+pub(super) fn paint_header_rim(cx: &mut PaintContext, rect: RectF, highlight: Color, layer: u32) {
+    let px = cx.one_px();
+    if rect.height <= px || rect.width <= 0.0 {
+        return;
+    }
+    let mut y = rect.y;
+    if cx.theme.is_dark() {
+        y = (rect.y * cx.scale_factor).ceil() / cx.scale_factor;
+        if rect.bottom() - y < 2.0 * px {
+            return;
+        }
+        cx.scene
+            .push_rect(RectF::new(rect.x, y, rect.width, px), cx.theme.colors.borders.subtle, layer, None);
+        y += px;
+    }
+    cx.scene.push_rect(RectF::new(rect.x, y, rect.width, px), highlight, layer, None);
+}
+
 /// Projects the existing top and bottom structural rules onto the scene grid.
 fn paint_hairline(cx: &mut PaintContext, rect: RectF) {
     let sf = cx.scene.scale_factor();
+    if cx.theme.is_dark() {
+        paint_header_rim(cx, rect, cx.theme.colors.borders.highlight, LAYER_CONTENT + 1);
+        return;
+    }
     let top_y = snap_to_physical(rect.y, sf);
     let y = snap_to_physical(rect.y + rect.height - HAIRLINE, sf);
 

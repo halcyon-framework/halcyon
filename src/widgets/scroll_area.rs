@@ -3178,6 +3178,22 @@ impl ScrollArea {
         // SPEC-HAL-110 INV-VIEWPORT-CONTENT-ONLY keeps container bounds as the source for scrollbar placement.
         let (vertical, horizontal) = self.scrollbar_layouts(Size::new(rect.width, rect.height));
         let interactive = self.auto_hides_scrollbars() || self.scrollbar_fade_alpha > 0.01;
+        // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Preserve the existing custom
+        // thumb recipe and fade. A stock ridge pair occupies two physical pixels.
+        let graphite = cx.theme.is_dark()
+            && cx.theme.colors.scrollbars.thumb == cx.theme.stock_material_colors().scrollbars.thumb
+            && cx.theme.colors.scrollbars.thumb_hover == cx.theme.stock_material_colors().scrollbars.thumb_hover;
+        let ridge = if graphite { cx.one_px() } else { 1.0 };
+        let ridge_colors = |thumb_color: Color| {
+            if graphite {
+                return (cx.theme.colors.borders.subtle.with_alpha(thumb_color.a), cx.theme.colors.controls.border_hover.with_alpha(thumb_color.a));
+            }
+            let grip_color_dark =
+                Color::from_linear((thumb_color.r - 0.06).max(0.0), (thumb_color.g - 0.06).max(0.0), (thumb_color.b - 0.06).max(0.0), thumb_color.a);
+            let grip_color_light =
+                Color::from_linear((thumb_color.r + 0.06).min(1.0), (thumb_color.g + 0.06).min(1.0), (thumb_color.b + 0.06).min(1.0), thumb_color.a);
+            (grip_color_dark, grip_color_light)
+        };
 
         if let Some(layout) = vertical {
             let layout = layout.translated(rect.x, rect.y);
@@ -3207,7 +3223,7 @@ impl ScrollArea {
 
             // Only a positive count emits the prepared vertical ridge pairs.
             if grip_count > 0 {
-                let grip_spacing: f32 = 2.0;
+                let grip_spacing = 2.0 * ridge;
                 let grip_total_height = (grip_count as f32 - 1.0) * grip_spacing;
                 let grip_width = 6.0_f32.min(abs_thumb.width * 0.5);
                 let thumb_center_x = abs_thumb.x + abs_thumb.width / 2.0;
@@ -3215,17 +3231,14 @@ impl ScrollArea {
                 let grip_start_y = thumb_center_y - grip_total_height / 2.0;
                 let grip_x = thumb_center_x - grip_width / 2.0;
 
-                let grip_color_dark =
-                    Color::from_linear((thumb_color.r - 0.06).max(0.0), (thumb_color.g - 0.06).max(0.0), (thumb_color.b - 0.06).max(0.0), thumb_color.a);
-                let grip_color_light =
-                    Color::from_linear((thumb_color.r + 0.06).min(1.0), (thumb_color.g + 0.06).min(1.0), (thumb_color.b + 0.06).min(1.0), thumb_color.a);
+                let (grip_color_dark, grip_color_light) = ridge_colors(thumb_color);
 
                 for i in 0..grip_count {
                     let y = grip_start_y + i as f32 * grip_spacing;
                     cx.scene
-                        .push_rect(RectF::new(grip_x, y, grip_width, 1.0), grip_color_dark, LAYER_SCROLLBAR, cx.scene_key);
+                        .push_rect(RectF::new(grip_x, y, grip_width, ridge), grip_color_dark, LAYER_SCROLLBAR, cx.scene_key);
                     cx.scene
-                        .push_rect(RectF::new(grip_x, y + 1.0, grip_width, 1.0), grip_color_light, LAYER_SCROLLBAR, cx.scene_key);
+                        .push_rect(RectF::new(grip_x, y + ridge, grip_width, ridge), grip_color_light, LAYER_SCROLLBAR, cx.scene_key);
                 }
             }
         }
@@ -3258,7 +3271,7 @@ impl ScrollArea {
 
             // Only a positive count emits the prepared horizontal ridge pairs.
             if grip_count > 0 {
-                let grip_spacing: f32 = 2.0;
+                let grip_spacing = 2.0 * ridge;
                 let grip_total_width = (grip_count as f32 - 1.0) * grip_spacing;
                 let grip_height = 6.0_f32.min(abs_thumb.height * 0.5);
                 let thumb_center_x = abs_thumb.x + abs_thumb.width / 2.0;
@@ -3266,17 +3279,14 @@ impl ScrollArea {
                 let grip_start_x = thumb_center_x - grip_total_width / 2.0;
                 let grip_y = thumb_center_y - grip_height / 2.0;
 
-                let grip_color_dark =
-                    Color::from_linear((thumb_color.r - 0.06).max(0.0), (thumb_color.g - 0.06).max(0.0), (thumb_color.b - 0.06).max(0.0), thumb_color.a);
-                let grip_color_light =
-                    Color::from_linear((thumb_color.r + 0.06).min(1.0), (thumb_color.g + 0.06).min(1.0), (thumb_color.b + 0.06).min(1.0), thumb_color.a);
+                let (grip_color_dark, grip_color_light) = ridge_colors(thumb_color);
 
                 for i in 0..grip_count {
                     let x = grip_start_x + i as f32 * grip_spacing;
                     cx.scene
-                        .push_rect(RectF::new(x, grip_y, 1.0, grip_height), grip_color_dark, LAYER_SCROLLBAR, cx.scene_key);
+                        .push_rect(RectF::new(x, grip_y, ridge, grip_height), grip_color_dark, LAYER_SCROLLBAR, cx.scene_key);
                     cx.scene
-                        .push_rect(RectF::new(x + 1.0, grip_y, 1.0, grip_height), grip_color_light, LAYER_SCROLLBAR, cx.scene_key);
+                        .push_rect(RectF::new(x + ridge, grip_y, ridge, grip_height), grip_color_light, LAYER_SCROLLBAR, cx.scene_key);
                 }
             }
         }

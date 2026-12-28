@@ -489,17 +489,19 @@ impl MenuSurfaceOverlay {
 
             let z = geometry.z;
             let shadows = &cx.theme.shadows;
-            cx.scene.push_shadow(
-                geometry.rect,
-                0.0,
-                crate::core::paint::ShadowMode::Drop,
-                (0.0, shadows.popup_offset_y),
-                0.0,
-                shadows.popup_blur,
-                Color::from_srgb(0.0, 0.0, 0.0, shadows.popup_alpha),
-                z,
-                None,
-            );
+            if shadows.popup_alpha > 0.0 {
+                cx.scene.push_shadow(
+                    geometry.rect,
+                    0.0,
+                    crate::core::paint::ShadowMode::Drop,
+                    (0.0, shadows.popup_offset_y),
+                    0.0,
+                    shadows.popup_blur,
+                    Color::from_srgb(0.0, 0.0, 0.0, shadows.popup_alpha),
+                    z,
+                    None,
+                );
+            }
 
             cx.scene.push_rect(geometry.rect, cx.theme.colors.surfaces.level3, z + 1, None);
             cx.scene

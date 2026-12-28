@@ -4781,7 +4781,12 @@ impl WidgetTree {
         self.dismiss_nonmodal_popup_for_press_in_root(point, target, None);
     }
 
-    pub(crate) fn dismiss_nonmodal_popup_for_press_in_root(&mut self, point: Point, target: Option<TreeWidgetId>, root: Option<NodeId>) {
+    pub(crate) fn dismiss_nonmodal_popup_for_press_in_root(
+        &mut self,
+        point: Point,
+        target: Option<TreeWidgetId>,
+        root: Option<NodeId>,
+    ) -> Option<TreeWidgetId> {
         // Follow the same order as overlay hit testing. A covering region
         // already owns this point, including an existing modal backdrop.
         for index in (0..self.overlay_hit_regions.len()).rev() {
@@ -4810,9 +4815,10 @@ impl WidgetTree {
             }
 
             if self.dismiss_nonmodal_popup(region.widget_id) {
-                break;
+                return Some(region.widget_id);
             }
         }
+        None
     }
 
     pub(crate) fn dismiss_nonmodal_popup(&mut self, owner: TreeWidgetId) -> bool {

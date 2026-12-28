@@ -1859,11 +1859,7 @@ impl<S: DataSource> ListView<S> {
 
         if let Some(recipe) = &bands {
             cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, HEADER_CHROME_LAYER, None);
-            let px = cx.one_px();
-            if self.header_height > px {
-                cx.scene
-                    .push_rect(RectF::new(rect.x, rect.y, rect.width, px), recipe.header_highlight, HEADER_HIGHLIGHT_LAYER, None);
-            }
+            crate::widgets::section_surfaces::paint_header_rim(cx, header_rect, recipe.header_highlight, HEADER_HIGHLIGHT_LAYER);
         } else {
             cx.scene.push_rect(header_rect, header_background, HEADER_CHROME_LAYER, None);
         }

@@ -33,6 +33,62 @@ use crate::{
     widgets::composite_edit_host::{CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation, CompositeHostStep},
 };
 
+/// Whole-control hover shared by sliders and the stepper. Retained Paint
+/// can skip a Timeline sample. Update publishes changes through the terminal
+/// return to rest (SPEC-HAL-354 §3, SPEC-HAL-012 INV-012-GRAPHITE-THUMB
+/// and INV-012-GRAPHITE-MICROCONTRAST).
+#[derive(Default)]
+pub(super) struct NumericHover {
+    pub(super) value: f32,
+
+    /// The requested endpoint also covers a terminal sample retired before Update.
+    transition: Option<(TransitionHandle, f32)>,
+}
+
+impl NumericHover {
+    pub(super) fn set_hovered(&mut self, cx: &mut EventContext, hovered: bool) {
+        if let Some((previous, _)) = self.transition.take() {
+            cx.cancel_animation(previous);
+        }
+        let target = if hovered { 1.0 } else { 0.0 };
+        if self.value == target {
+            return;
+        }
+
+        let easing = if hovered { Easing::EaseOut } else { Easing::EaseIn };
+        if let Some(handle) = cx.start_animation(Animation::new(self.value, target, 0.08, easing)) {
+            self.transition = Some((handle, target));
+        } else {
+            // The hover notification itself already invalidates this control.
+            self.value = target;
+        }
+    }
+
+    pub(super) fn needs_update(&self) -> bool {
+        self.transition.is_some()
+    }
+
+    pub(super) fn update(&mut self, cx: &mut UpdateContext) {
+        use crate::core::animation::AnimationSample;
+
+        let Some((handle, target)) = self.transition.take() else { return };
+        let next = match cx.sample_animation::<f32>(handle) {
+            Some(AnimationSample::Active(value)) => {
+                self.transition = Some((handle, target));
+                value
+            }
+            Some(AnimationSample::Completed(value)) => value,
+            Some(AnimationSample::Cancelled) => return,
+            Some(AnimationSample::Missing) | None => target,
+            Some(AnimationSample::TypeMismatch) => panic!("Slider hover handle must contain f32"),
+        };
+        if next != self.value {
+            self.value = next;
+            cx.invalidate_paint();
+        }
+    }
+}
+
 /// Paint the shared recessed Track well from the caller's existing geometry/Z.
 /// Gradient stops are ordinary scene data allocated here; this is not a geometry
 /// owner or an allocation-free implementation of HAL210 INV-H2.
@@ -51,7 +107,7 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
                 },
                 ColorStop {
                     offset: 1.0,
-                    color:  colors.borders.highlight,
+                    color:  cx.theme.track_well_lip(),
                 },
             ],
             p0:    (0.0, 0.0),
@@ -64,6 +120,11 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
     let edge = cx.one_px().min(rect.height * 0.5).min(rect.width * 0.5);
     let inner = RectF::new(rect.x + edge, rect.y + edge, (rect.width - 2.0 * edge).max(0.0), (rect.height - 2.0 * edge).max(0.0));
     if inner.width > 0.0 && inner.height > 0.0 {
+        if cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some() {
+            cx.scene
+                .push_rounded_rect(inner, cx.theme.inactive_track_color(), RoundedCorners::uniform((radius - edge).max(0.0)), z + 1, None);
+            return;
+        }
         cx.scene.push_gradient_rect(
             inner,
             (radius - edge).max(0.0),
@@ -88,10 +149,10 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
     }
 }
 
-/// Paint the supplied fill at its existing Z: flat when disabled, gradient otherwise.
+/// Paint the supplied fill at its existing Z. Disabled and stock graphite fills are flat.
 /// The enabled recipe constructs its existing stop Vec; it changes no value/input.
 pub(crate) fn paint_track_fill(cx: &mut PaintContext, rect: RectF, radius: f32, color: Color, disabled: bool, z: ZIndex) {
-    if disabled {
+    if disabled || (cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some()) {
         cx.scene.push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
         return;
     }
@@ -133,11 +194,14 @@ pub(crate) fn paint_track_thumb(cx: &mut PaintContext, rect: RectF, color: Color
     paint_track_thumb_with_edge(cx, rect, color, color, pressed, disabled, z);
 }
 
-/// Append the stock contact shadow and thumb material on successive caller-owned Zs.
-pub(super) fn paint_stock_track_thumb(cx: &mut PaintContext, rect: RectF, recipe: crate::core::theme::SliderTrackRecipe, shadow_layer: ZIndex) {
-    let (offset, blur, color) = cx.theme.control_contact_shadow();
-    cx.paint_drop_shadow_spread(rect, rect.height * 0.5, offset, 0.0, blur, color, shadow_layer);
-    paint_track_thumb_with_edge(cx, rect, recipe.thumb, recipe.thumb_edge, false, false, shadow_layer + 1);
+/// Append the optional contact shadow and stock thumb on successive caller-owned Zs.
+pub(super) fn paint_stock_track_thumb(cx: &mut PaintContext, rect: RectF, recipe: crate::core::theme::SliderTrackRecipe, hover: f32, shadow_layer: ZIndex) {
+    if let Some((offset, blur, color)) = cx.theme.control_contact_shadow() {
+        cx.paint_drop_shadow_spread(rect, rect.height * 0.5, offset, 0.0, blur, color, shadow_layer);
+    }
+    // SPEC-HAL-012 INV-012-GRAPHITE-THUMB. Hover affects only the existing disk's ink.
+    let fill = recipe.thumb.lerp(recipe.thumb_hover, hover);
+    paint_track_thumb_with_edge(cx, rect, fill, recipe.thumb_edge, false, false, shadow_layer + 1);
 }
 
 /// Paint the existing bounded stock authority mark within the supplied thumb.
@@ -148,6 +212,11 @@ pub(super) fn paint_stock_track_indicator(cx: &mut PaintContext, thumb: RectF, r
         return;
     }
 
+    if cx.theme.is_dark() && cx.theme.ordinary_control_focus() {
+        // SPEC-HAL-012 INV-012-GRAPHITE-FOCUS. The current thumb keeps its
+        // position and center mark even when Capture takes a second pixel.
+        cx.paint_control_focus(thumb, thumb.height * 0.5, f32::INFINITY, cx.has_capture(), z);
+    }
     let center = thumb.center();
     let rect = RectF::new(center.x - diameter * 0.5, center.y - diameter * 0.5, diameter, diameter);
     cx.scene
@@ -164,6 +233,7 @@ pub(super) fn paint_track_thumb_with_edge(cx: &mut PaintContext, rect: RectF, co
         return;
     }
 
+    let flat = cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some_and(|recipe| recipe.thumb_edge == edge_color);
     cx.scene.push_gradient_rect(
         rect,
         radius,
@@ -172,11 +242,11 @@ pub(super) fn paint_track_thumb_with_edge(cx: &mut PaintContext, rect: RectF, co
             stops: vec![
                 ColorStop {
                     offset: 0.0,
-                    color:  edge_color.darken(0.12),
+                    color:  if flat { edge_color } else { edge_color.darken(0.12) },
                 },
                 ColorStop {
                     offset: 1.0,
-                    color:  edge_color.darken(0.32),
+                    color:  if flat { edge_color } else { edge_color.darken(0.32) },
                 },
             ],
             p0:    (0.0, 0.0),
@@ -189,6 +259,11 @@ pub(super) fn paint_track_thumb_with_edge(cx: &mut PaintContext, rect: RectF, co
     let edge = cx.one_px().min(radius);
     let inner = RectF::new(rect.x + edge, rect.y + edge, (rect.width - 2.0 * edge).max(0.0), (rect.height - 2.0 * edge).max(0.0));
     if inner.width > 0.0 && inner.height > 0.0 {
+        if flat {
+            cx.scene
+                .push_rounded_rect(inner, color, RoundedCorners::uniform((radius - edge).max(0.0)), z + 1, None);
+            return;
+        }
         cx.scene.push_gradient_rect(
             inner,
             (radius - edge).max(0.0),
@@ -450,11 +525,8 @@ pub struct Slider {
     /// Painted grid-snapped diameter used by legacy unaligned mapping.
     cached_thumb_snapped: Cell<f32>,
 
-    /// Current legacy non-Track hover presentation sample.
-    hover_t: Cell<f32>,
-
-    /// Existing Timeline handle sampled by Paint for hover presentation.
-    hover_anim: Cell<Option<TransitionHandle>>,
+    /// Existing hover sample shared by the round thumb and the other display styles.
+    hover: NumericHover,
 
     /// Existing non-Track drag-demand handle; no new clock is introduced.
     drag_anim: Cell<Option<TransitionHandle>>,
@@ -636,8 +708,7 @@ impl Slider {
             cached_part_width: 0.0,
             cached_paint_width: Cell::new(0.0),
             cached_thumb_snapped: Cell::new(0.0),
-            hover_t: Cell::new(0.0),
-            hover_anim: Cell::new(None),
+            hover: NumericHover::default(),
             drag_anim: Cell::new(None),
             thumb_render_t: Cell::new(0.0),
             thumb_anim: Cell::new(None),
@@ -903,7 +974,7 @@ impl Slider {
 
         if let (Some(label_text), Some(label_rect)) = (&self.label, self.label_rect()) {
             let run = cx.text_engine.shape(label_text, theme.typography.font_size);
-            let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            let text_color = theme.field_caption_color(self.state.disabled);
             cx.text_engine
                 .draw(&run, rect.x + label_rect.x, rect.y + label_rect.y, text_color, LAYER_CONTENT, cx.scene);
         }
@@ -1091,7 +1162,7 @@ impl Slider {
         let thumb_color = if self.state.disabled { theme.colors.typography.muted } else { accent };
 
         if let Some(recipe) = recipe.filter(|_| !self.state.disabled) {
-            paint_stock_track_thumb(cx, thumb_rect, recipe, 5);
+            paint_stock_track_thumb(cx, thumb_rect, recipe, self.hover.value, 5);
         } else {
             paint_track_thumb(cx, thumb_rect, thumb_color, false, self.state.disabled, 5);
         }
@@ -1165,7 +1236,7 @@ impl Slider {
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
-                let blend = self.hover_t.get().max(focus_emphasis);
+                let blend = self.hover.value.max(focus_emphasis);
                 accent.lerp(accent_hover, blend)
             };
             paint_track_fill(cx, fill_rect, 0.0, fill_color, self.state.disabled, 3);
@@ -1214,7 +1285,7 @@ impl Slider {
         let fill_color = if self.state.disabled {
             theme.colors.borders.default
         } else {
-            let blend = self.hover_t.get().max(focus_emphasis);
+            let blend = self.hover.value.max(focus_emphasis);
             accent.lerp(accent_hover, blend)
         };
 
@@ -1567,17 +1638,9 @@ impl Widget for Slider {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Consume hover and focus animations
+        // Consume the thumb position animation.
         {
             let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            if let Some(handle) = self.hover_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.hover_t.set(value);
-                } else {
-                    self.hover_anim.set(None);
-                }
-            }
-
             if let Some(handle) = self.thumb_anim.get() {
                 if let Some(value) = cx.get_animation::<f32>(handle) {
                     self.thumb_render_t.set(value);
@@ -1998,56 +2061,27 @@ impl Widget for Slider {
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
-        if self.state.disabled || self.display_style == TrackDisplayStyle::Track {
-            return;
-        }
-
-        let anim = Animation {
-            from:     self.hover_t.get(),
-            to:       1.0,
-            duration: 0.08,
-            easing:   Easing::EaseOut,
-        };
-
-        if let Some(handle) = cx.start_animation(anim) {
-            self.hover_anim.set(Some(handle));
-        } else {
-            self.hover_t.set(1.0);
-            self.hover_anim.set(None);
+        // Use the ordinary control hover transition for Track as well. The
+        if !self.state.disabled {
+            self.hover.set_hovered(cx, true);
         }
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
-        if self.display_style == TrackDisplayStyle::Track {
-            return;
-        }
-
-        let anim = Animation {
-            from:     self.hover_t.get(),
-            to:       0.0,
-            duration: 0.08,
-            easing:   Easing::EaseIn,
-        };
-
-        if let Some(handle) = cx.start_animation(anim) {
-            self.hover_anim.set(Some(handle));
-        } else {
-            self.hover_t.set(0.0);
-            self.hover_anim.set(None);
-        }
+        self.hover.set_hovered(cx, false);
     }
 
     fn on_mount(&mut self) {
-        self.hover_t.set(0.0);
-        self.hover_anim.set(None);
+        self.hover = NumericHover::default();
         self.retiring_thumb_animations.clear();
     }
 
     fn needs_update(&self) -> bool {
-        !self.retiring_thumb_animations.is_empty()
+        self.hover.needs_update() || !self.retiring_thumb_animations.is_empty()
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.hover.update(cx);
         if self
             .retiring_thumb_animations
             .first()

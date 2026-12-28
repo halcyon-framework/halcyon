@@ -397,8 +397,7 @@ impl Widget for ColorPickerField {
             |chrome| (chrome.border_color, chrome.border_width),
         );
 
-        if material {
-            let (offset, blur, color) = t.control_contact_shadow();
+        if let Some((offset, blur, color)) = t.control_contact_shadow().filter(|_| material) {
             cx.paint_drop_shadow_spread(rect, geom.swatch_radius, offset, 0.0, blur, color, 1);
         }
 
@@ -412,6 +411,8 @@ impl Widget for ColorPickerField {
             border_color,
             if material && matches!(state, ControlChromeState::Idle | ControlChromeState::Disabled) {
                 cx.one_px()
+            } else if material && t.is_dark() && t.ordinary_control_focus() {
+                crate::widgets::text_field::graphite_input_edge(cx, rect.width.min(rect.height))
             } else if material {
                 (border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
             } else {
@@ -460,8 +461,9 @@ impl Widget for ColorPickerField {
 
         cx.scene.begin_clip(RectF::new(0.0, 0.0, viewport_w, viewport_h), None);
         if let Some(recipe) = material.as_ref() {
-            let (offset, blur, color) = cx.theme.control_contact_shadow();
-            cx.paint_drop_shadow_spread(popup_rect, radius, offset, 0.0, blur, color, LAYER_OVERLAY);
+            if let Some((offset, blur, color)) = cx.theme.control_contact_shadow() {
+                cx.paint_drop_shadow_spread(popup_rect, radius, offset, 0.0, blur, color, LAYER_OVERLAY);
+            }
             Self::paint_plate(cx, popup_rect, radius, &recipe.surface, LAYER_OVERLAY + 1);
         } else {
             cx.scene.push_rect(popup_rect, cx.theme.colors.surfaces.content, LAYER_OVERLAY + 1, None);

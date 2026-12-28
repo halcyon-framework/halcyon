@@ -370,6 +370,9 @@ mod tests {
         screen.engine.alpha.history = None;
         let cpu_sparkline = tree.resolve_widget(&screen.metric_cards[0].sparkline).unwrap();
         assert!(!tree.node(cpu_sparkline).unwrap().dirty_paint);
+        let clamped = status_nodes[1];
+        assert_eq!(tree.read_widget(&screen.status_bars[1], ProgressBar::value).unwrap(), 0.0);
+        assert!(!tree.node(clamped).unwrap().dirty_paint && !tree.node(clamped).unwrap().dirty_layout);
         screen.update_values(&mut tree);
         for &node in &nodes {
             assert!(tree.node(node).unwrap().dirty_paint);
@@ -377,7 +380,9 @@ mod tests {
         }
         for &node in &projected_nodes {
             let entry = tree.node(node).unwrap();
-            assert!(entry.dirty_paint);
+            // The second status bar goes from -1 to -0.5. Both clamp to zero
+            // (SPEC-HAL-407 INV-407-PROPERTY-EFFECTIVE, INV-407-PROPERTY-QUIET).
+            assert_eq!(entry.dirty_paint, node != clamped);
             assert!(!entry.dirty_layout);
         }
 

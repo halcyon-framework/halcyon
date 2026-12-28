@@ -530,11 +530,7 @@ impl Widget for PropertyEditor {
         let bands = theme.data_view_band_recipe();
         if let Some(recipe) = &bands {
             cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, LAYER_CONTENT, None);
-            let px = cx.one_px();
-            if header_h > px {
-                cx.scene
-                    .push_rect(RectF::new(rect.x, rect.y, rect.width, px), recipe.header_highlight, LAYER_CONTENT + 1, None);
-            }
+            crate::widgets::section_surfaces::paint_header_rim(cx, header_rect, recipe.header_highlight, LAYER_CONTENT + 1);
         } else {
             cx.scene.push_rect(header_rect, theme.colors.list.header_background, LAYER_CONTENT, None);
         }

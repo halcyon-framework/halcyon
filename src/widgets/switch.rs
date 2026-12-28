@@ -520,15 +520,16 @@ impl Switch {
         }
 
         if let Some(thumb) = self.rounded_thumb(cx, track) {
-            let (offset, blur, color) = theme.control_contact_shadow();
             let fill = if self.state.disabled {
                 recipe.thumb.lerp(theme.colors.typography.muted, 0.2)
             } else {
-                recipe.thumb
+                recipe.thumb.lerp(recipe.thumb_hover, self.hover_t.clamp(0.0, 1.0))
             };
 
             cx.scene.begin_clip(track, Some(corners));
-            cx.paint_drop_shadow_spread(thumb, thumb.height * 0.5, offset, 0.0, blur, color, LAYER_CONTENT + 2);
+            if let Some((offset, blur, color)) = theme.control_contact_shadow() {
+                cx.paint_drop_shadow_spread(thumb, thumb.height * 0.5, offset, 0.0, blur, color, LAYER_CONTENT + 2);
+            }
             paint_track_thumb_with_edge(cx, thumb, fill, recipe.thumb_edge, self.state.active && !self.state.disabled, false, LAYER_CONTENT + 3);
             cx.scene.end_clip();
         }
@@ -674,7 +675,11 @@ impl Widget for Switch {
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
 
-            let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            let text_color = if self.appearance.is_some() && !self.state.disabled {
+                theme.colors.typography.primary
+            } else {
+                theme.field_caption_color(self.state.disabled)
+            };
             cx.text_engine.draw(run, label_x, label_y, text_color, LAYER_CONTENT + 3, cx.scene);
         }
     }

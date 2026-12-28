@@ -7,7 +7,6 @@
 use halcyon::{
     core::{
         app::{App, AppConfig, ChildWindowPaintContext, ChildWindowSceneState, Screen, ScreenContext, ScreenFrameContext},
-        appearance::ButtonMaterialPolicy,
         composition::{SharedSurfaceEdge, flex, mount, shared_surface, widget},
         event::{FusedInputEvent, WindowId},
         layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult},
@@ -1979,8 +1978,8 @@ mod tests {
     }
 
     #[test]
-    fn showcase_selects_sdf_v3_at_default_and_explicit_densities() {
-        use halcyon::core::{event::UiInteractionPolicy, theme::DensityMode};
+    fn showcase_selects_stock_dark_at_default_and_explicit_densities() {
+        use halcyon::core::{appearance::ButtonMaterialPolicy, event::UiInteractionPolicy, theme::DensityMode};
         use std::ffi::OsString;
 
         let default = showcase_app_config(std::iter::empty::<OsString>());
@@ -2017,13 +2016,13 @@ mod tests {
             (&compact_then_regular, DensityMode::Compact),
             (&regular_then_compact, DensityMode::Compact),
         ] {
-            let recipe = Theme::light_with_density(density);
+            let recipe = Theme::dark_with_density(density);
             assert_eq!(config.theme.density, density);
-            assert_eq!(config.theme.button_material_policy, ButtonMaterialPolicy::SdfV3);
+            assert_eq!(config.theme.button_material_policy, ButtonMaterialPolicy::Standard);
             assert_eq!(config.title, "Halcyon \u{2014} Showcase");
             assert_eq!((config.width, config.height), (780.0, 900.0));
             assert!(!config.fullscreen);
-            assert!(!config.theme.is_dark());
+            assert!(config.theme.is_dark());
             assert_eq!(config.ui_interaction_policy, UiInteractionPolicy::NavigationAndCapture);
             assert_eq!(config.ui_scale.get(), 1.0);
             assert_eq!(config.theme.typography.font_size, 13.0);
@@ -2087,7 +2086,6 @@ fn showcase_app_config(args: impl IntoIterator<Item = std::ffi::OsString>) -> Ap
     if let Some((_, density)) = density {
         theme.set_density(density);
     }
-    theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
     config.with_theme(theme)
 }
 

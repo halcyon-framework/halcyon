@@ -212,7 +212,7 @@ pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Opti
         let hover = if state.disabled { 0.0 } else { hover_t };
         let pressed = if state.active { 1.0 } else { 0.0 };
         let mut recipe = theme.checkbox_recipe(0.0, hover, pressed, state.disabled);
-        if !state.disabled {
+        if !state.disabled && (!theme.is_dark() || (focused && !stock_focus)) {
             recipe.edge = if state.active || (focused && !stock_focus) {
                 theme.colors.borders.focus
             } else {
@@ -220,8 +220,9 @@ pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Opti
             };
         }
 
-        let (offset, blur, color) = theme.control_contact_shadow();
-        cx.paint_drop_shadow_spread(circle_rect, outer_radius, offset, 0.0, blur, color, LAYER_CONTENT);
+        if let Some((offset, blur, color)) = theme.control_contact_shadow() {
+            cx.paint_drop_shadow_spread(circle_rect, outer_radius, offset, 0.0, blur, color, LAYER_CONTENT);
+        }
         paint_binary_indicator(cx, circle_rect, outer_radius, &recipe, LAYER_CONTENT + 1);
         if stock_focus && focused && !cx.has_capture() {
             cx.paint_control_focus(circle_rect, outer_radius, geom.checkmark_inset, false, LAYER_CONTENT + 5);
@@ -268,7 +269,7 @@ pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Opti
         let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
         let label_y = baseline_y - metrics.ascent;
 
-        let text_color = if state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+        let text_color = theme.field_caption_color(state.disabled);
         cx.text_engine.draw(&run, label_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
     }
 }

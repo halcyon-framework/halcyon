@@ -28,12 +28,15 @@ use crate::{
         paragraph::TextAlign,
         text_engine::compute_control_text_baseline_y,
         theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
-        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
     model::form_binder::{BindingKey, ChangeWriter},
     utils::id::WidgetInternalId,
-    widgets::composite_edit_host::{CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation, CompositeHostStep},
+    widgets::{
+        composite_edit_host::{CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation, CompositeHostStep},
+        slider::NumericHover,
+    },
 };
 
 const SPIN_BOX_TEXT_LAYER: ZIndex = LAYER_CONTENT + 5;
@@ -237,13 +240,10 @@ pub struct SpinBox {
     pressed_region: Option<HitRegion>,
 
     /// Current engine-projected hover amount; never a numeric value transition.
-    hover_t: Cell<f32>,
+    hover: NumericHover,
 
     /// Host hover fact used by the integrated appearance.
     cell_hovered: bool,
-
-    /// Existing engine-owned hover transition, when one was admitted.
-    hover_anim: Cell<Option<TransitionHandle>>,
 
     /// Current engine-projected focus amount.
     focus_t: Cell<f32>,
@@ -406,9 +406,8 @@ impl SpinBox {
             cached_font_size:            13.0,
             cached_text_field_padding_x: 0.0,
             pressed_region:              None,
-            hover_t:                     Cell::new(0.0),
+            hover:                       NumericHover::default(),
             cell_hovered:                false,
-            hover_anim:                  Cell::new(None),
             focus_t:                     Cell::new(0.0),
             focus_anim:                  Cell::new(None),
             editing_field:               CompositeEditorState::new(TextAlign::Center, CompositeEditorFilter::Integer),
@@ -506,8 +505,7 @@ impl SpinBox {
             self.state.focused = false;
 
             self.cell_hovered = false;
-            self.hover_t.set(0.0);
-            self.hover_anim.set(None);
+            self.hover = NumericHover::default();
             self.focus_t.set(0.0);
             self.focus_anim.set(None);
         }
@@ -767,16 +765,9 @@ impl Widget for SpinBox {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Consume hover and focus animations
+        // Consume the existing focus animation.
         {
             let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            if let Some(handle) = self.hover_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.hover_t.set(value);
-                } else {
-                    self.hover_anim.set(None);
-                }
-            }
             if let Some(handle) = self.focus_anim.get() {
                 if let Some(value) = cx.get_animation::<f32>(handle) {
                     self.focus_t.set(value);
@@ -838,7 +829,8 @@ impl Widget for SpinBox {
 
         let cell_integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let defaults = theme.stock_material_colors();
-        let shell_style = theme.input_chrome(button_state);
+        let perimeter = !cell_integrated && theme.is_dark() && theme.ordinary_control_focus() && theme.has_input_surface_recipe(&field_style);
+        let shell_style = if perimeter { theme.ordinary_input_chrome(field_state) } else { theme.input_chrome(button_state) };
         let recipe = (!cell_integrated
             && theme.colors.controls.background == defaults.controls.background
             && theme.colors.surfaces.content == defaults.surfaces.content)
@@ -876,7 +868,7 @@ impl Widget for SpinBox {
                 cx,
                 RectF::new(rect.x, rect.y, control_width, rect.height),
                 &shell_style,
-                false,
+                perimeter && matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured),
                 Some(recipe),
             );
 
@@ -893,6 +885,9 @@ impl Widget for SpinBox {
                             && let Some(color) = pressed_bg
                         {
                             cx.scene.push_rect(compartment, color, LAYER_CONTENT + 4, None);
+                        } else if perimeter && !disabled && self.hover.value > 0.0 {
+                            let fill = shell_style.affordance.lerp(theme.colors.controls.background_hover, self.hover.value);
+                            cx.scene.push_rect(compartment, fill, LAYER_CONTENT + 4, None);
                         } else {
                             cx.scene.push_gradient_rect(compartment, 0.0, &recipe.affordance, LAYER_CONTENT + 4, None);
                         }
@@ -903,11 +898,23 @@ impl Widget for SpinBox {
                         }
                     }
                 }
-
                 cx.scene.end_clip();
+                if perimeter && !disabled {
+                    for (span, region) in [(face.x..val_x, HitRegion::Decrement), (inc_x..face.right(), HitRegion::Increment)] {
+                        crate::widgets::text_field::paint_affordance_edges(
+                            cx,
+                            face,
+                            radius,
+                            span,
+                            self.hover.value,
+                            self.pressed_region == Some(region),
+                            LAYER_CONTENT + 5,
+                        );
+                    }
+                }
             }
 
-            if matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured) {
+            if !perimeter && matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured) {
                 let cue = theme.ordinary_input_chrome(field_state).chrome;
                 let padding = theme.geometry.text_field.padding_x;
                 let left = snap_to_physical(val_x + padding, scale).max(face.x);
@@ -1045,7 +1052,7 @@ impl Widget for SpinBox {
                 let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                 let run = cx.text_engine.shape(label_text, font_size);
                 let label_y = baseline_y - metrics.ascent;
-                let label_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+                let label_color = theme.field_caption_color(self.state.disabled);
 
                 if let Some(clip) = label_clip {
                     cx.scene.begin_clip(clip, None);
@@ -1345,45 +1352,26 @@ impl Widget for SpinBox {
         }
 
         self.cell_hovered = true;
-
-        let anim = Animation {
-            from:     self.hover_t.get(),
-            to:       1.0,
-            duration: 0.08,
-            easing:   Easing::EaseOut,
-        };
-
-        if let Some(handle) = cx.start_animation(anim) {
-            self.hover_anim.set(Some(handle));
-        } else {
-            self.hover_t.set(1.0);
-            self.hover_anim.set(None);
-        }
+        self.hover.set_hovered(cx, true);
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.cell_hovered = false;
-
-        let anim = Animation {
-            from:     self.hover_t.get(),
-            to:       0.0,
-            duration: 0.08,
-            easing:   Easing::EaseIn,
-        };
-
-        if let Some(handle) = cx.start_animation(anim) {
-            self.hover_anim.set(Some(handle));
-        } else {
-            self.hover_t.set(0.0);
-            self.hover_anim.set(None);
-        }
+        self.hover.set_hovered(cx, false);
     }
 
     fn on_mount(&mut self) {
-        self.hover_t.set(0.0);
-        self.hover_anim.set(None);
+        self.hover = NumericHover::default();
         self.focus_t.set(0.0);
         self.focus_anim.set(None);
+    }
+
+    fn needs_update(&self) -> bool {
+        self.hover.needs_update()
+    }
+
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.hover.update(cx);
     }
 
     fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {

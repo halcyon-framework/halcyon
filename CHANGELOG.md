@@ -11,6 +11,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.299.0-beta] - 2026-12-28
+
+- Start ordinary applications in graphite Dark with flat control faces, fine physical edges and steel-blue focus cues. Explicit Light, system theme following and Button material choices remain available.
+- Give stock Dark controls silver range thumbs, deeper value wells and distinct field captions. Use `Label::with_color_role` for text that follows the current theme.
+- Release keyboard capture when an outside press dismisses its popup. The same press can still reach the next control.
+
 ## [0.298.0-beta] - 2026-12-28
 
 - Add declarative Views for ordinary Screens and mounted components. Declare button handlers, label sources and progress values once and use the existing bounded command and projection owners.

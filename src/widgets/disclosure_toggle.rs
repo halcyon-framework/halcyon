@@ -181,7 +181,8 @@ impl Widget for DisclosureToggle {
 
         // Cover the guides inside the current disclosure box.
         let plate = RectF::new(bx, by, box_size, box_size);
-        let recipe = cx.theme.data_view_disclosure_recipe();
+        let hover_alpha = if self.state == ToggleState::Pressed { 0.0 } else { self.hover_t.get() };
+        let recipe = cx.theme.data_view_disclosure_recipe(hover_alpha, self.pressed_t.get());
         let mechanical = recipe.is_some();
         let radius = 1.5_f32.min(box_size * 0.5);
 
@@ -213,7 +214,6 @@ impl Widget for DisclosureToggle {
         }
 
         // Pressed visuals suppress the hover overlay without changing its sample.
-        let hover_alpha = if self.state == ToggleState::Pressed { 0.0 } else { self.hover_t.get() };
         for (index, (progress, tint, max_alpha)) in [
             (self.pressed_t.get(), Color::BLACK, cx.theme.styles.pressed.max_alpha),
             (hover_alpha, Color::WHITE, cx.theme.styles.hover.max_alpha),
@@ -221,7 +221,7 @@ impl Widget for DisclosureToggle {
         .into_iter()
         .enumerate()
         {
-            if progress > 0.001 {
+            if progress > 0.001 && !(mechanical && cx.theme.is_dark()) {
                 let color = tint.with_alpha(progress * progress * max_alpha);
 
                 if mechanical {

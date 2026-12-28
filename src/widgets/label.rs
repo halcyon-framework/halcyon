@@ -13,9 +13,27 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
+/// Theme color used by a [`Label`] without a literal [`Label::color`] override.
+///
+/// The current theme supplies the foreground on each paint, including selected
+/// text. Changing the theme's colors preserves text metrics (SPEC-HAL-011 INV-011-LABEL-COLOR-ROLE).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelColorRole {
+    /// Ordinary text and values. This is the default.
+    #[default]
+    Primary,
+
+    /// A field caption or supporting explanation.
+    Secondary,
+
+    /// Muted information.
+    Muted,
+}
+
 /// Read-only text measured and painted through the shared text engine.
 ///
-/// Font size and color follow the theme unless overridden. Text selection is
+/// Font size and color follow the theme unless overridden. Use [`Self::with_color_role`]
+/// for a caption that follows theme changes. Text selection is
 /// absent by default and can be installed with [`Self::with_selection_policy`].
 ///
 /// For text derived from the current model, declare a source with
@@ -46,9 +64,10 @@ pub struct Label {
     /// An explicit style installed with [`Self::with_typography`] takes precedence.
     pub size: Option<f32>,
 
-    /// Text-color override; `None` uses `theme.colors.typography.primary`.
+    /// Literal foreground. With `None`, the current [`LabelColorRole`] supplies the color.
     pub color: Option<Color>,
 
+    color_role:     LabelColorRole,
     typography:     Option<crate::core::paragraph::TextStyle>,
     paint_disabled: bool,
 
@@ -114,7 +133,8 @@ impl Label {
             id:                 WidgetInternalId::new(),
             text:               text.into(),
             size:               None, // Default: use theme.typography.font_size
-            color:              None, // Default: use theme.colors.typography.primary
+            color:              None,
+            color_role:         LabelColorRole::Primary,
             typography:         None,
             paint_disabled:     false,
             resolved_font_size: 13.0, // EnterpriseGrid baseline (synced in layout)
@@ -136,6 +156,15 @@ impl Label {
     /// Explicit typography still takes precedence over this size.
     pub fn with_size(mut self, size: f32) -> Self {
         self.size = Some(size);
+        self
+    }
+
+    /// Select a theme-relative foreground without changing the text or its metrics.
+    ///
+    /// The role follows theme changes. A literal [`Self::with_color`] override
+    /// takes precedence in either builder order.
+    pub fn with_color_role(mut self, role: LabelColorRole) -> Self {
+        self.color_role = role;
         self
     }
 
@@ -258,7 +287,13 @@ impl Widget for Label {
             .text_engine
             .shape_styled(&self.text, self.typography.as_ref(), font_size)
             .expect("UI-TYPOGRAPHY-INPUT: Label paint input failed");
-        let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
+        // SPEC-HAL-011 INV-011-LABEL-COLOR-ROLE. Both drawing paths use the same live foreground.
+        let ink = &cx.theme.colors.typography;
+        let color = self.color.unwrap_or(match self.color_role {
+            LabelColorRole::Primary => ink.primary,
+            LabelColorRole::Secondary => ink.secondary,
+            LabelColorRole::Muted => ink.muted,
+        });
 
         // SPEC-HAL-078B §7: Interpolated geometry positions text; completed
         // layout owns clipping. An unbound caller supplies its own bounds.
@@ -621,19 +656,34 @@ mod tests {
         use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
 
         for (theme, expected) in text_selection_palette_cases() {
-            let mut label = Label::new("selected label").with_selection_policy(TextSelectionPolicy::Enabled);
-            label.text_selection.as_mut().unwrap().select_all();
-            let mut tree = WidgetTree::new();
-            let root = tree.create_root(Box::new(label), None, 0);
-            let frame = RetainedSceneTestHarness::new().frame(
-                &mut tree,
-                root,
-                Constraints::loose(Size::new(300.0, 100.0)),
-                &theme,
-                &mut FontManagerTextEngine::new(),
-                &IconRegistry::new(&[]),
-            );
-            assert_painted_text_backgrounds(&frame.scene_root, "selected label", &[expected]);
+            for (role, ink) in [
+                (LabelColorRole::Primary, theme.colors.typography.primary),
+                (LabelColorRole::Secondary, theme.colors.typography.secondary),
+            ] {
+                let mut label = Label::new("selected label")
+                    .with_color_role(role)
+                    .with_selection_policy(TextSelectionPolicy::Enabled);
+                label.text_selection.as_mut().unwrap().select_all();
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(label), None, 0);
+                let mut retained = RetainedSceneTestHarness::new();
+                let frame = retained.frame(
+                    &mut tree,
+                    root,
+                    Constraints::loose(Size::new(300.0, 100.0)),
+                    &theme,
+                    &mut FontManagerTextEngine::new(),
+                    &IconRegistry::new(&[]),
+                );
+                assert_painted_text_backgrounds(&frame.scene_root, "selected label", &[expected]);
+                let owner = tree.widget_id_for_node(root).unwrap();
+                let fragment = retained.local_fragment(owner).unwrap();
+                assert!(
+                    fragment
+                        .iter()
+                        .any(|node| matches!(node, crate::core::scene::SceneNode::Text(text) if text.color == ink.into()))
+                );
+            }
         }
     }
 

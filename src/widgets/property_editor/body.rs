@@ -370,6 +370,9 @@ impl Widget for PropertyEditorBody {
                             }
                             cx.scene.push_gradient_rect(row_rect, 0.0, &gradient, LAYER_CONTENT - 1, None);
                         }
+                        if theme.is_dark() {
+                            crate::widgets::section_surfaces::paint_header_rim(cx, row_rect, recipe.header_highlight, LAYER_CONTENT);
+                        }
                     } else {
                         let background = if is_section { list_colors.header_background } else { list_colors.subheader_background };
                         cx.scene.push_rect(row_rect, background, LAYER_CONTENT - 1, None);

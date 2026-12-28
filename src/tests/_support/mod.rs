@@ -27,7 +27,7 @@ pub(crate) fn text_selection_palette_cases() -> [(Theme, Color); 6] {
 
     [
         (Theme::light(), Color::from_hex(0x1D7DFC).with_alpha(0.35)),
-        (Theme::dark(), Color::from_hex(0x4B9AFF).with_alpha(0.35)),
+        (Theme::dark(), Color::from_hex(0x4E7DB4).with_alpha(0.35)),
         (muted, Color::from_hex(0xA03974).with_alpha(0.35)),
         (capture, Color::from_hex(0x13A67F).with_alpha(0.35)),
         (alpha, Color::from_hex(0x1D7DFC).with_alpha(0.62)),

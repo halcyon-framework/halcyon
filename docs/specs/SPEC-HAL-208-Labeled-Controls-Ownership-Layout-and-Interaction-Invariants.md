@@ -354,3 +354,13 @@ and nonstock appearances. Preserve explicit SwitchAppearance,
 all actual focus/capture authority and PointerDriven suppression.
 This is the narrow HAL-328 section 12.4 projection qualification;
 no new Capture eligibility, full-label or duplicate cue.
+
+## Stock graphite Dark cue values (2026-12-28)
+
+**Status: Adopted / Binding appearance qualification.** HAL-012's
+INV-012-GRAPHITE-FOCUS replaces the former neutral cue colors for ordinary stock
+Dark selectors. The existing indicator-local projection, actual current
+RadioGroup member, application cue eligibility and Capture distinction remain
+controlling. Full-label enclosures remain excluded for these stock selectors.
+Explicit and integrated appearances retain their current qualified contracts.
+This adopts no new interaction, focus state, Capture eligibility or label owner.

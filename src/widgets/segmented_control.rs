@@ -394,6 +394,23 @@ impl Widget for SegmentedControl {
             .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Idle, ControlValidationState::Neutral);
         let recipe = cx.theme.segmented_control_recipe(self.segments[self.selected].enabled);
         let mechanical = recipe.is_some();
+        let graphite = mechanical && cx.theme.is_dark();
+        // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Snap shared paint edges once
+        // on the target grid. Keep the original advances and label baselines.
+        let scale = cx.scale_factor;
+        let snap = |value| if graphite { crate::core::math::snap_to_physical(value, scale) } else { value };
+        let frame = if graphite {
+            let (x, y) = (snap(rect.x), snap(rect.y));
+            RectF::new(x, y, snap(rect.right()) - x, snap(rect.bottom()) - y)
+        } else {
+            rect
+        };
+        let segment = |index: usize| {
+            let x = rect.x + self.segment_x_offsets[index];
+            let width = self.segment_widths[index];
+            let aligned = if graphite { snap(x + width) - snap(x) } else { width };
+            RectF::new(snap(x), frame.y, aligned, frame.height)
+        };
 
         // Intrinsic segments can retain their geometry when Flex shrinks the
         // ordinary bar. Explicit fill-width overflow is owned by the parent.
@@ -404,7 +421,15 @@ impl Widget for SegmentedControl {
 
         // Widget background
         if let Some(recipe) = &recipe {
-            cx.scene.push_gradient_rect(rect, radius, &recipe.face, LAYER_CONTENT, None);
+            cx.scene.push_gradient_rect(frame, radius, &recipe.face, LAYER_CONTENT, None);
+            if let Some(disabled) = recipe.disabled {
+                for (i, item) in self.segments.iter().enumerate().take(self.segment_widths.len()) {
+                    if !item.enabled && i != self.selected && i < self.segment_x_offsets.len() {
+                        cx.scene
+                            .push_rounded_rect(segment(i), disabled, self.selected_corners(i, radius), LAYER_CONTENT + 1, None);
+                    }
+                }
+            }
         } else {
             cx.scene
                 .push_rounded_rect(rect, cx.theme.colors.surfaces.content, RoundedCorners::uniform(radius), LAYER_CONTENT, None);
@@ -412,9 +437,7 @@ impl Widget for SegmentedControl {
 
         // Selected segment fill
         if self.selected < self.segment_x_offsets.len() {
-            let seg_x = rect.x + self.segment_x_offsets[self.selected];
-            let seg_w = self.segment_widths[self.selected];
-            let seg_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
+            let seg_rect = segment(self.selected);
             let corners = self.selected_corners(self.selected, radius);
 
             if let Some(recipe) = &recipe {
@@ -431,20 +454,22 @@ impl Widget for SegmentedControl {
         let hover_alpha = self.hover_t;
 
         if let Some(hi) = self.hovered_index {
-            if hi != self.selected && hi < self.segment_x_offsets.len() && hover_alpha > 0.001 {
-                let seg_x = rect.x + self.segment_x_offsets[hi];
-                let seg_w = self.segment_widths[hi];
-                let seg_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
+            if hi != self.selected
+                && hi < self.segment_x_offsets.len()
+                && hover_alpha > 0.001
+                && (!graphite || self.segments.get(hi).is_some_and(|s| s.enabled))
+            {
+                let seg_rect = segment(hi);
                 let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
                 let overlay_color = if mechanical {
-                    let mut color = cx.theme.colors.surfaces.level2;
-                    color.a = alpha;
+                    let mut color = if graphite { cx.theme.colors.controls.background_hover } else { cx.theme.colors.surfaces.level2 };
+                    color.a = if graphite { hover_alpha } else { alpha };
                     color
                 } else {
                     Color::from_srgb(1.0, 1.0, 1.0, alpha)
                 };
 
-                cx.scene.begin_clip(rect, Some(RoundedCorners::uniform(radius)));
+                cx.scene.begin_clip(frame, Some(RoundedCorners::uniform(radius)));
                 cx.scene.push_rect(seg_rect, overlay_color, LAYER_CONTENT + 1 + u32::from(mechanical), None);
                 cx.scene.end_clip();
             }
@@ -456,9 +481,10 @@ impl Widget for SegmentedControl {
                 continue;
             }
 
-            let sep_x = rect.x + self.segment_x_offsets[i] + self.segment_widths[i];
+            let sep_x = snap(rect.x + self.segment_x_offsets[i] + self.segment_widths[i]);
             let sep_inset = rect.height * 0.2;
-            let sep_rect = RectF::new(sep_x, rect.y + sep_inset, geom.separator_width, rect.height - 2.0 * sep_inset);
+            let width = if graphite && geom.separator_width == 1.0 { cx.one_px() } else { geom.separator_width };
+            let sep_rect = RectF::new(sep_x, rect.y + sep_inset, width, rect.height - 2.0 * sep_inset);
 
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.default, LAYER_CONTENT + 1 + 2 * u32::from(mechanical), None);
@@ -466,7 +492,7 @@ impl Widget for SegmentedControl {
 
         // Outer border
         cx.scene.push_border_rounded_rect(
-            rect,
+            frame,
             recipe.as_ref().map_or(selector_chrome.border_color, |recipe| recipe.edge),
             if mechanical { cx.one_px() } else { selector_chrome.border_width },
             RoundedCorners::uniform(radius),
@@ -475,7 +501,7 @@ impl Widget for SegmentedControl {
         );
 
         if let Some(recipe) = &recipe {
-            let selected_rect = RectF::new(rect.x + self.segment_x_offsets[self.selected], rect.y, self.segment_widths[self.selected], rect.height);
+            let selected_rect = segment(self.selected);
 
             cx.scene.push_border_rounded_rect(
                 selected_rect,
@@ -487,6 +513,34 @@ impl Widget for SegmentedControl {
             );
         }
 
+        // SPEC-HAL-012 INV-012-GRAPHITE-MICROCONTRAST. The joined frame
+        // owns the corners. Only the straight inner bands rise above the
+        // hover fill, below labels and focus (SPEC-PM-007 INV-PAINT-Z-ACROSS-CLIPS).
+        if graphite && frame.height >= 5.0 * cx.one_px() {
+            let px = cx.one_px();
+            let inset = ((radius * scale).ceil() / scale).max(px);
+            let raised = |i: usize| i != self.selected && self.segments.get(i).is_some_and(|s| s.enabled);
+            for i in 0..self.segment_x_offsets.len() {
+                if !raised(i) {
+                    continue;
+                }
+                let span = segment(i);
+                // Bridge the separator allowance between two raised faces.
+                // The separator itself remains confined to the middle.
+                let end = if raised(i + 1) { segment(i + 1).x } else { span.right() };
+                let x = span.x.max(frame.x + inset);
+                let width = end.min(frame.right() - inset) - x;
+                if width < px {
+                    continue;
+                }
+                let hover = if self.hovered_index == Some(i) { hover_alpha } else { 0.0 };
+                let (upper, lower) = cx.theme.raised_edges(hover, 0.0);
+                cx.scene.push_rect(RectF::new(x, frame.y + px, width, px), upper, LAYER_CONTENT + 5, None);
+                cx.scene
+                    .push_rect(RectF::new(x, frame.bottom() - 2.0 * px, width, px), lower, LAYER_CONTENT + 5, None);
+            }
+        }
+
         // SPEC-HAL-012/328: qualify the existing segment ring with current
         // framework ownership and application cue policy.
         if cx.has_focus_cue() {
@@ -496,15 +550,22 @@ impl Widget for SegmentedControl {
                         .theme
                         .control_chrome(ControlChromeCategory::BinarySelector, ControlChromeState::Focused, ControlValidationState::Neutral);
                     let ring_radius = cx.theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
-                    let seg_x = rect.x + self.segment_x_offsets[fi];
-                    let seg_w = self.segment_widths[fi];
-                    let focus_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
-                    let corners = self.selected_corners(fi, ring_radius);
+                    let focused = segment(fi);
+                    // Keep the selected segment's accent outside keyboard focus
+                    // (SPEC-HAL-012 INV-012-GRAPHITE-FOCUS).
+                    let physical = graphite && cx.theme.ordinary_control_focus();
+                    let inset = if physical && fi == self.selected {
+                        cx.one_px().min(focused.width.min(focused.height) * 0.25)
+                    } else {
+                        0.0
+                    };
+                    let focus_rect = focused.expand(-inset);
+                    let corners = self.selected_corners(fi, (ring_radius - inset).max(0.0));
 
                     cx.scene.push_border_rounded_rect(
                         focus_rect,
                         chrome.focus_color,
-                        chrome.focus_width,
+                        if physical { cx.one_px() } else { chrome.focus_width },
                         corners,
                         LAYER_CONTENT + 3 + 4 * u32::from(mechanical),
                         None,
@@ -788,7 +849,8 @@ mod tests {
             control.layout(&mut cx, Constraints::new(0.0, max_width, 0.0, f32::INFINITY), &[])
         }
 
-        let theme = Theme::default();
+        // The medium-weight reservation measured below belongs to stock Light.
+        let theme = Theme::light();
         let mut text = FontManagerTextEngine::new();
         let labels = ["Live", "Replay", "Canary", "Locked"];
         let make = || SegmentedControl::new(labels.iter().enumerate().map(|(i, label)| Segment::new(label).with_enabled(i != 3)).collect(), 1);
@@ -1043,10 +1105,18 @@ mod tests {
                 assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
                 assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), bounds);
                 let target = RectF::new(bounds.x + control.segment_x_offsets[index], bounds.y, control.segment_widths[index], bounds.height);
+                // Graphite aligns paint to the 1x target. Focus sits inside the
+                // selected outline (SPEC-HAL-012 INV-012-GRAPHITE-FOCUS).
+                let target = if theme.is_dark() {
+                    RectF::new(target.x.round(), target.y.round(), target.right().round() - target.x.round(), target.bottom().round() - target.y.round())
+                } else {
+                    target
+                };
+                let inset = if theme.is_dark() { 1.0 } else { 0.0 };
                 let radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, theme.geometry.segmented_control.radius, false);
                 let corners = control.selected_corners(index, radius).to_array();
                 let ring_radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
-                let ring_corners = control.selected_corners(index, ring_radius).to_array();
+                let ring_corners = control.selected_corners(index, (ring_radius - inset).max(0.0)).to_array();
                 let fragment = harness.local_fragment(owner).unwrap();
                 let mut nodes = Vec::new();
                 leaves(&fragment, &mut nodes);
@@ -1059,7 +1129,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>();
                 assert!(perimeters.contains(&(target, corners, LAYER_CONTENT + 4)), "selected edge retains all four corners");
-                assert!(perimeters.contains(&(target, ring_corners, LAYER_CONTENT + 7)), "framework focus retains all four corners");
+                assert!(perimeters.contains(&(target.expand(-inset), ring_corners, LAYER_CONTENT + 7)), "framework focus retains all four corners");
                 let clip = nodes
                     .iter()
                     .find_map(|node| match node {
@@ -1195,7 +1265,7 @@ mod tests {
                 .collect::<Vec<_>>();
             (fills, separators, borders, labels)
         };
-        let theme = Theme::default();
+        let theme = Theme::light();
         let icons = crate::core::icons::builtin_registry();
         let mut text = FontManagerTextEngine::new();
         let mut harness = RetainedSceneTestHarness::new();
@@ -1535,7 +1605,7 @@ mod tests {
                 value.invalidate_targets.clone(),
             )
         };
-        let theme = Theme::default();
+        let theme = Theme::light();
         let icons = crate::core::icons::builtin_registry();
         let mut text = FontManagerTextEngine::new();
         let mut domains = InteractionDomains::new();

@@ -2931,7 +2931,15 @@ impl ComboBox {
             || t.chrome_radius(ControlChromeCategory::RecessedEditable, t.geometry.combo_box.radius, false),
             |value| value.radius().min(bw.max(0.0) * 0.5).min(bh.max(0.0) * 0.5),
         );
-        let edge_thick = if cx.has_capture() || cx.has_focus_cue() {
+        let physical = !cell_integrated
+            && selected.is_none()
+            && self.frosted_glass.is_none()
+            && t.is_dark()
+            && t.ordinary_control_focus()
+            && t.has_input_surface_recipe(&style);
+        let edge_thick = if physical {
+            crate::widgets::text_field::graphite_input_edge(cx, bw.min(bh))
+        } else if cx.has_capture() || cx.has_focus_cue() {
             (chrome.border_width * scale).round().max(1.0) / scale
         } else {
             one_px
@@ -2943,6 +2951,13 @@ impl ComboBox {
                 if self.snapshot.groups.is_none() { geometry.snapped(scale) } else { geometry }
             })
             .filter(|geometry| geometry.popup.height > 0.0);
+        let inset = if cell_integrated {
+            0.0
+        } else if physical {
+            2.0 * one_px
+        } else {
+            edge_thick + one_px
+        };
         let surface_corners = joined.map_or(RoundedCorners::uniform(radius), |geometry| geometry.corners(snapped, radius, edge_thick));
         let surface_recipe =
             (!cell_integrated && selected.is_none() && joined.is_none() && self.frosted_glass.is_none() && input_background == InputBgState::Default)
@@ -3067,14 +3082,16 @@ impl ComboBox {
             }
             cx.scene.end_clip();
         } else if let Some(recipe) = &surface_recipe {
-            let (offset, blur, color) = t.control_contact_shadow();
-            cx.paint_drop_shadow_spread(snapped, radius, offset, 0.0, blur, color, layer_offset + LAYER_CONTENT);
+            if let Some((offset, blur, color)) = t.control_contact_shadow() {
+                cx.paint_drop_shadow_spread(snapped, radius, offset, 0.0, blur, color, layer_offset + LAYER_CONTENT);
+            }
             cx.scene
                 .push_rounded_rect(snapped, chrome.border_color, RoundedCorners::uniform(radius), layer_offset + LAYER_CONTENT + 1, None);
-            let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - 2.0 * edge_thick).max(0.0), (bh - 2.0 * edge_thick).max(0.0));
-            cx.scene
-                .push_gradient_rect(inner, (radius - edge_thick).max(0.0), &recipe.inner_edge, layer_offset + LAYER_CONTENT + 2, cx.scene_key);
-            let inset = edge_thick + one_px;
+            if edge_thick < inset {
+                let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - 2.0 * edge_thick).max(0.0), (bh - 2.0 * edge_thick).max(0.0));
+                cx.scene
+                    .push_gradient_rect(inner, (radius - edge_thick).max(0.0), &recipe.inner_edge, layer_offset + LAYER_CONTENT + 2, cx.scene_key);
+            }
             let face = RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0));
             cx.scene
                 .push_gradient_rect(face, (radius - inset).max(0.0), &recipe.face, layer_offset + LAYER_CONTENT + 3, None);
@@ -3084,7 +3101,6 @@ impl ComboBox {
             let inset_rect = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
             cx.scene
                 .push_rounded_rect(inset_rect, style.inner_edge, RoundedCorners::uniform((radius - edge_thick).max(0.0)), layer_offset + 3, cx.scene_key);
-            let inset = edge_thick + one_px;
             cx.scene.push_rounded_rect(
                 RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0)),
                 bg_color,
@@ -3094,7 +3110,6 @@ impl ComboBox {
             );
         }
 
-        let inset = if cell_integrated { 0.0 } else { edge_thick + one_px };
         let left = snap_to_physical(rect.right() - aw, scale);
         let inner_radius = if cell_integrated { 0.0 } else { (radius - inset).max(0.0) };
         let affordance = RectF::new(left, by + inset, (br - inset - left).max(0.0), (bh - 2.0 * inset).max(0.0));
@@ -3114,9 +3129,22 @@ impl ComboBox {
         } else if let Some(gradient) = surface_recipe.as_ref().map(|recipe| &recipe.affordance).or(integrated_affordance.as_ref()) {
             cx.scene.begin_clip(affordance, None);
             let rounded_affordance = RectF::new(left - inner_radius, by + inset, affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0));
-            cx.scene
-                .push_gradient_rect(rounded_affordance, inner_radius, gradient, layer_offset + LAYER_CONTENT + 3 + u32::from(!cell_integrated), None);
+            let layer = layer_offset + LAYER_CONTENT + 3 + u32::from(!cell_integrated);
+            if t.is_dark() && !cell_integrated && self.enabled && self.cell_hovered {
+                let pressed = cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
+                let fill = if pressed { t.colors.controls.background_pressed } else { t.colors.controls.background_hover };
+                cx.scene
+                    .push_rounded_rect(rounded_affordance, fill, RoundedCorners::uniform(inner_radius), layer, None);
+            } else {
+                cx.scene.push_gradient_rect(rounded_affordance, inner_radius, gradient, layer, None);
+            }
             cx.scene.end_clip();
+            if physical && self.enabled {
+                let face = RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), affordance.height);
+                let hover = if self.cell_hovered { 1.0 } else { 0.0 };
+                let pressed = self.cell_hovered && cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
+                crate::widgets::text_field::paint_affordance_edges(cx, face, inner_radius, left..face.right(), hover, pressed, layer + 1);
+            }
         } else {
             // Clip the supported uniform rounding to keep the joined left seam flush.
             cx.scene.begin_clip(affordance, None);
@@ -3547,7 +3575,15 @@ impl Widget for ComboBox {
         let popup_surface = selected.map_or(cx.theme.colors.surfaces.content, InputSurfaceAppearance::popup_surface);
         let popup_highlight = selected.map_or(style.affordance, InputSurfaceAppearance::popup_highlight);
         let border = selected.map_or(chrome.border_color, |value| selected_border(value, chrome_state, chrome.border_color));
-        let edge = if cx.has_capture() || cx.has_focus_cue() {
+        let edge = if selected.is_none()
+            && self.frosted_glass.is_none()
+            && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone
+            && cx.theme.is_dark()
+            && cx.theme.ordinary_control_focus()
+            && cx.theme.has_input_surface_recipe(&style)
+        {
+            crate::widgets::text_field::graphite_input_edge(cx, geometry.control.width.min(geometry.control.height))
+        } else if cx.has_capture() || cx.has_focus_cue() {
             (chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
         } else {
             cx.one_px()
@@ -6526,6 +6562,7 @@ mod text_z_order_tests {
         let end = Point::new(position.x, position.y - 2.0 * ROW_HEIGHT);
         touch!(2, Moved, end);
         touch!(2, Ended, end);
+        assert_eq!(domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Capture);
         assert_eq!(combo!().popup_scroll_row, 2);
         assert!(combo!().committed_value_string().is_none());
         frame!(1.1);
@@ -6544,8 +6581,11 @@ mod text_z_order_tests {
         let outside = tree.get_absolute_paint_rect(button).unwrap().center();
         touch!(5, Started, outside);
         assert!(combo!().popup_open.get());
+        assert_eq!(domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Capture);
         touch!(5, Ended, outside);
         assert!(!combo!().popup_open.get());
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Navigation);
         assert_eq!(clicks.get(), 0);
     }
 

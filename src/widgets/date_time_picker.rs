@@ -1309,9 +1309,14 @@ impl Widget for DateTimePicker {
             }
             cx.scene.end_clip();
             if matches!(state, ControlChromeState::Focused | ControlChromeState::Captured) {
-                let width = if cx.has_capture() { theme.focus_ring.captured_width } else { theme.focus_ring.focused_width };
                 let scale = cx.scale_factor;
-                let height = snap_to_physical(width, scale).max(edge).min(rect.height - edge);
+                let height = if theme.is_dark() && theme.ordinary_control_focus() && theme.has_input_surface_recipe(&style) {
+                    crate::widgets::text_field::graphite_input_edge(cx, rect.width.min(rect.height))
+                } else {
+                    let width = if cx.has_capture() { theme.focus_ring.captured_width } else { theme.focus_ring.focused_width };
+                    snap_to_physical(width, scale).max(edge)
+                }
+                .min(rect.height - edge);
                 let left = snap_to_physical(rect.x + theme.geometry.text_field.padding_x, scale);
                 let right = snap_to_physical(rect.right() - theme.geometry.text_field.padding_x, scale);
                 let bottom = snap_to_physical(rect.bottom() - edge, scale);

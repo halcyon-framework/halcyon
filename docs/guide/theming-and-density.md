@@ -6,6 +6,7 @@ halcyon-revision: 870160ac68c2703bd0c02f254fab45886714de79
 verified-at: 2026-12-05
 governing-specs:
   - SPEC-HAL-002
+  - SPEC-HAL-011
   - SPEC-HAL-012
   - SPEC-HAL-018
   - SPEC-HAL-309
@@ -192,9 +193,35 @@ density does not replace these allocations or scale the entire window.
 
 ## Theme defaults and density
 
+Starting with the `0.299.0-beta` source checkout, an ordinary App opens in
+graphite Dark. Leave the theme unset to use it. To start in Light, pass
+`Theme::light()` to `AppConfig::with_theme`. An explicit product theme or
+system-following choice still controls the application's appearance.
+
+Dark uses flat value wells, raised controls and section headers with narrow
+directional edges. Steel blue distinguishes values and keyboard cues.
+Standard Buttons use this material directly. Selecting `SdfV3` explicitly
+still requests the existing optical profiles. See the [stock Dark
+amendment](../specs/SPEC-HAL-012-Theming.md#stock-graphite-dark-defaults-2026-12-28).
+
+In stock Dark, silver thumbs stand out against the track. A light upper
+edge marks the parts you press, while the value well has a dark upper
+edge and a lighter lower lip. Field captions use secondary text so the
+value is easier to pick out.
+
+For a separate caption, import `LabelColorRole` from
+`halcyon::widgets::label` and use
+`Label::new("Target node").with_color_role(LabelColorRole::Secondary)`.
+A plain Label uses `Primary`. Use `Muted` for quieter information. These
+[color roles](../specs/SPEC-HAL-011-Tier1-Widgets.md#theme-relative-label-color-roles-2026-12-28)
+follow the current theme in both Light and Dark. A literal `with_color`
+override wins in either builder order. The role leaves text size and
+layout unchanged. See [the input controls](../../examples/showcase/tab_inputs.rs)
+for captions alongside actual values.
+
 | Selection | Current result |
 | --- | --- |
-| `Theme::default()` | Light theme, Regular density. |
+| `Theme::default()` | Dark theme, Regular density, Standard Button material. |
 | `Theme::light()` | Light theme, Regular density. |
 | `Theme::dark()` | Dark theme, Regular density. |
 | `Theme::light_with_density(density)` | Light theme with the supplied density. |
@@ -346,6 +373,7 @@ to the superseded Draft “Theming 2.0” are not current architecture.
 
 ## Consumer qualification
 
+The following results describe the earlier default at the pinned revision.
 The complete Light/Regular program above and the sole constructor change to
 Dark/Regular were built and run at the source revision in this guide's
 metadata on December 5, 2026. Qualification used macOS 27.2 on

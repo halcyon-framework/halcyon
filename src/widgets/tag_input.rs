@@ -1638,7 +1638,9 @@ impl Widget for TagInput {
 
         let (affordance_body, affordance_radius, foreground_cue) = if let Some(geometry) = joined {
             let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
-            let edge = if cx.has_capture() || cx.has_focus_cue() {
+            let edge = if standalone && t.is_dark() && t.ordinary_control_focus() && t.has_input_surface_recipe(&style) {
+                crate::widgets::text_field::graphite_input_edge(cx, geometry.control.width.min(geometry.control.height))
+            } else if cx.has_capture() || cx.has_focus_cue() {
                 (style.chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
             } else {
                 cx.one_px()
@@ -2146,12 +2148,14 @@ impl Widget for TagInput {
         // Keep the existing rails and joined perimeter above all row content.
         let popup_chrome_layer = POPUP_TEXT_LAYER + if checked_fill.is_some() { 5 } else { 1 };
         let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
-        let edge = if cx.has_capture() || cx.has_focus_cue() {
+        let geometry = hit_geometry.snapped(cx.scale_factor);
+        let edge = if standalone && t.is_dark() && t.ordinary_control_focus() && t.has_input_surface_recipe(&style) {
+            crate::widgets::text_field::graphite_input_edge(cx, geometry.control.width.min(geometry.control.height))
+        } else if cx.has_capture() || cx.has_focus_cue() {
             (style.chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
         } else {
             cx.one_px()
         };
-        let geometry = hit_geometry.snapped(cx.scale_factor);
         let corners = geometry.corners(geometry.popup, radius, edge);
         let popup_background = t.colors.surfaces.content;
 

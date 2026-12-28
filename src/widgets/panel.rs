@@ -88,9 +88,9 @@ impl Panel {
 
     /// Creates a titled card with zero margin and 12 logical units of padding.
     ///
-    /// The layout border is 1 unit and transparent; stored shadow corner radii
-    /// start at 4 units. Card elevation uses a shadow and transparent frame, with
-    /// theme-selected face radius and fill rather than a visible theme border.
+    /// The layout border is 1 unit and transparent. Stored shadow corner radii
+    /// start at 4 units. Stock Dark uses a physical rim. Light uses elevation
+    /// with a transparent frame. The theme supplies the face radius and fill.
     pub fn card(child: NodeId, title: &str) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -121,7 +121,7 @@ impl Panel {
     /// Sets equal layout border widths and the explicit plain-frame color.
     ///
     /// This disables theme color selection. Painted frame thickness remains
-    /// theme-owned, and a titled card still paints a transparent frame.
+    /// theme-owned. A titled card keeps its separate surface treatment.
     pub fn with_border(mut self, color: Color, width: f32) -> Self {
         self.border = Borders::new(width, color);
         self.theme_border = false;
@@ -135,10 +135,21 @@ impl Panel {
         self
     }
 
+    fn graphite_card(&self, theme: &crate::core::theme::Theme) -> bool {
+        self.title.is_some() && self.background.is_none() && theme.is_dark() && theme.colors.surfaces.card == theme.stock_material_colors().surfaces.card
+    }
+
     pub(crate) fn surface_border(&self, theme: &crate::core::theme::Theme) -> Color {
         if self.title.is_some() {
-            Color::TRANSPARENT
+            // Contact preparation and local decoration must agree on the same
+            // exposed rim (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
+            if self.graphite_card(theme) { theme.colors.borders.strong } else { Color::TRANSPARENT }
         } else if self.theme_border {
+            // A plain zero-inset panel may share the canvas color. Keep its
+            // upper edge legible at a tab contact (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
+            if theme.is_dark() && self.background.is_none() && theme.colors.borders.default == theme.stock_material_colors().borders.default {
+                return theme.colors.borders.strong;
+            }
             theme.colors.borders.default
         } else {
             self.border.color
@@ -268,10 +279,10 @@ impl Widget for Panel {
         // calibrated per theme.
         let bg_color = self.surface_fill(cx.theme);
 
-        // Card mode: wide soft drop shadow for elevation. blur=10, alpha=10%,
-        // no spread — atmospheric, not sharp. Shadow is the sole edge
-        // definition (no visible border). z=0 keeps shadow below content.
-        if self.title.is_some() && self.surface_contacts.borrow().is_none() {
+        // Stock Dark cards use a bounded rim instead of the Light elevation
+        // shadow (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF). Preserve custom cards.
+        let graphite_card = self.graphite_card(cx.theme);
+        if self.title.is_some() && !graphite_card && self.surface_contacts.borrow().is_none() {
             cx.scene.push_shadow(
                 panel_rect,
                 self.radius.top_left,
@@ -285,12 +296,13 @@ impl Widget for Panel {
             );
         }
 
-        // Border color: Card mode uses transparent (shadow-only elevation).
         // Plain Panels honor the constructor-set border color.
         let border_color = self.surface_border(cx.theme);
 
         // Build decoration stack with background and optional border
-        let stack = if border_width > 0.0 {
+        let stack = if graphite_card {
+            DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(cx.one_px(), border_color, radius))
+        } else if border_width > 0.0 {
             DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(border_width, border_color, radius))
         } else {
             DecorationStack::background(bg_color, radius)
@@ -310,7 +322,7 @@ impl Widget for Panel {
             let (allowed, omitted) = decoration_regions(bounds, contacts);
             for region in allowed.iter() {
                 cx.scene.begin_clip(region, None);
-                if self.title.is_some() {
+                if self.title.is_some() && !graphite_card {
                     cx.scene.push_shadow(
                         panel_rect,
                         self.radius.top_left,

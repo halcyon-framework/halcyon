@@ -2416,6 +2416,34 @@ impl EventRouter {
             .is_some_and(|combo| combo.popup_inert_press_at(tree.combo_popup_input_geometry(hit.widget_id), hit.local_pos, (position.x, position.y)))
     }
 
+    // SPEC-HAL-272 INV-272-POPUP-1 settles the popup without keyboard authority.
+    // Only the same live Capture may then leave through SPEC-HAL-328 §3.5.
+    // Keep focus and the original press route intact (SPEC-HAL-127 INV-OV11).
+    fn dismiss_outside_popup(
+        &mut self,
+        tree: &mut WidgetTree,
+        state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        dismiss: impl FnOnce(&mut WidgetTree) -> Option<TreeWidgetId>,
+    ) {
+        use crate::core::event::KeyboardAuthorityMode;
+
+        let captured = if state.keyboard_mode == KeyboardAuthorityMode::Capture {
+            state.focus_manager.focused().and_then(|owner| tree.concrete_mount(owner))
+        } else {
+            None
+        };
+        let Some(dismissed) = dismiss(tree) else { return };
+        if let Some(mount) = captured
+            && mount.owner() == dismissed
+            && state.keyboard_mode == KeyboardAuthorityMode::Capture
+            && state.focus_manager.is_focused(dismissed)
+            && tree.concrete_mount(dismissed).as_ref() == Some(&mount)
+        {
+            self.handle_engine_action(tree, crate::runtime::actions::ActionId::RELEASE_CAPTURE, None, state, text_engine, None);
+        }
+    }
+
     fn touch_dismissal_at(tree: &WidgetTree, position: Point, target: Option<TreeWidgetId>, root: Option<NodeId>) -> Option<PendingTouchTap> {
         let node_id = tree.touch_dismissible_popup_in_root(position, target, root)?;
         let node = tree.node(node_id)?;
@@ -6107,7 +6135,7 @@ impl EventRouter {
 
                 if input_pointer_type != PointerType::Touch && button == PointerButton::Primary && !is_captured {
                     let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
-                    tree.dismiss_nonmodal_popup_for_press_in_root(pos, target, root);
+                    self.dismiss_outside_popup(tree, domain_state, text_engine, |tree| tree.dismiss_nonmodal_popup_for_press_in_root(pos, target, root));
                     if !popup_inert_press {
                         self.clear_focused_read_only_selection_on_outside_down(tree, target, domain_state);
                     }
@@ -6365,7 +6393,8 @@ impl EventRouter {
                         if pending.target == crate::core::event::TouchTarget::DismissPopup {
                             let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
                             if Self::touch_dismissal_at(tree, pos, target, root).as_ref() == Some(&pending) {
-                                tree.dismiss_nonmodal_popup(pending.mount.owner());
+                                let owner = pending.mount.owner();
+                                self.dismiss_outside_popup(tree, domain_state, text_engine, |tree| tree.dismiss_nonmodal_popup(owner).then_some(owner));
                             }
                         } else if let Some((hit, origin)) = hit_result.as_ref()
                             && Self::touch_tap_at(tree, hit, *origin, pos, root).as_ref() == Some(&pending)

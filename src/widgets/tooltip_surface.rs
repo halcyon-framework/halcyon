@@ -142,8 +142,10 @@ impl TooltipSurface {
         let extent = bounds.width.min(bounds.height);
         let radius = if recipe.is_some() { 4.0_f32.min(extent * 0.5) } else { 0.0 };
 
-        cx.scene
-            .push_shadow(bounds, radius, ShadowMode::Drop, (0.0, offset_y), 0.0, blur, Color::from_srgb(0.0, 0.0, 0.0, alpha), LAYER_OVERLAY, None);
+        if alpha > 0.0 {
+            cx.scene
+                .push_shadow(bounds, radius, ShadowMode::Drop, (0.0, offset_y), 0.0, blur, Color::from_srgb(0.0, 0.0, 0.0, alpha), LAYER_OVERLAY, None);
+        }
 
         let (text_layer, backgrounds) = if let Some(recipe) = recipe {
             cx.scene

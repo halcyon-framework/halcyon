@@ -2334,3 +2334,273 @@ select or suppress their material. InlineChrome remains the separate compact
 inline profile under HAL-420 section 6. All unamended ownership, phase, instance
 precedence, resource and focus contracts remain controlling; no Proposed
 363/364 behavior is activated.
+
+## Stock graphite Dark defaults (2026-12-28)
+
+**Status: Adopted / Binding default-appearance amendment.** The maintainer
+selects Dark as the framework default and a matte, nearly neutral graphite
+material for ordinary stock Dark UI. Light remains a supported explicit theme;
+its later visual redesign is outside this amendment. This section supersedes
+earlier stock Dark palette, face-gradient, relief, shadow and cue-color values
+where they conflict with the rules below, including the 2026-12-01 Dark
+continuation. It does not adopt any otherwise Proposed or Draft contract.
+
+### 1. Default selection and ownership
+
+**INV-012-GRAPHITE-DEFAULT.** `Theme::default()` returns the stock Dark theme at
+Regular density with `ButtonMaterialPolicy::Standard`. An ordinary App using
+its default configuration therefore starts with this appearance. Explicit
+Light/Dark values, product appearances, material selections and the existing
+system-theme-following policy retain their ownership and precedence. Do not
+replace a consumer's explicit choice or add a new theme-following policy.
+
+**INV-012-GRAPHITE-OWNER.** Resolve this family through the existing Theme,
+appearance, geometry, text, primitive and retained-publication owners. Define
+the stock palette once as pure data and derive the existing surface, control,
+border, text, selection and local recipe values from it. Missing private recipe
+inputs may be added at that owner; this is not a second theme, global service,
+public style registry, stylesheet cascade or alternate widget implementation.
+Explicit relevant colors, metrics, prepared appearances and existing qualified
+custom fallbacks remain controlling. A custom value must not be silently
+replaced just because another field still equals its stock default.
+
+The framework's Standard/SdfV3 selection and explicit Button request contracts
+remain supported. Historical SDF profiles, producers, admission and resource
+custody are unchanged. This amendment changes the stock Standard appearance,
+not those explicitly requested profiles. The ordinary Showcase entry should
+demonstrate the framework default rather than force its earlier application-wide
+SdfV3 selection; dedicated material demonstrations retain their explicit choices.
+
+### 2. Canonical stock palette
+
+**INV-012-GRAPHITE-PALETTE.** The following values are encoded sRGB. Convert
+through the existing color owner exactly once. Numeric deltas below refer to
+encoded channels, not additions to stored linear-light floats.
+
+| Role | Value |
+| --- | --- |
+| Deep backing and darkest seam | `#1a1b1d` |
+| Inner seam | `#1e1f21` |
+| Editable/value well | `#202123` |
+| Recessed section body | `#27282a` |
+| Resting control and section-header surface | `#2f3032` |
+| Hovered interactive surface | `#424346` |
+| Pressed surface | `#2b2c2e` |
+| Disabled surface | `#262729` |
+| Resting upper bevel | `#3c3d3f` |
+| Outer panel upper edge | `#424345` |
+| Hovered upper bevel | `#5c5d61` |
+| Lower/outer well lip | `#2c2d2f` |
+| Steel-blue accent | `#39668d` |
+| Strong accent / eligible focus | `#4e7db4` |
+| Primary text | `#d2d3d5` |
+| Secondary text and neutral icons | `#a6a7a9` |
+| Muted/disabled text | `#797a7c` |
+| Text on an accent-filled value indicator | `#f4f4f4` |
+| Selected data-row background | `#243442` |
+| Inactive selected data-row background | `#25313b` |
+
+These concrete values govern. The intended near-neutral graphite is not an
+additional contradictory `B <= R + 2` constraint: the specified neutral surfaces
+have channel differences up to five. Accent, selection and semantic colors are
+distinct roles, not an excuse to tint the whole chassis blue. Preserve existing
+domain/semantic meanings and explicit chart or content palettes.
+
+Map backing to the stock canvas, wells to editable/data content, section body
+to recessed containers, and the surface to headers and actionable faces. The
+existing configured role names remain authoritative; equal values for related
+roles do not merge their meaning. Keep ordinary data-row structure and any
+existing zebra policy. Alternate and hover data-row values may use the same
+neutral steps without turning rows into cards. Stock folder/file tint should
+use the neutral icon role; explicit icon choices remain untouched.
+
+### 3. Material construction and geometry
+
+**INV-012-GRAPHITE-RELIEF.** Broad stock faces are flat. Depth comes from the
+order and direction of narrow edges: deep backing, recessed body, well and
+raised header/control. No decorative surface grain, gloss, broad face gradient,
+outer glow or soft exterior drop shadow belongs to this stock Dark family.
+Existing explicitly selected optical materials and effects remain available.
+
+Adjacent headers use a dark seam followed by one fine upper interior highlight.
+A recessed well uses a dark inner contour and a restrained lower/outer lip.
+Do not paint a bright upper bevel on a value well as though it were a raised
+push button. Raised buttons, square disclosure affordances and header surfaces
+share the surface/upper-bevel relation; their silhouettes retain their owning
+geometry. Ordered bounded edge gradients are permitted to express a directional
+rim, but not a glossy gradient across the face.
+
+**INV-012-GRAPHITE-PIXELS.** Seam and bevel bands target one physical pixel each
+at the actual target scale, with a two-band construction occupying at most two
+physical pixels where the existing extent admits it. Use existing target-scale,
+snapping and primitive owners; Theme does not supply an assumed DPR. Keep bands
+inside the allocated paint contour and retain the established bounded small-size
+fallback. Do not snap or offset text independently, move the authoritative rect,
+enlarge hits, change padding or alter scroll extents to simulate relief.
+
+Retain current density recipes, bounded radii, text sizes and font bindings,
+measurement, indicator/label ownership and control geometry. This is not a global
+spacing/typography redesign or adoption of the Draft 092/093 taxonomies.
+
+### 4. Owner-qualified state projection
+
+**INV-012-GRAPHITE-FACTS.** Enabled, hovered, pressed, selected/checked/on,
+expanded, validation, focus and capture remain independent facts from their
+current owners. Resting actionable faces use surface and upper bevel. Hovered
+actionable faces lift to the hovered surface and bevel. Pressed faces sink to
+the pressed tone and may use a fine accent perimeter. Disabled faces and content
+use their distinct muted roles while retaining the actual value. Static panels
+do not become hover targets. Round range thumbs retain their existing stable
+state geometry and internal-target law; the new material changes no range policy.
+
+TextField and related editors use the flat well; their hover/focus state must not
+raise the whole value surface. ComboBox and numeric stepper affordance compartments
+remain part of their existing control geometry and use the same surface/seam
+family. SegmentedControl has one joined neutral frame; its real selected segment
+uses the recessed/pressed step and restrained accent edge. Selection is not
+synthetic focus. Preserve the existing semantic browsing/custom/no-match/loading
+values and actual invalid-state ownership.
+
+**INV-012-GRAPHITE-FOCUS.** Where current policy requires a navigation indication,
+use a clean one-physical-pixel strong-accent perimeter without glow. A two-pixel
+capture perimeter, where the existing extent permits it, distinguishes current
+keyboard Capture from focus-only. Current actual target, domain and application
+cue eligibility remain those of HAL-328. The stock Dark indicator-local selector
+projection adopted in HAL-208 remains indicator-local, now using this palette.
+Do not add full-label enclosures or an independent second focus owner. Product
+appearances and their current enclosure qualification remain unchanged.
+
+An expanded/selected or pressed accent edge must not impersonate keyboard focus
+or obscure the required current-owner cue. Retain the existing independent
+projection or a bounded distinct inset/outer treatment within the same allocation.
+Validation, hover and selection cannot erase required current focus/capture.
+
+### 5. Ordinary consumer coverage
+
+**REQ-012-GRAPHITE-COVERAGE.** Apply the shared stock roles and recipes to ordinary
+Dark panel/GroupBox and section bands; existing disclosure affordances;
+TextField/TextArea and value wells; ComboBox/ComboBoxInput; SpinBox and numeric
+editing; Slider/round range controls; Button, binary selectors and
+SegmentedControl; current tab/navigation/header, menu/tooltip and scrollbar
+chrome; and the shared ListView/TreeView/PropertyEditor surface owners. Existing
+date/time, tag and similar input shells receive the same admitted shared values.
+Preserve the accepted control-specific silhouettes and all working content.
+
+This changes their existing stock appearances, not their roles, structure or
+interaction. Do not add a per-example Graphite skin, style switch, test-only
+production painter, copied row engine or a new widget just to demonstrate it.
+Do not replace explicit application styling or unrelated rich content with stock
+colors. Integrated cell editors retain the cell-owned exterior, square semantic
+fill and transaction/selection contracts; no independent exterior shadow or new
+focus target is introduced.
+
+### 6. Qualification and completion
+
+**REQ-012-GRAPHITE-PROOF.** Establish the new constructor/App default and explicit
+Light/custom/system choices; exact palette conversion and relevant custom-color
+admission; actual flat well/control faces, directional seams and absence of stock
+soft shadows; independent reachable state cues; current retained replacement and
+stable identity on theme changes; and the existing integrated checked-glyph
+contrast requirement on the actual composed output.
+
+Extend existing owner and renderer witnesses. Use actual pipeline output at 1x,
+fractional scale and 2x for changed edge families, plus native presented frames
+of the ordinary controls and dense views. A compact native review must show a
+section/disclosure, TextField, ComboBox, SegmentedControl, SpinBox and Slider in
+one material family. Inspect rest, hover, press, disabled and eligible keyboard
+focus/capture on representative real controls. Reuse unchanged Light evidence;
+requalify genuinely changed shared lowering. Preserve explicit appearances and
+working editing, cancellation, selection and navigation.
+
+A generated concept or parametric illustration is reference material, not proof
+that the framework renders it. Distinguish source conformance, backend output,
+native presentation and maintainer optical acceptance. Light remains functional;
+its structural visual redesign is not part of this unit. No remote publication,
+new rendering admission, new dependency or application-policy change follows.
+
+## Stock graphite microcontrast refinement (2026-12-28)
+
+**Status: Adopted / Binding refinement of the stock graphite Dark defaults.**
+This section implements the maintainer's review of the actual native controls.
+It supersedes the earlier graphite values for the roles listed below, retaining
+the matte material, existing owners and unaffected palette. It is not a new
+theme, a typography system, or adoption of another Proposed contract.
+
+### Refined material inputs
+
+The following values are encoded sRGB and pass through the existing color
+conversion exactly once:
+
+| Role | Value |
+| --- | --- |
+| Editable/value well | `#1d1e20` |
+| Well upper/inner edge | `#151618` |
+| Well lower lip | `#333436` |
+| Unselected binary-indicator contour | `#424347` |
+| Raised upper inner bevel | `#444548` |
+| Hovered raised upper bevel | `#5a5b5f` |
+| Raised lower/outer edge | `#18191b` |
+| Matte round-thumb face | `#9a9b9f` |
+| Hovered matte round-thumb face | `#b4b5b9` |
+| Matte round-thumb contour and authority center mark | `#1a1b1d` |
+| Inactive range track | `#1c1d1f` |
+| Primary text, section titles and values | `#e0e1e4` |
+| Secondary text and field captions | `#96989c` |
+
+The section body stays `#27282a`; resting actionable faces stay `#2f3032`.
+Preserve the accepted hovered/pressed tones, thin selected-segment accent,
+steel-blue filled extent and focus colors, disabled distinction, selected-row
+roles, explicit semantic/data palettes and literal product overrides.
+
+**INV-012-GRAPHITE-MICROCONTRAST.** Relief must remain visible in actual composed
+pixels. A uniform low-contrast perimeter is insufficient. Raised Button, stepper and ComboBox affordances, enabled unselected segments
+and active tab faces have a fine lighter upper inner band and darker lower
+edge. Keep the joined frame and the selected segment's recessed accent outline. Value wells have the opposite direction:
+dark upper/inner contour, deeper flat face and a restrained lower lip.
+Unselected standalone Checkbox and Radio indicators remain clearly discoverable
+with the specified well and contour. Preserve the checked/selected value and
+current-owner cues. Integrated editors retain their cell-owned exterior.
+
+Keep the existing physical-pixel extent, small-size and silhouette contracts.
+Use the admitted primitive, clip and strict Z owners under PM-006/007; ensure
+antialiasing and the face do not erase the intended edge. Do not add gloss,
+soft shadows, texture, larger hit regions or a renderer/shader workaround.
+Shared surfaces must consume the same resolved material as the actual paint.
+
+**INV-012-GRAPHITE-THUMB.** The stock round thumb is a light matte disk with a
+dark fine contour. Hover changes its face through the existing admitted hover
+facts and interpolation. It does not change diameter, center, hit geometry,
+endpoint identity, drag/Capture policy or stacking. The dark current-owner
+center mark stays readable on the silver face. Existing shared stock thumb
+consumers use this same material owner; do not copy the thumb renderer. Keep
+explicit custom colors/materials and the accepted focus/Capture distinction.
+
+### Caption and value hierarchy
+
+**INV-012-FIELD-CAPTION-INK.** A field caption describes a value; it is not the
+value. Ordinary stock Dark control-owned field captions use the existing
+secondary text role. Values, section headings and action text retain primary
+ink. Disabled content retains its existing muted role, and explicit relevant
+colors remain authoritative. Do not infer this distinction from strings,
+screen coordinates, parent type or the fact that a widget is a Label.
+
+Standalone composition marks its intended caption role explicitly through
+HAL-011's additive Label color-role API. Plain Label remains Primary. Resolve
+the role from the current Theme at paint, including selected-text foreground;
+do not bake a build-time RGB value into a caption. Existing Light control-owned
+caption defaults remain unchanged; an explicitly selected Label color role
+has its declared theme-relative meaning in either palette.
+
+This refinement changes no font, text size, baseline, layout, navigation or
+business model. It does not replace GroupBox's layout/legend contract, add a
+new section widget or alter tab-overflow policy.
+
+**REQ-012-MICROCONTRAST-PROOF.** Extend the existing real renderer witnesses to
+show the silver thumb and its contour, deeper wells and their directed edges,
+discoverable unselected indicators, and caption/value hierarchy at the current
+target scales. Preserve custom/Light assertions, stable geometry and actual
+checked-glyph contrast. Test a role-marked Label across a same-mount Theme
+replacement without artificial layout; a literal color still wins. Obtain
+fresh native ordinary-control views and inspect the four requested refinements
+on the actual default. Reuse unchanged sufficient proof, never old palette
+pixels as evidence of these new values.

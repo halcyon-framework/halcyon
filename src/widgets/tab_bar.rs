@@ -43,7 +43,7 @@ fn paint_tab_face(
     face: RectF,
     recipe: &TabBarRecipe,
     active: bool,
-    hovered: bool,
+    surface: &crate::core::theme::TabBarFaceRecipe,
     active_neighbor_on_right: Option<bool>,
     contact: Option<&TabsContact>,
     base: u32,
@@ -55,13 +55,6 @@ fn paint_tab_face(
 
     let radius = 3.0_f32.min(extent * 0.5);
     let layer = base + 2;
-    let surface = if active {
-        &recipe.selected
-    } else if hovered {
-        &recipe.hovered
-    } else {
-        &recipe.inactive
-    };
     let pixel = cx.one_px();
     let bounds_at = |inset: f32| {
         // The bottom of every layer meets the rail at the same edge.
@@ -116,13 +109,25 @@ fn paint_tab_face(
     cx.scene.push_rect(face, surface.edge, layer, None);
     cx.scene.end_clip();
 
-    let bevel_width = snap_to_physical(1.5, cx.scale_factor).max(pixel);
-    let has_bevel = recipe.selected_relief && face_inset(face, cx.scale_factor, active) > pixel;
+    let graphite = cx.theme.is_dark();
+    let bevel_width = if graphite { pixel } else { snap_to_physical(1.5, cx.scale_factor).max(pixel) };
+    let has_bevel = recipe.selected_relief
+        && if graphite {
+            active && extent > 4.0 * pixel
+        } else {
+            face_inset(face, cx.scale_factor, active) > pixel
+        };
     let (face_inset, face_layer) = if has_bevel {
         let bevel = bounds_at(pixel);
-        cx.scene.begin_clip(bevel, Some(corners_at(pixel)));
+        // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Re-clipping the bevel on
+        // its own edge attenuates its only physical pixel. Clip the contour.
+        if graphite {
+            cx.scene.begin_clip(face, Some(corners_at(0.0)));
+        } else {
+            cx.scene.begin_clip(bevel, Some(corners_at(pixel)));
+        }
         cx.scene.push_gradient_rect(bevel, 0.0, &recipe.selected_bevel, layer + 1, None);
-        let upper_light = RectF::new(bevel.x, bevel.y, bevel.width, 2.0 * bevel_width);
+        let upper_light = RectF::new(bevel.x, bevel.y, bevel.width, if graphite { pixel } else { 2.0 * bevel_width });
         cx.scene.push_gradient_rect(upper_light, 0.0, &recipe.selected_upper_light, layer + 2, None);
         cx.scene.end_clip();
         (pixel + bevel_width, layer + 3)
@@ -137,7 +142,7 @@ fn paint_tab_face(
         cx.scene.end_clip();
     }
 
-    if let Some(on_right) = active_neighbor_on_right.filter(|_| recipe.selected_relief) {
+    if let Some(on_right) = active_neighbor_on_right.filter(|_| recipe.selected_relief && !graphite) {
         // The selected face casts a short contact shade onto the neighboring
         // face. The rail and the selected face keep their original bounds.
         let width = snap_to_physical(2.0, cx.scale_factor).max(pixel).min(face.width);
@@ -155,7 +160,7 @@ fn paint_vertical_tab_face(
     face: RectF,
     recipe: &crate::core::theme::TabBarRecipe,
     active: bool,
-    hovered: bool,
+    surface: &crate::core::theme::TabBarFaceRecipe,
     first: bool,
     last: bool,
 ) {
@@ -169,25 +174,21 @@ fn paint_vertical_tab_face(
         |inset: f32| RoundedCorners::new(if first { (radius - inset).max(0.0) } else { 0.0 }, 0.0, if last { (radius - inset).max(0.0) } else { 0.0 }, 0.0);
     // Each shared row boundary belongs to its following row, exactly once.
     let bounds = |inset: f32| RectF::new(face.x + inset, face.y + inset, face.width - inset, face.height - inset - if last { pixel } else { 0.0 });
-    let surface = if active {
-        &recipe.selected
-    } else if hovered {
-        &recipe.hovered
-    } else {
-        &recipe.inactive
-    };
-
     cx.scene.begin_clip(face, Some(corners(0.0)));
     cx.scene.push_rect(face, surface.edge, LAYER_CONTENT + 2, None);
     cx.scene.end_clip();
 
-    let bevel = snap_to_physical(1.5, cx.scale_factor).max(pixel);
+    let bevel = if cx.theme.is_dark() { pixel } else { snap_to_physical(1.5, cx.scale_factor).max(pixel) };
     let inset = if recipe.selected_relief && active && face.width.min(face.height) > 2.0 * (pixel + bevel) {
         let inner = bounds(pixel);
-        cx.scene.begin_clip(inner, Some(corners(pixel)));
+        if cx.theme.is_dark() {
+            cx.scene.begin_clip(face, Some(corners(0.0)));
+        } else {
+            cx.scene.begin_clip(inner, Some(corners(pixel)));
+        }
         cx.scene.push_gradient_rect(inner, 0.0, &recipe.selected_bevel, LAYER_CONTENT + 3, None);
         cx.scene.push_gradient_rect(
-            RectF::new(inner.x, inner.y, inner.width, (2.0 * bevel).min(inner.height)),
+            RectF::new(inner.x, inner.y, inner.width, if cx.theme.is_dark() { pixel } else { (2.0 * bevel).min(inner.height) }),
             0.0,
             &recipe.selected_upper_light,
             LAYER_CONTENT + 4,
@@ -995,10 +996,20 @@ impl TabBar {
         // Background
         let is_active = self.active_tab == Some(*id);
         let is_hovered = self.hovered_index == Some(i) && *enabled && ((!mechanical && self.axis == Axis::Horizontal) || !self.disabled);
+        let surface = recipe.map(|recipe| {
+            let ordinary = if is_active {
+                &recipe.selected
+            } else if is_hovered {
+                &recipe.hovered
+            } else {
+                &recipe.inactive
+            };
+            if self.disabled || !*enabled { recipe.disabled.as_ref().unwrap_or(ordinary) } else { ordinary }
+        });
         let face = if self.axis == Axis::Vertical {
             let face = self.displayed_face(i, rect, cx.scale_factor, true);
-            if let Some(recipe) = &recipe {
-                paint_vertical_tab_face(cx, face, recipe, is_active, is_hovered, i == 0, i + 1 == self.tabs.len());
+            if let Some((recipe, surface)) = recipe.zip(surface) {
+                paint_vertical_tab_face(cx, face, recipe, is_active, surface, i == 0, i + 1 == self.tabs.len());
             } else {
                 let bg = if is_active {
                     controls.background_pressed
@@ -1017,7 +1028,7 @@ impl TabBar {
                     .push_rect(RectF::new(face.right(), face.y, cx.one_px(), face.height), cx.theme.colors.borders.default, layer, None);
             }
             Some(face)
-        } else if let Some(recipe) = &recipe {
+        } else if let Some((recipe, surface)) = recipe.zip(surface) {
             let face = self
                 .displayed_face(i, rect.translate(-scroll.0, -scroll.1), cx.scale_factor, true)
                 .translate(scroll.0, scroll.1);
@@ -1030,7 +1041,7 @@ impl TabBar {
                     None
                 }
             });
-            paint_tab_face(cx, face, recipe, is_active, is_hovered, active_neighbor_on_right, contact, layer);
+            paint_tab_face(cx, face, recipe, is_active, surface, active_neighbor_on_right, contact, layer);
             Some(face)
         } else {
             let attached = contact.filter(|c| is_active && c.joined.iter().next().is_some());
@@ -1114,11 +1125,27 @@ impl TabBar {
 
         if focused {
             if let Some(face) = face {
-                // A small graphite mark locates the keyboard target without
-                // competing with the active tab's perimeter.
                 let caption = RectF::new(start, text_y, content_width, run.height);
                 let focus_face = if self.composed { face.intersection(&primary).unwrap_or_default() } else { face };
-                if let Some((mark, corners)) = tab_focus_mark(focus_face, rect, caption, abs_rect.center().y, stroke, cx.scale_factor) {
+                if mechanical && cx.theme.is_dark() && cx.theme.ordinary_control_focus() {
+                    // SPEC-HAL-012 INV-012-GRAPHITE-FOCUS. The actual keyboard
+                    // target can differ from the selected tab.
+                    let pixel = cx.one_px();
+                    let crown = if is_active && contact.is_some_and(|c| c.joined.iter().next().is_some()) {
+                        snap_to_physical(3.0, cx.scale_factor).max(pixel)
+                    } else {
+                        0.0
+                    };
+                    // Leave the common separator and any selected stripe
+                    // visible outside the cue. Avoid consuming a tiny face.
+                    let cue = if focus_face.width >= 4.0 * pixel && focus_face.height >= crown + 4.0 * pixel {
+                        RectF::new(focus_face.x + pixel, focus_face.y + crown + pixel, focus_face.width - 2.0 * pixel, focus_face.height - crown - 2.0 * pixel)
+                    } else {
+                        focus_face
+                    };
+                    cx.paint_control_focus(cue, 1.0, f32::INFINITY, cx.has_capture(), layer + 7);
+                } else if let Some((mark, corners)) = tab_focus_mark(focus_face, rect, caption, abs_rect.center().y, stroke, cx.scale_factor) {
+                    // The small mark keeps the original active perimeter distinct.
                     let ink = if mechanical { cx.theme.tab_focus_color() } else { cx.theme.colors.borders.focus };
                     cx.scene.push_rounded_rect(mark, ink, corners, layer + 7, None);
                 }
@@ -1327,7 +1354,13 @@ impl Widget for TabBar {
         let contact = if self.axis == Axis::Horizontal { *self.surface_contact.borrow() } else { None };
         if let (Some(recipe), Some(contact)) = (&mut recipe, contact) {
             if contact.joined.iter().next().is_some() {
-                if let Some(stop) = recipe.selected.face.stops.last_mut() {
+                if cx.theme.is_dark() {
+                    // Carry the joined fill across the flat stock face, including
+                    // the upper stop (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
+                    for stop in &mut recipe.selected.face.stops {
+                        stop.color = contact.fill;
+                    }
+                } else if let Some(stop) = recipe.selected.face.stops.last_mut() {
                     stop.color = contact.fill;
                 }
             }
@@ -1374,8 +1407,10 @@ impl Widget for TabBar {
         if let Some(source) = source {
             let moved = rect.translate(self.reorder_offset(source), 0.0);
             let face = self.displayed_face(source, moved, cx.scale_factor, mechanical);
-            let shadow = RectF::new(face.x - 2.0, face.y + 3.0, face.width + 4.0, face.height + 2.0);
-            cx.scene.push_rect(shadow, cx.theme.colors.surfaces.base0.with_alpha(0.35), 23, None);
+            if !mechanical || !cx.theme.is_dark() {
+                let shadow = RectF::new(face.x - 2.0, face.y + 3.0, face.width + 4.0, face.height + 2.0);
+                cx.scene.push_rect(shadow, cx.theme.colors.surfaces.base0.with_alpha(0.35), 23, None);
+            }
             cx.scene.push_rect(face, cx.theme.colors.surfaces.level3.with_alpha(1.0), 24, None);
             self.paint_entry(cx, moved, source, 24, recipe.as_ref(), None);
             cx.scene.push_border_rect(face, cx.theme.colors.accents.primary, cx.one_px(), 31, None);

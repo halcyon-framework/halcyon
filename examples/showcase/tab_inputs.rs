@@ -31,6 +31,7 @@ use halcyon::{
         divider::Divider,
         flow_grid::FlowGrid,
         gauge::{Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone},
+        label::LabelColorRole,
         linear_gauge::{LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge},
         list_view::{CellPainter, DefaultCellPainter, ListView},
         panel::Panel,
@@ -159,6 +160,7 @@ mod command_button_tests {
     use halcyon::{
         core::{
             app::{AppContext, EngineTicker, build_scene_with_appearance},
+            appearance::ButtonMaterialPolicy,
             event::{InteractionDomains, PointerButton, PointerDevice, UiInteractionPolicy, WindowId},
             event_router::EventRouter,
             layout::Constraints,
@@ -190,14 +192,21 @@ mod command_button_tests {
     #[test]
     fn common_material_policy_preserves_command_button_layout_and_focus() {
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
-        for dark in [false, true] {
-            for scale in [1.0, 2.0] {
+        for (dark, material) in [false, true]
+            .into_iter()
+            .flat_map(|dark| [ButtonMaterialPolicy::Standard, ButtonMaterialPolicy::SdfV3].map(move |material| (dark, material)))
+        {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
                 for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
                     let mut theme = showcase_app_config(std::iter::empty()).theme;
-                    if dark {
+                    assert!(theme.is_dark());
+                    assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::Standard);
+                    if !dark {
                         theme.toggle();
                     }
-                    assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::SdfV3);
+                    assert_eq!(theme.is_dark(), dark);
+                    // Preserve coverage of the explicit optical family alongside stock Standard.
+                    theme.button_material_policy = material;
                     let mut app = AppContext::new(theme.clone());
                     let mut tree = WidgetTree::new();
                     let root = tree.create_root(
@@ -484,7 +493,8 @@ impl ShowcaseScreen {
         Self::add_tipped(cx, num_col, 0, "TCP port the control plane listens on", Box::new(sb));
 
         let node_col = Self::add_tipped(cx, num_col, 1, "Compute node that receives the control session", Box::new(Flex::column().with_spacing(1.0)));
-        cx.tree.add_child(node_col, Box::new(Label::new("Target node")), None, 0);
+        cx.tree
+            .add_child(node_col, Box::new(Label::new("Target node").with_color_role(LabelColorRole::Secondary)), None, 0);
         let mut node_cb =
             halcyon::widgets::combo_box::ComboBox::simple(vec!["ops-gpu-17".into(), "ops-gpu-18".into(), "staging-gpu-03".into(), "local-sim".into()]);
         node_cb.set_text_input_enabled(false);
@@ -589,7 +599,8 @@ impl ShowcaseScreen {
 
         // Environment (Label + ComboBox in a column)
         let env_col = Self::add_tipped(cx, dp_col, 0, "Fleet the job is dispatched to", Box::new(Flex::column().with_spacing(1.0)));
-        cx.tree.add_child(env_col, Box::new(Label::new("Target fleet")), None, 0);
+        cx.tree
+            .add_child(env_col, Box::new(Label::new("Target fleet").with_color_role(LabelColorRole::Secondary)), None, 0);
         let cb = halcyon::widgets::combo_box::ComboBox::simple(vec![
             "prod-eu-west-gpu".into(),
             "prod-us-east-gpu".into(),
@@ -654,7 +665,8 @@ impl ShowcaseScreen {
             .with_placeholder("control endpoint");
         Self::add_tipped(cx, text_col, 1, "Control endpoint address and port", Box::new(tf2));
 
-        cx.tree.add_child(text_col, Box::new(Label::new("Operator secret")), None, 3);
+        cx.tree
+            .add_child(text_col, Box::new(Label::new("Operator secret").with_color_role(LabelColorRole::Secondary)), None, 3);
         let password = halcyon::widgets::text_field::TextField::new()
             .with_text("rotate-this-secret")
             .with_placeholder("password or access token")
@@ -678,7 +690,8 @@ impl ShowcaseScreen {
 
         // Start Date — copy of tab_inputs.rs:324-331
         let sd_col = Self::add_tipped(cx, pickers_row, 0, "Date the deployment is scheduled", Box::new(Flex::column().with_spacing(1.0)));
-        cx.tree.add_child(sd_col, Box::new(Label::new("Deploy date")), None, 0);
+        cx.tree
+            .add_child(sd_col, Box::new(Label::new("Deploy date").with_color_role(LabelColorRole::Secondary)), None, 0);
         let dpf = schedule_picker(DateTimeSelection::Date(DateValue::new(2026, 10, 30).expect("valid Showcase deployment date")));
         cx.tree.add_child(sd_col, Box::new(dpf), None, 1);
 
@@ -687,7 +700,8 @@ impl ShowcaseScreen {
             cx.tree
                 .add_child(pickers_row, Box::new(Flex::column().with_spacing(1.0).with_align_items(halcyon::core::layout::Alignment::Start)), None, 1);
         let cutover_tip = cx.tree.add_child(st_col, Box::new(Tip::new("Scheduled cutover time")), None, 0);
-        cx.tree.add_child(cutover_tip, Box::new(Label::new("Cutover")), None, 0);
+        cx.tree
+            .add_child(cutover_tip, Box::new(Label::new("Cutover").with_color_role(LabelColorRole::Secondary)), None, 0);
         let tp = schedule_picker(DateTimeSelection::Time(TimeValue::new(14, 30, None)));
         Self::add_tipped(cx, st_col, 1, "Scheduled cutover time", Box::new(tp));
 
@@ -696,7 +710,8 @@ impl ShowcaseScreen {
             cx.tree
                 .add_child(pickers_row, Box::new(Flex::column().with_spacing(1.0).with_align_items(halcyon::core::layout::Alignment::Start)), None, 2);
         let severity_tip = cx.tree.add_child(tc_col, Box::new(Tip::new("Severity indicator color")), None, 0);
-        cx.tree.add_child(severity_tip, Box::new(Label::new("Severity")), None, 0);
+        cx.tree
+            .add_child(severity_tip, Box::new(Label::new("Severity").with_color_role(LabelColorRole::Secondary)), None, 0);
         let cpf = halcyon::widgets::color_picker_field::ColorPickerField::new().with_color(Color::from_hex(0xE3A322));
         Self::add_tipped(cx, tc_col, 1, "Severity indicator color", Box::new(cpf));
 
@@ -727,7 +742,8 @@ impl ShowcaseScreen {
         .enumerate()
         {
             let column = Self::add_tipped(cx, pickers_col, index + 1, tip, Box::new(Flex::column().with_spacing(1.0)));
-            cx.tree.add_child(column, Box::new(Label::new(label)), None, 0);
+            cx.tree
+                .add_child(column, Box::new(Label::new(label).with_color_role(LabelColorRole::Secondary)), None, 0);
             cx.tree.add_child(column, Box::new(schedule_picker(value)), None, 1);
         }
 

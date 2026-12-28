@@ -53,13 +53,14 @@ fn paint_recessed_frame(cx: &mut PaintContext, frame: RectF, gap_start: f32, gap
     let px = cx.one_px();
     let bands = usize::from(extent > 2.0 * px) + usize::from(extent > 4.0 * px);
     let depth = bands as f32 * px;
-    // The plate and the two rings occupy adjacent insets on the same
-    // background layer. None of their coverage sits above child controls.
+    // The graphite plate must sit below a child's bevel, even across clips
+    // (SPEC-PM-007 INV-PAINT-Z-ACROSS-CLIPS, SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
+    let body_layer = if cx.theme.is_dark() { 0 } else { GROUPBOX_BACKGROUND_LAYER };
     cx.scene.push_rounded_rect(
         inset_frame(frame, depth),
         recipe.fill,
         RoundedCorners::uniform((radius - depth).max(0.0)),
-        GROUPBOX_BACKGROUND_LAYER,
+        body_layer,
         cx.scene_key,
     );
     for (index, band) in recipe.bands.iter().take(bands).enumerate() {
@@ -664,7 +665,7 @@ mod text_z_order_tests {
                         let top = if recessed {
                             assert!(chip.is_none());
                             assert_eq!(rects.len(), 1, "only the recessed opaque body");
-                            assert_eq!(rects[0].z_index, GROUPBOX_BACKGROUND_LAYER);
+                            assert_eq!(rects[0].z_index, if theme.is_dark() { 0 } else { GROUPBOX_BACKGROUND_LAYER });
                             let bands: Vec<_> = local
                                 .iter()
                                 .filter_map(|node| {
@@ -672,6 +673,9 @@ mod text_z_order_tests {
                                     let [SceneNode::Path(path)] = clip.children.as_slice() else { return None };
                                     let gradient = path.gradient.as_ref().unwrap();
                                     assert_eq!(path.z_index, GROUPBOX_BACKGROUND_LAYER);
+                                    if theme.is_dark() {
+                                        assert!(rects[0].z_index < path.z_index);
+                                    }
                                     Some((clip.rect, gradient.mapping_rect()))
                                 })
                                 .collect();

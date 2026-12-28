@@ -168,7 +168,7 @@ impl Widget for ControlCaption {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let run = cx.text_engine.shape(&self.caption, cx.theme.typography.font_size);
         cx.text_engine
-            .draw(&run, rect.x + self.text_origin.0, rect.y + self.text_origin.1, cx.theme.colors.typography.primary, LAYER_CONTENT, cx.scene);
+            .draw(&run, rect.x + self.text_origin.0, rect.y + self.text_origin.1, cx.theme.field_caption_color(false), LAYER_CONTENT, cx.scene);
     }
 
     fn id(&self) -> WidgetInternalId {

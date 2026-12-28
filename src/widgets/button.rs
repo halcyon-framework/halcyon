@@ -1563,12 +1563,16 @@ impl Widget for Button {
         } else {
             appearance.radius()
         };
+        // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Only the stock material has a
+        // physical seam and bevel. Keep supplied logical widths authoritative.
+        let graphite = default_relief && cx.theme.is_dark() && cx.theme.borders.b1 == crate::core::theme::BorderSpec::default().b1;
+        let pixel = cx.one_px().min(rect.width.min(rect.height).max(0.0) * 0.25);
         let bevel = if default_relief {
             appearance
                 .composition()
                 .iter()
                 .find_map(|layer| match (&layer.role, &layer.primitive) {
-                    (AppearanceRole::Border, AppearancePrimitive::Stroke(stroke)) => Some(stroke.width * 3.0),
+                    (AppearanceRole::Border, AppearancePrimitive::Stroke(stroke)) => Some(if graphite { 2.0 * pixel } else { stroke.width * 3.0 }),
                     _ => None,
                 })
                 .unwrap_or(0.0)
@@ -1653,8 +1657,13 @@ impl Widget for Button {
                         } else {
                             appearance.radius()
                         };
+                        let width = match layer.role {
+                            AppearanceRole::Border if graphite => pixel,
+                            AppearanceRole::FocusCue if graphite && cx.theme.ordinary_control_focus() => pixel,
+                            _ => stroke.width,
+                        };
                         cx.scene
-                            .push_border_rounded_rect(rect, stroke.color, stroke.width, RoundedCorners::uniform(radius), z, None);
+                            .push_border_rounded_rect(rect, stroke.color, width, RoundedCorners::uniform(radius), z, None);
                     }
                     AppearancePrimitive::Surface(AppearanceSurface::Image(image)) => {
                         let crate::core::appearance::AppearanceImageSource::Admitted(binding) = &image.source else {

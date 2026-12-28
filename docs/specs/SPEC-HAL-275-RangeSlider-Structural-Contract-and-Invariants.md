@@ -219,3 +219,13 @@ warp, animation, or schedule requirement to hide or restore the cursor.
 Preserve both endpoint identities, existing hit geometry, mapping, clamping,
 snapping, callbacks, keyboard focus, and painting. No other Draft clause
 is adopted.
+
+## Stock graphite Dark range material (2026-12-28)
+
+**Status: Adopted / Binding appearance qualification.** Ordinary stock Dark Track
+and its existing round-thumb fallback receive HAL-012's graphite surface, well,
+steel-blue filled extent and no-soft-shadow material. Preserve the accepted
+stable thumb geometry through hover/drag/Capture, endpoint identity, current
+active-handle stacking, center sliding, value mapping, callbacks and cursor
+restoration. Current authority decoration uses the qualified graphite cue
+values without adding a focus owner or adopting another Draft clause.

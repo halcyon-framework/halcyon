@@ -257,10 +257,7 @@ impl Widget for DatePickerField {
         let t = cx.theme;
         let radius = t.geometry.combo_box.radius;
 
-        use crate::core::{
-            paint::LAYER_CONTENT,
-            theme::{ColorSpec, ControlChromeState},
-        };
+        use crate::core::{paint::LAYER_CONTENT, theme::ControlChromeState};
 
         let state = if cx.has_capture() {
             ControlChromeState::Captured
@@ -272,7 +269,9 @@ impl Widget for DatePickerField {
         let style = t.ordinary_input_chrome(state);
         let emphasized = cx.has_focus_cue() || cx.has_capture();
         let standalone = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
-        let defaults = ColorSpec::light();
+        // SPEC-HAL-012 REQ-012-GRAPHITE-COVERAGE. Qualify the current stock
+        // palette without replacing a product's well or exterior.
+        let defaults = t.stock_material_colors();
         let recipe =
             (standalone && !self.popup_open && t.colors.surfaces.content == defaults.surfaces.content && t.colors.borders.default == defaults.borders.default)
                 .then(|| t.input_surface_recipe(&style))

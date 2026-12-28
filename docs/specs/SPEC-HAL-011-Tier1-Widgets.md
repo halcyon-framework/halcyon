@@ -665,3 +665,21 @@ Qualify both builder orders and repeated replacement through the actual public
 FlowGrid layout and ordinary CPU paint output: the selected fill survives and
 current spacing/wrap/child allocation remains the same. This establishes source
 and scene behavior, not native visual or physical-display qualification.
+
+## Theme-relative Label color roles (2026-12-28)
+
+**Status: Adopted / Binding additive presentation contract.** Label supports
+`LabelColorRole::{Primary, Secondary, Muted}` from its existing module and
+`Label::with_color_role(LabelColorRole)`. These are color roles over the existing
+Theme typography colors; they add no font or typography-scale authority.
+
+**INV-011-LABEL-COLOR-ROLE.** A new plain Label uses Primary. Without a literal
+`Label::color` override, each paint resolves the selected role from the current
+Theme's corresponding typography color. A literal override remains controlling
+regardless of builder-call order. Theme replacement must update the visible
+role color through normal retained publication without changing mount identity,
+text, selection, font metrics or layout solely because of this color role.
+The same resolved foreground is used in selected-text paint. Preserve current
+explicit typography, selection, optional label-target and text-update contracts;
+do not infer a role from a caption's content or location or add paint mutation,
+binding state, a style registry, or a color readback cache.

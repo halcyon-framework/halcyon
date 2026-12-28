@@ -4225,6 +4225,32 @@ mod config_enforcement_tests {
     }
 }
 
+// SPEC-HAL-012 INV-012-GRAPHITE-FOCUS. The current keyboard owner takes
+// the second physical band only when both sides fit inside the control.
+pub(super) fn graphite_input_edge(cx: &PaintContext, extent: f32) -> f32 {
+    let px = cx.one_px();
+    if cx.has_capture() && extent >= 4.0 * px { 2.0 * px } else { px }
+}
+
+/// Reuse the well's second physical band over a raised compartment only.
+/// Its face and the adjacent value keep their original bounds. Capture owns
+/// both bands when present (SPEC-HAL-012 INV-012-GRAPHITE-MICROCONTRAST).
+pub(super) fn paint_affordance_edges(cx: &mut PaintContext, face: RectF, radius: f32, span: std::ops::Range<f32>, hover: f32, pressed: bool, layer: u32) {
+    let px = cx.one_px();
+    // Stop at the tangents. Clipping a strip against its own rounded edge
+    // would attenuate the only pixel of relief (SPEC-PM-007 INV-PAINT-Z-ACROSS-CLIPS).
+    let scale = cx.scale_factor;
+    let left = (span.start.max(face.x + radius) * scale).ceil() / scale;
+    let right = (span.end.min(face.right() - radius) * scale).floor() / scale;
+    let width = right - left;
+    if cx.has_capture() || width < px || face.height < px {
+        return;
+    }
+    let (top, bottom) = cx.theme.raised_edges(hover, if pressed { 1.0 } else { 0.0 });
+    cx.scene.push_rect(RectF::new(left, face.y - px, width, px), top, layer, None);
+    cx.scene.push_rect(RectF::new(left, face.bottom(), width, px), bottom, layer, None);
+}
+
 /// Paints theme input chrome with its ordinary outer-ring allowance.
 pub(crate) fn paint_input_surface(cx: &mut PaintContext, rect: RectF, style: &crate::core::theme::InputChrome, emphasized: bool) {
     paint_input_surface_impl(cx, rect, style, emphasized, None, false, None);
@@ -4266,7 +4292,14 @@ pub(super) fn paint_input_surface_impl(
             .push_rect(RectF::new(bx, by, bw, bh), chrome.fill.unwrap_or(cx.theme.colors.surfaces.content), LAYER_CONTENT + 2, None);
         return (RectF::new(bx, by, bw, bh), 0.0);
     }
-    let edge_thick = if emphasized { (chrome.border_width * scale).round().max(1.0) / scale } else { one_px };
+    let physical = recipe.is_some() && cx.theme.is_dark() && cx.theme.ordinary_control_focus();
+    let edge_thick = if emphasized && physical {
+        graphite_input_edge(cx, bw.min(bh))
+    } else if emphasized {
+        (chrome.border_width * scale).round().max(1.0) / scale
+    } else {
+        one_px
+    };
     let radius = radius.unwrap_or_else(|| {
         cx.theme
             .chrome_radius(ControlChromeCategory::RecessedEditable, cx.theme.geometry.text_field.radius, false)
@@ -4274,21 +4307,23 @@ pub(super) fn paint_input_surface_impl(
     let radius = if bound_radius { radius.clamp(0.0, bw.min(bh).max(0.0) * 0.5) } else { radius };
 
     let shell_layer = LAYER_CONTENT + u32::from(recipe.is_some());
-    if recipe.is_some() {
-        let (offset, blur, color) = cx.theme.control_contact_shadow();
+    if let Some((offset, blur, color)) = recipe.as_ref().and_then(|_| cx.theme.control_contact_shadow()) {
         cx.paint_drop_shadow_spread(RectF::new(bx, by, bw, bh), radius, offset, 0.0, blur, color, LAYER_CONTENT);
     }
     cx.scene
         .push_rounded_rect(RectF::new(bx, by, bw, bh), chrome.border_color, RoundedCorners::uniform(radius), shell_layer, None);
-    let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
-    if let Some(recipe) = recipe {
-        cx.scene
-            .push_gradient_rect(inner, (radius - edge_thick).max(0.0), &recipe.inner_edge, shell_layer + 1, cx.scene_key);
-    } else {
-        cx.scene
-            .push_rounded_rect(inner, style.inner_edge, RoundedCorners::uniform((radius - edge_thick).max(0.0)), shell_layer + 1, cx.scene_key);
+    // Capture occupies the inner band without moving the face or its contents.
+    let inset = if physical { 2.0 * one_px } else { edge_thick + one_px };
+    if edge_thick < inset {
+        let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
+        if let Some(recipe) = recipe {
+            cx.scene
+                .push_gradient_rect(inner, (radius - edge_thick).max(0.0), &recipe.inner_edge, shell_layer + 1, cx.scene_key);
+        } else {
+            cx.scene
+                .push_rounded_rect(inner, style.inner_edge, RoundedCorners::uniform((radius - edge_thick).max(0.0)), shell_layer + 1, cx.scene_key);
+        }
     }
-    let inset = edge_thick + one_px;
     let face = RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0));
     if let Some(recipe) = recipe {
         cx.scene

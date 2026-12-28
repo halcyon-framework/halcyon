@@ -21,11 +21,13 @@ use crate::{
         paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle},
         text_engine::compute_control_text_baseline_y,
         theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
-        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
     utils::id::WidgetInternalId,
-    widgets::slider::{SliderDomain, paint_stock_track_indicator, paint_stock_track_thumb, paint_track_fill, paint_track_thumb, paint_track_well},
+    widgets::slider::{
+        NumericHover, SliderDomain, paint_stock_track_indicator, paint_stock_track_thumb, paint_track_fill, paint_track_thumb, paint_track_well,
+    },
 };
 
 // ============================================================================
@@ -197,11 +199,8 @@ pub struct RangeSlider {
     /// Bar/Pill endpoint hit width copied from current layout theme metrics.
     cached_handle_hit_width: f32,
 
-    /// Current whole-control hover presentation sample.
-    hover_t: Cell<f32>,
-
-    /// Existing whole-control hover Timeline handle.
-    hover_anim: Cell<Option<TransitionHandle>>,
+    /// Whole-control hover, independent of Bar's individual drag zones.
+    hover: NumericHover,
 
     /// Existing non-round-mouse drag-demand handle, independent of semantic values.
     drag_anim: Cell<Option<TransitionHandle>>,
@@ -247,8 +246,7 @@ impl RangeSlider {
             aligned_parts: None,
             cached_thumb_diameter: 0.0,
             cached_handle_hit_width: 0.0,
-            hover_t: Cell::new(0.0),
-            hover_anim: Cell::new(None),
+            hover: NumericHover::default(),
             drag_anim: Cell::new(None),
             low_render_t: Cell::new(0.0),
             high_render_t: Cell::new(0.0),
@@ -677,7 +675,7 @@ impl RangeSlider {
             } else if self.disabled {
                 theme.colors.borders.default
             } else {
-                let blend = self.hover_t.get().max(focus_emphasis);
+                let blend = self.hover.value.max(focus_emphasis);
                 accent.lerp(accent_hover, blend)
             };
             paint_track_fill(cx, fill_rect, track_radius, fill_color, self.disabled, 4);
@@ -695,7 +693,7 @@ impl RangeSlider {
             // Keep the entire active handle above the other, including its material.
             let z = if handle == active_or_focused { 8 } else { 5 };
             if let Some(recipe) = recipe {
-                paint_stock_track_thumb(cx, thumb_rect, recipe, z);
+                paint_stock_track_thumb(cx, thumb_rect, recipe, self.hover.value, z);
                 continue;
             }
             let painted_thumb = if enlarge_thumbs { thumb_rect.expand(thumb_diameter * 0.125) } else { thumb_rect };
@@ -703,9 +701,9 @@ impl RangeSlider {
             let thumb_color = if self.disabled {
                 theme.colors.typography.muted
             } else if cx.has_capture() {
-                accent.lerp(accent_hover, self.hover_t.get())
+                accent.lerp(accent_hover, self.hover.value)
             } else {
-                rest_accent.lerp(rest_hover, self.hover_t.get())
+                rest_accent.lerp(rest_hover, self.hover.value)
             };
 
             let pressed = matches!(self.drag_mode, Some(DragMode::CenterSlide { .. }))
@@ -849,7 +847,7 @@ impl RangeSlider {
             let metrics = cx.text_engine.font_metrics(font_size);
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = self.aligned_parts.map_or(baseline_y - metrics.ascent, |p| rect.y + p.label.unwrap().y);
-            let text_color = if self.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            let text_color = theme.field_caption_color(self.disabled);
             cx.text_engine.draw(&run, text_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
     }
@@ -951,14 +949,6 @@ impl Widget for RangeSlider {
         // Consume animations
         {
             let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            if let Some(handle) = self.hover_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.hover_t.set(value);
-                } else {
-                    self.hover_anim.set(None);
-                }
-            }
-
             // Consume bar hover zone animations
             if let Some(h) = self.low_edge_hover_anim.get() {
                 if let Some(v) = cx.get_animation::<f32>(h) {
@@ -1261,22 +1251,8 @@ impl Widget for RangeSlider {
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
-        if self.disabled {
-            return;
-        }
-
-        let anim = Animation {
-            from:     self.hover_t.get(),
-            to:       1.0,
-            duration: 0.08,
-            easing:   Easing::EaseOut,
-        };
-
-        if let Some(handle) = cx.start_animation(anim) {
-            self.hover_anim.set(Some(handle));
-        } else {
-            self.hover_t.set(1.0);
-            self.hover_anim.set(None);
+        if !self.disabled {
+            self.hover.set_hovered(cx, true);
         }
     }
 
@@ -1286,24 +1262,19 @@ impl Widget for RangeSlider {
         if old != BarHoverZone::None {
             self.animate_zone_transition(cx, old, BarHoverZone::None);
         }
-        let anim = Animation {
-            from:     self.hover_t.get(),
-            to:       0.0,
-            duration: 0.08,
-            easing:   Easing::EaseIn,
-        };
-
-        if let Some(handle) = cx.start_animation(anim) {
-            self.hover_anim.set(Some(handle));
-        } else {
-            self.hover_t.set(0.0);
-            self.hover_anim.set(None);
-        }
+        self.hover.set_hovered(cx, false);
     }
 
     fn on_mount(&mut self) {
-        self.hover_t.set(0.0);
-        self.hover_anim.set(None);
+        self.hover = NumericHover::default();
+    }
+
+    fn needs_update(&self) -> bool {
+        self.hover.needs_update()
+    }
+
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.hover.update(cx);
     }
 
     fn on_pointer_capture_cancel(&mut self, _cx: &mut EventContext, pointer: PointerId, _: CancellationReason) {

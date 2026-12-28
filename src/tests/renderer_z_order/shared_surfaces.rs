@@ -831,7 +831,7 @@ fn tab_chrome_vertical_states_actual_metal() {
     let output = std::env::temp_dir().join(format!("halcyon-tab-chrome-vertical-{}-{stamp}", std::process::id()));
     std::fs::create_dir(&output).unwrap();
     eprintln!("tab_chrome_vertical evidence_dir={}", output.display());
-    for scale in [1.0, 1.25, 2.0] {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
         let (mut renderer, compositor, surface) = setup_with_size_and_scale(260, 112, scale).expect("ordinary vertical tabs require Metal");
         assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
         for (theme, name) in [(Theme::light(), "light"), (Theme::dark(), "dark")] {
@@ -886,7 +886,9 @@ fn tab_chrome_vertical_states_actual_metal() {
             let enabled = [1, 2].map(|i| bar.primary_rect(TabId(i)).unwrap());
             assert!(enabled.iter().all(|r| r.width == 260.0));
             assert!(bar.primary_rect(TabId(3)).is_none(), "disabled entry is not an eligible navigation target");
-            let inactive = inactive_face(&ready.scene_root, &theme.tab_bar_recipe().unwrap().inactive.face).expect("actual disabled face emission");
+            let recipe = theme.tab_bar_recipe().unwrap();
+            let disabled = recipe.disabled.as_ref().unwrap_or(&recipe.inactive);
+            let inactive = inactive_face(&ready.scene_root, &disabled.face).expect("actual disabled face emission");
             assert!((inactive.right() - (260.0 - 1.0 / scale)).abs() < 0.001);
             let cells = [enabled[0], enabled[1], inactive];
             assert!(distance(at(&pixels, 260, scale, 200.0, cells[0].center().y), at(&pixels, 260, scale, 200.0, cells[1].center().y)) > 3);
@@ -931,8 +933,9 @@ fn tab_chrome_vertical_states_actual_metal() {
 
 #[test]
 fn shared_surfaces_actual_tab_panel_full_partial_zero_resize_and_themes_gpu() {
-    for scale in [1.0, 1.25, 2.0] {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
         let (mut renderer, compositor, target) = setup_with_size_and_scale(360, 180, scale).expect("native GPU adapter");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
         for theme in [Theme::light(), Theme::dark()] {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
@@ -1010,6 +1013,8 @@ fn shared_surfaces_actual_tab_panel_full_partial_zero_resize_and_themes_gpu() {
             })
             .unwrap();
             let card = frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            let panel_owner = tree.widget_id_for_node(tree.resolve_widget(&panel).unwrap()).unwrap();
+            assert_eq!(has_shadow(&retained.local_fragment(panel_owner).unwrap()), !theme.is_dark(), "only Light casts the ordinary card shadow");
             let pixels = render(&mut renderer, &compositor, target, scale, &card);
             let span = tree
                 .read_widget(&bar, |control| control.selected_contact_span(rect(&tree, &bar), scale, theme.ordinary_tab_bar()))
@@ -1257,7 +1262,7 @@ fn rects_at_layer(nodes: &[SceneNode], layer: crate::core::paint::ZIndex, out: &
 #[test]
 fn shared_surfaces_custom_theme_and_fractional_origin_use_the_painted_face_gpu() {
     let mut failures = Vec::new();
-    for scale in [1.25, 2.0] {
+    for scale in [1.25, 1.5, 2.0] {
         let (mut renderer, compositor, target) = setup_with_size_and_scale(240, 160, scale).expect("native GPU adapter");
         for customized in [false, true] {
             let mut theme = Theme::light();
@@ -1313,7 +1318,10 @@ fn shared_surfaces_custom_theme_and_fractional_origin_use_the_painted_face_gpu()
                 let right = face.right() - inset;
                 let center = (left + right) * 0.5;
                 let fill = at(&pixels, 240, scale, center, panel_rect.y + 12.0);
-                for y in [bar_rect.y + 4.0, bar_rect.bottom() - 0.5 / scale] {
+                // At 1.5x the snapped three-unit crown occupies five pixels.
+                // Sample two full pixels below it and above the caption.
+                let below_crown = if scale == 1.5 { 7.5 / scale } else { 4.0 };
+                for y in [bar_rect.y + below_crown, bar_rect.bottom() - 0.5 / scale] {
                     let actual = at(&pixels, 240, scale, center, y);
                     if distance(actual, fill) > 3 {
                         failures
@@ -1360,12 +1368,13 @@ fn shared_surfaces_custom_theme_and_fractional_origin_use_the_painted_face_gpu()
 fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocation_gpu() {
     use crate::core::{event::InteractionDomains, text_engine::TextEngine};
 
-    fn observed(nodes: &[SceneNode], text: &mut Vec<TextNode>, contours: &mut Vec<crate::core::scene::RectNode>, cues: &mut Vec<RectF>) {
+    fn observed(nodes: &[SceneNode], text: &mut Vec<TextNode>, contours: &mut Vec<crate::core::scene::RectNode>, cues: &mut Vec<(RectF, f32)>) {
         for node in nodes {
             match node {
                 SceneNode::Text(value) => text.push(value.clone()),
                 SceneNode::Rect(value) if value.z_index == LAYER_CONTENT + 2 => contours.push(value.clone()),
-                SceneNode::RoundedRect(value) if value.z_index == LAYER_CONTENT + 7 => cues.push(value.rect),
+                SceneNode::RoundedRect(value) if value.z_index == LAYER_CONTENT + 7 => cues.push((value.rect, 0.0)),
+                SceneNode::BorderRect(value) if value.z_index == LAYER_CONTENT + 7 => cues.push((value.rect, value.border_width)),
                 SceneNode::Clip(value) => observed(&value.children, text, contours, cues),
                 SceneNode::Scroll(value) => observed(&value.children, text, contours, cues),
                 SceneNode::Layer(value) => observed(&value.children, text, contours, cues),
@@ -1458,12 +1467,20 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
                 .unwrap();
             let caption = RectF::new(selected.position.x, selected.position.y, measured.width, measured.height);
             assert_eq!(cues.len(), 1, "ordinary focus cue remains available");
-            assert!(!cues[0].intersects(&caption), "ordinary caption preserves caption/cue clearance");
             let pixel = 1.0 / scale;
+            let (cue, stroke) = cues[0];
+            if theme.is_dark() {
+                assert!((stroke - pixel).abs() < 0.001);
+                let inside = cue.expand(-stroke);
+                assert!(inside.x <= caption.x && inside.right() >= caption.right());
+                assert!(inside.y <= caption.y && inside.bottom() >= caption.bottom(), "caption clears the entire perimeter: {inside:?} {caption:?}");
+            } else {
+                assert!(!cue.intersects(&caption), "ordinary caption preserves caption/cue clearance");
+            }
             let rows = (3.0 * scale).round() as u32;
             let stripe = RectF::new(face.x, face.y, face.width, rows as f32 * pixel);
             assert!(stripe.bottom() < caption.y, "stripe clears the measured caption: {stripe:?}, {caption:?}");
-            assert!(!stripe.intersects(&cues[0]));
+            assert!(!stripe.intersects(&cue));
             let center = face.center().x;
             let fill = at(&pixels, 360, scale, center, geometry[1].y + 12.0);
             let mut interiors = Vec::new();
@@ -1719,7 +1736,7 @@ fn document_tabs_shared_surface_aperture_withdraws_during_live_drag_and_restores
         widgets::button::Button,
     };
     use std::time::{Duration, Instant};
-    for scale in [1.0, 1.25, 2.0] {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
         let (mut renderer, compositor, target) = setup_with_size_and_scale(360, 180, scale).expect("ordinary Metal renderer");
         for theme in [Theme::light(), Theme::dark()] {
             let mut tree = WidgetTree::new();

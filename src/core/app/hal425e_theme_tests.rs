@@ -28,6 +28,10 @@ struct Mounted {
 }
 impl Mounted {
     fn new() -> Self {
+        Self::with_label(Label::new("Theme dependent text"))
+    }
+
+    fn with_label(label: Label) -> Self {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
         let (label, _, custom) = mount(
@@ -35,11 +39,7 @@ impl Mounted {
             root,
             flex(
                 Flex::column().with_align_items(Alignment::Start),
-                (
-                    widget(Label::new("Theme dependent text")).capture(),
-                    widget(FixedSpacer::vertical(8.0)).capture(),
-                    widget(ManagedActionControl::new(true)).capture(),
-                ),
+                (widget(label).capture(), widget(FixedSpacer::vertical(8.0)).capture(), widget(ManagedActionControl::new(true)).capture()),
             ),
         )
         .unwrap();
@@ -82,6 +82,74 @@ impl Mounted {
             nodes.extend(self.tree.children(id));
         }
         result
+    }
+}
+
+#[test]
+fn hal425e_graphite_replacement_keeps_mounted_value_and_returns_to_idle() {
+    let mut f = Mounted::new();
+    let node = f.tree.resolve_widget(&f.label).unwrap();
+    let owner = f.tree.widget_id_for_node(node).unwrap();
+    assert!(f.tree.set_label_text(&f.label, "Edited value").unwrap());
+    assert!(f.frame().scene_built);
+    for theme in [Theme::default(), Theme::light(), Theme::dark()] {
+        f.app.set_theme(theme.clone());
+        assert!(f.publish());
+        assert!(f.frame().scene_built);
+        assert_eq!(f.published, theme);
+        assert_eq!(f.tree.resolve_widget(&f.label).unwrap(), node);
+        assert_eq!(f.tree.widget_id_for_node(node), Some(owner));
+        assert!(f.tree.read_widget(&f.label, |label| label.text == "Edited value").unwrap());
+        let fragment = f.retained.local_fragment(owner).unwrap();
+        f.app.set_theme(theme);
+        assert!(!f.publish());
+        assert!(!f.frame().scene_built);
+        assert!(Arc::ptr_eq(&fragment, &f.retained.local_fragment(owner).unwrap()));
+    }
+}
+
+#[test]
+fn hal425e_label_foreground_follows_publication_without_relayout() {
+    use crate::widgets::label::LabelColorRole;
+
+    let literal = Color::from_hex(0x9358c3);
+    for role in [LabelColorRole::Primary, LabelColorRole::Secondary, LabelColorRole::Muted] {
+        let label = || Label::new("Caption");
+        for (label, overridden) in [
+            (label().with_color_role(role), false),
+            (label().with_color(literal).with_color_role(role), true),
+            (label().with_color_role(role).with_color(literal), true),
+        ] {
+            let mut f = Mounted::with_label(label);
+            let node = f.tree.resolve_widget(&f.label).unwrap();
+            let owner = f.tree.widget_id_for_node(node).unwrap();
+            let bounds = f.tree.get_rect(node);
+            let epoch = f.tree.node(node).unwrap().layout_epoch;
+            for theme in [Theme::dark(), Theme::light()] {
+                let ink = &theme.colors.typography;
+                let expected = match role {
+                    _ if overridden => literal,
+                    LabelColorRole::Primary => ink.primary,
+                    LabelColorRole::Secondary => ink.secondary,
+                    LabelColorRole::Muted => ink.muted,
+                };
+                f.app.set_theme(theme);
+                assert!(f.publish());
+                assert!(!f.tree.node(node).unwrap().dirty_layout);
+                assert!(f.frame().scene_built);
+                assert_eq!(f.tree.resolve_widget(&f.label), Ok(node));
+                assert_eq!(f.tree.get_rect(node), bounds);
+                assert_eq!(f.tree.node(node).unwrap().layout_epoch, epoch);
+                let fragment = f.retained.local_fragment(owner).unwrap();
+                assert!(
+                    fragment
+                        .iter()
+                        .any(|item| matches!(item, SceneNode::Text(t) if t.text == "Caption" && t.color == expected.into()))
+                );
+                assert!(!f.frame().scene_built);
+                assert!(Arc::ptr_eq(&fragment, &f.retained.local_fragment(owner).unwrap()));
+            }
+        }
     }
 }
 

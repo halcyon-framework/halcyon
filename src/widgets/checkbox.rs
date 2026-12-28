@@ -781,8 +781,7 @@ impl Widget for Checkbox {
         if mechanical {
             let radius = 2.0_f32.min(bw.min(bh).max(0.0) * 0.5);
             let recipe = theme.checkbox_recipe(check_t, hover_t, press_val, self.state.disabled);
-            if !integrated {
-                let (offset, blur, color) = theme.control_contact_shadow();
+            if let Some((offset, blur, color)) = theme.control_contact_shadow().filter(|_| !integrated) {
                 cx.paint_drop_shadow_spread(surface, radius, offset, 0.0, blur, color, LAYER_CONTENT);
             }
 
@@ -828,6 +827,8 @@ impl Widget for Checkbox {
                 let mut color = crate::core::appearance::contrasted_color(theme.colors.accents.primary, composed_fill, theme.is_dark());
                 color.a *= check_t;
                 color
+            } else if mechanical && theme.is_dark() {
+                theme.colors.typography.inverse.with_alpha(check_t)
             } else {
                 crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, check_t)
             };
@@ -879,7 +880,7 @@ impl Widget for Checkbox {
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
 
-            let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            let text_color = theme.field_caption_color(self.state.disabled);
             cx.text_engine.draw(&run, label_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
 

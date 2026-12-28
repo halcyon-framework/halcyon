@@ -228,7 +228,7 @@ fn prove_eventlog_detail_selection(verify_palette: bool) {
         assert_eq!(offsets(&tree), selected);
         assert_eq!(domain.focus_manager.focused(), Some(owner));
         for text in ["βeta", "γ"] {
-            assert_painted_text_backgrounds(&dark.scene_root, text, &[Color::from_hex(0x4B9AFF).with_alpha(0.35)]);
+            assert_painted_text_backgrounds(&dark.scene_root, text, &[Color::from_hex(0x4E7DB4).with_alpha(0.35)]);
         }
         router.clipboard.as_mut().unwrap().use_memory_transport_for_test("sentinel");
         route!(copy());

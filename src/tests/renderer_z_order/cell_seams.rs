@@ -90,7 +90,11 @@ fn property_editor_grid_continuity_and_actual_cues_real_metal() {
             }
             let body_widget = view.create_body_widget();
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            // The first complete physical row inside a fractional header begins
+            // at pixel 1 on every tested Dark scale (SPEC-HAL-012 INV-012-GRAPHITE-PIXELS).
+            let top = if dark { 0.2 } else { 0.0 };
+            let padding = crate::core::layout::EdgeInsets::new(top, 0.0, 0.0, 0.0);
+            let root = tree.create_root(Box::new(Flex::column().with_padding(padding)), None, 0);
             let view = tree.add_child(root, Box::new(view), None, 0);
             tree.set_flex(view, FlexParams::flexible(1.0));
             let scroll = tree.add_child(view, Box::new(ScrollArea::new_unwired()), None, 0);
@@ -230,6 +234,20 @@ fn property_editor_grid_continuity_and_actual_cues_real_metal() {
             };
             let rgba = read(&mut renderer, &initial, "neutral");
             let pixel = |rgba: &[u8], x: f32, y: f32| pixel_at(rgba, (640.0 * scale) as u32, (x * scale).floor() as u32, (y * scale).floor() as u32);
+            if dark {
+                let header = tree.get_absolute_paint_rect(view).unwrap();
+                assert!((header.y - top).abs() < 0.001 && (header.y * scale).fract() > 0.0);
+                let local = frames.local_fragment(tree.node(view).unwrap().id).unwrap();
+                let strokes = rectangles(&local);
+                for (row, rgb) in [(1, [0x1e, 0x1f, 0x21]), (2, [0x44, 0x45, 0x48])] {
+                    assert!(
+                        strokes.iter().any(|r| r.rect.width == header.width
+                            && (r.rect.y * scale - row as f32).abs() < 0.001
+                            && (r.rect.height * scale - 1.0).abs() < 0.001)
+                    );
+                    assert_eq!(pixel(&rgba, 8.0, (row as f32 + 0.5) / scale)[..3], rgb);
+                }
+            }
             for index in 0..2 {
                 assert_ne!(
                     pixel(&rgba, separator_x(index) + 0.5 / scale, row_y(2) + row_height * 0.5),
@@ -674,6 +692,17 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
         let mut domains = InteractionDomains::new();
         let mut router = EventRouter::new();
         let icons = builtin_registry();
+        // A quiet retained frame publishes no scene. As in the App, keep
+        // the most recent publication, including those from resident setup.
+        let published = std::cell::RefCell::new(None::<std::sync::Arc<[SceneNode]>>);
+        let publish = |frame: crate::core::app::RetainedSceneTestFrame| {
+            if frame.scene_built {
+                assert!(!frame.scene_root.is_empty());
+                published.replace(Some(frame.scene_root.into()));
+            } else {
+                assert!(!frame.visual_changed && frame.scene_root.is_empty());
+            }
+        };
         let render = |tree: &mut WidgetTree,
                       text: &mut FontManagerTextEngine,
                       frames: &mut RetainedSceneTestHarness,
@@ -681,10 +710,12 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
                       renderer: &mut WgpuRenderer,
                       stage: &str| {
             let frame = frames.frame_with_appearance(tree, root, Constraints::tight(Size::new(480.0, 100.0)), &theme, text, &icons, domains, WindowId::PRIMARY);
+            publish(frame);
+            let scene = published.borrow().as_ref().expect("initial ListView publication").clone();
             if stage == "resting" {
                 let body_rect = tree.get_absolute_paint_rect(body).unwrap();
                 let metrics = text.font_metrics(theme.typography.font_size);
-                let nodes = texts(&frame.scene_root);
+                let nodes = texts(&scene);
                 for row in 0..3 {
                     let caption = if row == 0 { "Today" } else { "Completed" };
                     let y = body_rect.y + row as f32 * 24.0;
@@ -711,7 +742,7 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
             }
             let mut builder = SceneBuilder::new();
             builder.set_clear_color(theme.colors.surfaces.base0.into());
-            builder.push_retained_fragment(frame.scene_root.into());
+            builder.push_retained_fragment(scene);
             let plan = DrawPlanBuilder::new()
                 .build_multi(&HashMap::from([(surface, builder.build())]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
                 .unwrap();
@@ -734,7 +765,9 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
                 &domains,
                 WindowId::PRIMARY,
             );
-            if !frame.needs_next_frame && !tree.has_pending_composite_choice_work() {
+            let settled = !frame.needs_next_frame && !tree.has_pending_composite_choice_work();
+            publish(frame);
+            if settled {
                 break;
             }
             assert!(attempt < 3, "initial resident work and geometry must settle");
@@ -1009,7 +1042,9 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
                     &domains,
                     WindowId::PRIMARY,
                 );
-                if !frame.needs_next_frame && !tree.has_pending_composite_choice_work() {
+                let settled = !frame.needs_next_frame && !tree.has_pending_composite_choice_work();
+                publish(frame);
+                if settled {
                     break;
                 }
                 assert!(attempt < 3, "date policy resident work and geometry must settle");
@@ -1646,9 +1681,11 @@ fn listview_square_cell_seams_actual_metal_geometry_1x_2x_fractional() {
                     assert!(projection.spans.iter().all(|s| s.start >= 0.0 && s.end <= width));
                     assert!(mounts.iter().all(|m| m.is_live() && tree.concrete_mount(m.owner()).as_ref() == Some(m)), "resize retains concrete editors");
                 }
+                // Capture needs a live root. Retirement must invalidate even
+                // a previously published relationship.
+                let snapshot = crate::core::appearance::FrameworkAppearanceSnapshot::capture(&domains, WindowId::PRIMARY, &tree).unwrap();
                 tree.remove_node(root);
                 assert!(!declaration.header.is_live() && !declaration.scroll.is_live() && !declaration.body.is_live());
-                let snapshot = crate::core::appearance::FrameworkAppearanceSnapshot::capture(&domains, WindowId::PRIMARY, &tree).unwrap();
                 tree.prepare_cell_edges(root, Some(&snapshot));
                 assert!(tree.list_view_cell_edges.is_empty(), "retired relation cannot lend a boundary to a new mount");
             }
@@ -1659,6 +1696,15 @@ fn listview_square_cell_seams_actual_metal_geometry_1x_2x_fractional() {
 
 #[test]
 fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
+    checked_cell_cases(&[(false, true, 2.0), (true, true, 2.0)]);
+}
+
+#[test]
+fn listview_stock_graphite_checked_contrast_real_metal() {
+    checked_cell_cases(&[1.0, 1.25, 1.5, 2.0].map(|scale| (true, false, scale)));
+}
+
+fn checked_cell_cases(cases: &[(bool, bool, f32)]) {
     use crate::{
         core::{
             appearance::contrast_ratio,
@@ -1731,8 +1777,10 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
                 .to_string(),
         );
     std::fs::create_dir_all(&artifact).unwrap();
-    for dark in [false, true] {
-        let scale = 2.0;
+    for &(dark, custom, scale) in cases {
+        let width = (320.0 * scale) as usize;
+        let height = (104.0 * scale) as usize;
+        let case = if custom { dark.to_string() } else { format!("graphite-{scale}x") };
         let (mut renderer, compositor, surface) = setup_with_size_and_scale(320, 104, scale).expect("actual Metal required");
         assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
         let mut theme = if dark {
@@ -1740,17 +1788,19 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
         } else {
             Theme::light_with_density(DensityMode::Regular)
         };
-        let colors = if dark {
-            [0x527BA6, 0x618CB7, 0x7B9CBC, 0x2B3F53, 0x87ACD0]
-        } else {
-            [0x4A6F98, 0x3B6089, 0x7295B8, 0xDFE8F3, 0x4A6F98]
+        if custom {
+            let colors = if dark {
+                [0x527BA6, 0x618CB7, 0x7B9CBC, 0x2B3F53, 0x87ACD0]
+            } else {
+                [0x4A6F98, 0x3B6089, 0x7295B8, 0xDFE8F3, 0x4A6F98]
+            }
+            .map(crate::core::paint::Color::from_hex);
+            theme.colors.accents.primary = colors[0];
+            theme.colors.accents.hover = colors[1];
+            theme.colors.accents.muted = colors[2];
+            theme.colors.accents.background = colors[3];
+            theme.colors.borders.focus = colors[4];
         }
-        .map(crate::core::paint::Color::from_hex);
-        theme.colors.accents.primary = colors[0];
-        theme.colors.accents.hover = colors[1];
-        theme.colors.accents.muted = colors[2];
-        theme.colors.accents.background = colors[3];
-        theme.colors.borders.focus = colors[4];
         let values = Rc::new(RefCell::new([false, true]));
         let commits = Rc::new(Cell::new(0));
         let mut list = ListView::new(BoolRows {
@@ -1837,8 +1887,8 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
                     .unwrap();
                 let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("full-cell hover Compile");
                 let pixels = read_compiled_surface(&mut renderer, &compiled, surface).expect("actual hover Metal readback");
-                let mut file = std::fs::File::create(artifact.join(format!("{dark}-{}.ppm", $name))).unwrap();
-                write!(file, "P6\n640 208\n255\n").unwrap();
+                let mut file = std::fs::File::create(artifact.join(format!("{case}-{}.ppm", $name))).unwrap();
+                write!(file, "P6\n{width} {height}\n255\n").unwrap();
                 for pixel in pixels.chunks_exact(4) {
                     file.write_all(&pixel[..3]).unwrap();
                 }
@@ -1879,7 +1929,7 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
         facts.push_str(&format!("checked_rect={rect:?}\n"));
         let assert_mark = |pixels: &[u8], rect: RectF, stage: &str| {
             let pixel = |x: f32, y: f32| {
-                let i = ((y * scale) as usize * 640 + (x * scale) as usize) * 4;
+                let i = ((y * scale) as usize * width + (x * scale) as usize) * 4;
                 crate::core::paint::Color::from_srgb(pixels[i] as f32 / 255.0, pixels[i + 1] as f32 / 255.0, pixels[i + 2] as f32 / 255.0, 1.0)
             };
             let fill = pixel(rect.x + 3.0, rect.y + 3.0);
@@ -1892,7 +1942,8 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
             assert!(contrast >= 4.5, "actual composed checked glyph contrast: {stage} dark={dark} {contrast}");
             contrast
         };
-        assert_mark(&resting, rect, "resting");
+        let resting_contrast = assert_mark(&resting, rect, "resting");
+        facts.push_str(&format!("resting contrast={resting_contrast}\n"));
         let owner = tree.concrete_mount(tree.node(checked).unwrap().id).unwrap();
         let peer_fragment = frames.local_fragment(tree.node(peer).unwrap().id).unwrap();
         macro_rules! route {
@@ -1962,29 +2013,38 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
         press!(title, true);
         press!(title, false);
         let selected = render!("selected", 1.1);
-        assert_mark(&selected, rect, "selected");
+        let selected_contrast = assert_mark(&selected, rect, "selected");
+        facts.push_str(&format!("selected contrast={selected_contrast}\n"));
+        // SPEC-HAL-111 §4, INV-A3. Primary Down activates immediately.
+        // An outside release retires pointer state without undoing that write.
         press!(mark, true);
-        render!("checked-press", 1.2);
+        assert_eq!((*values.borrow(), commits.get()), ([false, false], 1));
+        assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner.owner()));
+        render!("toggled-off-down", 1.2);
         let outside = Point::new(rect.right() + 60.0, rect.bottom() + 10.0);
         motion!(outside);
+        assert_eq!((*values.borrow(), commits.get()), ([false, false], 1));
         press!(outside, false);
-        let released = render!("cancelled-release", 1.4);
-        assert_mark(&released, rect, "cancelled-release");
-        assert_eq!(commits.get(), 0);
-        assert!(values.borrow()[1]);
+        assert_eq!((*values.borrow(), commits.get()), ([false, false], 1));
+        assert!(domains.primary_state().pointer_capture_manager.active_pointers().is_empty());
+        render!("toggled-off-outside-release", 1.4);
+        assert_eq!(tree.concrete_mount(owner.owner()).as_ref(), Some(&owner));
+        assert_eq!(tree.get_absolute_paint_rect(checked), Some(rect));
+        assert!(Arc::ptr_eq(&peer_fragment, &frames.local_fragment(tree.node(peer).unwrap().id).unwrap()));
         let open_rect = tree.get_absolute_paint_rect(unchecked).unwrap();
         facts.push_str(&format!("initial_unchecked_rect={open_rect:?}\n"));
         let corner = Point::new(open_rect.x + 3.0, open_rect.y + 3.0);
         press!(corner, true);
-        let pressed = render!("unchecked-press-start", 1.5);
-        assert_mark(&pressed, open_rect, "unchecked-press-start");
-        let pressed = render!("unchecked-press", 1.6);
-        assert_mark(&pressed, open_rect, "unchecked-press");
+        assert_eq!((*values.borrow(), commits.get()), ([true, false], 2));
+        let pressed = render!("toggled-on-down", 1.5);
+        assert_mark(&pressed, open_rect, "toggled-on-down");
+        let pressed = render!("toggled-on-held", 1.6);
+        assert_mark(&pressed, open_rect, "toggled-on-held");
         press!(corner, false);
-        let committed = render!("committed-release", 1.8);
-        assert_mark(&committed, open_rect, "committed-release");
-        assert_eq!(commits.get(), 1, "full-cell press commits once");
-        assert!(values.borrow()[0]);
+        assert_eq!((*values.borrow(), commits.get()), ([true, false], 2));
+        assert!(domains.primary_state().pointer_capture_manager.active_pointers().is_empty());
+        let committed = render!("toggled-on-release", 1.8);
+        assert_mark(&committed, open_rect, "toggled-on-release");
         tree.node_mut(checked)
             .unwrap()
             .widget
@@ -1997,8 +2057,9 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
         press!(mark, true);
         press!(mark, false);
         render!("disabled-input", 2.2);
-        assert_eq!(commits.get(), 1);
-        std::fs::write(artifact.join(format!("{dark}-facts.txt")), facts).unwrap();
+        assert_eq!((*values.borrow(), commits.get()), ([true, false], 2));
+        assert!(domains.primary_state().pointer_capture_manager.active_pointers().is_empty());
+        std::fs::write(artifact.join(format!("{case}-facts.txt")), facts).unwrap();
     }
     println!("Actual checked hover artifacts: {}", artifact.display());
 }

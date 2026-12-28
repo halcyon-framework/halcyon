@@ -1,3 +1,5 @@
+mod graphite;
+
 use crate::{
     core::{
         appearance::ButtonMaterialPolicy,
@@ -1494,48 +1496,12 @@ impl ColorSpec {
     /// Values are returned as owned color records. Applying them to a live theme
     /// uses the application's existing publication and invalidation path.
     pub fn dark() -> Self {
-        // Achromatic desktop surfaces; accent and semantic roles remain distinct.
-        let surfaces = SurfaceColors {
-            chrome:  Color::from_hex(0x171717), // Near-black window frame
-            base0:   Color::from_hex(0x252625), // Main canvas
-            content: Color::from_hex(0x292929), // Text fields, table cells
-            level1:  Color::from_hex(0x242424), // Sidebars, panels
-            level2:  Color::from_hex(0x303030), // Hover states, selected
-            level3:  Color::from_hex(0x343434), // Dropdowns, popovers
-            card:    Color::from_hex(0x2D2D2D), // Elevated surface above the canvas
-        };
-
-        let typography = TextColors {
-            primary:   Color::from_hex(0xDCDCDE), // Body text — warm white
-            secondary: Color::from_hex(0x8E8E94), // Hints, metadata
-            muted:     Color::from_hex(0x52525A), // Disabled, placeholders
-            inverse:   Color::from_hex(0x111113), // Text on accent backgrounds
-        };
-
-        let icons = IconColors {
-            primary:   Color::from_hex(0xDCDCDE),
-            secondary: Color::from_hex(0x8E8E94),
-            muted:     Color::from_hex(0x52525A),
-            accent:    Color::from_hex(0x91A2A9),
-            folder:    Color::from_srgb(0.92, 0.65, 0.22, 1.0), // Deep warm amber
-            file:      Color::from_srgb(0.82, 0.81, 0.78, 1.0), // Muted paper
-        };
-
-        let borders = BorderColors {
-            subtle:    Color::from_hex(0x414141), // Quiet section dividers
-            default:   Color::from_hex(0x535353), // Standard borders
-            strong:    Color::from_hex(0x717171), // Emphasized edges
-            focus:     Color::from_hex(0x91A2A9), // Muted slate focus ring
-            highlight: Color::from_hex(0x5B5B5B), // SPEC-093 v3: bright side (dark theme)
-            shadow:    Color::from_hex(0x1C1C1C), // Was 0x111316. Slightly lighter for subtlety
-        };
-
-        let accents = AccentColors {
-            primary:    Color::from_hex(0x91A2A9), // Muted slate
-            hover:      Color::from_hex(0xA5B4BA), // Lift on hover
-            muted:      Color::from_hex(0x91A2A9), // Selection tint
-            background: Color::from_hex(0x2B3337), // Subdued accent wash
-        };
+        // SPEC-HAL-012 INV-012-GRAPHITE-OWNER keeps semantic and chart colors independent.
+        let surfaces = graphite::surfaces();
+        let typography = graphite::typography();
+        let icons = graphite::icons();
+        let borders = graphite::borders();
+        let accents = graphite::accents();
 
         let semantic = SemanticColors {
             success: Color::from_hex(0x3DAA5C), // Clear but not neon green
@@ -1544,39 +1510,9 @@ impl ColorSpec {
             info:    Color::from_hex(0x4888C8), // Informational blue
         };
 
-        let scrollbars = ScrollbarColors {
-            track:       Color::from_hex(0x1B1B1B), // Darker than base0
-            thumb:       Color::from_hex(0x555555), // Quiet resting thumb
-            thumb_hover: Color::from_hex(0x6B6B6B),
-        };
-
-        let controls = ControlColors {
-            background:         Color::from_hex(0x383838), // Raised, visible
-            background_hover:   Color::from_hex(0x424242), // Clear hover lift
-            background_pressed: Color::from_hex(0x303030), // Sink on press
-            border:             Color::from_hex(0x666666), // Defined edge
-            border_hover:       Color::from_hex(0x7A7A7A),
-            text:               Color::from_hex(0xDCDCDE), // Same as typography.primary
-        };
-
-        // Bands use hover/focus overlays. Selected data rows have separate
-        // active and inactive backgrounds.
-        let list = ListColors {
-            header_background:     Color::from_hex(0x282A30),                  // Section band.
-            subheader_background:  Color::from_hex(0x222428),                  // Nested subsection band.
-            band_hover_overlay:    Color::from_hex(0xFFFFFF).with_alpha(0.06), // Lighten on hover (dark theme — overlay over dark band base)
-            band_focused_overlay:  Color::from_hex(0xFFFFFF).with_alpha(0.12), // More pronounced lighten when band holds focus
-            row_focused_overlay:   Color::from_hex(0xFFFFFF).with_alpha(0.08), // Data-row focus overlay — gentler than band; supplements per-cell focus border
-            row_background:        Color::from_hex(0x19191C),                  // Data row.
-            row_background_alt:    Color::from_hex(0x111114),                  // Alternate data row.
-            row_hover:             Color::from_hex(0x232328),
-            row_selected:          Color::from_hex(0x253547), // Active selection.
-            row_selected_inactive: Color::from_hex(0x182840), // Unfocused selection — subdued, established semantic preserved.
-            text:                  Color::from_hex(0xDCDCDE),
-            text_selected:         Color::from_hex(0xFFFFFF),
-            selection_indicator:   Color::from_hex(0x4888C8),
-            pinned_tint:           Color::from_hex(0x404858).with_alpha(0.16),
-        };
+        let scrollbars = graphite::scrollbars();
+        let controls = graphite::controls();
+        let list = graphite::list();
 
         let combo_box_input = ComboBoxInputColors {
             browsing: Color::from_hex(0x151A26),
@@ -2346,7 +2282,10 @@ impl Default for FocusRingSpec {
 impl FocusRingSpec {
     fn for_theme(is_dark: bool) -> Self {
         if is_dark {
-            Self::default()
+            Self {
+                capture_color: Color::from_hex(graphite::FOCUS),
+                ..Self::default()
+            }
         } else {
             Self {
                 capture_color: Color::from_hex(0x1D7DFC),
@@ -2492,6 +2431,7 @@ pub(crate) struct InputSurfaceRecipe {
 
 pub(crate) struct SegmentedControlRecipe {
     pub face:          GradientDef,
+    pub disabled:      Option<Color>,
     pub selected:      GradientDef,
     pub selected_edge: Color,
     pub edge:          Color,
@@ -2514,6 +2454,7 @@ pub(crate) struct TabBarRecipe {
     pub rail:                 GradientDef,
     pub boundary:             Color,
     pub inactive:             TabBarFaceRecipe,
+    pub disabled:             Option<TabBarFaceRecipe>,
     pub selected:             TabBarFaceRecipe,
     pub hovered:              TabBarFaceRecipe,
     pub selected_bevel:       GradientDef,
@@ -2554,6 +2495,7 @@ pub(crate) struct DataViewBandRecipe {
 pub(crate) struct SliderTrackRecipe {
     pub fill:            Color,
     pub thumb:           Color,
+    pub thumb_hover:     Color,
     pub thumb_edge:      Color,
     pub thumb_indicator: Color,
 }
@@ -2640,6 +2582,19 @@ impl Theme {
         if self.is_dark { ColorSpec::dark() } else { ColorSpec::light() }
     }
 
+    /// A field's description follows secondary ink only for the stock Dark foreground.
+    /// Keep a supplied foreground and the disabled state (SPEC-HAL-012 INV-012-FIELD-CAPTION-INK).
+    pub(crate) fn field_caption_color(&self, disabled: bool) -> Color {
+        let ink = &self.colors.typography;
+        if disabled {
+            ink.muted
+        } else if self.is_dark && ink.primary == Color::from_hex(graphite::PRIMARY) {
+            ink.secondary
+        } else {
+            ink.primary
+        }
+    }
+
     fn vertical_control_gradient(top: Color, bottom: Color) -> GradientDef {
         GradientDef {
             kind:  GradientKind::Linear,
@@ -2656,20 +2611,32 @@ impl Theme {
         }
         let face = style.chrome.fill?;
         let (face_bottom, inner_top, inner_bottom) = if self.is_dark {
-            let (top, bottom) = if style.inner_edge == Color::from_hex(0x464749) {
-                (Color::from_hex(0x4b4f51), Color::from_hex(0x2b2d2f))
-            } else {
+            // SPEC-HAL-012 INV-012-GRAPHITE-RELIEF. Keep the lip below the well.
+            let (top, bottom) = if style.inner_edge != Color::from_hex(graphite::SEAM) {
                 (style.inner_edge, style.inner_edge)
+            } else if face == Color::from_hex(graphite::DISABLED) {
+                // Inactive fields keep the quiet, undirected perimeter.
+                let lip = Color::from_hex(graphite::QUIET_LIP);
+                (lip, lip)
+            } else {
+                (Color::from_hex(graphite::WELL_EDGE), Color::from_hex(graphite::WELL_LIP))
             };
-            (Color::from_hex(0x1d1f20), top, bottom)
+            (face, top, bottom)
         } else {
             let highlight = if style.inner_edge == Color::from_hex(0xe7e8e9) { Color::WHITE } else { style.inner_edge };
             (Color::from_hex(0xe8e9ea), highlight, style.inner_edge)
         };
+        let mut inner_edge = Self::vertical_control_gradient(inner_top, inner_bottom);
+        if self.is_dark && inner_top != inner_bottom {
+            // Hold the seam through the sides and reach the lip before the
+            // last pixel center, even on a short control.
+            inner_edge.p0 = (0.0, 0.75);
+            inner_edge.p1 = (0.0, 0.9);
+        }
         Some(InputSurfaceRecipe {
-            face:       Self::vertical_control_gradient(face, face_bottom),
-            inner_edge: Self::vertical_control_gradient(inner_top, inner_bottom),
-            affordance: Self::input_affordance_gradient(face, style.affordance),
+            face: Self::vertical_control_gradient(face, face_bottom),
+            inner_edge,
+            affordance: self.input_affordance_gradient(face, style.affordance),
         })
     }
 
@@ -2683,14 +2650,10 @@ impl Theme {
             return None;
         }
         let mut recipe = self.input_surface_recipe(style)?;
-        let active = matches!(state, ControlChromeState::Focused | ControlChromeState::Captured);
-        let (top, bottom) = match (self.is_dark, active) {
-            (false, false) => (0xffffff, 0xf2f4f5),
-            (false, true) => (0xffffff, 0xffffff),
-            (true, false) => (0x272829, 0x1d1f20),
-            (true, true) => (0x323536, 0x292b2d),
-        };
-        recipe.face = Self::vertical_control_gradient(Color::from_hex(top), Color::from_hex(bottom));
+        if !self.is_dark {
+            let active = matches!(state, ControlChromeState::Focused | ControlChromeState::Captured);
+            recipe.face = Self::vertical_control_gradient(Color::WHITE, if active { Color::WHITE } else { Color::from_hex(0xf2f4f5) });
+        }
         Some(recipe)
     }
 
@@ -2709,8 +2672,9 @@ impl Theme {
         color
     }
 
-    fn input_affordance_gradient(face: Color, affordance: Color) -> GradientDef {
-        Self::vertical_control_gradient(face.lerp(affordance, 0.22), affordance)
+    fn input_affordance_gradient(&self, face: Color, affordance: Color) -> GradientDef {
+        let top = if self.is_dark { affordance } else { face.lerp(affordance, 0.22) };
+        Self::vertical_control_gradient(top, affordance)
     }
 
     pub(crate) fn integrated_input_affordance(&self, style: &InputChrome) -> Option<GradientDef> {
@@ -2722,14 +2686,15 @@ impl Theme {
         {
             return None;
         }
-        Some(Self::input_affordance_gradient(style.chrome.fill?, style.affordance))
+        Some(self.input_affordance_gradient(style.chrome.fill?, style.affordance))
     }
 
     pub(crate) fn has_input_surface_recipe(&self, style: &InputChrome) -> bool {
         if self.is_dark {
             let defaults = self.stock_material_colors();
-            style.chrome.fill == Some(Color::from_hex(0x272829))
-                && style.affordance == Color::from_hex(0x343537)
+            let disabled = Color::from_hex(graphite::DISABLED);
+            ((style.chrome.fill == Some(defaults.surfaces.content) && style.affordance == defaults.controls.background)
+                || (style.chrome.fill == Some(disabled) && style.affordance == disabled))
                 && self.colors.controls.background == defaults.controls.background
                 && self.colors.surfaces.content == defaults.surfaces.content
                 && self.colors.borders.default == defaults.borders.default
@@ -2739,9 +2704,8 @@ impl Theme {
     }
 
     /// Shared depth values; callers retain the casting geometry and local order.
-    pub(crate) fn control_contact_shadow(&self) -> ((f32, f32), f32, Color) {
-        let alpha = if self.is_dark { 0.25 } else { 0.13 };
-        ((0.0, 0.75), 1.5, Color::from_srgb(0.0, 0.0, 0.0, alpha))
+    pub(crate) fn control_contact_shadow(&self) -> Option<((f32, f32), f32, Color)> {
+        (!self.is_dark).then(|| ((0.0, 0.75), 1.5, Color::from_srgb(0.0, 0.0, 0.0, 0.13)))
     }
 
     pub(crate) fn ordinary_control_focus(&self) -> bool {
@@ -2754,15 +2718,14 @@ impl Theme {
 
     pub(crate) fn control_focus_color(&self, captured: bool) -> Color {
         Color::from_hex(match (self.is_dark, captured) {
-            (true, true) => 0xbcc2c4,
-            (true, false) => 0x8d9396,
+            (true, _) => graphite::FOCUS,
             (false, true) => 0x55585b,
             (false, false) => 0x77797b,
         })
     }
 
     pub(crate) fn tab_focus_color(&self) -> Color {
-        Color::from_hex(if self.is_dark { 0xa8aeb1 } else { 0x505457 })
+        if self.is_dark { self.colors.borders.focus } else { Color::from_hex(0x505457) }
     }
 
     fn stock_selector_colors(&self) -> bool {
@@ -2782,22 +2745,30 @@ impl Theme {
             return None;
         }
         let [face_top, face_bottom, mut selected_top, mut selected_bottom, mut selected_edge] = if self.is_dark {
-            [0x393c3e, 0x2c2e30, 0x3f759b, 0x315d7d, 0x517e9d]
+            [graphite::FACE, graphite::FACE, graphite::PRESSED, graphite::PRESSED, graphite::ACCENT]
         } else {
             [0xfafafa, 0xe8e9ea, 0xa2d1f1, 0x79b5e4, 0x4598d0]
         }
         .map(Color::from_hex);
-        if !enabled {
+        if self.is_dark && enabled {
+            selected_top = self.colors.controls.background_pressed;
+            selected_bottom = selected_top;
+        } else if self.is_dark {
+            selected_top = Color::from_hex(graphite::DISABLED);
+            selected_bottom = selected_top;
+            selected_edge = self.colors.typography.muted;
+        } else if !enabled {
             selected_top = selected_top.lerp(face_top, 0.55);
             selected_bottom = selected_bottom.lerp(face_bottom, 0.55);
             selected_edge = selected_edge.lerp(self.colors.borders.default, 0.55);
         }
         Some(SegmentedControlRecipe {
             face: Self::vertical_control_gradient(face_top, face_bottom),
+            disabled: self.is_dark.then(|| Color::from_hex(graphite::DISABLED)),
             selected: Self::vertical_control_gradient(selected_top, selected_bottom),
             selected_edge,
             edge: if self.is_dark {
-                Color::from_hex(0x141516)
+                self.colors.borders.default
             } else {
                 self.input_chrome(ControlChromeState::Idle).chrome.border_color
             },
@@ -2848,9 +2819,9 @@ impl Theme {
         };
         if self.is_dark {
             GroupBoxRecipe {
-                fill:   Color::from_hex(0x202121),
+                fill:   self.colors.surfaces.level1,
                 radius: 4.0,
-                bands:  [band(0x171818, 0x343635), band(0x2a2c2b, 0x434543)],
+                bands:  [band(graphite::BACKING, graphite::SEAM), band(graphite::PANEL_EDGE, graphite::QUIET_LIP)],
             }
         } else {
             GroupBoxRecipe {
@@ -2862,31 +2833,69 @@ impl Theme {
     }
 
     fn checked_selector_colors(&self) -> [Color; 3] {
-        if self.is_dark { [0x385c76, 0x407eaa, 0x2c638d] } else { [0x347fb1, 0x4ca9e7, 0x2787cd] }.map(Color::from_hex)
+        if self.is_dark {
+            [graphite::BACKING, graphite::ACCENT, graphite::ACCENT]
+        } else {
+            [0x347fb1, 0x4ca9e7, 0x2787cd]
+        }
+        .map(Color::from_hex)
+    }
+
+    /// SPEC-HAL-012 INV-012-GRAPHITE-MICROCONTRAST. The joined stepper and
+    /// choice compartments use the same directed edge pair as a raised face.
+    pub(crate) fn raised_edges(&self, hover: f32, press: f32) -> (Color, Color) {
+        let bevel = self.colors.borders.highlight.lerp(self.colors.controls.border_hover, hover);
+        let edge = if self.colors.borders.subtle == Color::from_hex(graphite::SEAM) {
+            Color::from_hex(graphite::RAISED_EDGE)
+        } else {
+            self.colors.borders.subtle
+        };
+        (bevel.lerp(edge, press), edge.lerp(bevel, press))
+    }
+
+    /// The direction changes on the inner rim only (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
+    fn raised_control(&self, face: Color, hover: f32, press: f32) -> InsetSurfaceRecipe {
+        let (top, bottom) = self.raised_edges(hover, press);
+        InsetSurfaceRecipe {
+            edge:       self.colors.borders.default,
+            face:       Self::vertical_control_gradient(face, face),
+            inner_edge: Self::vertical_control_gradient(top, bottom),
+        }
     }
 
     pub(crate) fn checkbox_recipe(&self, check: f32, hover: f32, press: f32, disabled: bool) -> InsetSurfaceRecipe {
         let color = Color::from_hex;
-        let [neutral, neutral_top, neutral_bottom, neutral_inner_top, neutral_inner_bottom] = if self.is_dark {
-            [0x151718, 0x292b2d, 0x232526, 0x525759, 0x292d2e]
-        } else {
-            [0x96989b, 0xfafafa, 0xe8e9ea, 0xffffff, 0xe7e8e9]
+        if self.is_dark {
+            if disabled {
+                return self.raised_control(color(graphite::DISABLED), 0.0, 0.0);
+            }
+            let press = press.clamp(0.0, 1.0);
+            let controls = &self.colors.controls;
+            // The unselected indicator is a small well. Keep the existing
+            // checked fill, transition and independent focus projection.
+            let neutral = self
+                .colors
+                .surfaces
+                .content
+                .lerp(controls.background_hover, hover)
+                .lerp(controls.background_pressed, press);
+            let mut recipe = self.raised_control(neutral.lerp(self.colors.accents.primary, check), hover, press);
+            recipe.edge = color(graphite::INDICATOR).lerp(controls.border_hover, hover).lerp(recipe.edge, check);
+            let top = color(graphite::WELL_EDGE);
+            let lip = color(graphite::WELL_LIP);
+            let raised = check.max(hover).max(press);
+            recipe.inner_edge.stops[0].color = top.lerp(recipe.inner_edge.stops[0].color, raised);
+            recipe.inner_edge.stops[1].color = lip.lerp(recipe.inner_edge.stops[1].color, raised);
+            return recipe;
         }
-        .map(color);
+        let [neutral, neutral_top, neutral_bottom, neutral_inner_top, neutral_inner_bottom] = [0x96989b, 0xfafafa, 0xe8e9ea, 0xffffff, 0xe7e8e9].map(color);
         let [checked_edge, checked_top, checked_bottom] = self.checked_selector_colors();
         let mut edge = neutral.lerp(checked_edge, check);
         let mut top = neutral_top.lerp(checked_top, check);
         let mut bottom = neutral_bottom.lerp(checked_bottom, check);
-        let mut inner_top = if self.is_dark { neutral_inner_top.lerp(color(0x79b1d5), check) } else { neutral_inner_top };
-        let checked_inner_bottom = if self.is_dark { 0x2c5d80 } else { 0x60a9dc };
-        let mut inner_bottom = neutral_inner_bottom.lerp(color(checked_inner_bottom), check);
-        if disabled && self.is_dark {
-            edge = color(0x303436);
-            top = neutral_top.lerp(color(0x454a4d), check);
-            bottom = neutral_bottom.lerp(color(0x35393b), check);
-            inner_top = color(0x4b4f51);
-            inner_bottom = edge;
-        } else if disabled {
+        let inner_top = neutral_inner_top;
+        let mut inner_bottom = neutral_inner_bottom.lerp(color(0x60a9dc), check);
+        if disabled {
             let value = neutral.lerp(self.colors.typography.muted, 0.3);
             edge = neutral;
             top = Color::from_hex(0xfafafa).lerp(value, 0.72 * check);
@@ -2913,13 +2922,13 @@ impl Theme {
     }
 
     pub(crate) fn checkbox_disabled_mark(&self) -> Color {
-        if self.is_dark { Color::from_hex(0x92979a) } else { self.colors.surfaces.content }
+        if self.is_dark { self.colors.typography.muted } else { self.colors.surfaces.content }
     }
 
     pub(crate) fn radio_dot(&self, disabled: bool) -> GradientDef {
         if disabled {
             let muted = self.colors.typography.muted;
-            Self::vertical_control_gradient(muted.lighten(0.1), muted)
+            Self::vertical_control_gradient(if self.is_dark { muted } else { muted.lighten(0.1) }, muted)
         } else {
             let [_, top, bottom] = self.checked_selector_colors();
             Self::vertical_control_gradient(top, bottom)
@@ -2927,12 +2936,20 @@ impl Theme {
     }
 
     pub(crate) fn switch_track_recipe(&self, on: bool, hover: f32, disabled: bool) -> (Color, GradientDef) {
+        if self.is_dark {
+            let face = match (disabled, on) {
+                (true, _) => Color::from_hex(graphite::DISABLED),
+                (false, true) => self.colors.accents.primary,
+                (false, false) => self.colors.surfaces.content.lerp(self.colors.controls.background_hover, hover),
+            };
+            return (self.colors.borders.default, Self::vertical_control_gradient(face, face));
+        }
         let [edge, top, bottom] = if on && disabled {
-            if self.is_dark { [0x303436, 0x454a4d, 0x35393b] } else { [0x96989b, 0xa6a9ac, 0xc2c5c7] }.map(Color::from_hex)
+            [0x96989b, 0xa6a9ac, 0xc2c5c7].map(Color::from_hex)
         } else if on {
             self.checked_selector_colors()
         } else {
-            if self.is_dark { [0x111314, 0x191b1c, 0x272a2b] } else { [0x96989b, 0xc8cacc, 0xdadcdd] }.map(Color::from_hex)
+            [0x96989b, 0xc8cacc, 0xdadcdd].map(Color::from_hex)
         };
         let lift = if disabled { 0.0 } else { 0.08 * hover };
         (edge, Self::vertical_control_gradient(top.lighten(lift), bottom.lighten(lift)))
@@ -2943,7 +2960,7 @@ impl Theme {
             return None;
         }
         let (edge, inner_top, inner_bottom, top, bottom) = if self.is_dark {
-            (0x1b1d1e, 0x606668, 0x292d2f, 0x414547, 0x303537)
+            (graphite::BACKING, graphite::BEVEL, graphite::SEAM, graphite::FACE, graphite::FACE)
         } else {
             (0xb5b9bc, 0xffffff, 0xc9d1d6, 0xfbfcfc, 0xdde3e7)
         };
@@ -2964,7 +2981,7 @@ impl Theme {
         if hovered {
             Some((Some(hover), text.primary))
         } else {
-            Some((None, Color::from_hex(if self.is_dark { 0xa5aeb3 } else { 0x59646c })))
+            Some((None, if self.is_dark { text.secondary } else { Color::from_hex(0x59646c) }))
         }
     }
 
@@ -2973,7 +2990,7 @@ impl Theme {
         if !self.ordinary_checkbox() || !self.has_input_surface_recipe(style) || self.colors.list.text != defaults.list.text {
             return None;
         }
-        Some(Color::from_hex(if self.is_dark { 0x283b49 } else { 0xeef6fc }))
+        Some(if self.is_dark { self.colors.list.row_selected } else { Color::from_hex(0xeef6fc) })
     }
 
     pub(crate) fn ordinary_tab_bar(&self) -> bool {
@@ -3001,7 +3018,7 @@ impl Theme {
             p1: (1.0, 0.0),
             ..vertical(left, right)
         };
-        let upper_ink = if self.is_dark { Color::from_hex(0x787d80) } else { Color::WHITE };
+        let upper_ink = if self.is_dark { self.colors.borders.highlight } else { Color::WHITE };
         let mut upper_light = Self::vertical_control_gradient(upper_ink, Color::TRANSPARENT);
         upper_light.stops.insert(
             1,
@@ -3028,16 +3045,17 @@ impl Theme {
         };
         Some(if self.is_dark {
             TabBarRecipe {
-                selected_relief:      false,
-                rail:                 vertical(0x292b2c, 0x2c2e2f),
-                boundary:             Color::from_hex(0x4b4e50),
-                inactive:             face(0x3a3d3f, 0x292b2c, 0x2d3031),
-                selected:             face(0x4f5456, 0x45494c, 0x35383a),
-                hovered:              face(0x484d4f, 0x323536, 0x36393b),
-                selected_bevel:       bevel(0x73787b, 0x202224),
-                selected_upper_light: upper_light,
+                selected_relief:      true,
+                rail:                 vertical(graphite::BODY, graphite::BODY),
+                boundary:             self.colors.borders.subtle,
+                inactive:             face(graphite::BACKING, graphite::BODY, graphite::BODY),
+                disabled:             Some(face(graphite::BACKING, graphite::DISABLED, graphite::DISABLED)),
+                selected:             face(graphite::RAISED_EDGE, graphite::FACE, graphite::FACE),
+                hovered:              face(graphite::BACKING, graphite::HOVER, graphite::HOVER),
+                selected_bevel:       bevel(graphite::BEVEL, graphite::RAISED_EDGE),
+                selected_upper_light: vertical(graphite::BEVEL, graphite::BEVEL),
                 // Indexed by whether the selected tab is to the neighbor's right.
-                adjacent_shade:       [contact_shade(0.0, 1.0, 0.26), contact_shade(1.0, 0.0, 0.18)],
+                adjacent_shade:       [contact_shade(0.0, 1.0, 0.0), contact_shade(1.0, 0.0, 0.0)],
             }
         } else {
             TabBarRecipe {
@@ -3045,6 +3063,7 @@ impl Theme {
                 rail:                 vertical(0xe6e8e9, 0xe8eaeb),
                 boundary:             Color::from_hex(0xb5b9bc),
                 inactive:             face(0xc6cacd, 0xe3e5e6, 0xe8eaeb),
+                disabled:             None,
                 selected:             face(0xa2aaaf, 0xfafbfc, 0xebeef0),
                 hovered:              face(0xbbc1c5, 0xe8ebed, 0xeff0f1),
                 selected_bevel:       bevel(0xffffff, 0xa6afb5),
@@ -3072,7 +3091,7 @@ impl Theme {
             return None;
         }
         let (body, header_top, header_bottom, footer_top, footer_bottom, unavailable, range_fill) = if self.is_dark {
-            (0x242627, 0x383b3d, 0x2c2f30, 0x343738, 0x292c2d, 0x36393b, 0x273d4c)
+            (graphite::BODY, graphite::FACE, graphite::FACE, graphite::FACE, graphite::FACE, graphite::DISABLED, graphite::SELECTED)
         } else {
             (0xfafafa, 0xf4f5f5, 0xe8eaeb, 0xf4f5f5, 0xe7e9ea, 0xe8eaeb, 0xe3f1fb)
         };
@@ -3124,15 +3143,16 @@ impl Theme {
 
     pub(crate) fn date_time_popup_operation_recipe(&self, apply: bool, state: ControlChromeState) -> InsetSurfaceRecipe {
         let disabled = state == ControlChromeState::Disabled;
-        let (edge, top, bottom, inner_top, inner_bottom) = if self.is_dark {
-            if disabled {
-                (0x303436, 0x343638, 0x292b2d, 0x45494c, 0x252728)
-            } else if apply {
-                (0x303436, 0x4b4e50, 0x383c3e, 0x62676a, 0x282c2e)
-            } else {
-                (0x232628, 0x414547, 0x303335, 0x62676a, 0x282c2e)
-            }
-        } else if disabled {
+        if self.is_dark {
+            let (face, hover, press) = match state {
+                ControlChromeState::Hovered => (self.colors.controls.background_hover, 1.0, 0.0),
+                ControlChromeState::Pressed => (self.colors.controls.background_pressed, 0.0, 1.0),
+                ControlChromeState::Disabled => (Color::from_hex(graphite::DISABLED), 0.0, 0.0),
+                _ => (self.colors.controls.background, 0.0, 0.0),
+            };
+            return self.raised_control(face, hover, press);
+        }
+        let (edge, top, bottom, inner_top, inner_bottom) = if disabled {
             (0xc7cacc, 0xf1f2f2, 0xe6e7e8, 0xf8f9f9, 0xe0e2e3)
         } else if apply {
             (0x96989b, 0xe7e8e8, 0xcdcdcd, 0xffffff, 0xd5d7d8)
@@ -3159,7 +3179,7 @@ impl Theme {
     pub(crate) fn date_time_popup_thumb_gradient(&self, thumb: Color) -> Option<GradientDef> {
         let defaults = self.stock_material_colors().scrollbars;
         (self.colors.scrollbars.thumb == defaults.thumb && self.colors.scrollbars.thumb_hover == defaults.thumb_hover)
-            .then(|| Self::vertical_control_gradient(thumb.lighten(0.16), thumb))
+            .then(|| Self::vertical_control_gradient(if self.is_dark { thumb } else { thumb.lighten(0.16) }, thumb))
     }
 
     fn has_data_view_bands(&self) -> bool {
@@ -3187,11 +3207,11 @@ impl Theme {
             let gradient = |top, bottom| Self::vertical_control_gradient(Color::from_hex(top), Color::from_hex(bottom));
             if self.is_dark {
                 DataViewBandRecipe {
-                    header:           gradient(0x383b3d, 0x292c2e),
-                    footer:           gradient(0x333638, 0x292c2e),
-                    section:          gradient(0x34373b, 0x292c30),
-                    subsection:       gradient(0x2b2e32, 0x24272a),
-                    header_highlight: Color::from_hex(0x55595c),
+                    header:           gradient(graphite::FACE, graphite::FACE),
+                    footer:           gradient(graphite::FACE, graphite::FACE),
+                    section:          gradient(graphite::FACE, graphite::FACE),
+                    subsection:       gradient(graphite::BODY, graphite::BODY),
+                    header_highlight: self.colors.borders.highlight,
                 }
             } else {
                 DataViewBandRecipe {
@@ -3227,10 +3247,10 @@ impl Theme {
     pub(crate) fn data_view_guide_ink(&self) -> Option<Color> {
         let defaults = self.stock_material_colors().list;
         (self.colors.list.row_background == defaults.row_background && self.colors.list.text == defaults.text)
-            .then(|| Color::from_hex(if self.is_dark { 0x565d61 } else { 0xc6cacd }))
+            .then(|| Color::from_hex(if self.is_dark { graphite::PANEL_EDGE } else { 0xc6cacd }))
     }
 
-    pub(crate) fn data_view_disclosure_recipe(&self) -> Option<InsetSurfaceRecipe> {
+    pub(crate) fn data_view_disclosure_recipe(&self, hover: f32, press: f32) -> Option<InsetSurfaceRecipe> {
         let defaults = self.stock_material_colors();
         (self.colors.controls.background == defaults.controls.background
             && self.colors.controls.background_hover == defaults.controls.background_hover
@@ -3241,11 +3261,12 @@ impl Theme {
             && self.colors.list.text == defaults.list.text)
             .then(|| {
                 if self.is_dark {
-                    InsetSurfaceRecipe {
-                        edge:       Color::from_hex(0x191b1c),
-                        face:       Self::vertical_control_gradient(Color::from_hex(0x383b3d), Color::from_hex(0x292c2e)),
-                        inner_edge: Self::vertical_control_gradient(Color::from_hex(0x55595c), Color::from_hex(0x252829)),
-                    }
+                    let controls = &self.colors.controls;
+                    let face = controls
+                        .background
+                        .lerp(controls.background_hover, hover)
+                        .lerp(controls.background_pressed, press);
+                    self.raised_control(face, hover, press)
                 } else {
                     Self::inset_surface_recipe(Color::from_hex(0x96989b), Color::from_hex(0xfafafa), Color::from_hex(0xe8e9ea))
                 }
@@ -3256,11 +3277,7 @@ impl Theme {
         let defaults = self.stock_material_colors();
         (self.colors.surfaces.level3 == defaults.surfaces.level3 && self.colors.borders.default == defaults.borders.default).then(|| {
             if self.is_dark {
-                InsetSurfaceRecipe {
-                    edge:       Color::from_hex(0x141617),
-                    inner_edge: Self::vertical_control_gradient(Color::from_hex(0x555a5c), Color::from_hex(0x27292a)),
-                    face:       Self::vertical_control_gradient(Color::from_hex(0x383a3b), Color::from_hex(0x2d2f30)),
-                }
+                self.raised_control(self.colors.surfaces.level3, 0.0, 0.0)
             } else {
                 InsetSurfaceRecipe {
                     edge:       Color::from_hex(0xaeb1b3),
@@ -3274,12 +3291,13 @@ impl Theme {
     pub(crate) fn tooltip_shadow(&self, mechanical: bool) -> (f32, f32, f32) {
         let shadows = &self.shadows;
         let defaults = ShadowSpec::default();
-        if mechanical
+        if !self.is_dark
+            && mechanical
             && shadows.tooltip_offset_y == defaults.tooltip_offset_y
             && shadows.tooltip_blur == defaults.tooltip_blur
             && shadows.tooltip_alpha == defaults.tooltip_alpha
         {
-            (1.5, 3.5, if self.is_dark { 0.30 } else { 0.16 })
+            (1.5, 3.5, 0.16)
         } else {
             (shadows.tooltip_offset_y, shadows.tooltip_blur, shadows.tooltip_alpha)
         }
@@ -3295,15 +3313,27 @@ impl Theme {
     pub(crate) fn breadcrumb_current_recipe(&self) -> Option<InsetSurfaceRecipe> {
         self.ordinary_breadcrumbs().then(|| {
             if self.is_dark {
-                InsetSurfaceRecipe {
-                    edge:       Color::from_hex(0x232628),
-                    face:       Self::vertical_control_gradient(Color::from_hex(0x414547), Color::from_hex(0x303335)),
-                    inner_edge: Self::vertical_control_gradient(Color::from_hex(0x62676a), Color::from_hex(0x282c2e)),
-                }
+                self.raised_control(self.colors.controls.background_pressed, 0.0, 1.0)
             } else {
                 Self::inset_surface_recipe(Color::from_hex(0xc5c8ca), Color::from_hex(0xf6f7f7), Color::from_hex(0xe6e8e9))
             }
         })
+    }
+
+    pub(crate) fn inactive_track_color(&self) -> Color {
+        if self.is_dark && self.colors.surfaces.content == Color::from_hex(graphite::WELL) {
+            Color::from_hex(graphite::TRACK)
+        } else {
+            self.colors.surfaces.content
+        }
+    }
+
+    pub(crate) fn track_well_lip(&self) -> Color {
+        if self.is_dark && self.colors.borders.highlight == Color::from_hex(graphite::BEVEL) && self.slider_track_recipe().is_some() {
+            Color::from_hex(graphite::WELL_LIP)
+        } else {
+            self.colors.borders.highlight
+        }
     }
 
     pub(crate) fn slider_track_recipe(&self) -> Option<SliderTrackRecipe> {
@@ -3311,16 +3341,26 @@ impl Theme {
             return None;
         }
         if self.is_dark {
+            // SPEC-HAL-012 INV-012-GRAPHITE-THUMB. The track, range and
+            // standalone switch share ink, while each owns its hover sample.
+            let edge = self.colors.borders.strong;
+            let mark = self.colors.icons.secondary;
             return Some(SliderTrackRecipe {
-                fill:            Color::from_hex(0x518cb8),
-                thumb:           Color::from_hex(0x45494c),
-                thumb_edge:      Color::from_hex(0x73787b),
-                thumb_indicator: Color::from_hex(0x858a8d),
+                fill:            self.colors.accents.primary,
+                thumb:           Color::from_hex(graphite::THUMB),
+                thumb_hover:     Color::from_hex(graphite::THUMB_HOVER),
+                thumb_edge:      if edge == Color::from_hex(graphite::PANEL_EDGE) {
+                    Color::from_hex(graphite::BACKING)
+                } else {
+                    edge
+                },
+                thumb_indicator: if mark == Color::from_hex(graphite::SECONDARY) { Color::from_hex(graphite::BACKING) } else { mark },
             });
         }
         Some(SliderTrackRecipe {
             fill:            Color::from_hex(0x3299de),
             thumb:           Color::from_hex(0xf1f2f2),
+            thumb_hover:     Color::from_hex(0xf1f2f2),
             thumb_edge:      self.input_chrome(ControlChromeState::Idle).chrome.border_color,
             thumb_indicator: Color::from_hex(0xa6a9ab),
         })
@@ -3339,7 +3379,7 @@ impl Theme {
             return (accents.primary, accents.hover);
         }
         if self.is_dark {
-            (Color::from_hex(0x929598), Color::from_hex(0xA1A5A8))
+            (self.colors.accents.primary, self.colors.accents.hover)
         } else {
             (Color::from_hex(0x727679), Color::from_hex(0x656A6F))
         }
@@ -3357,11 +3397,37 @@ impl Theme {
     }
 
     pub(crate) fn input_chrome(&self, state: ControlChromeState) -> InputChrome {
-        let (surface, edge, inner, affordance, focus) = if self.is_dark() {
-            (0x272829, 0x141516, 0x464749, 0x343537, 0x9b9d9f)
-        } else {
-            (0xfafafa, 0x96989b, 0xe7e8e9, 0xe9eaeb, 0x55585b)
-        };
+        if self.is_dark() {
+            let mut chrome = self.control_chrome(ControlChromeCategory::RecessedEditable, state, ControlValidationState::Neutral);
+            let disabled = state == ControlChromeState::Disabled;
+            let surface = if disabled && self.colors.surfaces.content == Color::from_hex(graphite::WELL) {
+                Color::from_hex(graphite::DISABLED)
+            } else {
+                self.colors.surfaces.content
+            };
+            let affordance = if disabled && self.colors.controls.background == Color::from_hex(graphite::FACE) {
+                Color::from_hex(graphite::DISABLED)
+            } else {
+                self.colors.controls.background
+            };
+            chrome.fill = Some(surface);
+            chrome.border_color = match state {
+                ControlChromeState::Captured => self.focus_ring.capture_color,
+                ControlChromeState::Focused => self.colors.borders.focus,
+                ControlChromeState::Disabled => self.colors.borders.subtle,
+                _ => self.colors.borders.default,
+            };
+            chrome.focus_color = chrome.border_color;
+            return InputChrome {
+                chrome,
+                inner_edge: self.colors.borders.subtle,
+                affordance,
+                browsing: surface.lerp(affordance, 0.5),
+                selection: self.text_selection_color(),
+                caret: self.colors.typography.primary,
+            };
+        }
+        let (surface, edge, inner, affordance, focus) = (0xfafafa, 0x96989b, 0xe7e8e9, 0xe9eaeb, 0x55585b);
         let surface = Color::from_hex(surface);
         let affordance = Color::from_hex(affordance);
         let mut chrome = self.control_chrome(ControlChromeCategory::RecessedEditable, state, ControlValidationState::Neutral);
@@ -3497,7 +3563,7 @@ impl Theme {
 
     /// Build owned, unprepared Button paint values from this Theme.
     ///
-    /// The stock recipe supplies face and bevel gradients for resting, hovered,
+    /// The stock recipe supplies face and bevel surfaces for resting, hovered,
     /// pressed and disabled paint, with ordinary Button padding and focus values.
     /// The contract's selection owner controls whether selected paint is included.
     ///
@@ -3511,21 +3577,53 @@ impl Theme {
 
         let mut values = self.button_material_appearance_values(contract);
 
-        let states = if self.is_dark {
-            [
-                ([0x505050, 0x494949, 0x424242, 0x3C3C3C], [0x626262, 0x555555, 0x3D3D3D, 0x292929], 0x202020),
-                ([0x595959, 0x525252, 0x4A4A4A, 0x434343], [0x707070, 0x606060, 0x454545, 0x2E2E2E], 0x242424),
-                ([0x343434, 0x383838, 0x3E3E3E, 0x434343], [0x262626, 0x323232, 0x4C4C4C, 0x626262], 0x202020),
-                ([0x3C3C3C, 0x393939, 0x363636, 0x343434], [0x505050, 0x454545, 0x353535, 0x2D2D2D], 0x292929),
-            ]
-        } else {
-            [
-                ([0xECECEC, 0xE5E5E5, 0xDDDDDD, 0xD6D6D6], [0xFFFFFF, 0xF4F4F4, 0xCCCCCC, 0xBDBDBD], 0x868686),
-                ([0xF4F4F4, 0xEDEDED, 0xE5E5E5, 0xDEDEDE], [0xFFFFFF, 0xFAFAFA, 0xD4D4D4, 0xC3C3C3], 0x7E7E7E),
-                ([0xC8C8C8, 0xCFCFCF, 0xD7D7D7, 0xDEDEDE], [0xB0B0B0, 0xC1C1C1, 0xE2E2E2, 0xF3F3F3], 0x858585),
-                ([0xE6E6E6, 0xE3E3E3, 0xDFDFDF, 0xDCDCDC], [0xEFEFEF, 0xE9E9E9, 0xD3D3D3, 0xC6C6C6], 0xB7B7B7),
-            ]
-        };
+        if self.is_dark {
+            // SPEC-HAL-012 INV-012-GRAPHITE-RELIEF. Only Standard uses this rim.
+            // Product appearances and requested optical materials own their own layers.
+            let controls = &self.colors.controls;
+            let states = [
+                (controls.background, 0.0, 0.0),
+                (controls.background_hover, 1.0, 0.0),
+                (controls.background_pressed, 0.0, 1.0),
+                (Color::from_hex(graphite::DISABLED), 0.0, 0.0),
+            ];
+            for (paint, (face, hover, press)) in [&mut values.resting, &mut values.hovered, &mut values.pressed, &mut values.disabled]
+                .into_iter()
+                .zip(states)
+            {
+                if let Some(paint) = paint {
+                    let recipe = self.raised_control(face, hover, press);
+                    // Retain the prepared Button surface path. Equal face stops
+                    // leave the directional change entirely on the narrow rim.
+                    paint.surface = AppearanceSurface::Gradient(SurfaceGradient::new(recipe.face).expect("flat Button face"));
+                    paint.underlay = Some(AppearanceSurface::Gradient(SurfaceGradient::new(recipe.inner_edge).expect("bounded Button rim")));
+                    paint.radius = self.radii.s.min(3.0);
+                    paint.border = Some(AppearanceStroke {
+                        color: if controls.border == Color::from_hex(graphite::BACKING) {
+                            Color::from_hex(graphite::RAISED_EDGE)
+                        } else {
+                            controls.border
+                        },
+                        width: self.borders.b1,
+                    });
+                    paint.content_color = controls.text;
+                }
+            }
+            if let Some(paint) = &mut values.disabled {
+                paint.content_color = self.colors.typography.muted;
+            }
+            if let Some(focus) = &mut values.focus {
+                focus.color = self.button_focus_color();
+            }
+            return values;
+        }
+
+        let states = [
+            ([0xECECEC, 0xE5E5E5, 0xDDDDDD, 0xD6D6D6], [0xFFFFFF, 0xF4F4F4, 0xCCCCCC, 0xBDBDBD], 0x868686),
+            ([0xF4F4F4, 0xEDEDED, 0xE5E5E5, 0xDEDEDE], [0xFFFFFF, 0xFAFAFA, 0xD4D4D4, 0xC3C3C3], 0x7E7E7E),
+            ([0xC8C8C8, 0xCFCFCF, 0xD7D7D7, 0xDEDEDE], [0xB0B0B0, 0xC1C1C1, 0xE2E2E2, 0xF3F3F3], 0x858585),
+            ([0xE6E6E6, 0xE3E3E3, 0xDFDFDF, 0xDCDCDC], [0xEFEFEF, 0xE9E9E9, 0xD3D3D3, 0xC6C6C6], 0xB7B7B7),
+        ];
 
         let gradient = |colors: [u32; 4]| {
             AppearanceSurface::Gradient(
@@ -3563,7 +3661,7 @@ impl Theme {
 
         // Project disabled content independently of the face gradients.
         if let Some(paint) = &mut values.disabled {
-            paint.content_color = Color::from_hex(if self.is_dark { 0x858587 } else { 0x949496 });
+            paint.content_color = Color::from_hex(0x949496);
         }
 
         // Use the shared ordinary Button color for the independent focus cue.
@@ -3575,7 +3673,7 @@ impl Theme {
     }
 
     fn button_focus_color(&self) -> Color {
-        Color::from_hex(if self.is_dark { 0xA8AAAC } else { 0x6C6E70 })
+        if self.is_dark { self.colors.borders.focus } else { Color::from_hex(0x6C6E70) }
     }
 
     // Explicit material requests retain their existing companion chrome.
@@ -3786,7 +3884,13 @@ impl Theme {
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
             list_geom: ListGeometrySpec::for_density(density),
-            shadows: ShadowSpec::default(),
+            shadows: ShadowSpec {
+                input_inner_alpha: 0.0,
+                textarea_inner_alpha: 0.0,
+                popup_alpha: 0.0,
+                tooltip_alpha: 0.0,
+                ..ShadowSpec::default()
+            },
             focus_ring: FocusRingSpec::for_theme(true),
             tooltip: TooltipSpec::default(),
             is_dark: true,
@@ -3992,9 +4096,10 @@ impl Theme {
 }
 
 impl Default for Theme {
-    /// Return the stock Light theme at Regular density with Standard Button material.
+    /// Return the stock Dark theme at Regular density with Standard Button material.
     fn default() -> Self {
-        Self::light()
+        // SPEC-HAL-012 INV-012-GRAPHITE-DEFAULT also supplies the ordinary App configuration.
+        Self::dark()
     }
 }
 
@@ -4002,6 +4107,99 @@ impl Default for Theme {
 mod tests {
     use super::TypographySpec;
     use crate::core::text_engine::compute_control_text_baseline_y;
+
+    #[test]
+    fn graphite_is_the_ordinary_application_default() {
+        use super::{ButtonMaterialPolicy, Color, DensityMode, Theme};
+        use crate::core::{
+            app::AppConfig,
+            appearance::{AppearanceSurface, ButtonAppearanceContract},
+        };
+
+        let theme = Theme::default();
+        assert_eq!(theme, Theme::dark());
+        assert_eq!(theme.density, DensityMode::Regular);
+        assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::Standard);
+        assert_eq!(AppConfig::default().theme, theme);
+        assert_eq!(AppConfig::new("Default").theme, theme);
+        assert_eq!(AppConfig::new("Light").with_theme(Theme::light()).theme, Theme::light());
+        let mut optical = Theme::dark();
+        optical.button_material_policy = ButtonMaterialPolicy::SdfV3;
+        assert_eq!(AppConfig::new("Optical").with_theme(optical.clone()).theme, optical);
+
+        let c = &theme.colors;
+        for (role, encoded) in [
+            (c.surfaces.base0, 0x1a1b1d),
+            (c.borders.subtle, 0x1e1f21),
+            (c.surfaces.content, 0x1d1e20),
+            (c.surfaces.level1, 0x27282a),
+            (c.controls.background, 0x2f3032),
+            (c.controls.background_hover, 0x424346),
+            (c.controls.background_pressed, 0x2b2c2e),
+            (c.borders.highlight, 0x444548),
+            (c.borders.strong, 0x424345),
+            (c.controls.border_hover, 0x5a5b5f),
+            (theme.track_well_lip(), 0x333436),
+            (theme.inactive_track_color(), 0x1c1d1f),
+            (theme.checkbox_recipe(0.0, 0.0, 0.0, false).edge, 0x424347),
+            (theme.raised_edges(0.0, 0.0).1, 0x18191b),
+            (theme.slider_track_recipe().unwrap().thumb, 0x9a9b9f),
+            (theme.slider_track_recipe().unwrap().thumb_hover, 0xb4b5b9),
+            (theme.slider_track_recipe().unwrap().thumb_indicator, 0x1a1b1d),
+            (theme.slider_track_recipe().unwrap().thumb_edge, 0x1a1b1d),
+            (c.accents.primary, 0x39668d),
+            (c.borders.focus, 0x4e7db4),
+            (c.typography.primary, 0xe0e1e4),
+            (c.typography.secondary, 0x96989c),
+            (c.typography.muted, 0x797a7c),
+            (c.typography.inverse, 0xf4f4f4),
+            (c.list.row_selected, 0x243442),
+            (c.list.row_selected_inactive, 0x25313b),
+            (theme.input_chrome(super::ControlChromeState::Disabled).chrome.fill.unwrap(), 0x262729),
+        ] {
+            assert_eq!(role, Color::from_hex(encoded));
+        }
+        assert_eq!(theme.field_caption_color(false), c.typography.secondary);
+        assert_eq!(theme.field_caption_color(true), c.typography.muted);
+        assert_eq!(Theme::light().field_caption_color(false), Theme::light().colors.typography.primary);
+        assert_eq!((c.icons.file, c.icons.folder), (c.icons.primary, c.icons.primary));
+        assert_eq!(c.list.row_background, c.surfaces.content);
+        assert_eq!(c.list.header_background, c.controls.background);
+        let button = theme.button_appearance_values(&ButtonAppearanceContract::standard());
+        for (paint, face) in [
+            (button.resting, c.controls.background),
+            (button.hovered, c.controls.background_hover),
+            (button.pressed, c.controls.background_pressed),
+            (button.disabled, Color::from_hex(0x262729)),
+        ] {
+            let AppearanceSurface::Gradient(surface) = paint.unwrap().surface else {
+                panic!("expected the Standard Button surface");
+            };
+            assert!(surface.definition().stops.iter().all(|stop| stop.color == face));
+        }
+        assert!(theme.control_contact_shadow().is_none());
+        assert!(Theme::light().control_contact_shadow().is_some());
+    }
+
+    #[test]
+    fn graphite_preserves_relevant_overrides_without_changing_other_owners() {
+        use super::{Color, ControlChromeState, Theme};
+
+        let mut theme = Theme::default();
+        let authored = Color::from_hex(0x754b20);
+        theme.colors.surfaces.content = authored;
+        let input = theme.ordinary_input_chrome(ControlChromeState::Idle);
+        assert_eq!(input.chrome.fill, Some(authored));
+        assert!(theme.input_surface_recipe(&input).is_none());
+        assert!(theme.data_view_band_recipe().is_some());
+        theme.colors.list.header_background = authored;
+        assert!(theme.data_view_band_recipe().is_none());
+        theme.colors.borders.focus = authored;
+        assert!(!theme.ordinary_control_focus());
+        assert_eq!(theme.ordinary_input_chrome(ControlChromeState::Focused).chrome.border_color, authored);
+        theme.shadows.tooltip_alpha = 0.19;
+        assert_eq!(theme.tooltip_shadow(true).2, 0.19);
+    }
 
     #[test]
     fn srgb_hex_stock_input_admission_keeps_custom_colors_distinct() {
