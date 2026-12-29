@@ -301,9 +301,22 @@ impl Shortcut {
     /// supplied Shift requirement is preserved. This does not inspect a browser's host OS.
     ///
     /// # Examples
-    /// ```ignore
-    /// // Command Palette: Cmd+Shift+P (macOS) or Ctrl+Shift+P (Windows/Linux)
+    ///
+    /// Construct a logical shortcut for a command palette. [`Self::to_display_string`]
+    /// displays the macOS Command modifier as `Meta`.
+    ///
+    /// ```
+    /// use halcyon::core::event::{BindingKey, KeyCode};
+    /// use halcyon::runtime::Shortcut;
+    ///
     /// let shortcut = Shortcut::platform_command(KeyCode::Character('p'), true);
+    /// let mac = cfg!(target_os = "macos");
+    ///
+    /// assert_eq!(shortcut.key, BindingKey::Logical(KeyCode::Character('p')));
+    /// assert_eq!((shortcut.ctrl, shortcut.alt, shortcut.shift, shortcut.meta), (!mac, false, true, mac));
+    ///
+    /// let label = if mac { "Shift+Meta+P" } else { "Ctrl+Shift+P" };
+    /// assert_eq!(shortcut.to_display_string(), label);
     /// ```
     pub fn platform_command(key: KeyCode, shift: bool) -> Self {
         #[cfg(target_os = "macos")]
