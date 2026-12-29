@@ -5130,62 +5130,62 @@ pub fn run_single_frame(
 // SPEC-HAL-161: Signal Delivery Phase
 // ============================================================================
 
-/// SPEC-HAL-161: Deliver pending cross-window signals.
-/// SPEC-HAL-162: Validates target lifecycle before delivery.
+/// Delivers the pending cross-window signals in FIFO order (SPEC-HAL-161 and SPEC-HAL-162).
 ///
 /// # Phase Placement (BINDING)
 ///
-/// This function MUST be called in the **Signal Delivery Phase**:
-/// - AFTER: `input_fusion.process_frame()` + `event_router.route_input_event()` loop
-/// - AFTER: teardown phase (SPEC-HAL-162)
-/// - BEFORE: `run_single_frame()` (layout + scene + paint)
+/// Call after `input_fusion.process_frame()`, the `event_router.route_input_event()`
+/// loop and teardown, before [`run_single_frame`] starts layout, scene building and paint.
 ///
 /// # Invariants Enforced
 ///
-/// - INV-XWIN-003: Phase-correct delivery (only in this phase)
-/// - INV-XWIN-004: No re-entrancy (bus.drain_pending() asserts this)
-/// - INV-XWIN-005: Deterministic FIFO ordering
-/// - INV-LIFE-002: No post-mortem delivery (target must be Alive)
-/// - INV-LIFE-003: Validity checked at delivery time
-/// - INV-LIFE-004: Dropped signals cause no side effects
+/// - INV-XWIN-003 requires that phase. A debug assertion rejects delivery inside the frame critical section.
+/// - INV-XWIN-004 forbids re-entry. [`SignalBus::drain_pending`](crate::core::signal_bus::SignalBus::drain_pending)
+///   checks its own drain flag in debug builds and clears it before the first callback.
+/// - INV-XWIN-005 preserves enqueue order among the envelopes that reach the handler.
+/// - INV-LIFE-002, INV-LIFE-003 and INV-LIFE-004 protect direct window and domain
+///   targets. Those failing [`LifecycleRegistry::is_target_alive`](crate::core::lifecycle::LifecycleRegistry::is_target_alive)
+///   at delivery are skipped without a callback. Debug builds can log the drop.
+///
+/// A broadcast reaches the handler once as a marker. The handler must select live
+/// recipients individually. This function does not expand the broadcast.
 ///
 /// # Example Wiring (in RedrawRequested handler)
+/// One window starts closing after enqueue. Its skipped signal does not count as queue overflow.
 ///
-/// ```ignore
-/// // 1. Frame timing
-/// let frame_time = ticker.begin_frame();
+/// ```
+/// use halcyon::core::{
+///     app::deliver_signals, event::WindowId, lifecycle::LifecycleRegistry,
+///     signal_bus::{SignalBus, SignalEnvelope, SignalPayload},
+/// };
 ///
-/// // 2. Input processing
-/// input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
-/// for fused in fused_events.drain(..) {
-///     event_router.route_input_event(...);
+/// let mut bus = SignalBus::new();
+/// let mut lifecycle = LifecycleRegistry::new();
+/// let [primary, secondary] = [WindowId::PRIMARY, WindowId(1)];
+///
+/// for window in [primary, secondary] {
+///     assert!(lifecycle.register_window(window));
+///     assert!(lifecycle.activate_window(window));
 /// }
 ///
-/// // 3. Teardown phase (SPEC-HAL-162)
-/// // lifecycle.process_pending_teardowns();
+/// assert!(bus.enqueue(SignalEnvelope::system_to_window(primary, SignalPayload::SettingsChanged)));
+/// assert!(bus.enqueue(SignalEnvelope::system_to_window(secondary, SignalPayload::DialogCancel)));
+/// assert!(bus.enqueue(SignalEnvelope::system_to_window(primary, SignalPayload::Empty)));
+/// assert!(lifecycle.begin_window_teardown(secondary));
 ///
-/// // 4. Signal Delivery Phase (SPEC-HAL-161 + SPEC-HAL-162)
-/// deliver_signals(&mut signal_bus, &lifecycle, |envelope| {
-///     // Handle signal - may enqueue deferred mutations
-///     // MUST NOT call routing/layout/scene/paint
-/// });
+/// let mut seen = Vec::new();
+/// deliver_signals(&mut bus, &lifecycle, |signal| seen.push(signal.payload));
 ///
-/// // 5. Layout + Paint + Render
-/// run_single_frame(...);
+/// assert_eq!(seen, [SignalPayload::SettingsChanged, SignalPayload::Empty]);
+/// assert!(bus.is_empty());
+/// assert_eq!(bus.dropped_count(), 0);
 /// ```
 ///
 /// # Handler Contract
-///
-/// The handler closure MUST NOT:
-/// - Call `event_router.route_input_event()` (INV-XWIN-004)
-/// - Call `layout_tree()` or `run_single_frame()` (INV-XWIN-004)
-/// - Build scene graphs (INV-XWIN-004)
-/// - Invoke compositor operations (INV-XWIN-004)
-///
-/// The handler MAY:
-/// - Update application state
-/// - Enqueue deferred mutations
-/// - Send response signals via `signal_bus.enqueue()`
+/// Keep the handler outside routing, hit testing, layout, scene building, paint
+/// and compositor operations. It may update nonvisual application state or queue
+/// deferred work. Collect replies separately and enqueue them on the same bus
+/// after this call returns. The bus is mutably borrowed throughout delivery.
 pub fn deliver_signals<F>(signal_bus: &mut crate::core::signal_bus::SignalBus, lifecycle: &crate::core::lifecycle::LifecycleRegistry, mut handler: F)
 where
     F: FnMut(crate::core::signal_bus::SignalEnvelope),
@@ -5197,7 +5197,7 @@ where
          Signal delivery must occur BEFORE run_single_frame()."
     );
 
-    // INV-XWIN-004: drain_pending() asserts no re-entrancy in debug builds.
+    // INV-XWIN-004: the debug flag guards collection only. Handlers must still avoid re-entry.
     let signals = signal_bus.drain_pending();
 
     // INV-XWIN-005: Deliver in FIFO order (Vec maintains enqueue order).
