@@ -106,6 +106,16 @@ impl RowHeights {
         }
     }
 
+    pub(crate) fn offset_variable_heights(&mut self, offset: f32, mut include: impl FnMut(usize) -> bool) {
+        debug_assert!(self.fixed_height.is_none());
+        for (index, height) in self.variable_heights.iter_mut().enumerate() {
+            if include(index) {
+                *height += offset;
+            }
+        }
+        self.height_version += 1;
+    }
+
     /// Replaces a fixed height with one allocated copy per existing row and increments the version.
     ///
     /// Already-variable mode is unchanged. The full vector allocation follows the

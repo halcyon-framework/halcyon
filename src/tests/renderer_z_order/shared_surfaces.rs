@@ -492,6 +492,162 @@ fn panel_data_body_order_actual_metal() {
 }
 
 #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_data_tree_guides_follow_scrolled_disclosures_on_metal() {
+    use crate::{
+        core::event::InteractionDomains,
+        engines::hierarchical::NodeMeta,
+        widgets::{
+            disclosure_toggle::DisclosureToggle,
+            tabular_view::column::ColumnModel,
+            tree_view::{TreeView, TreeViewBody},
+        },
+    };
+    use std::io::Write;
+
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/evidence/desktop-data-tree-{}", std::process::id()));
+    std::fs::create_dir_all(&output).unwrap();
+    eprintln!("desktop_data_tree Metal evidence {}", output.display());
+    let [width, height] = [300, 112];
+    let theme = Theme::dark();
+    let icons = builtin_registry();
+
+    for scale in [1.0, 1.25, 2.0] {
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("actual TreeView Metal");
+        assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+        let mut view = TreeView::new();
+        let tree_col = Column::new(204.0);
+        let tree_id = tree_col.id;
+        let mut columns = ColumnModel::new();
+        columns.push(tree_col);
+        columns.push(Column::new(160.0));
+        view.set_columns(columns);
+        view.set_tree_column(tree_id);
+        view.set_column_title(tree_id, "Structure");
+        view.set_tree_data(
+            [
+                (None, 0, true, "Research"),
+                (Some(0), 1, true, "Measurements"),
+                (Some(1), 2, true, "Station 1"),
+                (Some(2), 3, false, "Baseline"),
+                (Some(2), 3, false, "Repeat"),
+                (Some(1), 2, false, "Station 2"),
+                (Some(0), 1, false, "Archive"),
+                (None, 0, false, "Overview"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (parent_index, depth, has_children, label))| NodeMeta {
+                node_id: index as u64 + 1,
+                parent_index,
+                depth,
+                has_children,
+                label: label.to_owned(),
+            })
+            .collect(),
+        );
+        let link = view.horizontal_scroll_link();
+        let body = view.create_body_widget();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(view), None, 0);
+        let scroll = tree.add_child(
+            root,
+            Box::new(
+                ScrollArea::new_unwired()
+                    .with_horizontal_scroll_link(link.clone())
+                    .enable_horizontal_scrollbar(true)
+                    .with_content_owned_vertical_translation(),
+            ),
+            None,
+            0,
+        );
+        let body = tree.add_child(scroll, Box::new(body), None, 0);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body);
+        let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let bounds = Constraints::tight(Size::new(width as f32, height as f32));
+        frames.frame_with_appearance(&mut tree, root, bounds, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .scroll_to(4.0, 43.0);
+        tree.mark_layout_dirty(body);
+        frames.frame_with_appearance(&mut tree, root, bounds, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+        assert_eq!(link.get(), 4.0);
+
+        let body_rect = tree.get_absolute_paint_rect(body).unwrap();
+        assert_eq!(body_rect.y, 26.0);
+        let view_body = tree.node(body).unwrap().widget().as_any().downcast_ref::<TreeViewBody>().unwrap();
+        let probe = view_body.test_indentation_geometry_probe_entries();
+        let station = probe.iter().find(|row| row.node_id == 3).unwrap();
+        assert_eq!(station.indent_x, 36.0);
+        let allocation = station.control_rect.unwrap();
+        assert_eq!(allocation, RectF::new(37.0, 5.0, 16.0, 24.0));
+        let toggle = tree.hit_test(41.0, body_rect.y + 17.0).expect("visible scrolled disclosure");
+        let toggle_node = tree.find_by_id(toggle.widget_id).unwrap();
+        assert!(tree.node(toggle_node).unwrap().widget().as_any().is::<DisclosureToggle>());
+
+        let pos = Point::new(137.0, body_rect.y + 40.0);
+        let body_owner = tree.widget_id_for_node(body).unwrap();
+        assert_eq!(tree.hit_test(pos.x, pos.y).unwrap().widget_id, body_owner);
+        for event in [
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+        ] {
+            router.route_input_event(&mut tree, event, Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut BindingRegistry::new());
+        }
+        let view = tree.node(root).unwrap().widget().as_any().downcast_ref::<TreeView>().unwrap();
+        assert!(view.selection_state().is_selected(4));
+        let selected = frames.frame_with_appearance(&mut tree, root, bounds, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+        let pixels = render(&mut renderer, &compositor, surface, scale, &selected);
+        let is_guide = |x, y| distance(at(&pixels, width, scale, x, y), [0x7a, 0x7e, 0x82, 255]) <= 4;
+        let in_lane = |center, y| (-2..=2).any(|dx| is_guide(center + dx as f32 * 0.25, y));
+        for depth in [1, 2] {
+            let center = (depth as f32 + 0.5) * 18.0 - 4.0;
+            let marks = (57..76).filter(|y| in_lane(center, *y as f32 + 0.5)).count();
+            assert!(marks >= 4 && marks <= 15, "guide lane {depth} at {scale}× has {marks} painted dash rows");
+            assert!(!(19..26).any(|y| in_lane(center, y as f32 + 0.5)), "partial first row cannot paint into the header");
+        }
+        let dark_well = at(&pixels, width, scale, 165.0, 35.0);
+        assert!(distance(dark_well, [0x17, 0x18, 0x1a, 255]) <= 4);
+        let selected_ink = at(&pixels, width, scale, 165.0, 64.0);
+        assert!(distance(selected_ink, [0x3c, 0x42, 0x47, 255]) <= 4);
+        let selection_mark = at(&pixels, width, scale, 1.5, 64.0);
+        assert!(distance(selection_mark, [0xd5, 0xd8, 0xda, 255]) <= 4);
+        assert!(!(40..47).any(|y| in_lane(41.0, y as f32 + 0.5)), "the guide must leave clearance through the real disclosure");
+
+        let mut image = std::fs::File::create(output.join(format!("tree-{scale}x.ppm"))).unwrap();
+        write!(image, "P6\n{} {}\n255\n", (width as f32 * scale) as u32, (height as f32 * scale) as u32).unwrap();
+        for rgba in pixels.chunks_exact(4) {
+            image.write_all(&rgba[..3]).unwrap();
+        }
+    }
+}
+
 #[test]
 fn workbench_data_surfaces_actual_metal() {
     use crate::{
@@ -657,15 +813,18 @@ fn workbench_data_surfaces_actual_metal() {
                 );
             }
             let expected = expected_color(theme.colors.list.row_background);
+            let tree_well = expected_color(if theme.is_dark() { crate::core::paint::Color::from_hex(0x17181a) } else { theme.colors.list.row_background });
             let observed: Vec<_> = points.iter().map(|p| at(&before, width, 1.0, p.x, p.y)).collect();
             let corrected: Vec<_> = points.iter().map(|p| at(&reference, width, 1.0, p.x, p.y)).collect();
             eprintln!("workbench_data {name} points={points:?} ordinary={observed:?} ordered={corrected:?} expected={expected:?}");
             let alternate = expected_color(theme.list_view_alternate_background());
             for (index, pixel) in corrected.iter().enumerate() {
                 let matches = |color: [u8; 4]| pixel.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 1);
+                let is_tree = tree.node(bodies[index / 2]).unwrap().widget().as_any().is::<TreeViewBody>();
+                let base = if is_tree { tree_well } else { expected };
                 assert!(
-                    matches(expected) || (index % 2 == 1 && matches(alternate)),
-                    "actual first-row/blank-or-terminal-row pixels: {pixel:?} vs {expected:?}/{alternate:?}"
+                    matches(base) || (!is_tree && index % 2 == 1 && matches(alternate)),
+                    "actual first-row/blank-or-terminal-row pixels: {pixel:?} vs {base:?}/{alternate:?}"
                 );
             }
             if observed != corrected {

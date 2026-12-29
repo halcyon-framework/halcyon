@@ -297,6 +297,7 @@ pub struct DateTimePicker {
     availability:           Availability,
     on_commit:              Option<Box<dyn FnMut(DateTimeSelection)>>,
     width:                  Option<f32>,
+    trigger_text_padding:   f32,
     cell_presentation:      Option<crate::engines::cell_source::DateTimeCellPresentation>,
 }
 
@@ -328,6 +329,7 @@ impl DateTimePicker {
             availability: Availability::default(),
             on_commit: None,
             width: None,
+            trigger_text_padding: 6.0,
             cell_presentation: None,
         })
     }
@@ -1239,9 +1241,14 @@ impl Widget for DateTimePicker {
         }
         geometry.size = Size::new(width, button_y + control_height + padding);
         self.geometry = geometry;
+        self.trigger_text_padding = if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
+            theme.data_view_text_padding()
+        } else {
+            theme.geometry.text_field.padding_x
+        };
         let summary = self.trigger_label(self.availability.selection(self.value()).is_err());
         let measured = theme.ui_value(theme.typography.input_font_size).measure(cx.text_engine, &summary).0
-            + theme.geometry.text_field.padding_x * 2.0
+            + self.trigger_text_padding * 2.0
             + theme.geometry.combo_box.affordance_width;
         let desired = self
             .width
@@ -1344,7 +1351,7 @@ impl Widget for DateTimePicker {
             );
         }
         let affordance_width = theme.geometry.combo_box.affordance_width;
-        let padding = theme.geometry.text_field.padding_x;
+        let padding = self.trigger_text_padding;
         let text_rect = RectF::new(rect.x + padding, rect.y, (rect.width - padding * 2.0 - affordance_width).max(0.0), rect.height);
         let label = self.trigger_label(unavailable);
         cx.scene.begin_clip(text_rect, None);

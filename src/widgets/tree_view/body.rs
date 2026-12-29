@@ -53,8 +53,8 @@ fn tree_icon_size(row_height: f32) -> f32 {
 }
 
 /// The hierarchy title and depth-zero values share the reserved body label lane.
-pub(super) fn tree_label_inset(row_height: f32) -> f32 {
-    TREE_INDENT_STEP + tree_icon_size(row_height) + 3.0
+pub(super) fn tree_label_inset(row_height: f32, indent_step: f32) -> f32 {
+    indent_step + tree_icon_size(row_height) + 3.0
 }
 
 // Existing logical guide-stroke width.
@@ -154,6 +154,7 @@ pub(crate) struct TreeViewCore {
     pub(crate) body_widget_id:           Option<TreeWidgetId>,
     pub(super) requested_scroll_y:       Option<f32>,
     pub(crate) scale_factor:             f32,
+    pub(super) indent_step:              f32,
     pub(super) layout_configuration:     u64,
 
     // The factory is stored only. CellSource supplies realized reads and edit commits;
@@ -490,13 +491,14 @@ impl TreeViewBody {
 
     #[cfg(test)]
     pub(crate) fn test_indentation_geometry_probe_entries(&self) -> Vec<TreeViewIndentationGeometryProbeEntry> {
+        let indent_step = self.core.borrow().indent_step;
         let tree_column_clip = self.tree_col_clip;
         self.test_disclosure_geometry()
             .into_iter()
             .map(|(row, control_rect)| TreeViewIndentationGeometryProbeEntry {
                 node_id: row.node_id,
                 depth: row.depth,
-                indent_x: row.depth as f32 * TREE_INDENT_STEP,
+                indent_x: row.depth as f32 * indent_step,
                 control_rect,
                 tree_column_clip,
             })
@@ -521,6 +523,7 @@ impl TreeViewBody {
         };
         let row_height = core.cms.hts().row_height();
         let scroll_y = core.cms.hts().scroll_offset();
+        let indent_step = core.indent_step;
         let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
         let Some(tree_slot) = slots.iter().find(|slot| slot.column_id == tree_col_id) else {
             return self.visible_rows.iter().cloned().map(|row| (row, None)).collect();
@@ -531,8 +534,8 @@ impl TreeViewBody {
             .iter()
             .enumerate()
             .map(|(visual_index, row)| {
-                let indent = row.depth as f32 * TREE_INDENT_STEP;
-                let bx = tree_slot.x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                let indent = row.depth as f32 * indent_step;
+                let bx = tree_slot.x + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
                 let by = ((self.first_sorted + visual_index) as f64 * row_height as f64 - scroll_y) as f32;
                 let control_rect =
                     (row.has_children && bx + TREE_CONTROL_WIDTH <= effective_right).then_some(RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
@@ -577,6 +580,7 @@ impl Widget for TreeViewBody {
         // subsequent producers retain the authoritative f64 scroll offset.
         let (visible, total_count, engine_first) = core.cms.hts_mut().visible_rows_with_total();
         let row_height = core.cms.hts().row_height();
+        let indent_step = core.indent_step;
         let content_width = core.cms.hts().column_layout().total_width();
         // SPEC-PM-017 R1b: f64 scroll for viewport-relative child geometry.
         let scroll_y = core.cms.hts().scroll_offset();
@@ -651,8 +655,8 @@ impl Widget for TreeViewBody {
                 .iter()
                 .filter(|vr| vr.has_children)
                 .filter(|vr| {
-                    let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                    let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                    let indent = vr.depth as f32 * indent_step;
+                    let bx = tree_slot_x + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
                     bx + TREE_CONTROL_WIDTH <= effective_right
                 })
                 .map(|vr| vr.node_id)
@@ -705,8 +709,8 @@ impl Widget for TreeViewBody {
 
                 // PM017: one f64 product/subtraction produces viewport-relative Y
                 // for this actual child allocation and its ordinary hit geometry.
-                let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                let indent = vr.depth as f32 * indent_step;
+                let bx = tree_slot_x + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
                 let by = ((self.first_sorted + i) as f64 * row_height as f64 - scroll_y) as f32;
                 cx.set_child_rect(child_node, RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
             }
@@ -800,17 +804,19 @@ impl Widget for TreeViewBody {
         if self.visible_rows.is_empty() {
             // Empty viewport still gets a row-background substrate, viewport-bounded.
             cx.scene
-                .push_rect(RectF::new(rect.x, rect.y, row_bg_width, rect.height), theme.colors.list.row_background, LAYER_CONTENT - 2, None);
+                .push_rect(RectF::new(rect.x, rect.y, row_bg_width, rect.height), theme.navigation_row_background(), LAYER_CONTENT - 2, None);
             return;
         }
 
         let core = self.core.borrow();
         let row_height = core.cms.hts().row_height();
+        let indent_step = core.indent_step;
         let tree_col_id = core.tree_column_id;
         let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
         let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
+        let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |link| link.get());
         // SPEC-PM-017 R1b / INV-PM-017-3: the f64 scroll offset feeds the
         // single subtraction in row_y_abs; nothing downstream sees
         // content-magnitude Y.
@@ -836,7 +842,7 @@ impl Widget for TreeViewBody {
         // band, while guides and content use their existing higher layers.
         let bg_height = (self.visible_rows.len() as f32 * row_height).max(rect.height);
         cx.scene
-            .push_rect(RectF::new(base_x, row_y_abs(0), row_bg_width, bg_height), theme.colors.list.row_background, LAYER_CONTENT - 2, None);
+            .push_rect(RectF::new(base_x, row_y_abs(0), row_bg_width, bg_height), theme.navigation_row_background(), LAYER_CONTENT - 2, None);
 
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot = tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
@@ -858,7 +864,7 @@ impl Widget for TreeViewBody {
                     let sel_color = if core.focused { list_colors.row_selected } else { list_colors.row_selected_inactive };
                     cx.scene.push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
                     if theme.desktop_row_selection() {
-                        let mark = RectF::new(row_rect.x, row_rect.y, row_rect.width.min(3.0), row_rect.height);
+                        let mark = RectF::new(row_rect.x + scroll_x, row_rect.y, rect.width.min(3.0), row_rect.height);
                         cx.scene.push_rect(mark, list_colors.selection_indicator, LAYER_CONTENT - 1, None);
                     }
                 }
@@ -901,12 +907,12 @@ impl Widget for TreeViewBody {
 
             let guide_color = theme
                 .data_view_guide_ink()
-                .unwrap_or_else(|| tree_paint::compute_guide_color(theme.colors.list.row_background, theme.colors.list.text));
+                .unwrap_or_else(|| tree_paint::compute_guide_color(theme.navigation_row_background(), theme.colors.list.text));
             let guide_rects: Vec<RectF> = tree_paint::build_tree_guide_rects(
                 &row_projections,
                 &self.visible_rows,
                 tree_col_x,
-                TREE_INDENT_STEP,
+                indent_step,
                 GUIDE_LINE_WIDTH,
                 rect.y,
                 sf,
@@ -928,7 +934,7 @@ impl Widget for TreeViewBody {
         // Cached cell content and prepared editor edges; disclosures remain real children.
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let row_y = row_y_abs(i);
-            let indent = vr.depth as f32 * TREE_INDENT_STEP;
+            let indent = vr.depth as f32 * indent_step;
             let is_selected = core.selection.is_selected(vr.node_id);
             let text_color = if is_selected { list_colors.text_selected } else { list_colors.text };
 
@@ -955,7 +961,7 @@ impl Widget for TreeViewBody {
                     }
                     // Tree-column icon and label stay inside this cell's existing clip.
                     let icon_size = tree_icon_size(row_height);
-                    let icon_x = cell_x + indent + TREE_INDENT_STEP;
+                    let icon_x = cell_x + indent + indent_step;
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
 
                     let icon_color = if vr.has_children { cx.theme.colors.icons.folder } else { cx.theme.colors.icons.file };
@@ -971,8 +977,9 @@ impl Widget for TreeViewBody {
                         }
                     }
 
-                    let text_x = cell_x + indent + tree_label_inset(row_height);
-                    let max_w = slot.width - indent - tree_label_inset(row_height);
+                    let label_inset = tree_label_inset(row_height, indent_step);
+                    let text_x = cell_x + indent + label_inset;
+                    let max_w = cell_clip_w - indent - label_inset;
 
                     if max_w > 0.0 && !vr.label.is_empty() {
                         let run = theme.ui_body(font_size).shape(cx.text_engine, &vr.label);

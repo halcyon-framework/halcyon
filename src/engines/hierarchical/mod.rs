@@ -93,7 +93,8 @@ pub struct HierarchicalTabularSubstrate {
     column_model: ColumnModel,
 
     // Height data survives tree replacement; count agreement is checked explicitly.
-    row_heights: RowHeights,
+    row_heights:         RowHeights,
+    row_height_explicit: bool,
 
     // Raw scroll remains f64; the caller supplies the f32 viewport height.
     // SPEC-PM-017 INV-PM-017-1 keeps the authoritative content offset in f64.
@@ -152,6 +153,7 @@ impl HierarchicalTabularSubstrate {
             virtualization:      HierarchicalBlockVirtualization::new(),
             column_model:        ColumnModel::new(),
             row_heights:         RowHeights::with_fixed_height(24.0),
+            row_height_explicit: false,
             scroll_y:            0.0,
             viewport_height:     0.0,
             evaluation_epoch:    0,
@@ -187,6 +189,7 @@ impl HierarchicalTabularSubstrate {
     /// mode may have count zero. An empty topology imposes no count restriction.
     /// The oracle is replaced before this check; failure does not roll it back.
     pub fn set_row_heights(&mut self, row_heights: RowHeights) {
+        self.row_height_explicit = true;
         self.row_heights = row_heights;
         self.enforce_row_count_invariant();
         self.revision_counter += 1;
@@ -391,8 +394,18 @@ impl HierarchicalTabularSubstrate {
     ///
     /// The height oracle clears variable data while retaining its row count.
     pub fn set_row_height(&mut self, height: f32) {
+        self.row_height_explicit = true;
         self.row_heights.set_fixed_height(height);
         self.revision_counter += 1;
+    }
+
+    // The local widget owner may resolve an inherited height until a caller
+    // supplies either uniform or per-row heights, including an equal value.
+    pub(crate) fn resolve_inherited_row_height(&mut self, height: f32) {
+        if !self.row_height_explicit && self.row_heights.fixed_height() != Some(height) {
+            self.row_heights.set_fixed_height(height);
+            self.revision_counter += 1;
+        }
     }
 
     /// Expands a parent at its physical source index and unconditionally increments the broad revision.

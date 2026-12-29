@@ -85,7 +85,7 @@ fn tabular_caption_alignment_list_titles_custom_cells_drag_and_clipping() {
             )
         };
         let frame = draw(&mut f);
-        let padding = theme.geometry.text_field.padding_x;
+        let padding = if theme.is_dark() { 8.0 } else { theme.geometry.text_field.padding_x };
         let mut ink = Vec::new();
         captions(&frame.scene_root, &mut ink);
         for id in 1..=4 {
@@ -147,7 +147,9 @@ fn tabular_caption_alignment_list_titles_custom_cells_drag_and_clipping() {
         f.tree.mark_layout_dirty(f.root);
         let narrow = draw(&mut f);
         let mut labels = Vec::new();
-        assert_column_commands_exclude_settings(&narrow.scene_root, RectF::new(0.0, 0.0, 136.0, 192.0), 136.0, &mut labels);
+        let expected_band = if theme.is_dark() { 26.0 } else { 24.0 };
+        assert_eq!(f.tree.get_rect(f.scroll).unwrap().y, expected_band);
+        assert_column_commands_exclude_settings(&narrow.scene_root, RectF::new(0.0, 0.0, 136.0, 192.0), 136.0, expected_band, &mut labels);
         let quiet = draw(&mut f);
         assert!(!quiet.scene_built && !quiet.needs_next_frame);
     }
@@ -384,21 +386,21 @@ fn intersect(a: RectF, b: RectF) -> RectF {
 }
 
 // Inspect actual retained header commands and their complete clip ancestry.
-fn assert_column_commands_exclude_settings<'a>(nodes: &'a [SceneNode], clip: RectF, width: f32, texts: &mut Vec<&'a str>) {
-    let header = RectF::new(0.0, 0.0, width, DEFAULT_HEADER_HEIGHT);
+fn assert_column_commands_exclude_settings<'a>(nodes: &'a [SceneNode], clip: RectF, width: f32, band_height: f32, texts: &mut Vec<&'a str>) {
+    let header = RectF::new(0.0, 0.0, width, band_height);
     let column_right = width - 28.0;
     for node in nodes {
         let bounds = match node {
             SceneNode::RetainedFragment(fragment) => {
-                assert_column_commands_exclude_settings(&fragment.children, clip, width, texts);
+                assert_column_commands_exclude_settings(&fragment.children, clip, width, band_height, texts);
                 continue;
             }
             SceneNode::Clip(child) => {
-                assert_column_commands_exclude_settings(&child.children, intersect(clip, child.rect), width, texts);
+                assert_column_commands_exclude_settings(&child.children, intersect(clip, child.rect), width, band_height, texts);
                 continue;
             }
             SceneNode::Layer(layer) => {
-                assert_column_commands_exclude_settings(&layer.children, clip, width, texts);
+                assert_column_commands_exclude_settings(&layer.children, clip, width, band_height, texts);
                 continue;
             }
             SceneNode::Text(text) if text.position.y < header.bottom() && (text.z_index == HEADER_TEXT_LAYER || text.z_index == DRAG_GHOST_TEXT_LAYER) => {
@@ -413,7 +415,7 @@ fn assert_column_commands_exclude_settings<'a>(nodes: &'a [SceneNode], clip: Rec
             }
             SceneNode::Rect(rect)
                 if rect.z_index == HEADER_INTERACTION_LAYER
-                    || (rect.z_index == HEADER_SEPARATOR_LAYER && rect.rect.height >= DEFAULT_HEADER_HEIGHT)
+                    || (rect.z_index == HEADER_SEPARATOR_LAYER && rect.rect.height >= band_height)
                     || (DRAG_GHOST_SHADOW_LAYER..=DRAG_GHOST_BORDER_LAYER).contains(&rect.z_index) =>
             {
                 rect.rect
@@ -462,7 +464,7 @@ fn listview_header_settings_excludes_column_ink_and_drag_chrome() {
         assert!(cell_left + slot.width > viewport.right(), "the slot is clipped in both cases");
         assert_eq!(title_left + title_width <= viewport.right(), readable);
         let mut texts = Vec::new();
-        assert_column_commands_exclude_settings(&frame.scene_root, rect, narrow.width, &mut texts);
+        assert_column_commands_exclude_settings(&frame.scene_root, rect, narrow.width, DEFAULT_HEADER_HEIGHT, &mut texts);
         assert_eq!(texts.contains(&"Progress"), readable);
     }
 
@@ -488,7 +490,7 @@ fn listview_header_settings_excludes_column_ink_and_drag_chrome() {
                     fixture.tree.mark_paint_dirty(fixture.root);
                     let frame = fixture.frame();
                     let mut texts = Vec::new();
-                    assert_column_commands_exclude_settings(&frame.scene_root, RectF::new(0.0, 0.0, width, 192.0), width, &mut texts);
+                    assert_column_commands_exclude_settings(&frame.scene_root, RectF::new(0.0, 0.0, width, 192.0), width, DEFAULT_HEADER_HEIGHT, &mut texts);
                     assert!(!texts.is_empty(), "real title/sort text must be present");
                     fixture.list_mut().drag_state = ColumnDragState::Idle;
                 }
@@ -531,7 +533,7 @@ fn listview_header_settings_owns_pointer_and_preserves_column_actions() {
     assert!(matches!(fixture.list().drag_state, ColumnDragState::Active { .. }));
     let frame = fixture.frame();
     let mut texts = Vec::new();
-    assert_column_commands_exclude_settings(&frame.scene_root, RectF::new(0.0, 0.0, 320.0, 192.0), 320.0, &mut texts);
+    assert_column_commands_exclude_settings(&frame.scene_root, RectF::new(0.0, 0.0, 320.0, 192.0), 320.0, DEFAULT_HEADER_HEIGHT, &mut texts);
     fixture.up(310.0);
     assert!(matches!(fixture.list().drag_state, ColumnDragState::Idle));
     assert!(!fixture.list().core.borrow().config_overlay_open);

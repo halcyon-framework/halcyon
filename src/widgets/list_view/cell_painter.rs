@@ -128,7 +128,8 @@ impl CellPainter for DefaultCellPainter {
     /// With no run, converts the supplied value to text and shapes it using
     /// `font_size`. Selection chooses the theme's selected text color; baseline
     /// placement uses the run metrics and theme offset. Emits text at layer3 with
-    /// `text_padding`, adding neither a background nor a clip.
+    /// `text_padding` at the leading edge, or at the trailing edge for numeric
+    /// values in Dark. This adds neither a background nor a clip.
     fn paint_cell(
         &self,
         cx: &mut PaintContext,
@@ -143,6 +144,7 @@ impl CellPainter for DefaultCellPainter {
     ) {
         let list_colors = &cx.theme.colors.list;
         let text_color = if selected { list_colors.text_selected } else { list_colors.text };
+        let numeric = matches!(&value, ValueState::Ready(CellValue::Int(_) | CellValue::Float(_)));
 
         // Keep a supplied run untouched; only None uses local conversion/shaping.
         // Prepared-content and paint-phase obligations remain with the caller.
@@ -150,20 +152,17 @@ impl CellPainter for DefaultCellPainter {
             let text_y = rect.y
                 + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset)
                 - run.ascent;
-            cx.scene
-                .push_text_with_backgrounds(run, rect.x + text_padding, text_y, text_color, Vec::new(), 3, None);
+            let x = cx.theme.data_view_value_x(rect, text_padding, run.width, numeric);
+            cx.scene.push_text_with_backgrounds(run, x, text_y, text_color, Vec::new(), 3, None);
         } else {
             let text = cell_value_text(&value);
-            let font = match value {
-                ValueState::Ready(CellValue::Int(_) | CellValue::Float(_)) => cx.theme.ui_value(font_size),
-                _ => cx.theme.ui_body(font_size),
-            };
+            let font = if numeric { cx.theme.ui_value(font_size) } else { cx.theme.ui_body(font_size) };
             let run = font.shape(cx.text_engine, &text);
             let text_y = rect.y
                 + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset)
                 - run.ascent;
-            cx.scene
-                .push_text_with_backgrounds(&run, rect.x + text_padding, text_y, text_color, Vec::new(), 3, None);
+            let x = cx.theme.data_view_value_x(rect, text_padding, run.width, numeric);
+            cx.scene.push_text_with_backgrounds(&run, x, text_y, text_color, Vec::new(), 3, None);
         }
     }
 }

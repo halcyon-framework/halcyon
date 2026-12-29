@@ -390,6 +390,7 @@ pub struct CellMechanicsSubstrate {
     content_width_cache_revision: u64,
     content_width_cache_scale:    f32,
     content_width_cache_font:     Option<UiText>,
+    content_width_cache_geometry: Option<(f32, f32)>,
 
     // Explicit row/column projection; a missing entry and a stored None remain distinct internally.
     realized_cell_values: HashMap<(u64, ColumnId), Option<Cell>>,
@@ -431,6 +432,7 @@ impl CellMechanicsSubstrate {
             content_width_cache_revision: u64::MAX,
             content_width_cache_scale: f32::NAN,
             content_width_cache_font: None,
+            content_width_cache_geometry: None,
             realized_cell_values: HashMap::new(),
             always_mounted_editors: HashMap::new(),
             always_mounted_combo_box_editors: HashMap::new(),
@@ -525,6 +527,7 @@ impl CellMechanicsSubstrate {
             current_rev != self.content_width_cache_revision
                 || scale_factor != self.content_width_cache_scale
                 || self.content_width_cache_font != Some(cx.theme.ui_body(cx.theme.typography.font_size))
+                || self.content_width_cache_geometry != Some((self.hts.borrow().row_height(), cx.theme.data_view_text_padding()))
         };
         if needs_measurement {
             self.measure_elastic_content_widths(cx, scale_factor);
@@ -537,7 +540,7 @@ impl CellMechanicsSubstrate {
     // HTS retains its elastic-configuration checks.
     fn measure_elastic_content_widths(&mut self, cx: &mut LayoutContext<'_>, scale_factor: f32) {
         let body_font = cx.theme.ui_body(cx.theme.typography.font_size);
-        let data_text_padding = cx.theme.geometry.text_field.padding_x;
+        let data_text_padding = cx.theme.data_view_text_padding();
 
         let elastic_columns: Vec<ColumnId> = self
             .hts
@@ -558,6 +561,7 @@ impl CellMechanicsSubstrate {
             self.content_width_cache_revision = u64::MAX;
             self.content_width_cache_scale = f32::NAN;
             self.content_width_cache_font = None;
+            self.content_width_cache_geometry = None;
             return;
         }
 
@@ -616,6 +620,7 @@ impl CellMechanicsSubstrate {
         self.content_width_cache_revision = current_revision;
         self.content_width_cache_scale = scale_factor;
         self.content_width_cache_font = Some(body_font);
+        self.content_width_cache_geometry = Some((row_height, data_text_padding));
     }
 
     /// Replaces the realized cache from the supplied rows and current body-slot IDs.
@@ -682,7 +687,7 @@ impl CellMechanicsSubstrate {
 
     /// Paints the supplied cell inside the full local `cell_rect` clip.
     ///
-    /// Uses current text-field padding, theme colors and baseline metrics. Noneditable
+    /// Uses current data-view padding, theme colors and baseline metrics. Noneditable
     /// or outer `ReadOnly` values use secondary text; selected editable values use
     /// selected text. Color adds a swatch, Bool uses an outline/check-icon fallback,
     /// Badge draws severity text, and other values use their display text.
@@ -693,7 +698,7 @@ impl CellMechanicsSubstrate {
     pub fn paint_one_cell(&self, cx: &mut PaintContext<'_>, cell: &Cell, cell_rect: RectF, is_selected: bool) {
         let theme = cx.theme;
         let font = cell_font(theme, &cell.value);
-        let data_text_padding = theme.geometry.text_field.padding_x;
+        let data_text_padding = theme.data_view_text_padding();
         let row_height = cell_rect.height;
         let cell_x = cell_rect.x;
         let row_y = cell_rect.y;
@@ -769,6 +774,13 @@ impl CellMechanicsSubstrate {
             let display = cell.value.display_text();
             if !display.is_empty() {
                 let run = font.shape(cx.text_engine, &display);
+                let mut value = &cell.value;
+                while let PropertyValue::ReadOnly(inner) = value {
+                    value = inner;
+                }
+                if matches!(value, PropertyValue::Integer(_) | PropertyValue::Float(_)) {
+                    content_x = theme.data_view_value_x(cell_rect, data_text_padding, run.width, true);
+                }
                 let baseline_y = row_y + compute_control_text_baseline_y(row_height, run.ascent, run.descent, theme.typography.baseline_offset);
                 let text_y = baseline_y - run.ascent;
                 cx.text_engine.draw(&run, content_x, text_y, value_color, LAYER_CONTENT + 2, cx.scene);

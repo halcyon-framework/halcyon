@@ -200,6 +200,7 @@ pub(crate) struct PropertyEditorCore {
 
     // --- Body ↔ outer signaling ---
     pub(crate) body_widget_id:         Option<TreeWidgetId>,
+    pub(crate) indent_step:            f32,
     pub(crate) requested_scroll_y:     Option<f32>,
     pub(crate) focused:                bool,
     pub(crate) scale_factor:           f32,

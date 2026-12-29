@@ -2837,3 +2837,60 @@ disabled and focused appearance, primary and destructive states, actual
 activation and cancellation. Check both stock palettes, real nested menus,
 tabs, controls and adjacent surfaces at 1× and 2× and a constrained
 viewport. Screens and application behavior must remain operable.
+
+## Stock Dark data views (2026-12-29)
+
+**Status: Adopted / Binding.** Apply the desktop roles to the existing
+ordinary List, ListView, TreeView and PropertyEditor composites and the
+corresponding stock tabular presentation. No new table implementation
+or application extension point. This scope leaves unrelated drafts inactive.
+
+**INV-012-DATA-PITCH.** Use the actual Theme list row metric for inherited
+collapsed geometry. Compact, Regular and Comfortable select 20, 24 and 28.
+Keep pre-layout defaults until a Theme has actually been resolved. Transfer
+the effective value to the current geometry owner at the regular layout
+boundary before deriving any dependent body, column, scroll, reveal, row,
+editor, hit or paint position. Refresh on real change only. Preserve the
+established Light and Intermediate30 behavior on entry and return.
+
+Keep the raw row-height APIs, external substrate, explicit uniform and
+variable height requests, provider values and expansion ownership. An
+explicit uniform height stays explicit even if equal to the old default.
+Never infer ownership from a numeric collision. Keep provenance with the
+existing owner. A theme transition must not repeatedly replace the height
+oracle, rebuild the data or topology, erase overrides, discard expansion
+or make independent lookups in Paint. Retain windowed virtualization,
+identity, column configuration, active edit, focus and capture. Realized
+row projections, content and viewport use one resulting geometry.
+
+**INV-012-DATA-PRESENTATION.** Use the actual list/tree role for an
+unheaded navigation list, table role for columnar data, data well for
+the tree and stock header role for visible titles. Resolve text padding
+and metrics once for the participating header, row and editing paths.
+Stock typed integer and floating captions align to the trailing inset in
+both prepared and fallback presentation. Reuse the actual run and its
+width. Keep authored alignment, custom painters and formatter semantics.
+Do not parse strings to classify numbers. Empty, loading, error, explicit
+status and read-only content remain distinct. Retain state indicators,
+including affordances on selected rows, sorted columns and navigable cells.
+Use the actual selection inset 3 without hiding an adjacent marker.
+
+**INV-012-TREE-TRACING.** Keep the existing default-on TreeView tracing
+guidelines, explicit visibility, continuation flags, ancestor topology,
+dash pattern and disclosure relationship. Use the same 18 logical pixels
+per level across all stock Dark indentation calculations, including actual
+label origin, icon placement, auto widths, pinned and scrollable columns,
+hit zones, disclosure slots, guide centers and clip. Preserve the existing
+Light and custom policies. Guides remain perceivable over ordinary,
+hovered and selected rows. Respect scroll phase, partial first/last rows,
+collapse, expansion, column visibility and high DPI. Do not enable tree
+guides on a consumer that previously disabled them. No decorative labels,
+second tree or application-line substitute.
+
+**REQ-012-DATA-PROOF.** Check three densities, Light round-trip, explicit
+and external metrics, hidden headers, a hierarchy of at least three levels
+with real continuation and last children, pinned and scrolling columns,
+selection, a live editor, new data, expansion and retained no-change
+operation. Verify the guide pixels and their clearance around disclosure
+on actual Metal at 1× and 2× and a fractional scale. Include a real
+TreeView capture and data grid from the ordinary working application.

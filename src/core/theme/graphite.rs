@@ -65,6 +65,7 @@ pub(super) const ERROR_EDGE: u32 = 0xe0524a;
 pub(super) const ERROR_FIELD: u32 = 0x2a1c1c;
 pub(super) const WARNING_EDGE: u32 = 0xc9962a;
 pub(super) const BUTTON_PADDING_X: f32 = 12.0;
+pub(super) const FIELD_PADDING_X: f32 = 7.0;
 pub(super) const STEPPER_WIDTH: f32 = 16.0;
 pub(super) const TRACK_THICKNESS: f32 = 4.0;
 
@@ -126,7 +127,7 @@ pub(super) fn geometry(density: DensityMode, typography: &TypographySpec) -> Geo
     geometry.button.radius = 2.0;
     geometry.text_field.height = height;
     geometry.text_field.min_hit_size = height;
-    geometry.text_field.padding_x = 7.0;
+    geometry.text_field.padding_x = FIELD_PADDING_X;
     geometry.text_field.padding_y = padding_y;
     geometry.text_field.radius = 2.0;
     geometry.combo_box.radius = 2.0;

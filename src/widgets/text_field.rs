@@ -4366,8 +4366,8 @@ pub(super) fn paint_input_surface_impl(
     let bh = bb - by;
 
     if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
-        cx.scene
-            .push_rect(RectF::new(bx, by, bw, bh), chrome.fill.unwrap_or(cx.theme.colors.surfaces.content), LAYER_CONTENT + 2, None);
+        let fill = cx.theme.integrated_editor_face(emphasized, chrome.fill.unwrap_or(cx.theme.colors.surfaces.content));
+        cx.scene.push_rect(RectF::new(bx, by, bw, bh), fill, LAYER_CONTENT + 2, None);
         return (RectF::new(bx, by, bw, bh), 0.0);
     }
     if recipe.is_some() && cx.theme.is_dark() && cx.theme.ordinary_control_focus() {
@@ -4519,9 +4519,9 @@ impl Widget for TextField {
         } else {
             None
         };
-        let stock_fit = cx.theme.field_control_fit().filter(|_| {
-            cx.cell_editor_presentation() == CellEditorPresentation::Standalone && host_presentation != Some(CellEditorPresentation::CellIntegrated)
-        });
+        // The allocated cell is often shorter than a standalone field. A stock
+        // editor uses the actual remaining inset so its line still fits.
+        let stock_fit = cx.theme.field_control_fit();
         let geom = cx.theme.geometry.text_field;
         let font_size = cx.theme.typography.input_font_size;
         let font = cx.theme.ui_text(font_size, self.editor_font);
@@ -4583,7 +4583,9 @@ impl Widget for TextField {
         // Constructor defaults are inert fallbacks only.
         let height = natural_height.clamp(constraints.min_height, constraints.max_height);
         let padding_y = stock_fit.map_or(geom.padding_y, |fit| fit.inset(height, line_height));
-        let padding_x = geom.padding_x;
+        let integrated =
+            cx.cell_editor_presentation() == CellEditorPresentation::CellIntegrated || host_presentation == Some(CellEditorPresentation::CellIntegrated);
+        let padding_x = if integrated { cx.theme.data_view_text_padding() } else { geom.padding_x };
 
         // Sync cached geometry for event handler use
         self.padding_x = padding_x;

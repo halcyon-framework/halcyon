@@ -188,11 +188,13 @@ pub struct ListView<S: DataSource> {
     core: Rc<RefCell<ListViewCore<S>>>,
 
     // Fixed bands, current body geometry and one-shot part construction.
-    header_height: f32,
-    footer_height: f32,
-    body_rect:     RectF,
-    body_taken:    bool,
-    footer_taken:  bool,
+    header_height:         f32,
+    visible_header_height: f32,
+    header_visible:        bool,
+    footer_height:         f32,
+    body_rect:             RectF,
+    body_taken:            bool,
+    footer_taken:          bool,
 
     // Layout-cached metrics for header shaping and event-time auto-size.
     body_font:              UiText,
@@ -246,6 +248,8 @@ impl<S: DataSource> ListView<S> {
             id: WidgetInternalId::new(),
             core,
             header_height: DEFAULT_HEADER_HEIGHT,
+            visible_header_height: DEFAULT_HEADER_HEIGHT,
+            header_visible: true,
             footer_height: 0.0,
             body_rect: RectF::zero(),
             body_taken: false,
@@ -663,20 +667,22 @@ impl<S: DataSource> ListView<S> {
 
     /// Shows or omits the fixed header band.
     ///
-    /// Stores 24 units when visible and zero when hidden; hiding also closes the
-    /// configuration overlay. The body then starts at the top of the list and the
+    /// Uses the last resolved extent (initially 24 units) when visible and zero
+    /// when hidden. Hiding also closes the configuration overlay.
+    /// The body then starts at the top of the list and the
     /// footer remains structural. Configure before mounting or arrange the
     /// necessary tree invalidation after a change.
     pub fn set_header_visible(&mut self, visible: bool) {
-        self.header_height = if visible { DEFAULT_HEADER_HEIGHT } else { 0.0 };
+        self.header_visible = visible;
+        self.header_height = if visible { self.visible_header_height } else { 0.0 };
         if !visible {
             self.core.borrow_mut().config_overlay_open = false;
         }
     }
 
-    /// Returns whether the stored header height is positive.
+    /// Returns whether the header is shown.
     pub fn header_visible(&self) -> bool {
-        self.header_height > 0.0
+        self.header_visible
     }
 
     /// Stores the view identifier used to form a persistence key.
@@ -1713,7 +1719,7 @@ impl<S: DataSource> ListView<S> {
             .collect()
     }
 
-    fn paint_combo_box_drag_proxy(cx: &mut PaintContext, rect: RectF, text: &str) {
+    fn paint_combo_box_drag_proxy(cx: &mut PaintContext, rect: RectF, text: &str, padding_x: f32) {
         if rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
@@ -1745,7 +1751,6 @@ impl<S: DataSource> ListView<S> {
         );
 
         let text_width = (snapped.width - affordance_width).max(0.0);
-        let padding_x = t.geometry.text_field.padding_x;
         let text_viewport = RectF::new(snapped.x + padding_x, snapped.y, (text_width - padding_x * 2.0).max(0.0), snapped.height);
         cx.scene.begin_clip(text_viewport, None);
         if !text.is_empty() {
@@ -1862,7 +1867,7 @@ impl<S: DataSource> ListView<S> {
         };
 
         let font_size = cx.theme.typography.font_size;
-        let text_padding = cx.theme.geometry.text_field.padding_x;
+        let text_padding = self.text_padding;
         let header_background = cx.theme.colors.list.header_background;
         let pinned_tint = cx.theme.data_view_pinned_tint();
         let bands = cx.theme.data_view_band_recipe();
@@ -2157,7 +2162,7 @@ impl<S: DataSource> ListView<S> {
             let cut_right = visible_slot.right() < cell_rect.right() && (title_x + run.width).min(title_clip.right()) > visible_slot.right();
             if !cut_left && !cut_right {
                 let color = if self.header_title_style.is_some() {
-                    cx.theme.colors.typography.primary
+                    cx.theme.data_view_title_ink()
                 } else {
                     cx.theme.colors.typography.secondary
                 };
@@ -2298,11 +2303,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
+        self.visible_header_height = cx.theme.data_view_header_height(DEFAULT_HEADER_HEIGHT);
+        self.header_height = if self.header_visible { self.visible_header_height } else { 0.0 };
+        self.core
+            .borrow_mut()
+            .resolve_inherited_item_height(cx.theme.data_view_row_height(super::core::DEFAULT_ITEM_HEIGHT));
+
         // Cache theme values for event handling (auto-size uses these).
         self.body_font = cx.theme.ui_body(cx.theme.typography.font_size);
         self.header_title_style = cx.theme.data_view_title_style();
         self.header_baseline_offset = cx.theme.typography.baseline_offset;
-        self.text_padding = cx.theme.geometry.text_field.padding_x;
+        self.text_padding = cx.theme.data_view_text_padding();
 
         // Geometry uses the engine's current allocation scale before body
         // layout and edge preparation, never a previous Paint's cached DPR.
@@ -2443,7 +2454,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             let base_x = rect.x.floor();
             let font_size = cx.theme.typography.font_size;
-            let text_padding = cx.theme.geometry.text_field.padding_x;
+            let text_padding = self.text_padding;
 
             // Find dragged column slot for width and original position.
             let dragged_slot = {
@@ -2524,7 +2535,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     cx.scene.begin_clip(ghost_header_rect, None);
                     let (run, text_y) = self.shape_header_title(cx.text_engine, title);
                     cx.text_engine
-                        .draw(&run, ghost_x + text_padding, ghost_y + text_y, cx.theme.colors.typography.primary, DRAG_GHOST_TEXT_LAYER, cx.scene);
+                        .draw(&run, ghost_x + text_padding, ghost_y + text_y, cx.theme.data_view_title_ink(), DRAG_GHOST_TEXT_LAYER, cx.scene);
                     cx.scene.end_clip();
                 }
                 cx.scene.end_clip(); // End fixed header column clip.
@@ -2540,13 +2551,18 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let body_clip = RectF::new(ghost_x, body_global_y, ghost_width, body_height);
                 cx.scene.begin_clip(body_clip, None);
 
-                let realized_rows = core.visible_row_projections();
+                let realized_rows = core
+                    .body_widget_id
+                    .and_then(|id| cx.tree.find_by_id(id))
+                    .and_then(|node| cx.tree.node(node))
+                    .and_then(|node| node.widget.as_any().downcast_ref::<ListViewBody<S>>())
+                    .map_or(&[][..], ListViewBody::realized_rows);
                 let list_colors = &cx.theme.colors.list;
                 let alternate_background = cx.theme.list_view_alternate_background();
                 let list_focused = core.focused;
-                for row_projection in &realized_rows {
+                for row_projection in realized_rows {
                     let row_viewport_y = body_global_y + row_projection.y_offset - scroll_y;
-                    let row_height = row_projection.height;
+                    let row_height = core.collapsed_height_at(row_projection.row_index).min(row_projection.height);
 
                     // Skip rows outside body viewport.
                     if row_viewport_y + row_height < body_global_y || row_viewport_y > body_global_y + body_height {
@@ -2576,24 +2592,25 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                     let text_color = if is_selected { list_colors.text_selected } else { list_colors.text };
 
-                    let cell_value = core.adapter.read_cell(row_projection.row_id, *column_id);
+                    let cell_value = core.realized_cell_value_state(row_projection.row_id.raw(), *column_id);
                     let (use_combo_box_proxy, text) = Self::drag_cell_presentation(&core, *column_id, &cell_value);
 
                     if use_combo_box_proxy {
                         // The proxy owns the editor inset within the full cell.
-                        Self::paint_combo_box_drag_proxy(cx, row_rect, &text);
+                        Self::paint_combo_box_drag_proxy(cx, row_rect, &text, text_padding);
                     } else if !text.is_empty() {
                         let cell_clip = RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);
                         cx.scene.begin_clip(cell_clip, None);
-                        let font = if matches!(cell_value, ValueState::Ready(CellValue::Int(_) | CellValue::Float(_))) {
+                        let numeric = matches!(cell_value, ValueState::Ready(CellValue::Int(_) | CellValue::Float(_)));
+                        let font = if numeric {
                             cx.theme.ui_value(font_size)
                         } else {
                             cx.theme.ui_body(font_size)
                         };
                         let run = font.shape(cx.text_engine, &text);
                         let text_y = row_viewport_y + (row_height - run.height) / 2.0;
-                        cx.text_engine
-                            .draw(&run, ghost_x + text_padding, text_y, text_color, DRAG_GHOST_TEXT_LAYER, cx.scene);
+                        let text_x = cx.theme.data_view_value_x(row_rect, text_padding, run.width, numeric);
+                        cx.text_engine.draw(&run, text_x, text_y, text_color, DRAG_GHOST_TEXT_LAYER, cx.scene);
                         cx.scene.end_clip();
                     }
                 }

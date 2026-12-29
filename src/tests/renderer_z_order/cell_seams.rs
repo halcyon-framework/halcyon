@@ -9,6 +9,126 @@ use crate::{
 };
 
 #[test]
+fn desktop_data_numeric_captions_use_real_width_in_all_cell_painter_paths() {
+    use crate::{
+        core::{text_engine::GlyphRun, widget::PaintContext},
+        widgets::list_view::{CellPainter, DefaultCellPainter},
+    };
+
+    struct Captions([RowId; 1]);
+    impl DataSource for Captions {
+        fn row_ids(&self) -> &[RowId] {
+            &self.0
+        }
+        fn extent(&self) -> Extent {
+            Extent::Exact(self.0.len())
+        }
+        fn mode(&self) -> UniverseMode {
+            UniverseMode::Snapshot
+        }
+        fn read_cell(&self, _: RowId, column: ColumnId) -> ValueState<CellValue> {
+            ValueState::Ready(match column.raw() {
+                1 => CellValue::Int(123),
+                2 => CellValue::Float(4.25),
+                _ => CellValue::String("4.25".into()),
+            })
+        }
+        fn capabilities(&self, _: RowId, _: ColumnId) -> CellCapabilities {
+            CellCapabilities {
+                editable: false,
+                committable: false,
+                ..Default::default()
+            }
+        }
+        fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+            Vec::new()
+        }
+    }
+
+    struct Prepared;
+    impl CellPainter for Prepared {
+        fn paint_cell(
+            &self,
+            cx: &mut PaintContext,
+            rect: RectF,
+            row: RowId,
+            column: ColumnId,
+            value: ValueState<CellValue>,
+            _: Option<&GlyphRun>,
+            selected: bool,
+            size: f32,
+            padding: f32,
+        ) {
+            let run = match value {
+                ValueState::Ready(CellValue::Int(_)) => cx.theme.ui_value(size).shape(cx.text_engine, "123"),
+                ValueState::Ready(CellValue::Float(_)) => cx.theme.ui_value(size).shape(cx.text_engine, "4.25"),
+                _ => cx.theme.ui_body(size).shape(cx.text_engine, "4.25"),
+            };
+            DefaultCellPainter.paint_cell(cx, rect, row, column, value, Some(&run), selected, size, padding);
+        }
+    }
+
+    fn captions(nodes: &[SceneNode], positions: &mut Vec<(String, f32)>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(node) => positions.push((node.text.clone(), node.position.x)),
+                SceneNode::Clip(node) => captions(&node.children, positions),
+                SceneNode::Scroll(node) => captions(&node.children, positions),
+                SceneNode::Layer(node) => captions(&node.children, positions),
+                SceneNode::RetainedFragment(node) => captions(&node.children, positions),
+                _ => {}
+            }
+        }
+    }
+
+    for theme in [Theme::dark(), Theme::light()] {
+        for painter in [None, Some(Box::new(DefaultCellPainter) as Box<dyn CellPainter>), Some(Box::new(Prepared))] {
+            let mut list = ListView::new(Captions([RowId::new()]));
+            for id in 1..=3 {
+                let column = Column::with_id(ColumnId::from_raw(id), 100.0);
+                let column = if id == 1 { column.with_scroll_domain(ColumnScrollDomain::PinnedLeft) } else { column };
+                list.add_column_raw("", column);
+            }
+            if let Some(painter) = painter {
+                list.set_cell_painter(painter);
+            }
+            let layout = list.take_body_scroll_area();
+            let body = list.create_body_widget();
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(list), None, 0);
+            let scroll = tree.add_child(root, Box::new(layout), None, 0);
+            let body = tree.add_child(scroll, Box::new(body), None, 0);
+            tree.node_mut(scroll)
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .wire_content(body);
+            let mut frames = RetainedSceneTestHarness::new();
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            frames.frame(&mut tree, root, Constraints::tight(Size::new(312.0, 110.0)), &theme, &mut text, &builtin_registry());
+
+            let mut positions = Vec::new();
+            let owner = tree.widget_id_for_node(body).unwrap();
+            captions(&frames.local_fragment(owner).unwrap(), &mut positions);
+            positions.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let font = theme.ui_value(theme.typography.font_size);
+            let expected = if theme.is_dark() {
+                [92.0 - font.shape(&mut text, "123").width, 192.0 - font.shape(&mut text, "4.25").width, 208.0]
+            } else {
+                let inset = theme.geometry.text_field.padding_x;
+                [inset, 100.0 + inset, 200.0 + inset]
+            };
+            assert_eq!(positions.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["123", "4.25", "4.25"]);
+            for ((_, actual), expected) in positions.iter().zip(expected) {
+                assert!((actual - expected).abs() < 0.001, "caption x {actual} instead of {expected}");
+            }
+        }
+    }
+}
+
+#[test]
 fn property_editor_grid_continuity_and_actual_cues_real_metal() {
     use crate::{
         core::{math::snap_to_physical, paint::LAYER_FOCUS, theme::ControlChromeState as State},
@@ -753,8 +873,9 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
                             assert_eq!(peer.binding.as_ref().unwrap().face().font_id(), regular.face().font_id());
                         }
                     }
+                    let inset = if dark { 8.0 } else { theme.geometry.text_field.padding_x };
                     assert!(
-                        (node.position.x - (body_rect.x + 324.0 + theme.geometry.text_field.padding_x)).abs() < 0.001,
+                        (node.position.x - (body_rect.x + 324.0 + inset)).abs() < 0.001,
                         "{caption}: integrated trigger leading inset"
                     );
                 }

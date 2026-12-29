@@ -979,6 +979,86 @@ fn treeview_retained_scroll_reuses_realized_window() {
 }
 
 #[test]
+fn desktop_data_treeview_resolves_visible_band_and_inherited_pitch_without_remounting() {
+    use crate::{
+        core::{app::RetainedSceneTestHarness, icons::builtin_registry, theme::DensityMode},
+        engines::hierarchical::HierarchicalTabularSubstrate,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    for external in [false, true] {
+        let mut view = if external {
+            TreeView::with_hts(Rc::new(RefCell::new(HierarchicalTabularSubstrate::new())))
+        } else {
+            TreeView::new()
+        };
+        let hts = view.hts_handle();
+        assert_eq!(hts.borrow().row_height(), 24.0);
+        let tree_col = Column::new(220.0);
+        let tree_id = tree_col.id;
+        let mut columns = ColumnModel::new();
+        columns.push(tree_col);
+        view.set_columns(columns);
+        view.set_tree_column(tree_id);
+        view.set_tree_data(build_deep_tree());
+        let body_widget = view.create_body_widget();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(view), None, 0);
+        let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+        let body = tree.add_child(scroll, Box::new(body_widget), None, 0);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body);
+        let owner = tree.widget_id_for_node(body).unwrap();
+        let mut frames = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let icons = builtin_registry();
+        let bounds = Constraints::tight(Size::new(230.0, 126.0));
+        let mut previous = Theme::light();
+
+        for (next, visible, header, inherited, step) in [
+            (Theme::light(), true, 24.0, 24.0, 20.0),
+            (Theme::dark_with_density(DensityMode::Compact), true, 22.0, 20.0, 18.0),
+            (Theme::dark(), false, 0.0, 24.0, 18.0),
+            (Theme::dark_with_density(DensityMode::Comfortable), false, 0.0, 28.0, 18.0),
+            (Theme::dark_with_density(DensityMode::Comfortable), true, 30.0, 28.0, 18.0),
+            (Theme::light(), true, 24.0, 24.0, 20.0),
+        ] {
+            let view = tree.node_mut(root).unwrap().widget_mut().as_any_mut().downcast_mut::<TreeView>().unwrap();
+            if view.header_visible() != visible {
+                view.set_header_visible(visible);
+                tree.mark_layout_dirty(root);
+            }
+            if next.density != previous.density || next.is_dark() != previous.is_dark() {
+                tree.invalidate_theme(root, &previous, &next);
+            }
+            frames.frame(&mut tree, root, bounds, &next, &mut text, &icons);
+            assert_eq!(tree.get_rect(scroll).unwrap().y, header);
+            assert_eq!(tree.get_rect(scroll).unwrap().height, 126.0 - header);
+            let pitch = if external { 24.0 } else { inherited };
+            assert_eq!(hts.borrow().row_height(), pitch);
+            assert_eq!(tree.get_content_size(body).unwrap().height, 3.0 * pitch);
+            assert_eq!(tree.widget_id_for_node(body), Some(owner));
+            let body = tree
+                .node(body)
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<crate::widgets::tree_view::TreeViewBody>()
+                .unwrap();
+            let entries = body.test_indentation_geometry_probe_entries();
+            assert_eq!(entries.iter().map(|row| row.indent_x).collect::<Vec<_>>(), [0.0, step, 2.0 * step]);
+            assert_eq!(entries[1].control_rect.unwrap().x, step + (step - 16.0) * 0.5);
+            previous = next;
+        }
+    }
+}
+
+#[test]
 fn hidden_treeview_header_moves_owned_body_to_top_edge() {
     let _guard = LayoutAuthorityGuard::enter();
     let mut tree_view = make_tree_view(build_simple_tree());

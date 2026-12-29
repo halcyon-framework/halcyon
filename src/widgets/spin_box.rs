@@ -795,7 +795,7 @@ impl Widget for SpinBox {
         // or every-intermediate-value guarantee.
         let font_size = cx.theme.typography.input_font_size;
         let font = cx.theme.ui_value(font_size);
-        let padding_x = cx.theme.geometry.text_field.padding_x;
+        let padding_x = if integrated { cx.theme.data_view_text_padding() } else { cx.theme.geometry.text_field.padding_x };
         let widest_value_text = match (self.domain.min, self.domain.max) {
             (Some(lo), Some(hi)) => {
                 let lo_text = format!("{}", lo);
@@ -943,7 +943,8 @@ impl Widget for SpinBox {
             self.paint_trailing_stepper(cx, rect.pos(), face, radius, band, pressed_bg);
         } else if cell_integrated {
             cx.scene.begin_clip(rect, None);
-            cx.scene.push_rect(rect, field_chrome.fill.unwrap_or(theme.colors.surfaces.content), 2, None);
+            let fill = theme.integrated_editor_face(self.editing && emphasized, field_chrome.fill.unwrap_or(theme.colors.surfaces.content));
+            cx.scene.push_rect(rect, fill, 2, None);
 
             let affordance = (field_state == ControlChromeState::Idle
                 && !cx.is_focused()
@@ -1128,7 +1129,7 @@ impl Widget for SpinBox {
             } else {
                 let text_w = run.width;
                 let text_x = if perimeter {
-                    field_rect.x + (field_rect.width - text_w - theme.geometry.text_field.padding_x).max(0.0)
+                    field_rect.x + (field_rect.width - text_w - self.cached_text_field_padding_x).max(0.0)
                 } else {
                     field_rect.x + (field_rect.width - text_w) * 0.5
                 };

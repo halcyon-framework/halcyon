@@ -79,3 +79,15 @@ Mechanical tests must prove:
 4. TreeView and ListView retain their normal body and footer children;
 5. restoring visibility restores the owner-defined header geometry.
 
+## 7. Stock Dark measurements (2026-12-29)
+
+**Status: Adopted / Binding.** The stock Dark ListView and TreeView use
+the current desktop control height for the visible band, 26 in Regular.
+Use the same visible height on PropertyEditor. This adds no visibility
+switch to PropertyEditor. Keep the hidden height, behavior and natural
+size rules of §3. Presence remains owner state independent of the last
+effective extent. Restore the current measured height on re-show and
+use that same height for scroll viewport, resize and sort hits, header
+actions, footer, accessibility and overlay placement. Preserve existing
+unmeasured default and explicit inputs. The stock title uses the existing
+data-title owner at size 12, Medium, with the HAL-012 secondary role.

@@ -98,6 +98,10 @@ pub struct ListViewBody<S: DataSource> {
 }
 
 impl<S: DataSource> ListViewBody<S> {
+    pub(super) fn realized_rows(&self) -> &[RowProjection] {
+        &self.realized_rows
+    }
+
     /// Creates a fresh body identity and empty local caches for `core`.
     ///
     /// Initializes the existing expansion host and drag/hover state. The supplied
@@ -158,7 +162,7 @@ impl<S: DataSource> ListViewBody<S> {
         }
 
         // Require the callback and idle resize/reorder before sampling body coordinates.
-        let (callback, x, y, collapsed_height) = {
+        let (callback, x, y) = {
             let core = self.core.borrow();
             let Some(callback) = core.row_context_callback.clone() else { return false };
 
@@ -168,7 +172,7 @@ impl<S: DataSource> ListViewBody<S> {
 
             let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |link| link.get());
             let scroll_y = core.cms.hts().scroll_offset() as f32;
-            (callback, event.local_pos.0 - scroll_x, event.local_pos.1 - scroll_y, core.item_height)
+            (callback, event.local_pos.0 - scroll_x, event.local_pos.1 - scroll_y)
         };
 
         // Context input must be inside the body viewport, outside separator bands.
@@ -181,7 +185,7 @@ impl<S: DataSource> ListViewBody<S> {
             return false;
         };
 
-        if event.local_pos.1 >= row.y_offset + collapsed_height {
+        if self.host.is_mounted(row.row_id) && event.local_pos.1 >= row.y_offset + self.core.borrow().collapsed_height_at(row.row_index) {
             return false;
         }
 
@@ -263,19 +267,13 @@ impl<S: DataSource> ListViewBody<S> {
     // Match viewport-local Y against realized content geometry and the collapsed strip.
     fn is_y_in_expansion(&self, viewport_local_y: f32) -> bool {
         let core = self.core.borrow();
-        let collapsed_h = core.item_height;
         // SPEC-PM-017: f32 shim — rung 2.
         let scroll_y = core.cms.hts().scroll_offset() as f32;
         let content_y = viewport_local_y + scroll_y;
-        drop(core);
 
         for row in &self.realized_rows {
             if content_y >= row.y_offset && content_y < row.y_offset + row.height {
-                // Only the portion below the collapsed strip is expansion content.
-                if row.height > collapsed_h {
-                    return content_y >= row.y_offset + collapsed_h;
-                }
-                return false;
+                return self.host.is_mounted(row.row_id) && content_y >= row.y_offset + core.collapsed_height_at(row.row_index);
             }
         }
 
@@ -388,41 +386,28 @@ impl<S: DataSource + 'static> ListViewBody<S> {
             self.host.sync(expansion, cx.tree, body_node)
         };
 
-        if !expansion_changes.is_empty() {
+        let left_indent = 24.0;
+        let child_width = (available_width - left_indent).max(0.0);
+        let detail_constraints = Constraints::new(child_width, child_width, 0.0, f32::INFINITY);
+        {
             let mut core = self.core.borrow_mut();
-            let collapsed_h = core.item_height;
-            let height_policy = core.cms.hts().expansion().height_policy();
-            let expanded_add = match height_policy {
-                ExpandedHeightPolicy::Fixed(h) => h,
-                ExpandedHeightPolicy::Cap(cap) => cap,
-                ExpandedHeightPolicy::Natural => 200.0,
-            };
-
-            for &(row_id, is_mounted) in &expansion_changes {
-                let new_height = if is_mounted { collapsed_h + expanded_add } else { collapsed_h };
-                core.set_row_height_at(row_id, new_height);
-            }
-            drop(core);
-
-            if matches!(height_policy, ExpandedHeightPolicy::Natural) {
-                let left_indent = 24.0_f32;
-                for &(row_id, is_mounted) in &expansion_changes {
-                    if !is_mounted {
-                        continue;
-                    }
-
-                    if let Some(child_node) = self.host.mounted_node(row_id) {
-                        let child_w = (available_width - left_indent).max(0.0);
-                        let probe = Constraints::new(child_w, child_w, 0.0, f32::INFINITY);
-                        let result = cx.layout_child(child_node, probe);
-                        let natural_h = result.height;
-                        let real_height = collapsed_h + natural_h;
-
-                        let mut core = self.core.borrow_mut();
-                        core.set_row_height_at(row_id, real_height);
-                    }
+            for (row_id, is_mounted) in expansion_changes {
+                if !is_mounted {
+                    core.set_row_expansion_height(row_id, 0.0);
                 }
             }
+        }
+
+        // Settle each mounted detail's real extent before the ScrollArea and
+        // viewport projections consume the height oracle.
+        let height_policy = self.core.borrow().cms.hts().expansion().height_policy();
+        for (row_id, child) in self.host.mounted_entries() {
+            let extra = match height_policy {
+                ExpandedHeightPolicy::Fixed(height) => height,
+                ExpandedHeightPolicy::Cap(cap) => cx.layout_child(child, detail_constraints).height.min(cap),
+                ExpandedHeightPolicy::Natural => cx.layout_child(child, detail_constraints).height,
+            };
+            self.core.borrow_mut().set_row_expansion_height(row_id, extra);
         }
 
         let content_size = {
@@ -456,12 +441,18 @@ impl<S: DataSource + 'static> ListViewBody<S> {
 
             core.realize_visible_cells(&visible);
             let row_projections = core.project_visible_rows(&visible);
-            let collapsed_height = core.item_height;
+            let core = &mut *core;
+            let inherited_height = core.item_height;
+            let explicit_heights = &core.explicit_row_heights;
             // This window includes overscan. Use the body projection's content
             // offsets for each row and leave the vertical transform to ScrollArea.
             let cell_rect = |visible_index: usize, x: f32, width: f32| {
                 let row = &row_projections[visible_index];
-                let height = if self.host.is_mounted(row.row_id) { collapsed_height } else { row.height };
+                let height = if self.host.is_mounted(row.row_id) {
+                    explicit_heights.get(&row.row_index).copied().unwrap_or(inherited_height)
+                } else {
+                    row.height
+                };
                 RectF::new(x, row.y_offset, width, height)
             };
 
@@ -574,56 +565,18 @@ impl<S: DataSource + 'static> ListViewBody<S> {
 
         if self.host.mounted_count() > 0 {
             let core = self.core.borrow();
-            let collapsed_h = core.item_height;
-            let height_policy = core.cms.hts().expansion().height_policy();
-
-            let left_indent = 24.0_f32;
-            let mounted_entries: Vec<(RowId, NodeId)> = self.host.mounted_entries().collect();
-            let mut height_corrections: Vec<(RowId, f32)> = Vec::new();
-
-            for (row_id, child_node) in mounted_entries {
+            for (row_id, child_node) in self.host.mounted_entries() {
                 if let Some(row_projection) = self.realized_rows.iter().find(|rp| rp.row_id == row_id) {
-                    let expanded_h = row_projection.height - collapsed_h;
-                    if expanded_h <= 0.0 {
-                        continue;
-                    }
-
-                    let child_w = (available_width - left_indent).max(0.0);
-
-                    // Lay out with unconstrained height to measure natural size.
-                    let natural_constraints = Constraints::new(child_w, child_w, 0.0, f32::INFINITY);
-                    let result = cx.layout_child(child_node, natural_constraints);
-                    let natural_h = result.height;
-
-                    // Determine display height based on policy.
-                    let display_h = match height_policy {
-                        ExpandedHeightPolicy::Fixed(h) => h,
-                        ExpandedHeightPolicy::Cap(cap) => natural_h.min(cap),
-                        ExpandedHeightPolicy::Natural => natural_h,
-                    };
-
-                    let child_rect = RectF::new(left_indent, row_projection.y_offset + collapsed_h, child_w, display_h);
+                    let collapsed_h = core.collapsed_height_at(row_projection.row_index);
+                    let display_h = (row_projection.height - collapsed_h).max(0.0);
+                    cx.layout_child(child_node, detail_constraints);
+                    let child_rect = RectF::new(left_indent, row_projection.y_offset + collapsed_h, child_width, display_h);
                     cx.set_child_rect(child_node, child_rect);
-
-                    // If the row height doesn't match, schedule a correction.
-                    let expected_row_h = collapsed_h + display_h;
-                    if (row_projection.height - expected_row_h).abs() > 1.0 {
-                        height_corrections.push((row_id, expected_row_h));
-                    }
                 } else {
                     // Retain a zero-sized layout for a currently nonvisible mounted child.
                     let zero_constraints = Constraints::new(0.0, 0.0, 0.0, 0.0);
                     cx.layout_child(child_node, zero_constraints);
                     cx.set_child_rect(child_node, RectF::new(0.0, -10000.0, 0.0, 0.0));
-                }
-            }
-
-            // Apply height corrections outside the core borrow.
-            if !height_corrections.is_empty() {
-                drop(core);
-                let mut core = self.core.borrow_mut();
-                for (row_id, new_h) in height_corrections {
-                    core.set_row_height_at(row_id, new_h);
                 }
             }
         }
@@ -720,7 +673,7 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
 
         for row in &self.realized_rows {
             let y = rect.y + row.y_offset;
-            let h = if self.host.is_mounted(row.row_id) { core.item_height } else { row.height };
+            let h = if self.host.is_mounted(row.row_id) { core.collapsed_height_at(row.row_index) } else { row.height };
             if core.is_row_focused(row.row_id) {
                 focused_row_rect = Some(RectF::new(rect.x, y, layout.total_width().max(rect.width), h));
             }
@@ -933,9 +886,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Cells always occupy the collapsed strip. Expanded rows have height =
         // collapsed_h + expanded_h, but cell painting must NOT stretch into the
         // expanded region (FORBID-313-SELECTION-OVERLAY-BLEED-1).
-        let collapsed_h = core.item_height;
+        let collapsed_height = |row: &RowProjection| core.collapsed_height_at(row.row_index);
         let font_size = cx.theme.typography.font_size;
-        let text_padding = cx.theme.geometry.text_field.padding_x;
+        let text_padding = cx.theme.data_view_text_padding();
 
         // Body paint is in ScrollArea content space. ScrollArea owns viewport
         // clipping; body-internal column clips must span logical content.
@@ -973,7 +926,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             let row_height = row_projection.height;
             // SPEC-HAL-313: Cell strip uses collapsed height; expanded region is
             // painted by the child widget, not by cell painter backgrounds.
-            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_h } else { row_height };
+            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_height(row_projection) } else { row_height };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
 
             let is_focused = core.is_row_focused(row_projection.row_id);
@@ -997,11 +950,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 }
             });
             cx.scene.push_rect(row_rect, bg_color, 0, None);
-            if cx.theme.desktop_row_selection() && core.is_selected(row_projection.row_id) {
-                let mark = RectF::new(row_rect.x, row_rect.y, row_rect.width.min(3.0), row_rect.height);
-                cx.scene.push_rect(mark, list_colors.selection_indicator, 1, None);
-            }
-
             if is_focused {
                 focused_row_rect = Some(row_rect);
             }
@@ -1031,6 +979,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let expansion_ranges: Vec<(f32, f32)> = realized_rows
             .iter()
             .filter_map(|rp| {
+                let collapsed_h = collapsed_height(rp);
                 if self.host.is_mounted(rp.row_id) && rp.height > collapsed_h {
                     let exp_top = rp.y_offset + collapsed_h;
                     let exp_bottom = rp.y_offset + rp.height;
@@ -1059,7 +1008,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             for row_projection in realized_rows {
                 let row_y = rect.y + row_projection.y_offset;
                 let row_height = row_projection.height;
-                let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_h } else { row_height };
+                let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_height(row_projection) } else { row_height };
                 let is_selected = core.is_selected(row_projection.row_id);
 
                 for slot in &scrollable_slots {
@@ -1148,7 +1097,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
-            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_h } else { row_height };
+            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_height(row_projection) } else { row_height };
             let is_selected = core.is_selected(row_projection.row_id);
 
             // Pinned background tint per row: after row background, before cell text.
@@ -1422,7 +1371,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
 
             let row_y = rect.y + row_projection.y_offset;
-            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_h } else { row_projection.height };
+            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_height(row_projection) } else { row_projection.height };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
             // Current full-row-height Bool faces own their fill; exclude those
             // intersections from this overlay without changing other cell families.
@@ -1450,6 +1399,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene
                     .push_rect(RectF::new(cursor, row_rect.y, row_rect.right() - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
             }
+            if cx.theme.desktop_row_selection() && core.is_selected(row_projection.row_id) {
+                let mark = RectF::new(row_rect.x + scroll_x, row_rect.y, rect.width.min(3.0), row_rect.height);
+                cx.scene.push_rect(mark, list_colors.selection_indicator, BODY_ROW_STATE_LAYER + 1, None);
+            }
         }
 
         // Pass 5: Expansion visual structure
@@ -1459,6 +1412,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
+            let collapsed_h = collapsed_height(row_projection);
 
             if self.host.is_mounted(row_projection.row_id) && row_height > collapsed_h {
                 let expansion_y = row_y + collapsed_h;

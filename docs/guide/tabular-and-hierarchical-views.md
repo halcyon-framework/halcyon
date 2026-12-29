@@ -23,6 +23,22 @@ governing-specs:
 
 # Tabular and Hierarchical Views
 
+## Row height, headers and values
+
+Stock Dark ListView, TreeView and PropertyEditor measure inherited rows at
+20, 24 and 28 logical pixels in Compact, Regular and Comfortable. Before
+layout these views use a 24-pixel pitch. The visible header follows the
+control height at 22, 26 and 30 pixels. Hiding a TreeView or ListView
+header leaves the body at the top. Showing it restores the current height.
+
+A row height set through the shared substrate remains explicit, even at
+24 pixels. An application that supplies a TreeView or PropertyEditor
+substrate also owns its row heights. ListView retains provider heights and
+detail expansion as the inherited pitch changes. Typed numeric captions
+use the trailing inset in stock Dark. Text supplied as text keeps its
+leading alignment. TreeView guides and disclosures follow the same
+18-pixel depth step.
+
 ## Find the same record after a sort
 
 An inspector is editing the second row in a list. A sort moves it to the

@@ -37,7 +37,7 @@ use super::types::{ColumnKind, PropertyNodeKind};
 use crate::engines::cell_source::EditExitReason;
 
 // Existing tree indentation per depth level in local layout coordinates.
-const TREE_INDENT_STEP: f32 = 20.0;
+pub(super) const TREE_INDENT_STEP: f32 = 20.0;
 
 // Horizontal space reserved for the disclosure child inside a tree cell.
 const TREE_CONTROL_WIDTH: f32 = 16.0;
@@ -152,6 +152,7 @@ impl Widget for PropertyEditorBody {
         // PE adopts single-source first_sorted at its ladder rung.
         let (visible, total_count, _engine_first) = core.cms.hts_mut().visible_rows_with_total();
         let row_height = core.cms.hts().row_height();
+        let indent_step = core.indent_step;
         // SPEC-PM-017: f32 shim — PE rung.
         let scroll_offset = core.cms.hts().scroll_offset() as f32;
         let content_width = core.cms.hts().column_layout().total_width();
@@ -189,8 +190,8 @@ impl Widget for PropertyEditorBody {
                 .iter()
                 .filter(|vr| vr.has_children)
                 .filter(|vr| {
-                    let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                    let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                    let indent = vr.depth as f32 * indent_step;
+                    let bx = tree_slot_x + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
                     bx + TREE_CONTROL_WIDTH <= effective_right
                 })
                 .map(|vr| vr.node_id)
@@ -240,8 +241,8 @@ impl Widget for PropertyEditorBody {
                 cx.layout_child(child_node, disclosure_constraints);
 
                 // Children use content-local row coordinates; the ScrollNode supplies scrolling.
-                let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                let indent = vr.depth as f32 * indent_step;
+                let bx = tree_slot_x + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
                 let by = (self.first_sorted + i) as f32 * row_height;
                 cx.set_child_rect(child_node, RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
             }
@@ -313,6 +314,7 @@ impl Widget for PropertyEditorBody {
         // Snapshot row kind, selection and focus feedback before the independent row passes.
         let core = self.core.borrow();
         let row_height = core.cms.hts().row_height();
+        let indent_step = core.indent_step;
         let tree_col_id = core.tree_column_id;
         let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
         let focused = core.focused;
@@ -387,7 +389,7 @@ impl Widget for PropertyEditorBody {
                         let label_clip_w = (row_bg_width - (tree_col_x - base_x)).max(0.0);
                         let label_rect = RectF::new(tree_col_x, row_y, label_clip_w, row_height);
                         cx.scene.begin_clip(label_rect, None);
-                        let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                        let indent = vr.depth as f32 * indent_step;
                         let text_x = tree_col_x + indent + TREE_CONTROL_WIDTH + theme.list_geom.padding_x;
                         let max_w = label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
                         if max_w > 0.0 && !vr.label.is_empty() {
@@ -412,6 +414,10 @@ impl Widget for PropertyEditorBody {
                     // The focused row overlay follows selection, gated by facade focus.
                     if is_focused_row && focused {
                         cx.scene.push_rect(row_rect, list_colors.row_focused_overlay, LAYER_CONTENT - 1, None);
+                    }
+                    if is_selected && theme.desktop_row_selection() {
+                        let mark = RectF::new(row_rect.x, row_rect.y, row_rect.width.min(3.0), row_rect.height);
+                        cx.scene.push_rect(mark, list_colors.selection_indicator, LAYER_CONTENT, None);
                     }
                 }
             }
@@ -473,7 +479,7 @@ impl Widget for PropertyEditorBody {
                         // Reserve disclosure space, then draw the label inside its slot clip.
                         cx.scene.begin_clip(cell_rect, None);
                         let text_color = if is_selected { list_colors.text_selected } else { list_colors.text };
-                        let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                        let indent = vr.depth as f32 * indent_step;
                         let text_x = cell_x + indent + TREE_CONTROL_WIDTH + tree_text_padding;
                         let max_w = cell_clip_w - indent - TREE_CONTROL_WIDTH - tree_text_padding;
                         if max_w > 0.0 && !vr.label.is_empty() {
@@ -1089,7 +1095,7 @@ mod text_z_order_tests {
         let mut text_engine = FontManagerTextEngine::new();
         for (theme, colors) in [
             (Theme::light(), [(0xf5f6f6, 0xe1e3e5), (0xeceeef, 0xdde0e2), (0xf3f4f4, 0xe7e9ea)]),
-            (Theme::dark(), [(0x383b3d, 0x292c2e), (0x34373b, 0x292c30), (0x2b2e32, 0x24272a)]),
+            (Theme::dark(), [(0x303234, 0x303234), (0x303234, 0x303234), (0x2b2d2f, 0x2b2d2f)]),
         ] {
             tree.mark_subtree_dirty(root);
             let frame = harness.frame(&mut tree, root, Constraints::tight(Size::new(360.0, 160.0)), &theme, &mut text_engine, &IconRegistry::new(&[]));
@@ -1104,7 +1110,7 @@ mod text_z_order_tests {
                 let text = texts.iter().find(|text| text.text == caption).unwrap();
                 let binding = text.binding.as_ref().unwrap().face();
                 let face = ttf_parser::Face::parse(binding.data(), 0).unwrap();
-                assert_eq!(face.weight().to_number(), 475);
+                assert_eq!(face.weight().to_number(), if theme.is_dark() { 500 } else { 475 });
                 assert!(!face.is_variable() && !face.is_italic());
                 let band = bands
                     .iter()

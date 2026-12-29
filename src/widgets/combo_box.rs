@@ -1020,8 +1020,9 @@ pub struct ComboBox {
     leading_icon_y_offset: f32,
 
     /// Layout-owned leading reservation, including the icon-to-text gap.
-    leading_width:   f32,
-    leading_inset_y: f32,
+    leading_width:        f32,
+    leading_inset_y:      f32,
+    control_text_padding: f32,
 
     /// Optional logical path half-extents; no change to the affordance hit area.
     chevron_half_extents: Option<Size>,
@@ -1637,6 +1638,7 @@ impl ComboBox {
             leading_icon_y_offset: 0.0,
             leading_width: 0.0,
             leading_inset_y: 4.0,
+            control_text_padding: 6.0,
             chevron_half_extents: None,
             interaction_policy: PopupInteractionPolicy::default(),
             highlighted_id: None,
@@ -2921,6 +2923,9 @@ impl ComboBox {
             && input_background == InputBgState::Default
             && !popup_visible;
         let bg_color = match input_background {
+            InputBgState::Default if cell_integrated && self.text_input_enabled && chrome_state == ControlChromeState::Captured => {
+                t.integrated_editor_face(true, chrome.fill.unwrap_or(t.colors.surfaces.content))
+            }
             InputBgState::Default if row_hover_face => t.colors.list.row_hover,
             InputBgState::Default if pointer_down && self.enabled => t.input_chrome(ControlChromeState::Pressed).chrome.fill.unwrap(),
             InputBgState::Default | InputBgState::Browsing if selector_face => style.affordance,
@@ -3175,9 +3180,10 @@ impl ComboBox {
 
         // 2. Text area.
         let leading_width = self.leading_width;
+        let text_padding = self.control_text_padding;
         let mut text_rect = RectF::new(rect.x + leading_width, rect.y, (rect.width - aw - leading_width).max(0.0), rect.height);
         if let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id)) {
-            let padding = t.geometry.text_field.padding_x;
+            let padding = text_padding;
             let size = self
                 .leading_icon_size
                 .map_or(t.typography.input_font_size, |_| (leading_width - padding).max(0.0))
@@ -3199,13 +3205,13 @@ impl ComboBox {
         }
         let marks = if !cell_integrated && self.frosted_glass.is_none() { self.closed_marks() } else { None };
         if let Some((presentation, measured, slots)) = marks {
-            let padding = t.geometry.text_field.padding_x;
+            let padding = text_padding;
             let content = RectF::new(text_rect.x + padding, text_rect.y, (text_rect.width - 2.0 * padding).max(0.0), text_rect.height);
             measured.paint(cx, presentation, content, slots, chrome.content_color, content_layer);
             text_rect = slots.label_rect(text_rect);
         }
         if !self.text_input_enabled {
-            let padding_x = t.geometry.text_field.padding_x;
+            let padding_x = text_padding;
             let text_viewport = RectF::new(text_rect.x + padding_x, text_rect.y, (text_rect.width - padding_x * 2.0).max(0.0), text_rect.height);
             cx.scene.begin_clip(text_viewport, None);
             let value = self.text_field.text();
@@ -3223,7 +3229,6 @@ impl ComboBox {
         if self.popup_open.get() {
             if let Some(ref ghost) = self.ghost_completion {
                 let font_size = if self.text_input_enabled { t.typography.input_font_size } else { t.typography.font_size };
-                let text_padding = t.geometry.text_field.padding_x;
                 let font = t.ui_body(font_size);
                 let input_run = font.shape(cx.text_engine, self.text_field.text());
                 let ghost_run = font.shape(cx.text_engine, ghost);
@@ -3331,10 +3336,12 @@ impl Widget for ComboBox {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
         let geom = cx.theme.geometry.text_field;
-        let stock_fit = cx
-            .theme
-            .field_control_fit()
-            .filter(|_| cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone);
+        let text_padding = if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
+            cx.theme.data_view_text_padding()
+        } else {
+            geom.padding_x
+        };
+        let stock_fit = cx.theme.field_control_fit();
         let metrics = cx.theme.ui_body(cx.theme.typography.input_font_size).metrics(cx.text_engine);
         let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
         let height = stock_fit.map_or(line_height + 2.0 * geom.padding_y, |fit| fit.natural_height(line_height));
@@ -3345,7 +3352,7 @@ impl Widget for ComboBox {
             let req = crate::core::layout::ControlPartsRequirements {
                 leading: Default::default(),
                 trailing: Default::default(),
-                body_width: geom.padding_x * 2.0 + MIN_TEXT_AREA + affordance_width + leading_width,
+                body_width: text_padding * 2.0 + MIN_TEXT_AREA + affordance_width + leading_width,
                 height,
             };
             cx.report_control_parts(req);
@@ -3353,6 +3360,7 @@ impl Widget for ComboBox {
         }
 
         self.affordance_width = affordance_width;
+        self.control_text_padding = text_padding;
         self.input_font_size = cx.theme.typography.input_font_size;
         let leading_height = if stock_fit.is_some() {
             height.clamp(constraints.min_height, constraints.max_height)
@@ -3369,7 +3377,6 @@ impl Widget for ComboBox {
         // ComboBox natural width: measure widest option to determine
         // the minimum text area needed. This is the PREFERRED width
         // for Flex measurement — Flex grow can expand it further.
-        let text_padding = cx.theme.geometry.text_field.padding_x;
         let font_size = cx.theme.typography.font_size;
         let font = cx.theme.ui_body(font_size);
         let heading = cx.theme.ui_text(font_size * GROUP_HEADER_FONT_SCALE, DesktopFont::SemiBold);

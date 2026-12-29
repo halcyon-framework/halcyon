@@ -308,11 +308,15 @@ impl MountedList {
     }
 
     fn compose(&mut self) -> RetainedSceneTestFrame {
+        self.compose_with_theme(&Theme::light())
+    }
+
+    fn compose_with_theme(&mut self, theme: &Theme) -> RetainedSceneTestFrame {
         self.frames.frame_with_appearance(
             &mut self.tree,
             self.root,
             Constraints::tight(Size::new(self.view_width, VIEW_HEIGHT)),
-            &Theme::light(),
+            theme,
             &mut self.text,
             &builtin_registry(),
             &self.domains,
@@ -579,6 +583,89 @@ fn scene_contains(nodes: &[SceneNode], predicate: &impl Fn(&SceneNode) -> bool) 
 
 fn scene_has_text(frame: &RetainedSceneTestFrame, text: &str) -> bool {
     scene_contains(&frame.scene_root, &|node| matches!(node, SceneNode::Text(run) if run.text == text))
+}
+
+#[test]
+fn desktop_data_listview_keeps_provider_and_expansion_geometry_on_one_mount() {
+    use crate::core::theme::DensityMode;
+
+    let mut list = MountedList::with_columns_unsettled(ColumnScrollDomain::PinnedLeft, false);
+    let core = list.list().test_core_weak().upgrade().unwrap();
+    let [expanded, fixed] = [list.rows[0], list.rows[1]];
+    let footer = list.tree.children(list.root)[1];
+    let initial = Theme::light();
+    let footer_height = 11.0;
+    let root = list.root;
+    list.tree
+        .node_mut(root)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ListView<Provider>>()
+        .unwrap()
+        .set_footer_height(footer_height);
+    assert_eq!(list.list().natural_height(), 24.0 + 24.0 * (ROW_COUNT - 1) as f32 + footer_height);
+
+    // An explicitly supplied 24 must survive even though it equals the pre-layout pitch.
+    list.change_provider(|provider| {
+        provider.events.push(DataInvalidationEvent::RowHeightsChanged { changes: vec![(fixed, 24.0)] });
+    });
+    core.borrow_mut()
+        .dispatch_intent(&TabularIntent::Expansion(ExpansionIntent::Expand { row_id: expanded }));
+    list.compose_with_theme(&initial);
+    list.phase_two();
+    list.compose_with_theme(&initial);
+    let detail = list.row_detail();
+    let mut previous = initial;
+
+    for (next, band, pitch) in [
+        (Theme::dark_with_density(DensityMode::Compact), 22.0, 20.0),
+        (Theme::dark(), 26.0, 24.0),
+        (Theme::dark_with_density(DensityMode::Comfortable), 30.0, 28.0),
+        (Theme::dark_with_density(DensityMode::Intermediate30), 24.0, 24.0),
+        (Theme::light(), 24.0, 24.0),
+    ] {
+        list.tree.invalidate_theme(root, &previous, &next);
+        list.compose_with_theme(&next);
+        list.phase_two();
+        list.compose_with_theme(&next);
+
+        assert_eq!(list.tree.get_rect(list.scroll).unwrap().y, band);
+        assert_eq!(list.tree.get_rect(footer).unwrap().y, VIEW_HEIGHT - footer_height);
+        assert_eq!(list.tree.get_rect(list.scroll).unwrap().height, VIEW_HEIGHT - band - footer_height);
+        assert_eq!(core.borrow().row_height_at_index(0), pitch + 24.0);
+        assert_eq!(core.borrow().row_height_at_index(1), 24.0);
+        assert_eq!(core.borrow().row_height_at_index(2), pitch);
+        assert_eq!(list.row_detail(), detail);
+        let body_height = list.tree.get_content_size(list.body).unwrap().height;
+        assert_eq!(body_height, pitch * (ROW_COUNT - 2) as f32 + 48.0);
+        assert_eq!(list.list().natural_height(), band + body_height + footer_height);
+        assert_eq!(core.borrow().column_model().get(list.choice_column).unwrap().scroll_domain, ColumnScrollDomain::PinnedLeft);
+
+        let revision = core.borrow().cms.hts().revision();
+        let stable = list.compose_with_theme(&next);
+        assert!(!stable.scene_built);
+        assert_eq!(core.borrow().cms.hts().revision(), revision);
+        previous = next;
+    }
+
+    // The total must already use the real capped detail on its first Layout.
+    list.tree
+        .node_mut(root)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ListView<Provider>>()
+        .unwrap()
+        .set_expanded_height_policy(ExpandedHeightPolicy::Cap(200.0));
+    list.tree.mark_layout_dirty(list.body);
+    list.compose_with_theme(&previous);
+    let detail_node = list.tree.find_by_id(detail).unwrap();
+    let displayed_extra = list.tree.get_rect(detail_node).unwrap().height;
+    assert!(displayed_extra > 0.0 && displayed_extra < 200.0);
+    let body_height = list.tree.get_content_size(list.body).unwrap().height;
+    assert_eq!(body_height, 24.0 * (ROW_COUNT - 1) as f32 + displayed_extra);
+    assert_eq!(list.list().natural_height(), 24.0 + body_height + footer_height);
 }
 
 #[test]

@@ -153,7 +153,6 @@ impl PropertyEditor {
     /// cell-editor factory. Register columns and a source before meaningful rendering.
     pub fn new() -> Self {
         let hts: SharedHts = Rc::new(RefCell::new(HierarchicalTabularSubstrate::new()));
-        hts.borrow_mut().set_row_height(DEFAULT_ROW_HEIGHT);
         Self::with_handle(hts, HtsOwnership::Internal)
     }
 
@@ -209,6 +208,7 @@ impl PropertyEditor {
                 requested_scroll_y: None,
                 focused: false,
                 scale_factor: 1.0,
+                indent_step: super::body::TREE_INDENT_STEP,
                 horizontal_scroll_link: Some(HorizontalScrollLink::new()),
 
                 // --- Interaction policy ---
@@ -495,21 +495,31 @@ impl Widget for PropertyEditor {
 
     /// Prepares CMS column geometry and places the body and optional footer.
     ///
-    /// The header uses 24 units; body height is the supplied maximum height minus the
+    /// Body height is the supplied maximum height minus the resolved
     /// header and raw footer height, clamped at zero. Child zero receives that body
     /// allocation; a positive footer height enables child one. Returns the supplied
     /// maximum size without adding a finite-value fallback.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
+        self.header_height = cx.theme.data_view_header_height(DEFAULT_HEADER_HEIGHT);
         let header_h = self.header_height;
         let footer_h = self.footer_height;
         let body_h = (h - header_h - footer_h).max(0.0);
         self.body_height = body_h;
 
         // Prepare the shared width/column geometry before laying out any body children.
-        let sf = self.core.borrow().scale_factor;
-        self.core.borrow_mut().cms.prepare_layout(cx, w, sf);
+        {
+            let mut core = self.core.borrow_mut();
+            core.indent_step = cx.theme.tree_indent_step(super::body::TREE_INDENT_STEP);
+            if self.ownership == HtsOwnership::Internal {
+                core.cms
+                    .hts_mut()
+                    .resolve_inherited_row_height(cx.theme.data_view_row_height(DEFAULT_ROW_HEIGHT));
+            }
+            let sf = core.scale_factor;
+            core.cms.prepare_layout(cx, w, sf);
+        }
 
         // Child zero is the ordinary ScrollArea/body; the facade paints the header.
         if !children.is_empty() {
@@ -563,10 +573,10 @@ impl Widget for PropertyEditor {
 
         let font_size = theme.typography.font_size;
         // Match value-editor horizontal text insets.
-        let text_padding = theme.geometry.text_field.padding_x;
+        let text_padding = theme.data_view_text_padding();
         let title_style = theme.data_view_title_style();
         let header_text_color = if title_style.is_some() {
-            theme.colors.typography.primary
+            theme.data_view_title_ink()
         } else {
             theme.colors.typography.secondary
         };

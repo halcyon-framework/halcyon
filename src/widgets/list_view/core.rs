@@ -146,6 +146,8 @@ impl<S: DataSource> OrderedIndex<RowId> for ListViewSelectionIndex<'_, S> {
     }
 }
 
+pub(super) const DEFAULT_ITEM_HEIGHT: f32 = 24.0;
+
 /// Shared retained state for the ListView facade, body and footer.
 ///
 /// HAL-192/HAL-193 describe the closed composite; HAL-347 separates row
@@ -189,6 +191,9 @@ pub struct ListViewCore<S: DataSource> {
     row_ids:                           Vec<RowId>,
     row_count:                         usize,
     row_heights:                       RowHeights,
+    // Authored collapsed heights at current source indices. RowHeights holds the
+    // resulting allocations, including any mounted expansion.
+    pub(super) explicit_row_heights:   HashMap<usize, f32>,
     pub(crate) choice_source_revision: u64,
 
     /// The existing reducer-owned row selection, anchor and row-axis focus.
@@ -340,7 +345,7 @@ impl<S: DataSource> ListViewCore<S> {
         let mut adapter = DataAdapter::new(source);
         let row_ids = if adapter.uses_windowed_order() { Vec::new() } else { adapter.fetch_row_ids().to_vec() };
         let row_count = Self::row_count_from_extent(adapter.extent(), row_ids.len());
-        let item_height = 24.0;
+        let item_height = DEFAULT_ITEM_HEIGHT;
         let row_heights = RowHeights::with_fixed_height_count(item_height, row_count);
         let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(crate::engines::hierarchical::HierarchicalTabularSubstrate::new())));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
@@ -357,6 +362,7 @@ impl<S: DataSource> ListViewCore<S> {
             row_ids,
             row_count,
             row_heights,
+            explicit_row_heights: HashMap::new(),
             choice_source_revision: 0,
             selection: OrderedSelectionState::new(SelectionMode::Multi),
             navigation_continuation: None,
@@ -1119,6 +1125,41 @@ impl<S: DataSource> ListViewCore<S> {
             return;
         };
 
+        self.explicit_row_heights.insert(index, height);
+        self.set_effective_row_height(index, height);
+    }
+
+    pub(super) fn resolve_inherited_item_height(&mut self, height: f32) {
+        let previous = self.item_height;
+        if height == previous {
+            return;
+        }
+
+        self.item_height = height;
+        if self.row_heights.fixed_height().is_some() {
+            self.row_heights.set_fixed_height(height);
+        } else {
+            let explicit = &self.explicit_row_heights;
+            self.row_heights
+                .offset_variable_heights(height - previous, |index| !explicit.contains_key(&index));
+        }
+        self.cms.hts_mut().set_row_heights(self.row_heights.clone());
+    }
+
+    pub(super) fn collapsed_height_at(&self, index: usize) -> f32 {
+        self.explicit_row_heights.get(&index).copied().unwrap_or(self.item_height)
+    }
+
+    pub(super) fn set_row_expansion_height(&mut self, row_id: RowId, extra: f32) {
+        if let Some(index) = self.row_id_to_index(row_id) {
+            let height = self.collapsed_height_at(index) + extra;
+            if self.row_heights.height_at(index) != height {
+                self.set_effective_row_height(index, height);
+            }
+        }
+    }
+
+    fn set_effective_row_height(&mut self, index: usize, height: f32) {
         // Promotion allocates the existing full-count height vector.
         if self.row_heights.fixed_height().is_some() {
             self.row_heights.promote_to_variable();
@@ -1820,6 +1861,7 @@ impl<S: DataSource> ListViewCore<S> {
             }
             self.row_count = Self::row_count_from_extent(self.adapter.extent(), self.row_ids.len());
             self.row_heights = RowHeights::with_fixed_height_count(self.item_height, self.row_count);
+            self.explicit_row_heights.clear();
             self.cms.hts_mut().replace_base_order_revision();
             if self.adapter.uses_windowed_order() {
                 self.cms.hts_mut().set_tree_data(Vec::new());
@@ -1832,6 +1874,7 @@ impl<S: DataSource> ListViewCore<S> {
         if result.extent_changed && !result.base_order_replaced {
             self.row_count = Self::row_count_from_extent(self.adapter.extent(), self.row_ids.len());
             self.row_heights = RowHeights::with_fixed_height_count(self.item_height, self.row_count);
+            self.explicit_row_heights.clear();
             self.cms.hts_mut().set_row_heights(self.row_heights.clone());
         }
 

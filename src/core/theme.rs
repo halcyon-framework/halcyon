@@ -2737,6 +2737,45 @@ impl Theme {
         self.is_dark && self.colors.list == graphite::list()
     }
 
+    pub(crate) fn data_view_row_height(&self, default: f32) -> f32 {
+        if self.measured_desktop() { self.list_geom.row_height } else { default }
+    }
+
+    pub(crate) fn data_view_header_height(&self, default: f32) -> f32 {
+        if self.measured_desktop() { self.geometry.button.height } else { default }
+    }
+
+    pub(crate) fn data_view_text_padding(&self) -> f32 {
+        let padding = self.geometry.text_field.padding_x;
+        if self.measured_desktop() && padding == graphite::FIELD_PADDING_X {
+            self.list_geom.padding_x
+        } else {
+            padding
+        }
+    }
+
+    pub(crate) fn tree_indent_step(&self, default: f32) -> f32 {
+        if self.is_dark { 18.0 } else { default }
+    }
+
+    pub(crate) fn navigation_row_background(&self) -> Color {
+        let background = self.colors.list.row_background;
+        if self.is_dark && background == graphite::list().row_background {
+            self.colors.surfaces.content
+        } else {
+            background
+        }
+    }
+
+    pub(crate) fn data_view_value_x(&self, rect: crate::core::math::RectF, inset: f32, width: f32, numeric: bool) -> f32 {
+        let leading = rect.x + inset;
+        if self.is_dark && numeric { (rect.right() - inset - width).max(leading) } else { leading }
+    }
+
+    pub(crate) fn integrated_editor_face(&self, editing: bool, fill: Color) -> Color {
+        if editing && self.desktop_input_colors() { Color::from_hex(graphite::PRESSED_FIELD) } else { fill }
+    }
+
     pub(crate) fn text_area_padding(&self) -> (f32, f32) {
         if self.stock_dark_pane_padding() {
             (7.0, 5.0)
@@ -3429,11 +3468,19 @@ impl Theme {
 
     pub(crate) fn data_view_title_style(&self) -> Option<crate::core::text_engine::UiText> {
         let defaults = if self.is_dark { graphite::desktop_typography(self.density) } else { TypographySpec::default() };
-        let size = if self.is_dark && self.density == DensityMode::Regular { 12.0 } else { defaults.font_size };
+        let size = if self.measured_desktop() { 12.0 } else { defaults.font_size };
         ((self.is_dark || self.has_data_view_bands())
             && self.typography.font_size == defaults.font_size
             && self.typography.baseline_offset == defaults.baseline_offset)
             .then(|| self.ui_value(size))
+    }
+
+    pub(crate) fn data_view_title_ink(&self) -> Color {
+        if self.is_dark && self.colors.typography.primary == self.stock_material_colors().typography.primary {
+            self.colors.typography.secondary
+        } else {
+            self.colors.typography.primary
+        }
     }
 
     pub(crate) fn data_view_band_recipe(&self) -> Option<DataViewBandRecipe> {
@@ -3479,9 +3526,11 @@ impl Theme {
     }
 
     pub(crate) fn data_view_guide_ink(&self) -> Option<Color> {
-        let defaults = self.stock_material_colors().list;
-        (self.colors.list.row_background == defaults.row_background && self.colors.list.text == defaults.text)
-            .then(|| Color::from_hex(if self.is_dark { graphite::PANEL_EDGE } else { 0xc6cacd }))
+        let defaults = self.stock_material_colors();
+        (self.colors.list.row_background == defaults.list.row_background
+            && self.colors.list.text == defaults.list.text
+            && (!self.is_dark || self.colors.surfaces.content == defaults.surfaces.content))
+            .then(|| Color::from_hex(if self.is_dark { graphite::INDICATOR } else { 0xc6cacd }))
     }
 
     pub(crate) fn data_view_disclosure_recipe(&self, hover: f32, press: f32) -> Option<InsetSurfaceRecipe> {

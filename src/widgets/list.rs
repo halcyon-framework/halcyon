@@ -897,7 +897,7 @@ impl Widget for List {
             } else if self.zebra_enabled && row_proj.row_index % 2 == 1 {
                 list_colors.row_background_alt
             } else {
-                list_colors.row_background
+                cx.theme.navigation_row_background()
             };
 
             // Apply pressed modifier (darken, multiplicative).
@@ -918,7 +918,8 @@ impl Widget for List {
             // Paint selection indicator stripe (left edge, active selection only).
             // Active selection = selected AND list has keyboard focus.
             if is_selected && self.focused {
-                let stripe_rect = RectF::new(rect.x, row_y, SELECTION_INDICATOR_WIDTH, row_proj.height);
+                let width = if cx.theme.desktop_row_selection() { 3.0 } else { SELECTION_INDICATOR_WIDTH };
+                let stripe_rect = RectF::new(rect.x, row_y, width.min(row_rect.width), row_proj.height);
                 cx.scene.push_rect(stripe_rect, list_colors.selection_indicator, 1, None);
             }
 
@@ -929,12 +930,13 @@ impl Widget for List {
             let text_x = rect.x + padding_x;
             let item_text = format!("Item {}", row_proj.row_index);
             let font_size = cx.theme.typography.font_size;
-            let run = cx.text_engine.shape(&item_text, font_size);
+            let font = cx.theme.ui_body(font_size);
+            let run = font.shape(cx.text_engine, &item_text);
             // SPEC-HAL-092 §8A (INV-TYPO-CTRL-1): place row text from font
             // metrics, not run.height. run.height is the content-tight glyph
             // extent; centering it while the renderer anchors the baseline at
             // top + ascent drifts the text downward in the row.
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let metrics = if cx.theme.is_dark() { run.metrics() } else { cx.text_engine.font_metrics(font_size) };
             let baseline_y = row_y + compute_control_text_baseline_y(row_proj.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
             let text_y = baseline_y - metrics.ascent;
             cx.text_engine.draw(&run, text_x, text_y, text_color, 2, cx.scene);

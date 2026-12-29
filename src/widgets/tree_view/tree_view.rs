@@ -42,6 +42,7 @@ use super::{
 };
 
 const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
+const DEFAULT_ROW_HEIGHT: f32 = 24.0;
 
 // Compute the current focused row's fixed-height reveal request.
 // Stop for absent focus, nonpositive height or an unresolved visible index;
@@ -204,23 +205,25 @@ pub(crate) struct TreeViewStructuralProbeEntry {
 /// a qualified live-leaf identity for deferred consumer revalidation, separately
 /// from selection and application domain execution.
 pub struct TreeView {
-    id:                 WidgetInternalId,
-    core:               Rc<RefCell<TreeViewCore>>,
+    id:                    WidgetInternalId,
+    core:                  Rc<RefCell<TreeViewCore>>,
     // Same SharedHts as core.cms; accessors borrow this identity directly.
     // ownership records constructor choice, not a second topology owner.
-    hts:                SharedHts,
-    ownership:          HtsOwnership,
-    header_height:      f32,
-    footer_height:      f32,
-    footer_taken:       bool,
-    resize_state:       ResizeState,
+    hts:                   SharedHts,
+    ownership:             HtsOwnership,
+    header_height:         f32,
+    visible_header_height: f32,
+    header_visible:        bool,
+    footer_height:         f32,
+    footer_taken:          bool,
+    resize_state:          ResizeState,
     // Layout caches for header paint, auto-size and page navigation.
-    body_font:          crate::core::text_engine::UiText,
-    header_title_style: Option<crate::core::text_engine::UiText>,
-    tree_title_padding: f32,
-    data_title_padding: f32,
-    body_height:        f32,
-    body_width:         f32,
+    body_font:             crate::core::text_engine::UiText,
+    header_title_style:    Option<crate::core::text_engine::UiText>,
+    tree_title_padding:    f32,
+    data_title_padding:    f32,
+    body_height:           f32,
+    body_width:            f32,
 }
 
 impl TreeView {
@@ -272,6 +275,7 @@ impl TreeView {
                 body_widget_id: None,
                 requested_scroll_y: None,
                 scale_factor: 1.0,
+                indent_step: TREE_INDENT_STEP,
                 layout_configuration: 0,
                 row_widget_factory: None,
                 cell_source: None,
@@ -280,6 +284,8 @@ impl TreeView {
             hts,
             ownership,
             header_height: DEFAULT_HEADER_HEIGHT,
+            visible_header_height: DEFAULT_HEADER_HEIGHT,
+            header_visible: true,
             footer_height: 0.0,
             footer_taken: false,
             resize_state: ResizeState::Idle,
@@ -311,20 +317,22 @@ impl TreeView {
         core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
-    /// Selects a `24.0` header height when `visible`, otherwise `0.0`.
+    /// Selects the last resolved header height (initially 24 units) when visible,
+    /// and zero otherwise.
     ///
     /// Advances the layout-configuration counter without removing the owning
     /// composite or its body. A hidden header leaves the body at the top edge.
     /// This setter requests no tree invalidation.
     pub fn set_header_visible(&mut self, visible: bool) {
-        self.header_height = if visible { DEFAULT_HEADER_HEIGHT } else { 0.0 };
+        self.header_visible = visible;
+        self.header_height = if visible { self.visible_header_height } else { 0.0 };
         let mut core = self.core.borrow_mut();
         core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
-    /// Reports whether the stored header height is greater than zero.
+    /// Returns whether the header is shown.
     pub fn header_visible(&self) -> bool {
-        self.header_height > 0.0
+        self.header_visible
     }
 
     /// Replaces the single HAL371 live-leaf activation callback without invoking it.
@@ -742,7 +750,7 @@ impl TreeView {
         }
 
         // Tree column: measure visible rows (indentation + icon + label).
-        let row_height = core.cms.hts().row_height();
+        let indent_step = core.indent_step;
         drop(core);
 
         if is_tree_col {
@@ -751,8 +759,8 @@ impl TreeView {
                     continue;
                 }
 
-                let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                let prefix = indent + tree_label_inset(row_height);
+                let indent = vr.depth as f32 * indent_step;
+                let prefix = indent + self.tree_title_padding;
                 let run = self.body_font.shape(text_engine, &vr.label);
                 max_width = max_width.max(prefix + run.width);
             }
@@ -1123,11 +1131,12 @@ mod tests {
                     let mut ink = Vec::new();
                     captions(&frame.scene_root, &mut ink);
                     let title = ink.iter().find(|(s, _)| s == "Tree").unwrap().1;
-                    assert_eq!(title, tree_label_inset(row_height));
-                    assert_eq!(ink.iter().find(|(s, _)| s == "Value").unwrap().1, 170.0 + theme.geometry.text_field.padding_x);
+                    let (step, padding) = if theme.is_dark() { (18.0, 8.0) } else { (20.0, theme.geometry.text_field.padding_x) };
+                    assert_eq!(title, tree_label_inset(row_height, step));
+                    assert_eq!(ink.iter().find(|(s, _)| s == "Value").unwrap().1, 170.0 + padding);
                     if offset == 0.0 {
                         assert_eq!(ink.iter().find(|(s, _)| s == "Root").unwrap().1, title);
-                        assert_eq!(ink.iter().find(|(s, _)| s == "Child1").unwrap().1, title + TREE_INDENT_STEP);
+                        assert_eq!(ink.iter().find(|(s, _)| s == "Child1").unwrap().1, title + step);
                     } else {
                         assert!(
                             tree.node(scroll)
@@ -1144,7 +1153,7 @@ mod tests {
                     let rows = view.core.borrow().cms.hts_mut().visible_rows();
                     let measured = view.compute_auto_size_width(tree_id, &rows, &mut text);
                     let header = shape_stock_data_caption(&mut text, "Tree", theme.data_view_title_style().as_ref()).unwrap();
-                    assert!(measured >= title + header.width + theme.geometry.text_field.padding_x);
+                    assert!(measured >= title + header.width + padding);
                     assert_eq!(view.core.borrow().cms.hts().row_height(), row_height);
                 }
                 let quiet = frames.frame(&mut tree, root, Constraints::tight(Size::new(320.0, 120.0)), &theme, &mut text, &builtin_registry());
@@ -1265,6 +1274,8 @@ impl Widget for TreeView {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
+        self.visible_header_height = cx.theme.data_view_header_height(DEFAULT_HEADER_HEIGHT);
+        self.header_height = if self.header_visible { self.visible_header_height } else { 0.0 };
         let header_h = self.header_height;
         let body_h = (h - header_h - self.footer_height).max(0.0);
 
@@ -1274,14 +1285,22 @@ impl Widget for TreeView {
         // Cache theme values for event-path use (auto-size measurement).
         self.body_font = cx.theme.ui_body(cx.theme.typography.font_size);
         self.header_title_style = cx.theme.data_view_title_style();
-        self.tree_title_padding = tree_label_inset(self.core.borrow().cms.hts().row_height());
-        // CellMechanicsSubstrate uses this same inset for data values and editors.
-        self.data_title_padding = cx.theme.geometry.text_field.padding_x;
+        self.data_title_padding = cx.theme.data_view_text_padding();
 
         // Resolve column geometry at composite level — before child layout.
         // Body (TreeViewBody) is a pure consumer; resolution happens exactly once here.
-        let sf = self.core.borrow().scale_factor;
-        self.core.borrow_mut().cms.hts_mut().resolve_geometry(w, sf);
+        {
+            let mut core = self.core.borrow_mut();
+            core.indent_step = cx.theme.tree_indent_step(TREE_INDENT_STEP);
+            if self.ownership == HtsOwnership::Internal {
+                core.cms
+                    .hts_mut()
+                    .resolve_inherited_row_height(cx.theme.data_view_row_height(DEFAULT_ROW_HEIGHT));
+            }
+            self.tree_title_padding = tree_label_inset(core.cms.hts().row_height(), core.indent_step);
+            let sf = core.scale_factor;
+            core.cms.hts_mut().resolve_geometry(w, sf);
+        }
 
         // The ordinary first child is ScrollArea, below the stored header band.
         if !children.is_empty() {
@@ -1340,7 +1359,7 @@ impl Widget for TreeView {
 
         let title_style = theme.data_view_title_style();
         let header_text_color = if title_style.is_some() {
-            theme.colors.typography.primary
+            theme.data_view_title_ink()
         } else {
             theme.colors.typography.secondary
         };

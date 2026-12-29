@@ -545,3 +545,19 @@ A qualified integrated PropertyEditor cell at neutral rest MUST preserve exactly
 For actual non-neutral editor/cell state, retain the existing HAL-391 §13.4 state truth and emphasis, resolving the genuine Focus/Capture/hover/selection cue once against the consumer's ordinary boundary; a genuine non-neutral cell-edge cue may span the other sides, but residency alone never supplies one. Preserve disabled/unavailable truth, selection/fill, validation, exit-to-unmount and no fabricated capture. For coincident vertical segments, the actual active column-resize cue owns the actively resized separator; actual Captured/Focused cell cues take precedence over a merely hovered column separator, which in turn takes precedence over ordinary hover/selection and neutral segments. Preserve noncoincident cell cues and ordinary active/hover separator geometry and theme values. Resolve each common interval once, not as overlapping or displaced parallel strokes; no extra horizontal neutral marks, mask, nested child frame or Checkbox compensating offset.
 
 Use the existing explicit consumer-qualified prepared edge handoff and existing consumer geometry/paint ownership. Keep actual mounted identity, availability, retained invalidation, clip/scroll and hit semantics. No new presentation mode, generic registry, global style change, widget-type inference, public API, geometry/topology/mount changes or new rendering phase. ListView's existing physical-pixel grid and qualified header/body/exterior handoffs, TreeView, and standalone controls remain unchanged.
+
+## 25. Stock Dark integrated cells (2026-12-29)
+
+**Status: Adopted / Binding.** Use the HAL-012 desktop roles within the
+existing integrated ownership. The integrated standalone-frame suppression
+and §24 PropertyEditor seam intervals remain exact. Apply ordinary row
+lines only where the consumer has a row line. A visible editable face may
+use the field surface at rest. The actual editing owner uses the stock edit
+face and an eligible two-pixel inset focus cue. Preserve the cell-owned
+boundary, current edit affordances, active endpoint, committed value and
+explicit state cues. No second editor box. Use a pending bar only for a
+real authored pending fact. Loading, stale, focused or merely selected
+data is not a pending user modification. An application can present its
+own domain alarm or pending state through existing supported presentation
+paths. No guessed diagnostics, new data-source fields or erosion of Bool,
+choice, DateTime, capture or read-only behavior.
