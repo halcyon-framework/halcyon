@@ -3,6 +3,11 @@
 //! Retained-mode, GPU-accelerated UI library for Rust applications.
 //!
 //! [`prelude`] gathers selected common application and widget APIs.
+//!
+//! Start with the counter example on [`View`](crate::core::composition::View).
+//! Use [`View::form`](crate::core::composition::View::form) for an editable draft
+//! owned by the model. For explicit mounts, see [`core::composition`].
+//!
 //! Browse [`core::app`] for application and Screen integration, [`widgets`]
 //! for retained controls and construction APIs, and [`renderer`] for GPU
 //! resources and compiled rendering. Specialized APIs remain in their owning modules.
@@ -70,8 +75,11 @@ mod tests;
 /// Selected common imports for application, Screen, and widget construction.
 ///
 /// Includes application contexts, widget traits, layout, geometry, model APIs,
-/// and selected ordinary controls. Specialized controls remain available through
-/// their owning modules; this is not an exhaustive set of framework types.
+/// and selected ordinary controls. Import specialized APIs from their owning modules.
+///
+/// Use the exported [`View`](crate::core::composition::View) for declarative
+/// screens. Import [`Memoized`](crate::core::composition::Memoized) from
+/// `halcyon::core::composition` to share a calculation across outputs using a key you supply.
 pub mod prelude {
     pub use crate::{
         core::{

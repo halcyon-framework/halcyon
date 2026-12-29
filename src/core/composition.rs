@@ -1,17 +1,17 @@
-//! Consumed construction recipes for retained widgets, layouts, split panes, groups, scroll areas, tabular views, consoles and modal frames.
+//! Build a retained screen with [`View`] or mount a widget recipe explicitly.
 //!
-//! HAL408's ordinary composition API consumes recipes through the existing
-//! WidgetTree installation and retained layout owners. Recipes hold configuration
-//! until [`mount`] consumes them; explicit capture returns concrete-mount metadata.
-//! Dropping framework outputs does not automatically unmount widgets. Call mounting
-//! operations at an existing lawful structural boundary, such as
-//! [`Screen::mount`](crate::core::app::Screen::mount) or the compatible legacy
-//! [`Screen::build`](crate::core::app::Screen::build).
+//! Start with [`View::new`] for independent readouts, [`View::required`] when later input
+//! depends on an output, or [`View::form`] for editable drafts. [`Memoized`] can share
+//! an expensive calculation across outputs. Recipes include layouts, split panes, groups,
+//! scroll areas, tabular views, consoles and modal frames.
+//!
+//! HAL408's [`mount`] consumes recipes through the existing WidgetTree and layout owners.
+//! Capture returns installation metadata. Dropping it leaves the widgets mounted. Mount at a structural
+//! boundary such as [`Screen::mount`](crate::core::app::Screen::mount) or legacy [`Screen::build`](crate::core::app::Screen::build).
 //!
 //! HAL414 form fields, HAL415 anchored bodies, HAL419 toolbar children and HAL420
-//! document strips retain their existing widget and application owners. Returned
-//! installation errors clean only the new candidate branch; invariant panics and
-//! arbitrary external effects are not rolled back.
+//! document strips keep their widget and application owners. A returned installation error
+//! cleans only the candidate branch. Invariant panics and external effects have no rollback.
 //!
 //! ```
 //! use halcyon::core::composition::{flex, mount, widget};
@@ -25,10 +25,10 @@
 //!     widget(Label::new("Ready")),
 //!     widget(Label::new("0")).with_flex(FlexParams::fixed(40.0)).capture(),
 //! )))?;
-//! tree.update_widget(&status, |label, effects| {
-//!     label.set_text("1");
-//!     effects.invalidate_layout();
-//! })?;
+//!
+//! assert!(tree.set_label_text(&status, "1")?);
+//! assert!(!tree.set_label_text(&status, "1")?);
+//! assert_eq!(tree.read_widget(&status, |label| label.text.clone())?, "1");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 

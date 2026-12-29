@@ -46,8 +46,8 @@ use std::{
 /// access; apply owned results at the UI owner's lawful settlement boundary,
 /// after also checking application request/session relevance.
 ///
-/// This construction-time example reports the actual geometry effect; an
-/// unchanged projection need not report any effect:
+/// Use [`WidgetTree::set_label_text`] for ordinary label text. An admitted equal write adds no invalidation.
+/// For a custom change, use [`WidgetTree::update_widget`] to report effects explicitly, as in this example.
 ///
 /// ```
 /// use halcyon::core::widget_tree::{WidgetAccessError, WidgetTree};
