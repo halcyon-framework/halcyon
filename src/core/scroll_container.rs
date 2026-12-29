@@ -478,13 +478,25 @@ impl ScrollContainer {
 ///
 /// # Value sharing
 ///
-/// ```ignore
+/// This isolated example models the host publishing its X coordinate. In a live
+/// attachment, the owning ScrollArea is the sole writer. The clone reads the
+/// shared scalar with [`Self::get`] even after the host link is dropped.
+///
+/// ```
 /// use halcyon::core::scroll_container::HorizontalScrollLink;
 ///
-/// let link = HorizontalScrollLink::new();
-/// let reader = link.clone();
-/// link.set(24.0);
+/// let host = HorizontalScrollLink::new();
+/// let reader = host.clone();
+/// let independent = HorizontalScrollLink::default();
+/// assert_eq!(reader.get(), 0.0);
+///
+/// host.set(24.0);
 /// assert_eq!(reader.get(), 24.0);
+/// host.set(48.0);
+/// drop(host);
+///
+/// assert_eq!(reader.get(), 48.0);
+/// assert_eq!(independent.get(), 0.0);
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct HorizontalScrollLink {
