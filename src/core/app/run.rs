@@ -153,18 +153,18 @@ fn dispatch_legacy_startup_error(error: AppStartupError, on_gpu_init_error: impl
 }
 
 impl App {
-    /// Create a new App with the given configuration
+    /// Takes ownership of the supplied [`AppConfig`] and opens no window.
     pub fn new(config: AppConfig) -> Self {
         Self { config }
     }
 
-    /// Run the application with the given initial screen.
+    /// Takes ownership of the screen and starts the application with the stored configuration.
     ///
-    /// Native platforms block until startup is refused or the window closes. The browser
-    /// schedules startup, including GPU initialization, asynchronously and transfers the same loop to its host.
-    /// Successful startup calls the Screen's `mount` hook (including its legacy `build` bridge).
-    /// The default path diagnoses the first returned GPU, application-font or window-chrome refusal
-    /// without activating the Screen.
+    /// Native startup blocks until refusal or application exit. Web startup is scheduled asynchronously.
+    /// App creates the window and renderer and runs the event loop. AppRoot coordinates
+    /// [`Screen::mount`] under ScreenHost. The widget tree owns the installed widgets.
+    /// A returned GPU, application font or window chrome refusal is reported before screen
+    /// activation. Use [`Self::run_with_startup_error_handler`] to receive the error instead.
     pub fn run<S: Screen + 'static>(self, screen: S) {
         self.run_with_startup_error_handler(screen, report_startup_error);
     }

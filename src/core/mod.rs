@@ -3,7 +3,13 @@ mod widget_availability;
 
 pub mod action_palette_modal;
 pub mod animation;
+
+/// Application startup, screens and their lifecycle.
+///
+/// Start with the greeting in [`App`](crate::core::app::App). A [`View`](crate::core::composition::View)
+/// implements [`Screen`](crate::core::app::Screen) and can go straight into [`App::run`](crate::core::app::App::run).
 pub mod app;
+
 pub mod appearance;
 pub mod authority;
 pub mod composite_text_edit;

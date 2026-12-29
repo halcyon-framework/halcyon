@@ -9939,22 +9939,22 @@ impl std::error::Error for AppStartupError {
     }
 }
 
-/// SPEC-HAL-018 Stage 16: Simplified App facade for examples.
+/// Runs a Halcyon application with an initial [`Screen`] (SPEC-HAL-018 Stage 16).
 ///
-/// Provides a high-level API for running Halcyon applications:
-/// ```ignore
-/// let app = App::new(AppConfig::new("My App").with_size(800.0, 600.0));
-/// app.run(MyScreen::new());
+/// Pass a [`View`](crate::core::composition::View) directly or implement [`Screen::mount`] for custom construction.
+/// This example lets App set up the native window and layout constraints for a single greeting.
+///
+/// ```no_run
+/// use halcyon::prelude::{App, AppConfig, View};
+///
+/// fn main() {
+///     let greeting = View::new((), |view| view.text("Hello, world!"));
+///
+///     App::new(AppConfig::new("Greeting")).run(greeting);
+/// }
 /// ```
 ///
-/// The App facade:
-/// - Creates the window and renderer
-/// - Sets up AppRoot with proper ScreenHost
-/// - Runs the event loop with correct frame timing
-/// - Ensures widgets live under AppRoot → ScreenHost → Screen hierarchy
-///
-/// This is the ONLY supported way to run examples. Direct WidgetTree::new()
-/// and create_root() calls bypass the proper constraint propagation pipeline.
+/// Use [`Self::run_with_startup_error_handler`] to handle a returned [`AppStartupError`] yourself.
 pub struct App {
     config: AppConfig,
 }
