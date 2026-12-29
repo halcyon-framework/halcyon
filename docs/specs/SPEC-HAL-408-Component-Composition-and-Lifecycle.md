@@ -1895,3 +1895,103 @@ consumption, construction borrow, order and returned-error propagation are
 unchanged. No synthetic Flex wrapper, public tree/parent capability, generic
 arbitrary-container installer, stored App capability or second runtime is
 introduced. Legacy direct construction and all existing recipes remain valid.
+
+## 30. Editing ordinary Flex children — 2026-12-29
+
+**Adopted, additive.** A form builder can insert a row before another row,
+move a filled editor between sections and retire the original section.
+Append alone cannot place the row. Removing and mounting the editor would
+end its editing session. Section 24 replaces content deliberately. Here a
+move keeps the same installation, including the private mounts inside a
+component. Existing construction, typed updates and replacement retain
+their contracts.
+
+### 30.1 Public use
+
+In `halcyon::core::composition`, the following operations take a tree
+followed by the arguments listed. The parent arguments are borrowed
+`WidgetHandle<Flex>` values. A child argument borrows a
+`WidgetHandle<W>` for `W: Widget + ?Sized`, including an erased handle.
+Reads borrow the tree immutably. Edits take its exclusive borrow.
+
+| Operation | Success |
+| --- | --- |
+| `child_handles(tree, parent)` | An ordered `Vec<WidgetHandle<dyn Widget>>` of direct mounts at this instant. |
+| `insert_child(tree, parent, index, recipe)` | A pair containing the erased root handle and the normal owned output of the consumed `R: Mount` recipe. |
+| `move_child(tree, source, child, destination, index)` | `true` for a changed position or parent. |
+| `set_child_flex(tree, parent, child, params)` | `true` for a change to the complete `FlexParams` value. |
+| `remove_child(tree, parent, child)` | Unit once this child and its subtree retire. |
+| `clear_children(tree, parent)` | The number of direct children retired, including zero for an empty list. |
+
+Each returns a `Result` with `ChildEditError`. Implement Debug, PartialEq,
+Display and Error, retaining wrapped sources. Use `Access(WidgetAccessError)`
+for access failures, `Mount(MountError)` for recipe failure,
+`NotAChild` for mismatched membership, `OutOfBounds { index: usize, len: usize }`
+for an invalid insertion gap, `Cycle` for a destination at or below the
+moving root, `DifferentHost` for distinct host allocations or tree roots,
+`ProtectedRole` for a role or separate allocation that cannot participate
+and `InvalidFlex` for a nonfinite or negative layout coefficient.
+
+An application captures the section Flex handles at construction. At its
+structural boundary it inserts a captured TextField at index zero, keeps
+the typed output for checked property updates, and passes the same field
+handle and both sections to move_child. The destination index is a
+zero-based gap in the resulting destination list **after excluding the
+moving child**. The allowed range is zero through that list's length,
+inclusive. This also covers insertion and appending. The ordinal is
+independent of z order. Setting the current position or parameters returns
+false without invalidation. Use existing checked setters or update_widget
+for widget properties, with their ordinary invalidation obligations.
+
+### 30.2 Admission and effects
+
+**INV-408-ORDER.** Only the existing application owner of an ordinary dynamic
+collection may edit it, at the existing construction or deferred structural
+boundary. A handle confers identity alone. The caller must own both
+collections, keep the same interaction domain and respect the lifetimes of
+action bindings, focus, capture and application resources. Do not edit
+in callbacks, routing, traversal, Layout, transition or Paint. Reject edits
+in Layout or Paint before lookup with Access(WrongPhase). Resolve exact
+live handles in argument order through HAL-407, check direct membership,
+protected relationships, cycle, host and bounds before any structural
+effect. Never rebind from a saved node number. A collection controlled by
+a declared control order or a private structural role cannot be edited
+through these operations. The enclosing Flex may itself be the wired
+content of a ScrollArea. Only its ordinary children are editable here.
+Do not detach a host allocation or transfer a child across one. A component
+and its sealed internal relationships may travel as one ordinary child.
+
+A failed admission cannot run installation hooks or affect topology,
+invalidation or lifecycle. Consume an inserted recipe through ordinary
+installation, qualify the actual candidate, then publish the requested
+order and its outputs. Clean up only the candidate on a returned installation
+or qualification failure. Existing hook and invariant panic rules apply.
+Preflight the whole direct set for clear. Use normal tree retirement once
+per removed root and preserve owner cleanup, stale-handle refusal and
+unaffected siblings. No implicit application-resource teardown is added.
+
+**INV-408-MOVE.** WidgetTree alone relinks validated lists. Reuse direct
+permutation for reordering. For a transfer, validate and prepare both
+orders before changing either. Publish parent and sibling links without an
+intermediate callback or fallible gap. Preserve concrete identity, tree ID,
+descendants, keys, z order, flex parameters, local editing state, existing
+registrations and unrelated siblings. No lifecycle hooks or removal records
+for moves. Keep router and layout authority intact. Record geometry causes
+on both paths, invalidate affected layout, retained paint and hit testing
+including the allocated host, and advance structural generation on changed
+topology. Derive new geometry through ordinary layout only. Work may visit
+the participating sibling lists, ancestor paths and affected subtrees.
+No unrelated tree reconstruction or persistent second collection is needed.
+
+### 30.3 Required evidence
+
+Exercise insertion at real gaps with heterogeneous and nested recipes,
+forward and backward reorder, transfer of edited content, layout parameter
+and property updates, removal and clear through the external API. Observe
+the original handle, edited value, actual parent, sibling traversal,
+unchanged peers and new layout and input placement. Check no-op effects,
+cleanup after failed construction, phase and membership refusal, stale
+and foreign handles, an attempted cycle, invalid index, protected order
+and allocation boundaries. Verify removal retires exactly the intended
+mounts even after slot reuse. Retain the existing document strip and
+customized bar guarantees.

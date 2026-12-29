@@ -11,6 +11,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.302.0-beta] - 2026-12-29
+
+- Inspect, insert, reorder, move, remove and clear ordinary Flex children with checked handles. Update child flex parameters through the same API. A move preserves the subtree's mounts and editing state under SPEC-HAL-408 §30.
+
 ## [0.301.0-beta] - 2026-12-29
 
 - Share an explicitly keyed presentation calculation between ordinary output sources with `Memoized`. Retain immutable snapshots while keeping checked projection and recovery independent from cache reuse.

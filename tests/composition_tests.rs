@@ -3104,3 +3104,260 @@ fn split_pane_recipe_returns_the_original_panel_error_and_removes_only_the_candi
         assert_eq!(tree.resolve_widget(&sibling), Ok(sibling_node));
     }
 }
+
+mod live_children {
+    use super::*;
+    use halcyon::{
+        core::{
+            app::{EngineTicker, layout_tree},
+            composition::{ChildEditError, child_handles, clear_children, insert_child, move_child, remove_child, set_child_flex},
+            math::Size,
+            theme::Theme,
+            widget_tree::ControlSubtreePlacement,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::scroll_area::ScrollArea,
+    };
+    use std::{error::Error, time::Instant};
+
+    fn layout(tree: &mut WidgetTree, root: NodeId, ticker: &mut EngineTicker, text: &mut FontManagerTextEngine) {
+        ticker.begin_frame();
+        let size = Size::new(720.0, 240.0);
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(tree, root, Constraints::tight(size), &Theme::default(), text, None);
+        }
+        tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, size.width, size.height));
+    }
+
+    #[test]
+    fn composition_children_edits_preserve_live_fields_and_rederive_geometry() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::row().with_spacing(12.0).with_align_items(Alignment::Stretch)), None, 0);
+        let root_handle = tree.widget_handle::<Flex>(root).unwrap();
+        let section = || Flex::column().with_spacing(6.0).with_align_items(Alignment::Stretch);
+        let (source, (heading, footer)) = mount(
+            &mut tree,
+            root,
+            flex(section(), (widget(Label::new("Drafts")).capture(), widget(Label::new("Draft notes")).capture()))
+                .with_flex(FlexParams::flexible(1.0))
+                .capture(),
+        )
+        .unwrap();
+        let (destination, (review_heading,)) = mount(
+            &mut tree,
+            root,
+            flex(section(), (widget(Label::new("Review")).capture(),))
+                .with_flex(FlexParams::flexible(1.0))
+                .capture(),
+        )
+        .unwrap();
+        let probe = External::new();
+        let lifecycle = (probe.mounts.clone(), probe.unmounts.clone(), probe.drops.clone());
+        let original_flex = FlexParams::new(0.0, 1.0, 0.0);
+        let (row, (row_layout, (probe,))) =
+            insert_child(&mut tree, &source, 1, flex(section(), (widget(probe).capture(),)).with_flex(original_flex).with_z_order(-3).capture()).unwrap();
+        let (field_root, field) = insert_child(&mut tree, &row_layout, 0, widget(TextField::new().with_text("Draft")).capture()).unwrap();
+
+        assert_eq!(child_handles(&tree, &source).unwrap(), [heading.erase(), row.clone(), footer.erase()]);
+        assert_eq!(child_handles(&tree, &row_layout).unwrap(), [field_root, probe.erase()]);
+        assert!(tree.set_text_field_text(&field, "Filled address").unwrap());
+        tree.update_widget(&field, |field, effects| {
+            field.select_all();
+            effects.invalidate_paint();
+        })
+        .unwrap();
+        let edit_before = tree.read_widget(&field, TextField::capture_edit_handoff).unwrap().unwrap();
+        assert_ne!(edit_before.selection_anchor_byte(), edit_before.selection_head_byte());
+
+        assert_eq!(move_child(&mut tree, &source, &row, &source, 2), Ok(true));
+        assert_eq!(child_handles(&tree, &source).unwrap(), [heading.erase(), footer.erase(), row.clone()]);
+        assert_eq!(move_child(&mut tree, &source, &row_layout, &source, 0), Ok(true));
+        assert_eq!(child_handles(&tree, &source).unwrap(), [row.clone(), heading.erase(), footer.erase()]);
+        assert_eq!(move_child(&mut tree, &source, &row, &source, 0), Ok(false));
+
+        let row_node = tree.resolve_widget(&row).unwrap();
+        let field_node = tree.resolve_widget(&field).unwrap();
+        let field_identity = tree.widget_id_for_node(field_node).unwrap();
+        let source_node = tree.resolve_widget(&source).unwrap();
+        let destination_node = tree.resolve_widget(&destination).unwrap();
+        let mut ticker = EngineTicker::new(Instant::now());
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        layout(&mut tree, root, &mut ticker, &mut text);
+        let old_field = tree.get_absolute_paint_rect(field_node).unwrap();
+        let old_height = tree.get_rect(row_node).unwrap().height;
+        let hit = |tree: &WidgetTree, rect: RectF| {
+            tree.hit_test(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)
+                .map(|result| result.widget_id)
+        };
+        assert_eq!(hit(&tree, old_field), Some(field_identity));
+
+        assert_eq!(move_child(&mut tree, &source, &row, &destination, 0), Ok(true));
+        assert_eq!(tree.parent(row_node), Some(destination_node));
+        assert_eq!(tree.parent(field_node), Some(row_node));
+        assert_eq!(tree.resolve_widget(&row_layout), Ok(row_node));
+        assert_eq!(tree.resolve_widget(&field), Ok(field_node));
+        assert_eq!(tree.widget_id_for_node(field_node), Some(field_identity));
+        assert_eq!(child_handles(&tree, &source).unwrap(), [heading.erase(), footer.erase()]);
+        assert_eq!(child_handles(&tree, &destination).unwrap(), [row.clone(), review_heading.erase()]);
+        assert_eq!(tree.node(row_node).unwrap().z_order, -3);
+        assert_eq!(tree.get_flex(row_node), original_flex);
+        assert_eq!((lifecycle.0.get(), lifecycle.1.get(), lifecycle.2.get()), (1, 0, 0));
+        assert!(tree.drain_pending_removals().is_empty());
+        assert!(tree.drain_pending_node_removals().is_empty());
+
+        let edit_after = tree.read_widget(&field, TextField::capture_edit_handoff).unwrap().unwrap();
+        assert_eq!(edit_after.text(), "Filled address");
+        assert_eq!(edit_after.selection_anchor_byte(), edit_before.selection_anchor_byte());
+        assert_eq!(edit_after.selection_head_byte(), edit_before.selection_head_byte());
+
+        layout(&mut tree, root, &mut ticker, &mut text);
+        let new_field = tree.get_absolute_paint_rect(field_node).unwrap();
+        assert!(new_field.x > old_field.x);
+        assert_eq!(hit(&tree, new_field), Some(field_identity));
+        assert_ne!(hit(&tree, old_field), Some(field_identity));
+
+        let grown = FlexParams::new(1.0, 0.0, 0.0);
+        assert_eq!(set_child_flex(&mut tree, &destination, &row, grown), Ok(true));
+        assert_eq!(set_child_flex(&mut tree, &destination, &row, grown), Ok(false));
+        assert_eq!(tree.get_flex(row_node), grown);
+        layout(&mut tree, root, &mut ticker, &mut text);
+        assert!(tree.get_rect(row_node).unwrap().height > old_height);
+
+        remove_child(&mut tree, &root_handle, &source).unwrap();
+        assert!(tree.node(source_node).is_none());
+        assert_eq!(tree.resolve_widget(&heading), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&footer), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&field), Ok(field_node));
+        assert_eq!(tree.read_widget(&review_heading, |label| label.text.clone()).unwrap(), "Review");
+
+        remove_child(&mut tree, &row_layout, &field).unwrap();
+        let (_, replacement) = insert_child(&mut tree, &row_layout, 1, widget(TextField::new().with_text("New field")).capture()).unwrap();
+        assert_eq!(tree.resolve_widget(&replacement), Ok(field_node));
+        assert_eq!(remove_child(&mut tree, &row_layout, &field), Err(ChildEditError::Access(WidgetAccessError::RetiredMount)));
+        assert_eq!(tree.read_widget(&replacement, |field| field.text().to_owned()).unwrap(), "New field");
+
+        assert_eq!(clear_children(&mut tree, &destination), Ok(2));
+        assert_eq!(clear_children(&mut tree, &destination), Ok(0));
+        assert_eq!(tree.resolve_widget(&destination), Ok(destination_node));
+        assert_eq!(tree.resolve_widget(&row), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&replacement), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&probe), Err(WidgetAccessError::RetiredMount));
+        assert_eq!((lifecycle.0.get(), lifecycle.1.get(), lifecycle.2.get()), (1, 1, 1));
+    }
+
+    #[test]
+    fn composition_children_refuses_before_installing_or_relinking() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let parent = tree.widget_handle::<Flex>(root).unwrap();
+        let (_, (branch, ((nested, ()),))) =
+            insert_child(&mut tree, &parent, 0, flex(Flex::column(), (flex(Flex::column(), ()).capture(),)).capture()).unwrap();
+        let (_, (other, ())) = insert_child(&mut tree, &parent, 1, flex(Flex::column(), ()).capture()).unwrap();
+        let initial = child_handles(&tree, &parent).unwrap();
+
+        let mut foreign_tree = WidgetTree::new();
+        let foreign_root = foreign_tree.create_root(Box::new(Flex::column()), None, 0);
+        let foreign = foreign_tree.widget_handle::<Flex>(foreign_root).unwrap();
+        let error = ChildEditError::Access(WidgetAccessError::WrongTree);
+        assert!(error.source().unwrap().is::<WidgetAccessError>());
+        assert_eq!(move_child(&mut tree, &other, &branch, &foreign, 0), Err(error));
+        assert_eq!(remove_child(&mut tree, &other, &branch), Err(ChildEditError::NotAChild));
+        assert_eq!(move_child(&mut tree, &parent, &branch, &branch, 0), Err(ChildEditError::Cycle));
+        assert_eq!(move_child(&mut tree, &parent, &branch, &nested, 0), Err(ChildEditError::Cycle));
+        assert_eq!(move_child(&mut tree, &parent, &branch, &parent, 2), Err(ChildEditError::OutOfBounds { index: 2, len: 1 }));
+
+        let outside = External::new();
+        let mount_count = outside.mounts.clone();
+        assert_eq!(insert_child(&mut tree, &parent, 3, widget(outside).capture()).err(), Some(ChildEditError::OutOfBounds { index: 3, len: 2 }));
+        assert_eq!(mount_count.get(), 0);
+        let during_layout = External::new();
+        let mount_count = during_layout.mounts.clone();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            assert_eq!(
+                insert_child(&mut tree, &foreign, 0, widget(during_layout).capture()).err(),
+                Some(ChildEditError::Access(WidgetAccessError::WrongPhase))
+            );
+        }
+        assert_eq!(mount_count.get(), 0);
+        {
+            let _paint = PaintAuthorityGuard::enter();
+            assert_eq!(clear_children(&mut tree, &foreign), Err(ChildEditError::Access(WidgetAccessError::WrongPhase)));
+            assert_eq!(remove_child(&mut tree, &parent, &foreign), Err(ChildEditError::Access(WidgetAccessError::WrongPhase)));
+        }
+
+        for invalid in [
+            FlexParams::new(f32::NAN, 1.0, 0.0),
+            FlexParams::new(0.0, -1.0, 0.0),
+            FlexParams::fixed(f32::INFINITY),
+        ] {
+            assert_eq!(set_child_flex(&mut tree, &parent, &branch, invalid), Err(ChildEditError::InvalidFlex));
+        }
+        assert_eq!(tree.get_flex(tree.resolve_widget(&branch).unwrap()), FlexParams::default());
+
+        let order = tree.children(root);
+        tree.set_control_subtree_order(root, &order, ControlSubtreePlacement::Main { z_index: 16 })
+            .unwrap();
+        let protected_insert = External::new();
+        let mount_count = protected_insert.mounts.clone();
+        assert_eq!(insert_child(&mut tree, &parent, 0, widget(protected_insert)).err(), Some(ChildEditError::ProtectedRole));
+        assert_eq!(mount_count.get(), 0);
+        assert_eq!(move_child(&mut tree, &parent, &branch, &parent, 1), Err(ChildEditError::ProtectedRole));
+        assert_eq!(set_child_flex(&mut tree, &parent, &branch, FlexParams::fixed(50.0)), Err(ChildEditError::ProtectedRole));
+        assert_eq!(remove_child(&mut tree, &parent, &branch), Err(ChildEditError::ProtectedRole));
+        assert_eq!(clear_children(&mut tree, &parent), Err(ChildEditError::ProtectedRole));
+        assert_eq!(child_handles(&tree, &parent).unwrap(), initial);
+        assert_eq!(tree.children(root), order);
+        assert!(tree.drain_pending_removals().is_empty());
+    }
+
+    #[test]
+    fn composition_children_installation_failure_cleans_only_the_candidate() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let parent = tree.widget_handle::<Flex>(root).unwrap();
+        let (_, established) = insert_child(&mut tree, &parent, 0, widget(Label::new("Established")).capture()).unwrap();
+        let initial = child_handles(&tree, &parent).unwrap();
+
+        let good = External::new();
+        let good_counts = (good.mounts.clone(), good.unmounts.clone(), good.drops.clone());
+        let mut bad = External::new();
+        bad.refused_adapter = Some(Label::new("Refused capture"));
+        let bad_counts = (bad.mounts.clone(), bad.unmounts.clone(), bad.drops.clone());
+        let result = insert_child(&mut tree, &parent, 0, flex(Flex::column(), (widget(good).capture(), widget(bad).capture())).capture());
+        let error = result.unwrap_err();
+        assert!(matches!(error, ChildEditError::Mount(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
+        assert!(error.source().unwrap().is::<MountError>());
+        for counts in [good_counts, bad_counts] {
+            assert_eq!((counts.0.get(), counts.1.get(), counts.2.get()), (1, 1, 1));
+        }
+        assert_eq!(tree.node_count(), 2);
+        assert_eq!(child_handles(&tree, &parent).unwrap(), initial);
+        assert_eq!(tree.read_widget(&established, |label| label.text.clone()).unwrap(), "Established");
+    }
+
+    #[test]
+    fn composition_children_edits_wired_content_and_moves_the_component_whole() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::row()), None, 0);
+        let ((source, ()), (destination, ())) =
+            mount(&mut tree, root, flex(Flex::row(), (flex(Flex::column(), ()).capture(), flex(Flex::column(), ()).capture()))).unwrap();
+        let (scroll, (content, (kept,))) =
+            insert_child(&mut tree, &source, 0, scroll_area(flex(Flex::column(), (widget(Label::new("Content")).capture(),)).capture())).unwrap();
+        let (field_root, field) = insert_child(&mut tree, &content, 0, widget(TextField::new().with_text("Retained")).capture()).unwrap();
+        assert_eq!(child_handles(&tree, &content).unwrap(), [field_root.clone(), kept.erase()]);
+
+        let content_node = tree.resolve_widget(&content).unwrap();
+        let scroll_handle = tree.typed_widget_handle::<ScrollArea>(&scroll).unwrap();
+        assert_eq!(tree.read_widget(&scroll_handle, ScrollArea::content).unwrap(), content_node);
+        assert_eq!(move_child(&mut tree, &source, &scroll, &destination, 0), Ok(true));
+        assert_eq!(tree.read_widget(&scroll_handle, ScrollArea::content).unwrap(), content_node);
+        assert_eq!(tree.parent(content_node), Some(tree.resolve_widget(&scroll).unwrap()));
+        assert_eq!(child_handles(&tree, &content).unwrap(), [field_root, kept.erase()]);
+        assert_eq!(tree.read_widget(&field, |field| field.text().to_owned()).unwrap(), "Retained");
+        remove_child(&mut tree, &destination, &scroll).unwrap();
+        assert_eq!(tree.resolve_widget(&content), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&field), Err(WidgetAccessError::RetiredMount));
+    }
+}

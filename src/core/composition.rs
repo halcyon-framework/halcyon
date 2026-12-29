@@ -9,9 +9,9 @@
 //! Capture returns installation metadata. Dropping it leaves the widgets mounted. Mount at a structural
 //! boundary such as [`Screen::mount`](crate::core::app::Screen::mount) or legacy [`Screen::build`](crate::core::app::Screen::build).
 //!
-//! HAL414 form fields, HAL415 anchored bodies, HAL419 toolbar children and HAL420
-//! document strips keep their widget and application owners. A returned installation error
-//! cleans only the candidate branch. Invariant panics and external effects have no rollback.
+//! At those boundaries, use [`child_handles`], [`insert_child`] and [`move_child`] for ordinary Flex collections you own.
+//! HAL414 form fields, HAL415 anchored bodies, HAL419 toolbar children and HAL420 document strips keep their owners.
+//! A returned installation error cleans only the candidate branch. Invariant panics and external effects have no rollback.
 //!
 //! ```
 //! use halcyon::core::composition::{flex, mount, widget};
@@ -2787,6 +2787,9 @@ tuple_children!(A, B, C, D, E);
 tuple_children!(A, B, C, D, E, F);
 tuple_children!(A, B, C, D, E, F, G);
 tuple_children!(A, B, C, D, E, F, G, H);
+
+mod children;
+pub use children::{ChildEditError, child_handles, clear_children, insert_child, move_child, remove_child, set_child_flex};
 
 #[cfg(test)]
 mod tests {

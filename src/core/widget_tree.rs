@@ -30,6 +30,7 @@ use std::{
 use crate::core::widget_availability::PendingWidgetAvailability;
 pub use crate::core::widget_availability::{WidgetAvailabilityError, WidgetAvailabilityRequestError};
 
+mod children;
 pub(crate) mod shared_surfaces;
 mod typed_access;
 pub use shared_surfaces::{SeparatorOwner, SharedEdgeRole, SharedSurfaceEdge, SharedSurfaceError, shared_surface};
@@ -2483,9 +2484,9 @@ impl WidgetTree {
         if order.len() != current.len() {
             return Err(());
         }
-        let mut seen = HashSet::with_capacity(order.len());
+        let mut remaining: HashSet<_> = current.iter().copied().collect();
         for &child in order {
-            if !seen.insert(child) || !current.contains(&child) || self.parent(child) != Some(parent) {
+            if !remaining.remove(&child) || self.parent(child) != Some(parent) {
                 return Err(());
             }
         }
@@ -2493,12 +2494,11 @@ impl WidgetTree {
             return Ok(false);
         }
         self.record_geometry_origin(parent);
-        self.nodes[parent.0].as_mut().expect("validated parent").first_child = order.first().copied();
-        for (index, child) in order.iter().enumerate() {
-            self.nodes[child.0].as_mut().expect("validated child").next_sibling = order.get(index + 1).copied();
-        }
+        // SPEC-HAL-408 INV-408-MOVE: a permutation keeps the existing mounts.
+        self.relink_direct_children(parent, order);
         self.structure_generation = self.structure_generation.wrapping_add(1);
-        self.hit_test_grid = None;
+        // Sibling order can change hit precedence within the allocated host.
+        self.invalidate_hit_test_grid_for(parent);
         self.mark_layout_dirty(parent);
         self.mark_paint_dirty(parent);
         Ok(true)
