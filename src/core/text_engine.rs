@@ -389,55 +389,55 @@ pub struct GlyphRun {
 //
 // INVARIANT 1: Single Semantic Meaning
 //   `draw(run, x, y)` always interprets `y` as TOP OF TEXT BOX.
-//   The renderer is solely responsible for baseline placement.
-//   Callers MUST NEVER add ascent/descent manually.
+//   The renderer owns physical baseline snapping.
+//   Convert a control baseline to a text-box top by subtracting the run's ascent once.
 //
 // INVARIANT 2: Forbidden Naming
 //   Variables named `baseline_y` are FORBIDDEN at widget call sites.
 //   Use: `text_top_y`, `line_top_y`, or the helper function below.
-//   Baseline is an internal renderer concern only.
+//   Pass that top to draw(). Keep physical positioning in the renderer.
 //
 // INVARIANT 3: Centralized Helper
-//   Use `text_top_y_in_rect()` for vertical centering.
+//   Use compute_control_text_baseline_y() for controls and text_top_y_centered() for layout boxes.
 //   No widget should compute this manually.
 //
 // INVARIANT 4: Debug Detection
-//   In debug builds, misuse will be caught by code review and grep audits.
-//   Pattern to detect: `run.ascent` used near `draw()` calls.
+//   During review, check conversions near draw() for missing or repeated offsets.
+//   A run's ascent may be subtracted once when converting a baseline to a box top.
 //
 // =============================================================================
 
-/// Compute text top Y for vertical centering within a rectangle.
+/// Centers a run's layout height in a rectangle and returns its absolute top Y.
 ///
 /// # Deprecation Notice
-/// This function centers based on **actual run height** (`run.height`), which
-/// varies with text content. For controls (Button, TextField, Tag, etc.),
-/// use [`compute_control_text_top_y`] instead, which uses consistent theme
-/// typography for proper baseline alignment across controls.
+/// For bounded controls use [`compute_control_text_baseline_y`]. The layout
+/// height in [`GlyphRun::height`] can differ from both ascent plus descent
+/// and the visible ink bounds.
 ///
 /// # When to Use This Function
-/// - List cells or table cells with variable content height
-/// - Non-control contexts where content-dependent centering is intentional
-/// - Legacy code that hasn't migrated to control text placement
+/// Legacy non-control content such as variable-height cells can intentionally
+/// center a run's layout box. [`text_top_y_centered`] gives the same result
+/// when passed the rectangle's Y, height and the run's height.
 ///
 /// # When NOT to Use This Function
-/// - Button, TextField, Tag, Dropdown, or any theme-defined control
-/// - When consistent baseline alignment is required across widgets
+/// Use the metric-based baseline for buttons, fields, tags and other controls
+/// that require consistent placement.
 ///
 /// # Usage
-/// ```ignore
-/// let text_y = text_top_y_in_rect(&rect, &run);
-/// cx.text_engine.draw(&run, x, text_y, color, z_index, scene);
+///
+/// ```
+/// use halcyon::core::{math::RectF, text_engine::text_top_y_centered};
+///
+/// let cell = RectF::new(0.0, 10.0, 80.0, 24.0);
+/// assert_eq!(text_top_y_centered(cell.y, cell.height, 16.0), 14.0);
 /// ```
 ///
 /// # FORBIDDEN
-/// - Adding `run.ascent` to the result
-/// - Adding `run.descent` to the result
-/// - Manual baseline calculations at call sites
+/// Pass the top Y directly to [`TextEngine::draw`]. Do not add ascent or descent.
 #[inline]
 #[deprecated(
     since = "0.1.3",
-    note = "For controls, use compute_control_text_top_y() instead. \
+    note = "For controls, use compute_control_text_baseline_y() instead. \
             This function is retained for list cells and content-dependent centering."
 )]
 pub fn text_top_y_in_rect(rect: &RectF, run: &GlyphRun) -> f32 {
@@ -452,27 +452,27 @@ pub fn text_top_y_centered(container_y: f32, container_height: f32, text_height:
     container_y + (container_height - text_height) / 2.0
 }
 
-/// Compute text top Y offset for vertical centering within a control.
+/// Centers a line box and adds a correction, returning an offset from the top.
 ///
 /// # Deprecation Notice
-/// **DEPRECATED for control text placement.** Use [`compute_control_text_baseline_y`]
-/// instead, which uses actual font metrics (ascent + descent) rather than line_height.
-///
-/// This function centers based on `line_height`, but the renderer positions glyphs
-/// using `ascent`. This mismatch causes glyphs to visually touch or cross the
-/// control's top edge even when the math appears correct.
+/// For control captions, use [`compute_control_text_baseline_y`] with the
+/// actual ascent and descent. A line box can include extra spacing. Centering
+/// it can put glyphs against or beyond the control edge.
 ///
 /// # When to Still Use This Function
-/// - Layout spacing calculations (line box stacking, multiline flow)
-/// - Non-control contexts where line_height is the correct abstraction
+/// Existing code can retain this calculation for line spacing or multiline
+/// flow. For a line box without a correction, use [`text_top_y_centered`]
+/// with a zero origin to obtain the relative offset.
 ///
 /// # When NOT to Use This Function
-/// - Button, TextField, Tag, Dropdown, or any control text placement
-/// - When glyph containment within control bounds is required
+/// Do not use line height to place text in buttons, fields or other controls.
+/// SPEC-HAL-092 Section 8A supersedes Section 8 for control placement.
 ///
-/// Per SPEC-HAL-092 Section 8 (Control Text Placement) - **SUPERSEDED by Section 8A**:
-/// ```ignore
-/// text_top_y = (control_height - line_height) / 2 + baseline_correction
+/// # Usage
+/// ```
+/// use halcyon::core::text_engine::text_top_y_centered;
+///
+/// assert_eq!(text_top_y_centered(0.0, 26.0, 18.0), 4.0);
 /// ```
 #[inline]
 #[deprecated(
@@ -485,48 +485,48 @@ pub fn compute_control_text_top_y(control_height: f32, line_height: f32, baselin
     (control_height - line_height) / 2.0 + baseline_correction
 }
 
-/// Compute baseline Y for control text placement.
+/// Returns the baseline relative to the top of a control's content box.
 ///
 /// # INV-TYPO-CTRL-1 (SPEC-HAL-092 Section 8A)
-/// Control text vertical placement MUST be computed from actual font metrics
-/// (ascent + descent), not from line_height.
+/// Center the metric box using ascent and descent. Reserve line height for spacing.
 ///
 /// # INV-TYPO-CTRL-2
-/// The glyph bounding box (ascent + descent) MUST be fully contained within the
-/// control's content rect.
+/// The caller must provide room for the shifted metrics. This helper does not clamp.
 ///
 /// # Contract
-/// - `baseline_y` is the Y coordinate where glyph baseline is placed.
-/// - Glyphs (ascent above + descent below baseline) fit inside control content box.
-/// - This function is the ONLY allowed text placement entry for controls.
+/// Use [`TypographySpec::baseline_offset`](crate::core::theme::TypographySpec::baseline_offset) once.
 ///
 /// # Inputs (logical space)
-/// - `control_height`: Height of the control in logical units
-/// - `ascent`: Font ascent in logical units (from TextMetrics)
-/// - `descent`: Font descent in logical units (from TextMetrics)
-/// - `baseline_offset`: Vertical adjustment from theme (default 0)
+/// - `control_height` is the available content height.
+/// - `ascent` and `descent` are positive distances above and below the baseline.
+/// - `baseline_offset` moves the baseline down for positive values and up for negative values.
 ///
 /// # Output
-/// - Baseline Y position relative to control top edge (logical units)
+/// Add the content top and subtract the run's ascent once for [`TextEngine::draw`].
 ///
 /// # Usage
-/// ```ignore
-/// let metrics = cx.text_engine.font_metrics(font_size);
-/// let baseline_y = rect.y + compute_control_text_baseline_y(
-///     rect.height,
-///     metrics.ascent,
-///     metrics.descent,
-///     cx.theme.typography.baseline_offset,
-/// );
-/// // draw() takes top-of-text-box, so subtract ascent from baseline
-/// let text_top_y = baseline_y - metrics.ascent;
-/// cx.text_engine.draw(&run, x, text_top_y, color, z_index, scene);
+///
+/// ```
+/// use halcyon::core::text_engine::compute_control_text_baseline_y;
+///
+/// assert_eq!(compute_control_text_baseline_y(24.0, 11.0, 3.0, 0.0), 16.0);
+/// assert_eq!(compute_control_text_baseline_y(24.0, 11.0, 3.0, -1.0), 15.0);
+/// ```
+///
+/// ```no_run
+/// use halcyon::core::paint::{Color, ZIndex};
+/// use halcyon::prelude::{GlyphRun, PaintContext, RectF, compute_control_text_baseline_y};
+///
+/// fn draw_caption(cx: &mut PaintContext<'_>, rect: RectF, run: &GlyphRun, color: Color, z: ZIndex) {
+///     let offset = cx.theme.typography.baseline_offset;
+///     let text_top_y = rect.y + compute_control_text_baseline_y(rect.height, run.ascent, run.descent, offset) - run.ascent;
+///
+///     cx.text_engine.draw(run, rect.x, text_top_y, color, z, cx.scene);
+/// }
 /// ```
 ///
 /// # CANONICAL HELPER (SPEC-HAL-092 Section 8A)
-/// All controls (Button, TextField, Tag, Dropdown, etc.) MUST use this function.
-/// No widget should compute control text placement manually.
-/// Using line_height for control placement is architecturally invalid.
+/// Use this helper for control baselines. Leave physical pixel snapping to the renderer.
 #[inline]
 pub fn compute_control_text_baseline_y(control_height: f32, ascent: f32, descent: f32, baseline_offset: f32) -> f32 {
     // Center actual glyph box (ascent + descent), not line_height
