@@ -21,7 +21,7 @@ use crate::{
         layout::{Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints},
         math::{RectF, Size},
         paint::{Color, LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex},
-        paragraph::TextAlign,
+        paragraph::{TextAlign, TextStyle},
         scene_identity::SceneNodeKey,
         text_engine::{compute_control_line_height, compute_control_text_baseline_y, draw_text_debug_overlay},
         theme::Theme,
@@ -467,6 +467,9 @@ pub struct Button {
     /// Written: layout phase only. Read: event handlers.
     pub layout_bounds: Size,
 
+    // Resolved in Layout for the standalone icon content clip.
+    stock_icon_inset: Option<f32>,
+
     /// Button-owned hover lifecycle fact; pressing does not erase hover.
     hovered: bool,
 
@@ -670,6 +673,7 @@ impl Button {
             activation:                  DiscreteActivationState::new(),
             on_click:                    None,
             layout_bounds:               Size::zero(),
+            stock_icon_inset:            None,
             hovered:                     false,
             hover_t:                     Cell::new(0.0),
             hover_anim:                  Cell::new(None),
@@ -712,6 +716,7 @@ impl Button {
             activation:                  DiscreteActivationState::new(),
             on_click:                    None,
             layout_bounds:               Size::zero(),
+            stock_icon_inset:            None,
             hovered:                     false,
             hover_t:                     Cell::new(0.0),
             hover_anim:                  Cell::new(None),
@@ -816,6 +821,18 @@ impl Button {
         (projection.facts.mark, projection.icon, caption)
     }
 
+    fn desktop_caption_style(&self, theme: &Theme) -> Option<TextStyle> {
+        if self.typography.is_none() && self.requested_appearance.is_none() {
+            theme.desktop_button_caption_style()
+        } else {
+            None
+        }
+    }
+
+    fn uses_square_icon(&self, theme: &Theme) -> bool {
+        self.padding.is_none() && self.requested_appearance.is_none() && theme.desktop_square_icon_button()
+    }
+
     fn paint_icon_content(
         &self,
         cx: &mut PaintContext,
@@ -826,7 +843,15 @@ impl Button {
         appearance: &ResolvedButtonAppearance,
         color: Color,
     ) {
-        let padding = appearance.metrics().padding;
+        let mut padding = appearance.metrics().padding;
+        if self.uses_square_icon(cx.theme) {
+            padding.left = padding.top;
+            padding.right = padding.bottom;
+        }
+        if let Some(inset) = self.stock_icon_inset {
+            padding.top = inset;
+            padding.bottom = inset;
+        }
         let content = RectF::new(
             rect.x + padding.left,
             rect.y + padding.top,
@@ -861,7 +886,8 @@ impl Button {
                 .text_engine
                 .metrics_styled(fitted_style.as_ref(), fitted_size)
                 .expect("Button descriptive metrics");
-            let height = run.height.max(metrics.ascent + metrics.descent);
+            let glyph_height = metrics.ascent + metrics.descent;
+            let height = if self.stock_icon_inset.is_some() { glyph_height } else { run.height.max(glyph_height) };
             let scale = (available_width / run.width.max(f32::MIN_POSITIVE))
                 .min(available_height / height.max(f32::MIN_POSITIVE))
                 .min(1.0);
@@ -1457,9 +1483,30 @@ impl Widget for Button {
             .unwrap_or_else(|| self.appearance_style(cx.theme).expect("Button layout requires complete style inputs").metrics())
             .padding;
 
-        // SPEC-HAL-010: Use canonical box model
-        let child_constraints = shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
+        let standard_child_caption = self.child.and_then(|id| cx.tree.node(id)).is_some_and(|node| {
+            node.widget
+                .as_any()
+                .downcast_ref::<crate::widgets::label::Label>()
+                .is_some_and(|label| label.size.is_none())
+                && node.widget.text_presentation().is_some_and(|caption| caption.typography.is_none())
+        });
+        let stock_fit = cx.theme.button_control_fit().filter(|_| {
+            self.padding.is_none()
+                && self.requested_appearance.is_none()
+                && self.typography.is_none()
+                && self.text_offset_y == 0.0
+                && (self.child.is_none() || standard_child_caption)
+        });
+        self.stock_icon_inset = None;
+        let mut layout_padding = padding;
+        if stock_fit.is_some() {
+            layout_padding.top = 0.0;
+            layout_padding.bottom = 0.0;
+        }
 
+        // SPEC-HAL-010: Use canonical box model
+        let child_constraints = shrink_constraints(constraints, Margins::zero(), Borders::none(), layout_padding);
+        let mut child_layout = None;
         let child_size = if let Some(child_id) = self.child {
             // SPEC-HAL-026 §8: descend via cx.layout_child. Engine handles
             // dirty-bit clear, pre_layout, deferred_wiring, current_node,
@@ -1473,19 +1520,8 @@ impl Widget for Button {
                 node.widget.set_paint_disabled(true);
             }
 
-            // SPEC-HAL-010: Compute box model and position child
-            let box_model = compute_box_model(size, Margins::zero(), Borders::none(), padding);
-            let new_rect = RectF::new(box_model.content_offset.0, box_model.content_offset.1, size.width, size.height);
-            cx.set_child_rect(child_id, new_rect);
-
-            let standard_caption = cx.tree.node(child_id).is_some_and(|node| {
-                node.widget
-                    .as_any()
-                    .downcast_ref::<crate::widgets::label::Label>()
-                    .is_some_and(|label| label.size.is_none())
-                    && node.widget.text_presentation().is_some_and(|caption| caption.typography.is_none())
-            });
-            if standard_caption {
+            child_layout = Some((child_id, size));
+            if standard_child_caption {
                 let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
                 Size::new(
                     size.width,
@@ -1498,17 +1534,19 @@ impl Widget for Button {
         } else {
             // SPEC-HAL-319: Standalone button (no child) — size from stored text.
             let font_size = cx.theme.typography.font_size;
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let stock = self.desktop_caption_style(cx.theme);
+            let metrics = cx.text_engine.metrics_styled(stock.as_ref(), font_size).expect("Button stock font metrics");
             let line_height = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
             if let Some(text) = self.action_content().2.or(self.text.as_deref()) {
                 let run = cx
                     .text_engine
-                    .shape_styled(text, self.typography.as_ref(), font_size)
+                    .shape_styled(text, self.typography.as_ref().or(stock.as_ref()), font_size)
                     .expect("UI-TYPOGRAPHY-INPUT: Button measurement failed");
                 if self.typography.is_some() {
                     Size::new(run.width, run.height)
                 } else {
-                    Size::new(run.width.max(40.0), line_height)
+                    let height = if stock_fit.is_some() { line_height.max(run.height) } else { line_height };
+                    Size::new(run.width.max(40.0), height)
                 }
             } else {
                 Size::new(40.0, line_height)
@@ -1523,11 +1561,13 @@ impl Widget for Button {
             let ph = padding.left + padding.right;
             let pv = padding.top + padding.bottom;
             let glyph = IconSize::S.logical_px();
-            let natural = Size::new(
-                (child_size.height + pv).max(glyph + ph) + if mark == ActionMark::None { 0.0 } else { glyph_width },
-                child_size.height.max(glyph) + pv,
-            );
+            let content_height = child_size.height.max(glyph);
+            let height = stock_fit.map_or(content_height + pv, |fit| fit.natural_height(content_height));
+            let square = self.uses_square_icon(cx.theme);
+            let width = if square { height } else { (child_size.height + pv).max(glyph + ph) };
+            let natural = Size::new(width + if mark == ActionMark::None { 0.0 } else { glyph_width }, height);
             self.layout_bounds = constraints.constrain(natural);
+            self.stock_icon_inset = stock_fit.map(|fit| fit.inset(self.layout_bounds.height, content_height));
             return LayoutResult::fit(self.layout_bounds);
         }
         let slots = u8::from(mark != ActionMark::None) + u8::from(icon.is_some());
@@ -1536,9 +1576,19 @@ impl Widget for Button {
         } else {
             child_size.width
         };
-        let content = Size::new(caption_width + f32::from(slots) * glyph_width, child_size.height);
-        let box_model = compute_box_model(content, Margins::zero(), Borders::none(), padding);
-        self.layout_bounds = constraints.constrain(box_model.size);
+        let content_height = if stock_fit.is_some() && slots > 0 {
+            child_size.height.max(IconSize::S.logical_px())
+        } else {
+            child_size.height
+        };
+        let content = Size::new(caption_width + f32::from(slots) * glyph_width, content_height);
+        let box_model = compute_box_model(content, Margins::zero(), Borders::none(), layout_padding);
+        let height = stock_fit.map_or(box_model.size.height, |fit| fit.natural_height(content_height));
+        self.layout_bounds = constraints.constrain(Size::new(box_model.size.width, height));
+        if let Some((child, size)) = child_layout {
+            let top = stock_fit.map_or(box_model.content_offset.1, |fit| fit.inset(self.layout_bounds.height, size.height));
+            cx.set_child_rect(child, RectF::new(box_model.content_offset.0, top, size.width, size.height));
+        }
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(self.layout_bounds)
     }
@@ -1557,9 +1607,19 @@ impl Widget for Button {
             return;
         };
         assert_eq!(cx.appearance_facts(), Some(appearance.request().input.framework()), "Button paint must consume its update's framework publication");
-        let default_relief = !champagne && sdf.is_none() && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
-        let radius = if default_relief {
-            appearance.radius().min(rect.width.max(0.0) * 0.5).min(rect.height.max(0.0) * 0.5)
+        let ordinary = !champagne && sdf.is_none() && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
+        let desktop = ordinary && cx.theme.desktop_button();
+        let scale = cx.scale_factor;
+        let snap = |value| crate::core::math::snap_to_physical(value, scale);
+        let paint_rect = if desktop {
+            let (left, top) = (snap(rect.x), snap(rect.y));
+            RectF::new(left, top, snap(rect.right()) - left, snap(rect.bottom()) - top)
+        } else {
+            rect
+        };
+        let default_relief = ordinary && !desktop;
+        let radius = if ordinary {
+            appearance.radius().min(paint_rect.width.max(0.0) * 0.5).min(paint_rect.height.max(0.0) * 0.5)
         } else {
             appearance.radius()
         };
@@ -1619,7 +1679,7 @@ impl Widget for Button {
                 let (surface_rect, surface_radius) = if layer.role == AppearanceRole::Surface && default_relief {
                     (RectF::new(rect.x + bevel, rect.y + bevel, rect.width - bevel * 2.0, rect.height - bevel * 2.0), (radius - bevel).max(0.0))
                 } else {
-                    (rect, radius)
+                    (paint_rect, radius)
                 };
                 match &layer.primitive {
                     AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) => {
@@ -1658,12 +1718,21 @@ impl Widget for Button {
                             appearance.radius()
                         };
                         let width = match layer.role {
+                            AppearanceRole::Border if desktop => snap(stroke.width).max(cx.one_px()),
                             AppearanceRole::Border if graphite => pixel,
                             AppearanceRole::FocusCue if graphite && cx.theme.ordinary_control_focus() => pixel,
                             _ => stroke.width,
                         };
-                        cx.scene
-                            .push_border_rounded_rect(rect, stroke.color, width, RoundedCorners::uniform(radius), z, None);
+                        if desktop && layer.role == AppearanceRole::FocusCue && cx.theme.ordinary_control_focus() {
+                            // SPEC-HAL-012 INV-012-DESKTOP-STATE. Keep the offset
+                            // inside this control's allocation and away from adjacent edges.
+                            let inset = 1.0_f32.min(paint_rect.width.min(paint_rect.height) * 0.125);
+                            let cue = paint_rect.expand(-inset);
+                            let width = width.min(cue.width.min(cue.height).max(0.0) * 0.5);
+                            cx.scene.push_border_rounded_rect(cue, stroke.color, width, RoundedCorners::uniform((radius - inset).max(0.0)), z, None);
+                        } else {
+                            cx.scene.push_border_rounded_rect(paint_rect, stroke.color, width, RoundedCorners::uniform(radius), z, None);
+                        }
                     }
                     AppearancePrimitive::Surface(AppearanceSurface::Image(image)) => {
                         let crate::core::appearance::AppearanceImageSource::Admitted(binding) = &image.source else {
@@ -1675,11 +1744,25 @@ impl Widget for Button {
                 }
             }
 
+            let button = appearance.request().input.button();
+            if desktop && button.enabled {
+                let inset = radius.max(1.0);
+                let edge = snap(1.0).max(cx.one_px());
+                let depth = snap(if button.pressed { 2.0 } else { 1.0 }).max(cx.one_px());
+                if paint_rect.width > 2.0 * inset && paint_rect.height > depth + 2.0 * edge {
+                    let color = if button.pressed { Color::BLACK.with_alpha(0.5) } else { Color::WHITE.with_alpha(0.06) };
+                    cx.scene.push_rect(
+                        RectF::new(paint_rect.x + inset, paint_rect.y + edge, paint_rect.width - 2.0 * inset, depth),
+                        color, LAYER_CONTENT + 1, None,
+                    );
+                }
+            }
+
             // Existing content paths retain their text and typography owners.
             let (mark, icon, caption) = self.action_content();
             let icon = if self.presentation == ButtonPresentation::Text { None } else { icon };
             let label_text: Option<(String, f32, Option<crate::core::paragraph::TextStyle>)> = if let Some(text) = caption.or(self.text.as_deref()) {
-                Some((text.to_owned(), cx.theme.typography.font_size, self.typography.clone()))
+                Some((text.to_owned(), cx.theme.typography.font_size, self.typography.clone().or_else(|| self.desktop_caption_style(cx.theme))))
             } else if let Some(child_id) = self.child {
                 cx.tree.node(child_id).and_then(|node| {
                     node.widget

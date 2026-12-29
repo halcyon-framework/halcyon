@@ -11,13 +11,22 @@ use crate::core::{
     theme::Theme,
 };
 
-pub(crate) fn text_selection_palette_cases() -> [(Theme, Color); 6] {
+pub(crate) fn text_selection_palette_cases() -> [(Theme, Color); 9] {
     let mut muted = Theme::light();
     muted.colors.accents.muted = Color::from_hex(0xA03974).with_alpha(0.13);
     muted.focus_ring.capture_color = Color::from_hex(0x13A67F);
 
     let mut capture = Theme::dark();
     capture.focus_ring.capture_color = Color::from_hex(0x13A67F).with_alpha(0.2);
+
+    let mut dark_muted = capture.clone();
+    dark_muted.colors.accents.muted = Color::from_hex(0xA03974).with_alpha(0.13);
+
+    let mut dark_alpha = Theme::dark();
+    dark_alpha.typography.selection_alpha = 0.62;
+
+    let mut capture_alpha = capture.clone();
+    capture_alpha.typography.selection_alpha = 0.42;
 
     let mut alpha = Theme::light();
     alpha.typography.selection_alpha = 0.62;
@@ -27,9 +36,12 @@ pub(crate) fn text_selection_palette_cases() -> [(Theme, Color); 6] {
 
     [
         (Theme::light(), Color::from_hex(0x1D7DFC).with_alpha(0.35)),
-        (Theme::dark(), Color::from_hex(0x4E7DB4).with_alpha(0.35)),
+        (Theme::dark(), Color::from_hex(0x3F6A80)),
         (muted, Color::from_hex(0xA03974).with_alpha(0.35)),
-        (capture, Color::from_hex(0x13A67F).with_alpha(0.35)),
+        (capture, Color::from_hex(0x13A67F)),
+        (dark_muted, Color::from_hex(0xA03974)),
+        (dark_alpha, Color::from_hex(0x3F6A80).with_alpha(0.62)),
+        (capture_alpha, Color::from_hex(0x13A67F).with_alpha(0.42)),
         (alpha, Color::from_hex(0x1D7DFC).with_alpha(0.62)),
         (muted_alpha_only, Color::from_hex(0x647781).with_alpha(0.35)),
     ]

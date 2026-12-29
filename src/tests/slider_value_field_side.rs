@@ -55,6 +55,11 @@ fn collect_geometry(
             SceneNode::RetainedFragment(fragment) => collect_geometry(&fragment.children, geometry, style, bounds, field_color, text_engine),
             SceneNode::Clip(clip) => collect_geometry(&clip.children, geometry, style, bounds, field_color, text_engine),
             SceneNode::RadialGauge(gauge) => geometry.body = Some(gauge.rect),
+            SceneNode::RoundedRect(field)
+                if field.z_index == 5 && field.rect.height == bounds.height && [0x1b1c1e, 0x161718].map(Color::from_hex).contains(&field.color) =>
+            {
+                assert!(geometry.field.replace(field.rect).is_none());
+            }
             SceneNode::RoundedRect(thumb) if thumb.z_index == 5 => {
                 geometry.thumb = Some(thumb.rect);
                 geometry.handles.push(thumb.rect);
@@ -80,7 +85,11 @@ fn collect_geometry(
             SceneNode::Rect(handle) if handle.z_index == 4 && style == TrackDisplayStyle::Bar => {
                 geometry.handles.push(handle.rect);
             }
-            SceneNode::Rect(rect) if rect.color == field_color => {
+            SceneNode::Rect(thumb) if thumb.z_index == 6 && style == TrackDisplayStyle::Track => {
+                geometry.thumb = Some(thumb.rect);
+                geometry.handles.push(thumb.rect);
+            }
+            SceneNode::Rect(rect) if rect.color == field_color || (rect.z_index == 2 && rect.color == Color::from_hex(0x45484b)) => {
                 if rect.z_index == 3 && rect.rect.height == bounds.height {
                     assert!(geometry.field.replace(rect.rect).is_none());
                 } else if (style == TrackDisplayStyle::Track && rect.z_index == 2)
@@ -594,8 +603,14 @@ fn slider_label_edges_keep_logical_hits_when_the_track_origin_is_snapped() {
 
 #[test]
 fn slider_track_thumb_centers_map_to_exact_endpoints_with_cue_clearance() {
-    for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
-        for value in [0.0, 100.0] {
+    let endpoints = [
+        (ValueFieldSide::Left, 0.0),
+        (ValueFieldSide::Left, 100.0),
+        (ValueFieldSide::Right, 0.0),
+        (ValueFieldSide::Right, 100.0),
+    ];
+    for theme in [Theme::light(), Theme::dark()] {
+        for (side, value) in endpoints {
             let mut fixture = Fixture::new(TrackDisplayStyle::Track, side, true, true);
             fixture
                 .tree
@@ -606,14 +621,17 @@ fn slider_track_thumb_centers_map_to_exact_endpoints_with_cue_clearance() {
                 .downcast_mut::<Slider>()
                 .unwrap()
                 .set_value(value);
-            let (geometry, _) = fixture.scene(&Theme::light(), TrackDisplayStyle::Track);
+            let (geometry, _) = fixture.scene(&theme, TrackDisplayStyle::Track);
             let thumb = geometry.thumb.unwrap();
             let track = geometry.body.unwrap();
-            if value == 0.0 {
-                assert!((thumb.x - track.x).abs() < 0.001);
+            let half_travel_inset = if theme.is_dark() {
+                assert_eq!(thumb.size(), Size::new(8.0, 16.0));
+                theme.geometry.slider.thumb_diameter * 0.5
             } else {
-                assert!((thumb.right() - track.right()).abs() < 0.001);
-            }
+                thumb.width * 0.5
+            };
+            let expected = if value == 0.0 { track.x + half_travel_inset } else { track.right() - half_travel_inset };
+            assert!((thumb.center().x - expected).abs() < 0.001);
             let down = fixture.pointer(PointerEventKind::Down, thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.5, false);
             assert!(down.handled && down.pointer == Some(PointerButton::Primary));
             assert_eq!(fixture.value(), value, "{side:?}: endpoint moved on its thumb");

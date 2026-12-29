@@ -857,6 +857,10 @@ impl Widget for TreeViewBody {
                 if is_selected {
                     let sel_color = if core.focused { list_colors.row_selected } else { list_colors.row_selected_inactive };
                     cx.scene.push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
+                    if theme.desktop_row_selection() {
+                        let mark = RectF::new(row_rect.x, row_rect.y, row_rect.width.min(3.0), row_rect.height);
+                        cx.scene.push_rect(mark, list_colors.selection_indicator, LAYER_CONTENT - 1, None);
+                    }
                 }
                 if is_focused {
                     cx.scene.push_border_rect(row_rect, theme.colors.borders.focus, 1.0, LAYER_CONTENT, None);

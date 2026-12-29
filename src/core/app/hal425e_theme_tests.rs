@@ -109,6 +109,234 @@ fn hal425e_graphite_replacement_keeps_mounted_value_and_returns_to_idle() {
 }
 
 #[test]
+fn hal425e_desktop_density_remeasures_mounted_controls_and_keeps_draft() {
+    use crate::{
+        core::{text_engine::compute_control_line_height, theme::DensityMode},
+        widgets::{button::Button, combo_box::ComboBox, control_alignment_group::ControlAlignmentGroup, spin_box::SpinBox, text_field::TextField},
+    };
+
+    let mut f = Mounted::new();
+    let column = f.tree.children(f.root)[0];
+    let (button, field, combo, spin) = mount(
+        &mut f.tree,
+        column,
+        flex(
+            Flex::row(),
+            (
+                widget(Button::with_text("Apply")).capture(),
+                widget(TextField::new().with_text("Draft")).capture(),
+                widget(ComboBox::simple(vec!["Choice".into()])).capture(),
+                widget(SpinBox::new()).capture(),
+            ),
+        ),
+    )
+    .unwrap();
+    let button = f.tree.resolve_widget(&button).unwrap();
+    let combo = f.tree.resolve_widget(&combo).unwrap();
+    let spin = f.tree.resolve_widget(&spin).unwrap();
+    let field_node = f.tree.resolve_widget(&field).unwrap();
+    let field_id = f.tree.widget_id_for_node(field_node).unwrap();
+    assert!(f.tree.set_text_field_text(&field, "Edited value").unwrap());
+    let group = f.tree.add_child(column, Box::new(ControlAlignmentGroup::column()), None, 0);
+    let grouped_field = f.tree.add_child(group, Box::new(TextField::new().with_text("Endpoint")), None, 0);
+    let grouped_combo = f.tree.add_child(group, Box::new(ComboBox::simple(vec!["Choice".into()])), None, 0);
+    f.tree.set_control_alignment_member(grouped_field, true);
+    f.tree.set_control_alignment_member(grouped_combo, true);
+
+    for (density, nominal) in [(DensityMode::Compact, 22.0), (DensityMode::Regular, 26.0), (DensityMode::Comfortable, 30.0)] {
+        let epoch = f.tree.node(field_node).unwrap().layout_epoch;
+        let mut next = Theme::dark_with_density(f.published.density);
+        next.set_density(density);
+        f.app.set_theme(next.clone());
+        assert!(f.publish());
+        assert!(f.tree.node(field_node).unwrap().dirty_layout);
+        assert!(f.frame().scene_built);
+        assert_eq!(f.published, next);
+        assert_eq!(next.geometry.button.height, nominal);
+        assert_eq!(next.geometry.text_field.height, nominal);
+        let style = next.desktop_button_caption_style();
+        let button_metrics = f.text.metrics_styled(style.as_ref(), next.typography.font_size).unwrap();
+        let field_metrics = f.text.font_metrics(next.typography.input_font_size);
+        for metrics in [button_metrics, field_metrics] {
+            let content = compute_control_line_height(next.typography.line_height, &metrics, next.typography.baseline_offset);
+            assert!(content <= nominal, "the native font fits inside the {density:?} stock height");
+        }
+        for (node, control) in [(button, "Button"), (field_node, "TextField"), (combo, "ComboBox"), (spin, "SpinBox")] {
+            assert_eq!(f.tree.get_rect(node).unwrap().height, nominal, "{density:?} mounted {control}");
+        }
+        assert_eq!(f.tree.get_rect(group).unwrap().height, nominal * 2.0);
+        let grouped_field = f.tree.get_rect(grouped_field).unwrap();
+        let grouped_combo = f.tree.get_rect(grouped_combo).unwrap();
+        assert_eq!((grouped_field.height, grouped_combo.height, grouped_combo.y), (nominal, nominal, nominal));
+        assert!(f.tree.node(field_node).unwrap().layout_epoch > epoch);
+        assert_eq!(f.tree.widget_id_for_node(field_node), Some(field_id));
+        assert_eq!(f.tree.resolve_widget(&field), Ok(field_node));
+        assert!(f.tree.read_widget(&field, |field| field.text() == "Edited value").unwrap());
+        assert!(!f.frame().scene_built);
+    }
+}
+
+#[test]
+fn hal425e_desktop_face_color_does_not_change_mounted_control_metrics() {
+    use crate::{
+        core::{icon::IconId, theme::DensityMode},
+        model::tab_bar::tab_bar_sink,
+        platform::font_manager::FontWeight,
+        widgets::{
+            button::{Button, ButtonPresentation},
+            spin_box::SpinBox,
+            tab_bar::{TabBar, TabDisplay, TabEntries, TabEntry, TabId},
+            text_area::TextArea,
+            text_field::TextField,
+        },
+    };
+
+    let mut f = Mounted::new();
+    let column = f.tree.children(f.root)[0];
+    let area = TextArea::new().with_text("Notes").with_fixed_height(60.0);
+    let area = f.tree.add_child(column, Box::new(area), None, 0);
+    let area_handle = f.tree.widget_handle::<TextArea>(area).unwrap();
+    let mut tab = TabEntry::new(TabId(1), "Settings");
+    tab.icon = Some(IconId::GLOBE);
+    tab.display = TabDisplay::Icon;
+    let mut tabs = TabBar::new(tab_bar_sink());
+    tabs.set_entries(TabEntries::try_new(vec![tab, TabEntry::new(TabId(2), "Details")]).unwrap());
+    let tabs = f.tree.add_child(column, Box::new(tabs), None, 0);
+    let tabs_handle = f.tree.widget_handle::<TabBar>(tabs).unwrap();
+    let row = f.tree.add_child(column, Box::new(Flex::row()), None, 0);
+    let icon = Button::with_text("Menu").try_with_presentation(ButtonPresentation::Icon).unwrap();
+    let icon = f.tree.add_child(row, Box::new(icon), None, 0);
+    let button = f.tree.add_child(row, Box::new(Button::with_text("Apply")), None, 0);
+    let spin = f.tree.add_child(row, Box::new(SpinBox::new()), None, 0);
+    let field = f.tree.add_child(row, Box::new(TextField::new().with_text("Draft")), None, 0);
+    let button_owner = f.tree.widget_id_for_node(button).unwrap();
+
+    for (density, height, tab_height) in [
+        (DensityMode::Compact, 22.0, 22.0),
+        (DensityMode::Regular, 26.0, 28.0),
+        (DensityMode::Comfortable, 30.0, 30.0),
+    ] {
+        let stock = Theme::dark_with_density(density);
+        let mut recolored = stock.clone();
+        recolored.colors.controls.background = Color::from_hex(0x56362c);
+        for (theme, stock_face) in [(stock, true), (recolored, false)] {
+            f.app.set_theme(theme);
+            assert!(f.publish());
+            // Exercise the new theme in fresh layout even if publication kept cached rectangles.
+            for node in [area, tabs, icon, button, spin, field] {
+                f.tree.mark_layout_dirty(node);
+            }
+            assert!(f.frame().scene_built);
+
+            assert_eq!(f.published.desktop_button(), stock_face);
+            assert_eq!(f.published.desktop_input_colors(), stock_face);
+            assert_eq!(f.published.ordinary_tab_bar(), stock_face);
+            let viewport = f.tree.read_widget(&area_handle, TextArea::clip_rect_for_test).unwrap();
+            assert_eq!((viewport.x, viewport.y), (7.0, 5.0));
+
+            let font_size = f.published.typography.font_size;
+            let style = f.published.desktop_button_caption_style().unwrap();
+            assert_eq!(style.weight, FontWeight::Medium);
+            let tab_text = f.text.shape("Details", font_size).width;
+            let tab_medium = f.text.shape_styled("Details", Some(&style), font_size).unwrap().width;
+            let [icon_tab, text_tab] = f
+                .tree
+                .read_widget(&tabs_handle, |bar| [bar.primary_rect(TabId(1)).unwrap(), bar.primary_rect(TabId(2)).unwrap()])
+                .unwrap();
+            assert_eq!(icon_tab, RectF::new(0.0, 0.0, font_size + 28.0, tab_height));
+            assert_eq!(text_tab, RectF::new(icon_tab.right(), 0.0, tab_text.max(tab_medium) + 28.0, tab_height));
+
+            assert_eq!(f.tree.get_rect(icon).unwrap().size(), Size::new(height, height));
+            for node in [button, field, spin] {
+                assert_eq!(f.tree.get_rect(node).unwrap().height, height);
+            }
+            let caption = f.text.shape_styled("Apply", Some(&style), font_size).unwrap();
+            let fragment = f.retained.local_fragment(button_owner).unwrap();
+            assert!(
+                fragment
+                    .iter()
+                    .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Apply" && text.binding == caption.binding))
+            );
+        }
+    }
+
+    let mut authored = Theme::dark();
+    authored.padding.m = 9.0;
+    authored.geometry.button.padding_x = 19.0;
+    authored.geometry.button.height = 31.0;
+    authored.typography.font_size = 23.0;
+    assert_eq!(authored.text_area_padding(), (9.0, 9.0));
+    assert_eq!(authored.tab_padding_x(), 19.0);
+    assert_eq!(authored.tab_height(), 31.0);
+    assert!(!authored.desktop_square_icon_button());
+    assert!(authored.desktop_button_caption_style().is_none());
+    assert!(authored.button_control_fit().is_none());
+}
+
+#[test]
+fn hal425e_desktop_authored_fonts_and_padding_keep_actual_control_fit() {
+    use crate::{
+        core::text_engine::{compute_control_line_height, compute_control_text_baseline_y},
+        widgets::{button::Button, text_field::TextField},
+    };
+
+    let mut f = Mounted::new();
+    let column = f.tree.children(f.root)[0];
+    // Give each control the row's cross-axis budget for the natural-height check.
+    let row = f.tree.add_child(column, Box::new(Flex::row()), None, 0);
+    let button = f.tree.add_child(row, Box::new(Button::with_text("Apply")), None, 0);
+    let padded = f.tree.add_child(row, Box::new(Button::with_text("Confirm").with_padding(8.0)), None, 0);
+    let field = f.tree.add_child(row, Box::new(TextField::new().with_text("Edited value")), None, 0);
+
+    let mut theme = Theme::dark();
+    f.app.set_theme(theme.clone());
+    assert!(f.publish());
+    assert!(f.frame().scene_built);
+    assert_eq!(f.tree.get_rect(button).unwrap().height, 26.0);
+    assert_eq!(f.tree.get_rect(field).unwrap().height, 26.0);
+    let metrics = f
+        .text
+        .metrics_styled(theme.desktop_button_caption_style().as_ref(), theme.typography.font_size)
+        .unwrap();
+    let content = compute_control_line_height(theme.typography.line_height, &metrics, theme.typography.baseline_offset);
+    assert_eq!(f.tree.get_rect(padded).unwrap().height, content + 16.0);
+
+    theme.typography.font_size = 32.0;
+    theme.typography.input_font_size = 34.0;
+    f.app.set_theme(theme.clone());
+    assert!(f.publish());
+    assert!(f.frame().scene_built);
+    for (node, caption, size, padding) in [
+        (button, "Apply", 32.0, theme.geometry.button.padding_y),
+        (field, "Edited value", 34.0, theme.geometry.text_field.padding_y),
+    ] {
+        let metrics = f.text.font_metrics(size);
+        let content = compute_control_line_height(theme.typography.line_height, &metrics, theme.typography.baseline_offset);
+        assert!(content > 26.0);
+        let bounds = f.tree.get_absolute_paint_rect(node).unwrap();
+        assert_eq!(bounds.height, content + 2.0 * padding);
+        let fragment = f.retained.local_fragment(f.tree.widget_id_for_node(node).unwrap()).unwrap();
+        let (text, clip) = fragment
+            .iter()
+            .find_map(|part| match part {
+                SceneNode::Text(text) if text.text == caption => Some((text, bounds)),
+                SceneNode::Clip(clip) => clip.children.iter().find_map(|part| match part {
+                    SceneNode::Text(text) if text.text == caption => Some((text, clip.rect)),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("mounted control paints the authored value");
+        let expected =
+            bounds.y + compute_control_text_baseline_y(bounds.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset) - metrics.ascent;
+        assert_eq!(text.font_size, size);
+        assert!((text.position.y - expected).abs() < 0.001);
+        assert!(text.position.y >= clip.y);
+        assert!(text.position.y + metrics.ascent + metrics.descent <= clip.bottom());
+    }
+}
+
+#[test]
 fn hal425e_label_foreground_follows_publication_without_relayout() {
     use crate::widgets::label::LabelColorRole;
 

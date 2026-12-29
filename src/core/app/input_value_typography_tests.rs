@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     core::{
         layout::EdgeInsets,
+        paint::LAYER_CONTENT,
         scene::{SceneNode, TextNode},
         text_engine::compute_control_text_baseline_y,
     },
@@ -25,14 +26,16 @@ fn texts(nodes: &[SceneNode]) -> Vec<TextNode> {
         .collect()
 }
 
-fn spin_border_geometry(nodes: &[SceneNode], edges: &mut Vec<crate::core::scene::RectNode>, closed: &mut usize) {
+fn spin_border_geometry(nodes: &[SceneNode], rims: &mut Vec<(RectF, Option<f32>)>, bands: &mut Vec<RectF>, dividers: &mut Vec<RectF>) {
     for node in nodes {
         match node {
-            SceneNode::Rect(rect) if rect.z_index == 3 => edges.push(rect.clone()),
-            SceneNode::BorderRect(border) if border.z_index == 3 => *closed += 1,
-            SceneNode::RetainedFragment(fragment) => spin_border_geometry(&fragment.children, edges, closed),
-            SceneNode::Clip(clip) => spin_border_geometry(&clip.children, edges, closed),
-            SceneNode::Scroll(scroll) => spin_border_geometry(&scroll.children, edges, closed),
+            SceneNode::RoundedRect(rect) if rect.z_index == LAYER_CONTENT + 1 => rims.push((rect.rect, None)),
+            SceneNode::BorderRect(border) => rims.push((border.rect, Some(border.border_width))),
+            SceneNode::GradientRect(rect) if rect.z_index == LAYER_CONTENT + 2 => bands.push(rect.rect),
+            SceneNode::Rect(rect) if rect.z_index == LAYER_CONTENT + 5 => dividers.push(rect.rect),
+            SceneNode::RetainedFragment(fragment) => spin_border_geometry(&fragment.children, rims, bands, dividers),
+            SceneNode::Clip(clip) => spin_border_geometry(&clip.children, rims, bands, dividers),
+            SceneNode::Scroll(scroll) => spin_border_geometry(&scroll.children, rims, bands, dividers),
             _ => {}
         }
     }
@@ -53,10 +56,11 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         (true, 2.0),
     ] {
         let theme = if dark { Theme::dark() } else { Theme::light() };
+        let (input_font_size, line_height, field_height) = if dark { (13.0, 18.0, 26.0) } else { (14.0, 20.0, 28.0) };
         assert_eq!(theme.typography.font_size, 13.0);
-        assert_eq!(theme.typography.input_font_size, 14.0);
-        assert_eq!(theme.typography.line_height, 20.0);
-        assert_eq!(theme.geometry.text_field.height, 28.0);
+        assert_eq!(theme.typography.input_font_size, input_font_size);
+        assert_eq!(theme.typography.line_height, line_height);
+        assert_eq!(theme.geometry.text_field.height, field_height);
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("real text engine");
         let bounds = RectF::new(0.0, 0.0, 640.0, 720.0);
         let mut compositor = crate::compositor::Compositor::new(bounds);
@@ -102,24 +106,66 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             TooltipSceneInput::Explicit(None),
         );
         assert!(frame.scene_built);
-        // The shared TextField owns each interior seam. Only the six
-        // horizontal/exterior button frame segments remain at layer 3.
+        // The rim spans the assembly. Dark joins one trailing stepper and
+        // Light retains a divider between each button and the numeric well.
         let spin_fragment = harness.local_fragment(tree.node(spin).unwrap().id).unwrap();
-        let mut edges = Vec::new();
-        let mut closed = 0;
-        spin_border_geometry(&spin_fragment, &mut edges, &mut closed);
-        assert_eq!(closed, 0, "adjacent closed button borders double the input seams");
-        assert_eq!(edges.len(), 6, "two top, two bottom and two exterior edge segments");
+        let (mut rims, mut bands, mut dividers) = (Vec::new(), Vec::new(), Vec::new());
+        spin_border_geometry(&spin_fragment, &mut rims, &mut bands, &mut dividers);
+        let [(rim, stroke)] = rims.as_slice() else {
+            panic!("one exterior rim on {dark} at {scale}x: {rims:?}")
+        };
         let one_px = 1.0 / scale;
-        for edge in edges {
-            assert!(
-                (edge.rect.height - one_px).abs() < 0.001 || (edge.rect.width - one_px).abs() < 0.001,
-                "button frame segments must remain one physical pixel wide",
-            );
+        let bounds = tree.get_absolute_paint_rect(spin).unwrap();
+        let snap = |value: f32| (value * scale).round() / scale;
+        assert_eq!((rim.x, rim.y, rim.bottom()), (snap(bounds.x), snap(bounds.y), snap(bounds.bottom())));
+        assert!(rim.right() < bounds.right(), "the exterior rim stops before the caption");
+        let spin_owner = tree.widget_id_for_node(spin).unwrap();
+        let spin_editor = tree.composite_child(&tree.composite_editor_id(spin_owner).unwrap()).unwrap();
+        let spin_value_rect = tree.get_absolute_paint_rect(spin_editor).unwrap();
+
+        if dark {
+            let width = scale.round() / scale;
+            assert_eq!(*stroke, Some(width));
+            let [vertical, horizontal] = dividers.as_slice() else {
+                panic!("one vertical seam and one local rule at {scale}x: {dividers:?}")
+            };
+            let separator = snap(spin_value_rect.right());
+            let midpoint = snap(spin_value_rect.center().y);
+            assert_eq!((spin_value_rect.x, spin_value_rect.y, spin_value_rect.height), (bounds.x, bounds.y, bounds.height));
+            assert_eq!(vertical.x, separator);
+            assert!((rim.right() - separator - 16.0).abs() < 0.001);
+            assert!((vertical.width - width).abs() < 0.001);
+            assert!((vertical.y - (rim.y + width)).abs() < 0.001);
+            assert!((vertical.bottom() - (rim.bottom() - width)).abs() < 0.001);
+            assert_eq!((horizontal.x, horizontal.y), (vertical.right(), midpoint));
+            assert!((horizontal.height - width).abs() < 0.001);
+            assert!((horizontal.right() - (rim.right() - width)).abs() < 0.001);
+        } else {
+            assert_eq!(*stroke, None, "Light keeps the one-pixel rim outside its inner band");
+            let [band] = bands.as_slice() else {
+                panic!("one continuous inner band at {scale}x: {bands:?}")
+            };
+            let expected = rim.expand(-one_px);
+            assert!((band.x - expected.x).abs() < 0.001 && (band.y - expected.y).abs() < 0.001);
+            assert!((band.width - expected.width).abs() < 0.001 && (band.height - expected.height).abs() < 0.001);
+            let [left, right] = dividers.as_slice() else {
+                panic!("two shared divider edges at {scale}x: {dividers:?}")
+            };
+            let face_inset = 2.0 * one_px;
+            for divider in [left, right] {
+                assert!((divider.width - one_px).abs() < 0.001, "one divider at each contact at {scale}x");
+                assert!((divider.y - (rim.y + face_inset)).abs() < 0.001);
+                assert!((divider.bottom() - (rim.bottom() - face_inset)).abs() < 0.001);
+            }
+            let button_width = theme.geometry.spin_box.button_width;
+            assert!(((left.right() - rim.x) - button_width).abs() < one_px + 0.001);
+            assert!(((rim.right() - right.x) - button_width).abs() < one_px + 0.001);
+            assert!(left.right() < right.x, "the two dividers leave the numeric well between them");
         }
+
         let local = |harness: &RetainedSceneTestHarness, tree: &WidgetTree, node| texts(&harness.local_fragment(tree.node(node).unwrap().id).unwrap());
         for node in [host, placeholder, password, spin, slider, combo, selection] {
-            assert_eq!(tree.get_rect(node).unwrap().height, 28.0, "same logical field height at {scale}x");
+            assert_eq!(tree.get_rect(node).unwrap().height, field_height, "same logical field height at {scale}x");
         }
         assert_eq!(tree.get_rect(area).unwrap().height, 100.0);
         assert_eq!(tree.get_rect(edit).unwrap().height, 60.0);
@@ -158,9 +204,9 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
                 .iter()
                 .find(|text| text.text == value)
                 .unwrap_or_else(|| panic!("missing value {value:?} in {output:?}"));
-            assert_eq!(value.font_size, 14.0);
+            assert_eq!(value.font_size, input_font_size);
             let rect = tree.get_absolute_paint_rect(node).unwrap();
-            let metrics = renderer.text_engine_mut().font_metrics(14.0);
+            let metrics = renderer.text_engine_mut().font_metrics(input_font_size);
             let expected =
                 rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset) - metrics.ascent;
             assert!((value.position.y - expected).abs() < 0.001);
@@ -183,12 +229,12 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             assert_eq!(local(&harness, &tree, node).iter().find(|text| text.text == caption).unwrap().font_size, 13.0);
         }
         for node in [area, edit] {
-            assert!(local(&harness, &tree, node).iter().all(|text| text.font_size == 14.0));
+            assert!(local(&harness, &tree, node).iter().all(|text| text.font_size == input_font_size));
             assert!(!local(&harness, &tree, node).is_empty());
         }
         let masks = local(&harness, &tree, password);
         assert_eq!(masks.len(), 6);
-        assert!(masks.iter().all(|mask| mask.font_size == 14.0 && mask.text != "secret"));
+        assert!(masks.iter().all(|mask| mask.font_size == input_font_size && mask.text != "secret"));
         for pair in masks.windows(2) {
             let advance = (pair[1].position.x - pair[0].position.x) * scale;
             assert!((advance - advance.round()).abs() < 0.001, "password slots retain physical phase");
@@ -209,21 +255,22 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             TooltipSceneInput::Explicit(None),
         );
         let selected = local(&harness, &tree, host);
-        let metrics = renderer.text_engine_mut().font_metrics(14.0);
+        let metrics = renderer.text_engine_mut().font_metrics(input_font_size);
+        let background_height = if dark { 15.0 } else { metrics.ascent + metrics.descent };
+        let caret_width = if dark { 1.0 } else { theme.typography.caret_thickness };
         assert!(
             selected.iter().any(|text| text
                 .backgrounds
                 .iter()
-                .any(|background| background.width > 20.0 && (background.height - metrics.ascent - metrics.descent).abs() < 0.001)),
-            "selection follows the enlarged cache metrics"
+                .any(|background| background.width > 20.0 && (background.height - background_height).abs() < 0.001)),
+            "selection spans the value's background"
         );
         assert!(
             selected.iter().any(|text| text
                 .backgrounds
                 .iter()
-                .any(|background| (background.width - theme.typography.caret_thickness).abs() < 0.001
-                    && (background.height - metrics.ascent - metrics.descent).abs() < 0.001)),
-            "captured caret shares value metrics"
+                .any(|background| (background.width - caret_width).abs() < 0.001 && (background.height - background_height).abs() < 0.001)),
+            "captured caret has the stock field dimensions"
         );
         assert!(Arc::ptr_eq(&peer, &harness.local_fragment(tree.node(label).unwrap().id).unwrap()));
         router.request_focus_for_widget(&mut tree, combo_owner, domains.primary_state_mut());
@@ -247,15 +294,15 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         assert_eq!(tree.get_absolute_paint_rect(combo_editor), Some(combo_rect));
         let focused_output = local(&harness, &tree, combo_editor);
         let focused_value = focused_output.iter().find(|text| text.text == "Choice").unwrap();
-        assert_eq!(focused_value.font_size, 14.0);
-        let metrics = renderer.text_engine_mut().font_metrics(14.0);
+        assert_eq!(focused_value.font_size, input_font_size);
+        let metrics = renderer.text_engine_mut().font_metrics(input_font_size);
         let expected = combo_rect.y + compute_control_text_baseline_y(combo_rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset)
             - metrics.ascent;
         assert!((focused_value.position.y - expected).abs() < 0.001);
         assert!(focused_value.position.y >= combo_rect.y.max(combo_viewport.y));
         assert!(focused_value.position.y + metrics.ascent + metrics.descent <= combo_rect.bottom().min(combo_viewport.bottom()));
         println!(
-            "INPUT TYPOGRAPHY {} {scale}x: value14, captions13; field28, baseline/placeholder/password/caret/selection, retained peer and registered ComboBox child Choice before/after Focus PASS",
+            "INPUT TYPOGRAPHY {} {scale}x: value{input_font_size}, captions13; line{line_height}, field{field_height}, baseline/placeholder/password/caret/selection, retained peer and registered ComboBox child Choice before/after Focus PASS",
             if dark { "dark" } else { "light" }
         );
     }

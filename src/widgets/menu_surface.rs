@@ -64,6 +64,9 @@ struct ProjectionKey {
     /// Current effective horizontal padding.
     padding_x: f32,
 
+    /// Vertical space between a panel edge and its action rows.
+    padding_y: f32,
+
     /// Whether root placement follows actual dropdown trigger edges.
     dropdown_root: bool,
 }
@@ -203,7 +206,7 @@ impl MenuSurfaceOverlay {
         let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
 
         let mut width = min_width;
-        let mut total = 0.0;
+        let mut total = if theme.desktop_menu() { 6.0 } else { 0.0 };
 
         let leading_icon_width = if items.iter().any(|item| matches!(item, MenuItem::ActionRow { icon: Some(_), .. })) {
             font + 6.0
@@ -329,6 +332,7 @@ impl MenuSurfaceOverlay {
             font_size: theme.typography.font_size,
             row_height: theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN),
             padding_x: theme.list_geom.padding_x.max(MENU_PADDING_X_MIN),
+            padding_y: if theme.desktop_menu() { 3.0 } else { 0.0 },
             dropdown_root,
         };
 
@@ -392,7 +396,7 @@ impl MenuSurfaceOverlay {
             y = y.max(viewport.y).min((viewport.bottom() - height).max(viewport.y));
             let rect = RectF::new(x, y, width, height);
 
-            let mut cursor = y;
+            let mut cursor = y + key.padding_y;
             let rows: Vec<_> = items
                 .iter()
                 .map(|item| {
@@ -503,16 +507,16 @@ impl MenuSurfaceOverlay {
                 );
             }
 
-            cx.scene.push_rect(geometry.rect, cx.theme.colors.surfaces.level3, z + 1, None);
+            cx.scene.push_rect(geometry.rect, cx.theme.menu_surface(), z + 1, None);
             cx.scene
-                .push_border_rect(geometry.rect, cx.theme.colors.borders.strong, cx.one_px(), z + 3, None);
+                .push_border_rect(geometry.rect, cx.theme.menu_edge(), cx.one_px(), z + 3, None);
 
             cx.scene.begin_clip(geometry.rect, None);
             for (index, (item, row)) in surface.items_at_level(level).iter().zip(&geometry.rows).enumerate() {
                 match item {
                     MenuItem::Separator => cx.scene.push_rect(
                         RectF::new(row.x + 4.0, row.y + (row.height * 0.5).floor(), (row.width - 8.0).max(0.0), cx.one_px()),
-                        cx.theme.colors.borders.default,
+                        if cx.theme.desktop_menu() { cx.theme.desktop_separator() } else { cx.theme.colors.borders.default },
                         z + 2,
                         None,
                     ),
@@ -537,9 +541,14 @@ impl MenuSurfaceOverlay {
 
                         if selected || pressed {
                             cx.scene.push_rect(*row, cx.theme.colors.list.row_selected, z + 2, None);
+                            if cx.theme.desktop_menu() {
+                                let edge = cx.one_px();
+                                let marker = RectF::new(row.x + edge, row.y, 3.0_f32.min((row.width - edge).max(0.0)), row.height);
+                                cx.scene.push_rect(marker, cx.theme.desktop_selection_ink(), z + 3, None);
+                            }
                         }
                         let color = if disabled {
-                            cx.theme.colors.typography.muted
+                            cx.theme.disabled_control_ink()
                         } else if selected || pressed {
                             cx.theme.colors.list.text_selected
                         } else {

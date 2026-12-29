@@ -376,3 +376,12 @@ Preserve existing text-trigger width negotiation. For the icon-only trigger, the
 Enabledness, hover, open state, focus, capture and material availability do not select a different height. Retain all action emission, menu navigation, dismissal, ownership and retained-lifetime behavior. Theme metrics and parent constraints remain authoritative; this clause adopts no general density policy or Draft/Proposed HAL-091/094/096B/104/225 contract.
 
 Qualification must compare actual ordinary Button and DropdownMenu layout results and aligned bounds in the same centered toolbar, including text and icon triggers, ordinary/SdfV3 selection, current Light/Dark themes, existing density variants, changed actual font metrics/nonzero baseline offset and constrained heights. Tests must exercise real layout rather than assign identical paint rectangles. Current native and headed-Web TODO output must visibly align New task, Actions, Sort and the theme trigger in the normal toolbar while their existing menu and Button behavior remains usable. Preserve and identify earlier caption-only evidence as evidence of its original inputs.
+
+## Stock Dark trigger height (2026-12-29)
+
+**Status: Adopted / Binding.** The stock Dark fit rule in HAL-012
+"Stock Dark control height and font fit" replaces the additive padding
+step of the 2026-12-05 formula for those same stock inputs. Keep the
+trigger aligned with the actual standard Button via the shared pure
+metric rule. The other input, icon, popup and qualification requirements
+remain in force.

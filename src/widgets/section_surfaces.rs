@@ -567,24 +567,28 @@ pub(super) fn paint_header_rim(cx: &mut PaintContext, rect: RectF, highlight: Co
 /// Projects the existing top and bottom structural rules onto the scene grid.
 fn paint_hairline(cx: &mut PaintContext, rect: RectF) {
     let sf = cx.scene.scale_factor();
-    if cx.theme.is_dark() {
+    let desktop = cx.theme.is_dark() && cx.theme.colors.borders == cx.theme.stock_material_colors().borders;
+    if cx.theme.is_dark() && !desktop {
         paint_header_rim(cx, rect, cx.theme.colors.borders.highlight, LAYER_CONTENT + 1);
         return;
     }
+    let rect = if desktop { rect.snap_to_physical_pixels(sf) } else { rect };
+    let rule = if desktop { snap_to_physical(1.0, sf).max(cx.one_px()).min(rect.height * 0.5) } else { HAIRLINE };
     let top_y = snap_to_physical(rect.y, sf);
-    let y = snap_to_physical(rect.y + rect.height - HAIRLINE, sf);
+    let y = snap_to_physical(rect.bottom() - rule, sf);
+    let bottom_ink = if desktop { cx.theme.colors.borders.shadow } else { cx.theme.colors.borders.subtle };
 
     cx.scene
-        .push_rect(RectF::new(rect.x, top_y, rect.width, HAIRLINE), cx.theme.colors.borders.highlight, LAYER_CONTENT + 1, None);
+        .push_rect(RectF::new(rect.x, top_y, rect.width, rule), cx.theme.colors.borders.highlight, LAYER_CONTENT + 1, None);
     cx.scene
-        .push_rect(RectF::new(rect.x, y, rect.width, HAIRLINE), cx.theme.colors.borders.subtle, LAYER_CONTENT + 1, None);
+        .push_rect(RectF::new(rect.x, y, rect.width, rule), bottom_ink, LAYER_CONTENT + 1, None);
 }
 
 /// Shapes the display label at its settled size and existing fixed text origin.
 fn paint_label(cx: &mut PaintContext, rect: RectF, label: &str, typography: SectionSurfaceTypography) {
     let run = cx.text_engine.shape(&label_text(label), typography.label_size);
     cx.scene
-        .push_text_with_backgrounds(&run, rect.x + H_PADDING, rect.y + TEXT_TOP, cx.theme.colors.typography.primary, vec![], LAYER_CONTENT + 2, None);
+        .push_text_with_backgrounds(&run, rect.x + H_PADDING, rect.y + TEXT_TOP, cx.theme.desktop_section_ink(), vec![], LAYER_CONTENT + 2, None);
 }
 
 /// Right-aligns verbatim metadata subject to the left inset, without overlap checks.

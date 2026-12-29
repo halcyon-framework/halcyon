@@ -211,7 +211,8 @@ pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Opti
     if mechanical {
         let hover = if state.disabled { 0.0 } else { hover_t };
         let pressed = if state.active { 1.0 } else { 0.0 };
-        let mut recipe = theme.checkbox_recipe(0.0, hover, pressed, state.disabled);
+        let checked = if theme.is_dark() && state.checked { 1.0 } else { 0.0 };
+        let mut recipe = theme.checkbox_recipe(checked, hover, pressed, state.disabled);
         if !state.disabled && (!theme.is_dark() || (focused && !stock_focus)) {
             recipe.edge = if state.active || (focused && !stock_focus) {
                 theme.colors.borders.focus
@@ -625,10 +626,12 @@ pub(crate) mod tests {
             for stock in &stock_palettes {
                 let stock_nodes = radio_paint(&timeline, stock, |cx| button.paint_with_group(cx, rect, &group));
                 let edge_color = match (stock.is_dark(), disabled) {
-                    (true, true) => 0x303436,
-                    (true, false) => 0x151718,
+                    (true, true) => 0x36383a,
+                    (true, false) => 0x7a7e82,
                     (false, _) => 0x96989b,
                 };
+                let size = stock.geometry.checkbox.size;
+                let circle = RectF::new(rect.x, rect.y + (rect.height - size) / 2.0, size, size);
                 let radius = size * stock.geometry.checkbox.checkmark_leg_ratio;
                 assert!(stock_nodes.iter().any(|node| matches!(node, SceneNode::RoundedRect(edge)
                     if edge.rect == circle && edge.radius == radius
@@ -649,7 +652,7 @@ pub(crate) mod tests {
                         if disabled {
                             stock.colors.typography.muted
                         } else {
-                            crate::core::paint::Color::from_hex(if stock.is_dark() { 0x2c638d } else { 0x2787cd })
+                            crate::core::paint::Color::from_hex(if stock.is_dark() { 0x151617 } else { 0x2787cd })
                         }
                     );
                 }

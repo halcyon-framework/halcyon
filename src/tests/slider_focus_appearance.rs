@@ -43,6 +43,7 @@ struct Presentation {
     dial:            Option<RectF>,
     track:           Option<RectF>,
     track_fill:      Option<Vec<(f32, Color)>>,
+    flat_track_fill: Option<(RectF, Color)>,
     indicator:       Option<(RectF, f32)>,
     indicator_color: Option<Color>,
     dial_thickness:  Option<f32>,
@@ -54,16 +55,17 @@ fn collect_presentation(
     presentation: &mut Presentation,
     text_engine: &mut FontManagerTextEngine,
     field_color: Color,
+    style: TrackDisplayStyle,
     clips: &mut Vec<RectF>,
 ) {
     for node in nodes {
         match node {
             SceneNode::RetainedFragment(fragment) => {
-                collect_presentation(&fragment.children, presentation, text_engine, field_color, clips);
+                collect_presentation(&fragment.children, presentation, text_engine, field_color, style, clips);
             }
             SceneNode::Clip(clip) => {
                 clips.push(clip.rect);
-                collect_presentation(&clip.children, presentation, text_engine, field_color, clips);
+                collect_presentation(&clip.children, presentation, text_engine, field_color, style, clips);
                 clips.pop();
             }
             SceneNode::Text(text) => {
@@ -79,11 +81,25 @@ fn collect_presentation(
             SceneNode::Rect(track) if track.z_index == 2 && track.color == field_color => {
                 presentation.track = Some(track.rect);
             }
+            SceneNode::Rect(track) if style == TrackDisplayStyle::Track && track.z_index == 2 => {
+                presentation.track = Some(track.rect);
+            }
+            SceneNode::Rect(fill) if style == TrackDisplayStyle::Track && fill.z_index == 4 => {
+                presentation.flat_track_fill = Some((fill.rect, fill.color));
+            }
+            SceneNode::Rect(thumb) if style == TrackDisplayStyle::Track && thumb.z_index == 6 => {
+                presentation.indicator = Some((thumb.rect, 0.0));
+                presentation.indicator_z = Some(thumb.z_index);
+                presentation.indicator_color = Some(thumb.color);
+            }
             SceneNode::RadialGauge(dial) => {
                 presentation.dial = Some(dial.rect);
                 presentation.dial_thickness = Some(dial.thickness);
                 presentation.indicator = Some((dial.rect, dial.rect.height * 0.5));
                 presentation.indicator_z = Some(dial.z_index);
+            }
+            SceneNode::RoundedRect(field) if field.z_index == 5 && [0x1b1c1e, 0x161718].map(Color::from_hex).contains(&field.color) => {
+                presentation.value_fields.push(field.rect);
             }
             SceneNode::RoundedRect(thumb) if thumb.z_index == 5 => {
                 presentation.indicator = Some((thumb.rect, thumb.rect.height * 0.5));
@@ -126,7 +142,19 @@ fn collect_presentation(
                     z_index: mark.z_index,
                 });
             }
-            SceneNode::BorderRect(border) if border.z_index >= LAYER_FOCUS => {
+            SceneNode::Rect(mark) if style == TrackDisplayStyle::Track && mark.z_index == crate::core::paint::LAYER_CONTENT + 6 => {
+                presentation.cues.push(FocusCue {
+                    rect:    mark.rect,
+                    color:   mark.color,
+                    width:   0.0,
+                    radius:  0.0,
+                    clips:   clips.clone(),
+                    z_index: mark.z_index,
+                });
+            }
+            SceneNode::BorderRect(border)
+                if border.z_index >= LAYER_FOCUS && !presentation.value_fields.iter().any(|field| field.intersection(&border.rect) == Some(border.rect)) =>
+            {
                 presentation.cues.push(FocusCue {
                     rect:    border.rect,
                     color:   border.border_color,
@@ -223,7 +251,7 @@ fn slider_scene_case_scaled(theme: &Theme, focus: Option<KeyboardAuthorityMode>,
     assert_eq!(tree.node(control).unwrap().widget.as_any().downcast_ref::<Slider>().unwrap().value(), case.value,);
     let rect = tree.get_absolute_paint_rect(control).unwrap();
     let mut presentation = Presentation::default();
-    collect_presentation(&scene.root, &mut presentation, &mut text_engine, theme.colors.surfaces.content.into(), &mut Vec::new());
+    collect_presentation(&scene.root, &mut presentation, &mut text_engine, theme.colors.surfaces.content.into(), case.style, &mut Vec::new());
     presentation.value_fields.retain(|field| field.height == rect.height);
     (presentation, rect)
 }
@@ -291,8 +319,12 @@ fn slider_focus_appearance_radial_left_value_field_keeps_dial_available() {
 
 // At fractional scale the authority cue fits the reserved track endpoints.
 #[test]
-fn slider_focus_appearance_endpoint_growth_preserves_center_and_track() {
+fn slider_focus_appearance_stock_endpoints_keep_center_and_track() {
     let theme = Theme::dark();
+    let mut custom = theme.clone();
+    custom.focus_ring.capture_color = crate::core::paint::Color::from_hex(0x13a67f);
+    custom.focus_ring.captured_width = 3.0;
+    let scale = 1.5;
     for value in [0.0, 100.0] {
         let case = SceneCase {
             style: TrackDisplayStyle::Track,
@@ -301,28 +333,42 @@ fn slider_focus_appearance_endpoint_growth_preserves_center_and_track() {
             label: true,
             value_field: true,
         };
-        let (resting, bounds) = slider_scene_case_scaled(&theme, None, case, 1.5);
-        let (captured, captured_bounds) = slider_scene_case_scaled(&theme, Some(KeyboardAuthorityMode::Capture), case, 1.5);
-        let idle = resting.indicator.unwrap().0;
-        let active = captured.indicator.unwrap().0;
-        assert_eq!(bounds, captured_bounds);
-        assert_eq!(resting.track, captured.track);
-        assert_eq!(resting.track_fill, captured.track_fill);
-        assert!(resting.track_fill.as_ref().unwrap().contains(&(0.58, Color::from_hex(0x518cb8))));
-        assert_eq!(resting.indicator_color, Some(Color::from_hex(0x45494c)));
-        assert_eq!(captured.indicator_color, resting.indicator_color);
-        assert_eq!(idle.center(), active.center());
-        assert_eq!(active, idle);
-        assert!(active.left() >= bounds.left() && active.right() <= bounds.right());
-        assert!(active.top() >= bounds.top() && active.bottom() <= bounds.bottom());
-        assert_eq!(captured.cues.len(), 1);
-        assert_eq!(captured.cues[0].color, Color::from_hex(0x858a8d));
-        assert_eq!(captured.cues[0].width, 0.0);
-        let cue = captured.cues[0].rect;
-        assert!(cue.left() >= bounds.left() && cue.right() <= bounds.right());
-        assert!((cue.center().x - active.center().x).abs() < 0.0001);
-        assert!((cue.center().y - active.center().y).abs() < 0.0001);
-        assert_eq!(cue.width, 4.0_f32.min(active.height * 0.25));
+        let (resting, bounds) = slider_scene_case_scaled(&theme, None, case, scale);
+        let thumb = resting.indicator.unwrap().0;
+        let track = resting.track.unwrap();
+        let (fill, color) = resting.flat_track_fill.unwrap();
+        assert!(resting.track_fill.is_none());
+        assert_eq!(color, Color::from_hex(0x9a9fa3));
+        assert!((fill.right() + 1.0 - thumb.center().x).abs() < 0.0001);
+        assert_eq!(track.intersection(&fill), Some(fill));
+        assert_eq!(resting.indicator_color, Some(Color::from_hex(0xd5d8da)));
+        assert_eq!(thumb.size(), Size::new(8.0, 16.0));
+        assert_eq!(bounds.intersection(&thumb), Some(thumb));
+        assert!(resting.cues.is_empty());
+
+        for (mode, edge, width) in [(KeyboardAuthorityMode::Navigation, 0x86c1dc, 2.0), (KeyboardAuthorityMode::Capture, 0xd5d8da, 1.0)] {
+            let (active, active_bounds) = slider_scene_case_scaled(&theme, Some(mode), case, scale);
+            assert_eq!(bounds, active_bounds);
+            assert_eq!(resting.track, active.track);
+            assert_eq!(resting.flat_track_fill, active.flat_track_fill);
+            assert_eq!(resting.indicator, active.indicator);
+            assert_eq!(resting.indicator_color, active.indicator_color);
+            let [outline, mark] = active.cues.as_slice() else { panic!("the track has an outline and center mark") };
+            assert_eq!((outline.color, outline.width), (Color::from_hex(edge), width));
+            assert_eq!(thumb.intersection(&outline.rect), Some(outline.rect));
+            assert_eq!(outline.clips.last(), Some(&outline.rect));
+            assert_eq!((mark.color, mark.width, mark.radius), (Color::from_hex(0x111213), 0.0, 0.0));
+            assert_eq!(mark.rect.size(), Size::new(2.0, 2.0));
+            assert!((mark.rect.center().x - thumb.center().x).abs() < 0.0001);
+            assert!((mark.rect.center().y - thumb.center().y).abs() < 0.0001);
+            assert!(active.cues.iter().all(|cue| cue.z_index > active.indicator_z.unwrap() && cue.clips.contains(&bounds)));
+        }
+
+        let (captured, custom_bounds) = slider_scene_case_scaled(&custom, Some(KeyboardAuthorityMode::Capture), case, scale);
+        let [cue] = captured.cues.as_slice() else { panic!("explicit Capture ink owns a single cue") };
+        assert_eq!(cue.color, custom.focus_ring.capture_color.into());
+        assert_eq!(cue.width, 3.0);
+        assert_eq!(custom_bounds.intersection(&cue.rect), Some(cue.rect));
     }
 }
 
@@ -349,7 +395,7 @@ fn slider_focus_appearance_drag_release_and_editor_keep_authority_truthful() {
             WindowId::PRIMARY,
         );
         let mut projection = Presentation::default();
-        collect_presentation(&frame.scene_root, &mut projection, text_engine, theme.colors.surfaces.content.into(), &mut Vec::new());
+        collect_presentation(&frame.scene_root, &mut projection, text_engine, theme.colors.surfaces.content.into(), TrackDisplayStyle::Track, &mut Vec::new());
         let bounds = tree.get_absolute_paint_rect(root).unwrap();
         projection.value_fields.retain(|field| field.height == bounds.height);
         (projection, harness.local_fragment(owner).unwrap())
@@ -388,6 +434,7 @@ fn slider_focus_appearance_drag_release_and_editor_keep_authority_truthful() {
     assert_eq!(dragging.indicator, resting.indicator);
     assert_eq!(dragging.indicator_color, resting.indicator_color);
     assert_eq!(dragging.track_fill, resting.track_fill);
+    assert_eq!(dragging.flat_track_fill, resting.flat_track_fill);
     pointer(&mut tree, &mut text_engine, center, PointerEventKind::Up, true, KeyboardAuthorityMode::Navigation);
     let (released, fragment) = frame(&mut tree, &domains, &mut text_engine);
     assert_eq!(released.indicator, resting.indicator);
@@ -399,12 +446,13 @@ fn slider_focus_appearance_drag_release_and_editor_keep_authority_truthful() {
     domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Capture;
     let (captured, _) = frame(&mut tree, &domains, &mut text_engine);
     assert_eq!(captured.indicator, resting.indicator);
-    assert_eq!(captured.cues.len(), 1);
+    assert_eq!(captured.cues.len(), 2);
     assert!(
         pointer(&mut tree, &mut text_engine, resting.value_fields[0].center(), PointerEventKind::Down, false, KeyboardAuthorityMode::Capture,),
         "numeric-field Down must actually enter its editor"
     );
     let (editing, _) = frame(&mut tree, &domains, &mut text_engine);
     assert_eq!(editing.indicator, resting.indicator, "editor Capture must not activate the track");
+    assert!(editing.cues.is_empty());
     assert_eq!(tree.node(root).unwrap().widget.as_any().downcast_ref::<Slider>().unwrap().value(), value_before_editor);
 }

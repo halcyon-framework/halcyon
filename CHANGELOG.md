@@ -12,6 +12,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.303.0-beta] - 2026-12-29
+
+- Give stock Dark a neutral desktop palette and measured Compact, Regular and Comfortable layouts. Update ordinary buttons, fields, selectors, segments and slider tracks with distinct selection, focus and Capture cues. Keep the Light and Intermediate30 measurements and explicit appearances available.
+
 ## [0.302.0-beta] - 2026-12-29
 
 - Inspect, insert, reorder, move, remove and clear ordinary Flex children with checked handles. Update child flex parameters through the same API. A move preserves the subtree's mounts and editing state under SPEC-HAL-408 §30.

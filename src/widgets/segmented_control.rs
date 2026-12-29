@@ -17,8 +17,8 @@ use crate::{
         math::{RectF, Size},
         paint::{Color, LAYER_CONTENT, RoundedCorners},
         paragraph::TextStyle,
-        text_engine::compute_control_text_baseline_y,
-        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
+        text_engine::{TextEngine, compute_control_text_baseline_y},
+        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState, Theme},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
@@ -311,6 +311,18 @@ impl WidgetDowncast for SegmentedControl {
     }
 }
 
+fn desktop_selection_style(theme: &Theme, text: &dyn TextEngine) -> Option<TextStyle> {
+    let mut style = theme.desktop_text_style(FontWeight::SemiBold)?;
+    // The native system catalog can supply a Medium alias even when a
+    // SemiBold request resolves to the regular face.
+    if let Ok(resolved) = text.resolve_text_style(&style)
+        && resolved.binding.face().weight() == FontWeight::Regular
+    {
+        style.weight = FontWeight::Medium;
+    }
+    Some(style)
+}
+
 impl Widget for SegmentedControl {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.segmented_control;
@@ -320,16 +332,20 @@ impl Widget for SegmentedControl {
             weight: FontWeight::Medium,
             ..TextStyle::default()
         };
-        let reserve_medium = !cx.theme.is_dark() && cx.theme.ordinary_segmented_control();
+        let selected_style = if cx.theme.ordinary_segmented_control() {
+            if cx.theme.is_dark() { desktop_selection_style(cx.theme, cx.text_engine) } else { Some(medium) }
+        } else {
+            None
+        };
 
-        // Reserve both normal/Medium widths only for enabled ordinary Light labels.
+        // Reserve the selected caption's width before it becomes active.
         let mut widths: Vec<f32> = Vec::with_capacity(self.segments.len());
 
         for seg in &self.segments {
             let run = cx.text_engine.shape(&seg.label, font_size);
-            let width = if reserve_medium && seg.enabled {
+            let width = if selected_style.is_some() && seg.enabled {
                 cx.text_engine
-                    .shape_styled(&seg.label, Some(&medium), font_size)
+                    .shape_styled(&seg.label, selected_style.as_ref(), font_size)
                     .map_or(run.width, |medium_run| run.width.max(medium_run.width))
             } else {
                 run.width
@@ -395,7 +411,7 @@ impl Widget for SegmentedControl {
         let recipe = cx.theme.segmented_control_recipe(self.segments[self.selected].enabled);
         let mechanical = recipe.is_some();
         let graphite = mechanical && cx.theme.is_dark();
-        // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Snap shared paint edges once
+        // SPEC-HAL-012 INV-012-DESKTOP-METRICS. Snap shared paint edges once
         // on the target grid. Keep the original advances and label baselines.
         let scale = cx.scale_factor;
         let snap = |value| if graphite { crate::core::math::snap_to_physical(value, scale) } else { value };
@@ -475,26 +491,25 @@ impl Widget for SegmentedControl {
             }
         }
 
-        // Separators between segments (skip adjacent to selected)
+        // Dark uses one shared seam at every contact.
         for i in 0..self.segments.len() - 1 {
-            if i == self.selected || i + 1 == self.selected {
+            if !graphite && (i == self.selected || i + 1 == self.selected) {
                 continue;
             }
 
             let sep_x = snap(rect.x + self.segment_x_offsets[i] + self.segment_widths[i]);
             let sep_inset = rect.height * 0.2;
-            let width = if graphite && geom.separator_width == 1.0 { cx.one_px() } else { geom.separator_width };
-            let sep_rect = RectF::new(sep_x, rect.y + sep_inset, width, rect.height - 2.0 * sep_inset);
+            let sep_rect = RectF::new(sep_x, rect.y + sep_inset, geom.separator_width, rect.height - 2.0 * sep_inset);
+            let edge = if graphite { cx.theme.desktop_separator() } else { cx.theme.colors.borders.default };
 
-            cx.scene
-                .push_rect(sep_rect, cx.theme.colors.borders.default, LAYER_CONTENT + 1 + 2 * u32::from(mechanical), None);
+            cx.scene.push_rect(sep_rect, edge, LAYER_CONTENT + 1 + 2 * u32::from(mechanical), None);
         }
 
         // Outer border
         cx.scene.push_border_rounded_rect(
             frame,
             recipe.as_ref().map_or(selector_chrome.border_color, |recipe| recipe.edge),
-            if mechanical { cx.one_px() } else { selector_chrome.border_width },
+            if mechanical && !graphite { cx.one_px() } else { selector_chrome.border_width },
             RoundedCorners::uniform(radius),
             LAYER_CONTENT + 2 + u32::from(mechanical),
             None,
@@ -503,41 +518,16 @@ impl Widget for SegmentedControl {
         if let Some(recipe) = &recipe {
             let selected_rect = segment(self.selected);
 
-            cx.scene.push_border_rounded_rect(
-                selected_rect,
-                recipe.selected_edge,
-                cx.one_px(),
-                self.selected_corners(self.selected, radius),
-                LAYER_CONTENT + 4,
-                None,
-            );
-        }
-
-        // SPEC-HAL-012 INV-012-GRAPHITE-MICROCONTRAST. The joined frame
-        // owns the corners. Only the straight inner bands rise above the
-        // hover fill, below labels and focus (SPEC-PM-007 INV-PAINT-Z-ACROSS-CLIPS).
-        if graphite && frame.height >= 5.0 * cx.one_px() {
-            let px = cx.one_px();
-            let inset = ((radius * scale).ceil() / scale).max(px);
-            let raised = |i: usize| i != self.selected && self.segments.get(i).is_some_and(|s| s.enabled);
-            for i in 0..self.segment_x_offsets.len() {
-                if !raised(i) {
-                    continue;
+            if graphite {
+                let inner = frame.expand(-1.0);
+                let marker = RectF::new(selected_rect.x, inner.bottom() - 2.0, selected_rect.width, 2.0);
+                if let Some(marker) = marker.intersection(&inner) {
+                    cx.scene.push_rect(marker, recipe.selected_edge, LAYER_CONTENT + 4, None);
                 }
-                let span = segment(i);
-                // Bridge the separator allowance between two raised faces.
-                // The separator itself remains confined to the middle.
-                let end = if raised(i + 1) { segment(i + 1).x } else { span.right() };
-                let x = span.x.max(frame.x + inset);
-                let width = end.min(frame.right() - inset) - x;
-                if width < px {
-                    continue;
-                }
-                let hover = if self.hovered_index == Some(i) { hover_alpha } else { 0.0 };
-                let (upper, lower) = cx.theme.raised_edges(hover, 0.0);
-                cx.scene.push_rect(RectF::new(x, frame.y + px, width, px), upper, LAYER_CONTENT + 5, None);
-                cx.scene
-                    .push_rect(RectF::new(x, frame.bottom() - 2.0 * px, width, px), lower, LAYER_CONTENT + 5, None);
+            } else {
+                cx.scene.push_border_rounded_rect(
+                    selected_rect, recipe.selected_edge, cx.one_px(), self.selected_corners(self.selected, radius), LAYER_CONTENT + 4, None,
+                );
             }
         }
 
@@ -551,11 +541,10 @@ impl Widget for SegmentedControl {
                         .control_chrome(ControlChromeCategory::BinarySelector, ControlChromeState::Focused, ControlValidationState::Neutral);
                     let ring_radius = cx.theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
                     let focused = segment(fi);
-                    // Keep the selected segment's accent outside keyboard focus
-                    // (SPEC-HAL-012 INV-012-GRAPHITE-FOCUS).
+                    // Offset the navigation cue inside the shared boundary.
                     let physical = graphite && cx.theme.ordinary_control_focus();
-                    let inset = if physical && fi == self.selected {
-                        cx.one_px().min(focused.width.min(focused.height) * 0.25)
+                    let inset = if physical {
+                        1.0_f32.min(focused.width.min(focused.height) * 0.25)
                     } else {
                         0.0
                     };
@@ -565,7 +554,7 @@ impl Widget for SegmentedControl {
                     cx.scene.push_border_rounded_rect(
                         focus_rect,
                         chrome.focus_color,
-                        if physical { cx.one_px() } else { chrome.focus_width },
+                        chrome.focus_width.min(focus_rect.width.min(focus_rect.height).max(0.0) * 0.5),
                         corners,
                         LAYER_CONTENT + 3 + 4 * u32::from(mechanical),
                         None,
@@ -579,9 +568,12 @@ impl Widget for SegmentedControl {
         let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
         let label_y = baseline_y - metrics.ascent;
 
+        let selected_style = if graphite { desktop_selection_style(cx.theme, cx.text_engine) } else { None };
         for (i, seg) in self.segments.iter().enumerate() {
             let text_color = if mechanical && !seg.enabled {
-                cx.theme.colors.typography.muted
+                cx.theme.disabled_control_ink()
+            } else if graphite && i == self.selected {
+                cx.theme.colors.typography.inverse
             } else if i == self.selected {
                 cx.theme.colors.controls.text
             } else if mechanical {
@@ -592,7 +584,8 @@ impl Widget for SegmentedControl {
                 cx.theme.colors.typography.muted
             };
 
-            let run = cx.text_engine.shape(&seg.label, font_size);
+            let style = if i == self.selected && seg.enabled { selected_style.as_ref() } else { None };
+            let run = cx.text_engine.shape_styled(&seg.label, style, font_size).expect("segment caption typography");
             let seg_x = rect.x + self.segment_x_offsets[i];
             let seg_w = self.segment_widths[i];
             let text_x = seg_x + (seg_w - run.width) * 0.5;

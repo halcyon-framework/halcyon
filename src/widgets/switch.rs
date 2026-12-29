@@ -503,9 +503,9 @@ impl Switch {
         }
 
         let theme = cx.theme;
-        let radius = extent * 0.5;
+        let radius = if theme.is_dark() { 2.0_f32.min(extent * 0.5) } else { extent * 0.5 };
         let corners = RoundedCorners::uniform(radius);
-        let pixel = cx.one_px();
+        let pixel = if theme.is_dark() { theme.geometry.switch.border_thickness } else { cx.one_px() };
         let (edge, face) = theme.switch_track_recipe(self.state.on, self.hover_t.clamp(0.0, 1.0), self.state.disabled);
 
         cx.scene.push_rounded_rect(track, edge, corners, LAYER_CONTENT, cx.scene_key);
@@ -520,6 +520,10 @@ impl Switch {
         }
 
         if let Some(thumb) = self.rounded_thumb(cx, track) {
+            if theme.is_dark() {
+                let fill = if self.state.disabled { theme.disabled_control_ink() } else if self.state.on { crate::core::paint::Color::from_hex(0x1b1c1e) } else { recipe.thumb };
+                cx.scene.push_rect(thumb, fill, LAYER_CONTENT + 3, None);
+            } else {
             let fill = if self.state.disabled {
                 recipe.thumb.lerp(theme.colors.typography.muted, 0.2)
             } else {
@@ -532,6 +536,7 @@ impl Switch {
             }
             paint_track_thumb_with_edge(cx, thumb, fill, recipe.thumb_edge, self.state.active && !self.state.disabled, false, LAYER_CONTENT + 3);
             cx.scene.end_clip();
+            }
         }
 
         if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture() && theme.ordinary_control_focus() {

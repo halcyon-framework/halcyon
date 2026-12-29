@@ -305,6 +305,19 @@ fn range_slider_round_cursor_follows_actual_mouse_capture_and_terminates() {
         let pressed = |point| button(point, PointerButton::Primary, RawButtonState::Pressed);
         let released = |point| button(point, PointerButton::Primary, RawButtonState::Released);
 
+        if style == TrackDisplayStyle::Track {
+            assert_eq!(rect.height, 16.0);
+            let edge = (rect.height - diameter) * 0.25;
+            for y in [rect.y + edge, rect.bottom() - edge] {
+                let margin = Point::new(point(50.0).x, y);
+                f.batch(vec![pressed(margin), released(margin)]);
+                assert!(f.visible);
+                assert_eq!(capture(&f), None);
+                assert_eq!(value(&f), RangeValue::new(25.0, 75.0));
+            }
+            assert!(changes.borrow().is_empty());
+        }
+
         f.hover(point(25.0), CursorIcon::Default);
         f.batch(vec![
             button(point(25.0), PointerButton::Secondary, RawButtonState::Pressed),
@@ -902,9 +915,13 @@ fn cursor_compound_inputs_exclude_affordances_buttons_track_labels_and_disabled_
         let mut spin = SpinBox::new().with_label("label");
         spin.set_disabled(!enabled);
         let mut f = Fixture::new(Box::new(spin), policy);
-        let geom = Theme::dark().geometry.spin_box;
-        f.hover(Point::new(geom.button_width + 5.0, 10.0), if enabled { CursorIcon::Text } else { CursorIcon::Default });
-        f.hover(Point::new(1.0, 10.0), CursorIcon::Default);
+        let owner = f.tree.widget_id_for_node(f.root).unwrap();
+        let editor = f.tree.composite_child(&f.tree.composite_editor_id(owner).unwrap()).unwrap();
+        let field = f.tree.get_absolute_paint_rect(editor).unwrap();
+        f.hover(Point::new(field.x + 1.0, field.center().y), if enabled { CursorIcon::Text } else { CursorIcon::Default });
+        for quarter in [0.25, 0.75] {
+            f.hover(Point::new(field.right() + 8.0, field.y + field.height * quarter), CursorIcon::Default);
+        }
         f.hover(Point::new(f.rect().width - 1.0, 10.0), CursorIcon::Default);
         f.assert_no_capture();
         for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
@@ -1008,18 +1025,15 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
         core::{
             paint::{Color as PaintColor, LAYER_FOCUS, TrackDisplayStyle, ZIndex},
             scene::{Color, SceneNode},
+            text_engine::compute_control_line_height,
         },
         widgets::{ControlAlignmentGroup, groupbox::GroupBox},
     };
 
     fn render(f: &mut Fixture, theme: &Theme, constraints: Constraints) {
-        // This fixture mounts with the dark theme. Explicit theme replacement
-        // must invalidate every local paint fragment, including nested hosts.
-        let nodes: Vec<_> = f.tree.iter_nodes().map(|(id, _)| id).collect();
-        for node in nodes {
-            f.tree.mark_paint_dirty(node);
-        }
-        f.tree.mark_layout_dirty(f.root);
+        // The fixture mounts in Dark. A palette replacement also invalidates
+        // layout inside the group, where the assembled numeric regions live.
+        f.tree.mark_subtree_dirty(f.root);
         f.retained.frame_with_appearance(
             &mut f.tree,
             f.root,
@@ -1034,27 +1048,36 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
     fn snapped(rect: RectF) -> RectF {
         RectF::new(rect.x.round(), rect.y.round(), rect.right().round() - rect.x.round(), rect.bottom().round() - rect.y.round())
     }
-    fn surface(f: &Fixture, node: NodeId, rect: RectF) -> Vec<(RectF, Vec<(f32, Color)>, f32, ZIndex)> {
+    #[derive(Debug, PartialEq)]
+    enum SurfaceInk {
+        Fill(Vec<(f32, Color)>),
+        Border(Color, f32),
+    }
+    fn surface(f: &Fixture, node: NodeId, rect: RectF, desktop: bool) -> Vec<(RectF, SurfaceInk, f32, ZIndex)> {
         let rect = snapped(rect);
         let owner = f.tree.widget_id_for_node(node).unwrap();
         let local = f.retained.local_fragment(owner).unwrap();
         let result: Vec<_> = local
             .iter()
             .filter_map(|node| {
-                let (bounds, color, radius, z) = match node {
-                    SceneNode::RoundedRect(node) => (node.rect, vec![(0.0, node.color)], node.radius, node.z_index),
-                    SceneNode::Rect(node) => (node.rect, vec![(0.0, node.color)], 0.0, node.z_index),
-                    SceneNode::GradientRect(node) => {
-                        (node.rect, node.gradient.stops.iter().map(|stop| (stop.offset, stop.color.into())).collect(), node.radius, node.z_index)
-                    }
+                let (bounds, ink, radius, z) = match node {
+                    SceneNode::RoundedRect(node) => (node.rect, SurfaceInk::Fill(vec![(0.0, node.color)]), node.radius, node.z_index),
+                    SceneNode::Rect(node) => (node.rect, SurfaceInk::Fill(vec![(0.0, node.color)]), 0.0, node.z_index),
+                    SceneNode::GradientRect(node) => (
+                        node.rect,
+                        SurfaceInk::Fill(node.gradient.stops.iter().map(|stop| (stop.offset, stop.color.into())).collect()),
+                        node.radius,
+                        node.z_index,
+                    ),
+                    SceneNode::BorderRect(node) if desktop => (node.rect, SurfaceInk::Border(node.border_color, node.border_width), node.radius, node.z_index),
                     _ => return None,
                 };
-                ((2..=5).contains(&z)
+                (((2..=5).contains(&z) || (desktop && matches!(ink, SurfaceInk::Border(..)) && (6..=7).contains(&z)))
                     && bounds.left() >= rect.left()
                     && bounds.right() <= rect.right()
                     && bounds.top() >= rect.top()
                     && bounds.bottom() <= rect.bottom())
-                .then_some((RectF::new(bounds.x - rect.x, bounds.y - rect.y, bounds.width, bounds.height), color, radius, z))
+                .then_some((RectF::new(bounds.x - rect.x, bounds.y - rect.y, bounds.width, bounds.height), ink, radius, z))
             })
             .collect();
         assert!(
@@ -1084,22 +1107,29 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
     for dark in [false, true] {
         let theme = if dark { Theme::dark() } else { Theme::light() };
 
-        // Only writable standalone editors refine the shared face.
-        let numeric_face = if dark { [0x272829, 0x1d1f20] } else { [0xfafafa, 0xe8e9ea] };
         let stops = |[top, bottom]: [u32; 2]| [(0.0, top), (1.0, bottom)].map(|(offset, hex)| (offset, Color::from(PaintColor::from_hex(hex))));
-        let numeric_reference = |plain: &Fixture, rect, captured| {
-            let mut expected = surface(plain, plain.root, rect);
+        let numeric_reference = |plain: &Fixture, rect: RectF, captured| {
+            let mut expected = surface(plain, plain.root, rect, dark);
+            if dark {
+                let rect = snapped(rect);
+                let bounds = RectF::new(0.0, 0.0, rect.width, rect.height);
+                let fill = Color::from_hex(if captured { 0x161718 } else { 0x1b1c1e });
+                let edge = Color::from_hex(if captured { 0xd5d8da } else { 0x505357 });
+                let mut desktop = vec![(bounds, SurfaceInk::Fill(vec![(0.0, fill)]), 2.0, 5), (bounds, SurfaceInk::Border(edge, 1.0), 2.0, 6)];
+                if captured {
+                    desktop.push((bounds.expand(-1.0), SurfaceInk::Border(edge, 1.0), 1.0, 7));
+                }
+                assert_eq!(expected, desktop, "Dark uses a flat field face and bounded rims");
+                return expected;
+            }
+
+            // Light's writable text field refines the shared numeric material.
             assert_eq!(expected.len(), 3);
             let face = &mut expected[2];
             assert_eq!(face.3, 5, "the input face is the top content layer");
-            let plain_face = match (dark, captured) {
-                (false, false) => [0xffffff, 0xf2f4f5],
-                (false, true) => [0xffffff; 2],
-                (true, false) => numeric_face,
-                (true, true) => [0x323536, 0x292b2d],
-            };
-            assert_eq!(face.1.as_slice(), &stops(plain_face), "writable TextField face must match its actual state");
-            face.1.copy_from_slice(&stops(numeric_face));
+            let plain_face = if captured { [0xffffff; 2] } else { [0xffffff, 0xf2f4f5] };
+            assert_eq!(face.1, SurfaceInk::Fill(stops(plain_face).to_vec()), "writable TextField face must match its actual state");
+            face.1 = SurfaceInk::Fill(stops([0xfafafa, 0xe8e9ea]).to_vec());
 
             expected
         };
@@ -1174,7 +1204,7 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
             let baseline = numeric_reference(&plain, reference, false);
             assert!(baseline.first().unwrap().3 > 1, "input stays above GroupBox panel fill");
             assert_eq!(
-                surface(&f, control, surface_rect(field, bounds)),
+                surface(&f, control, surface_rect(field, bounds), dark),
                 baseline,
                 "idle numeric region shares the input shell and keeps the stock numeric face"
             );
@@ -1189,7 +1219,7 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
                 WindowId::PRIMARY,
             );
             assert_eq!(f.tree.get_absolute_paint_rect(child), Some(field));
-            assert_eq!(surface(&f, control, surface_rect(field, bounds)), baseline, "retained reuse cannot move the numeric surface away from its child");
+            assert_eq!(surface(&f, control, surface_rect(field, bounds), dark), baseline, "retained reuse cannot move the numeric surface away from its child");
 
             click(&mut f, field);
             assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
@@ -1202,7 +1232,7 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
             render(&mut plain, &theme, field_constraints);
             let captured_reference = numeric_reference(&plain, reference, true);
 
-            let captured_surface = if stock_spin {
+            let captured_surface = if stock_spin && !dark {
                 let local = f.retained.local_fragment(host).unwrap();
                 assert_eq!(local.iter().filter(|node| matches!(node, SceneNode::Shadow(_))).count(), 1);
                 let mut cues = local.iter().filter_map(|node| match node {
@@ -1211,7 +1241,7 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
                 });
                 let cue = cues.next().expect("a stock SpinBox has an inset value-region cue");
                 assert!(cues.next().is_none(), "neither step compartment receives a separate cue");
-                assert_eq!(cue.color, PaintColor::from_hex(if dark { 0xbcc2c4 } else { 0x55585b }).into());
+                assert_eq!(cue.color, Color::from_hex(0x55585b));
                 assert!(cue.rect.x > field.x && cue.rect.right() < field.right() && cue.rect.y > field.y && cue.rect.bottom() < field.bottom());
 
                 baseline
@@ -1219,7 +1249,7 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
                 captured_reference
             };
             assert_eq!(
-                surface(&f, control, surface_rect(field, bounds)),
+                surface(&f, control, surface_rect(field, bounds), dark),
                 captured_surface,
                 "capture keeps the stock SpinBox shell or the Slider captured shell with its numeric face"
             );
@@ -1262,19 +1292,26 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
             field = resized;
             bounds = f.tree.get_absolute_paint_rect(control).unwrap();
             assert!(field.x >= bounds.x && field.right() <= bounds.right());
-            assert_eq!(surface(&f, control, surface_rect(field, bounds)), captured_surface, "resize must update child Layout and host surface together");
+            assert_eq!(surface(&f, control, surface_rect(field, bounds), dark), captured_surface, "resize must update child Layout and host surface together");
             assert_eq!(f.domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Capture);
             let child_scene = f.retained.local_fragment(id.child()).unwrap();
             let geom = theme.geometry.text_field;
+            let padding_y = if dark {
+                let metrics = f.text.font_metrics(theme.typography.input_font_size);
+                let content = compute_control_line_height(theme.typography.line_height, &metrics, theme.typography.baseline_offset);
+                (field.height - content).max(0.0) * 0.5
+            } else {
+                geom.padding_y
+            };
             assert!(
                 child_scene.iter().any(|node| match node {
                     SceneNode::Clip(clip) =>
                         clip.rect
                             == RectF::new(
                                 field.x + geom.padding_x,
-                                field.y + geom.padding_y,
+                                field.y + padding_y,
                                 field.width - 2.0 * geom.padding_x,
-                                field.height - 2.0 * geom.padding_y,
+                                field.height - 2.0 * padding_y,
                             ),
                     _ => false,
                 }),
@@ -1290,7 +1327,10 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
                     })
                 })
                 .unwrap();
-            assert!(captured_surface.last().unwrap().3 < text.z_index, "input surface must be strictly below glyphs, including a separate child");
+            assert!(
+                captured_surface.iter().filter(|part| matches!(part.1, SurfaceInk::Fill(_))).all(|part| part.3 < text.z_index),
+                "input fill must be strictly below glyphs, including a separate child"
+            );
             let caret = text.backgrounds.first().unwrap();
             let expected_caret: Color = theme.input_chrome(crate::core::theme::ControlChromeState::Captured).caret.into();
             assert_eq!(caret.color, expected_caret);
@@ -2074,6 +2114,147 @@ fn composite_editor_numeric_router_commits_preserve_callbacks_and_capture_policy
         f.frame();
         assert!(!f.tree.node(child).unwrap().widget.needs_animation());
     }
+}
+
+#[test]
+fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
+    use crate::core::{event::TouchPhase, scene::SceneNode, text_engine::TextEngine};
+
+    fn value_x(nodes: &[SceneNode], value: &str) -> Option<f32> {
+        nodes.iter().find_map(|node| match node {
+            SceneNode::Text(text) if text.text == value => Some(text.position.x),
+            SceneNode::Clip(clip) => value_x(&clip.children, value),
+            SceneNode::RetainedFragment(fragment) => value_x(&fragment.children, value),
+            _ => None,
+        })
+    }
+
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&changes);
+    let spin = SpinBox::new()
+        .with_value(7)
+        .with_label("Port")
+        .on_value_changed(move |value| seen.borrow_mut().push(value));
+    let mut f = Fixture::new(Box::new(spin), UiInteractionPolicy::PointerDriven);
+    let host = f.tree.widget_id_for_node(f.root).unwrap();
+    let relation = f.tree.composite_editor_id(host).unwrap();
+    let editor = f.tree.composite_child(&relation).unwrap();
+    let field = f.tree.get_absolute_paint_rect(editor).unwrap();
+    let upper = Point::new(field.right() + 8.0, field.y + field.height * 0.25);
+    let midpoint = Point::new(upper.x, field.center().y);
+    let lower = Point::new(upper.x, field.y + field.height * 0.75);
+    let label = Point::new(f.rect().right() - 3.0, field.center().y);
+    let click = |f: &mut Fixture, position| {
+        f.batch(vec![
+            button(position, PointerButton::Primary, RawButtonState::Pressed),
+            button(position, PointerButton::Primary, RawButtonState::Released),
+        ]);
+    };
+    let tap = |f: &mut Fixture, contact_id, pos, end| {
+        f.batch(
+            [TouchPhase::Started, end]
+                .into_iter()
+                .map(|phase| RawInputEvent::Touch {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    contact_id,
+                    phase,
+                    pos,
+                })
+                .collect(),
+        );
+    };
+
+    for point in [upper, midpoint, lower, label] {
+        f.hover(point, CursorIcon::Default);
+    }
+    f.hover(field.center(), CursorIcon::Text);
+    click(&mut f, upper);
+    click(&mut f, midpoint);
+    click(&mut f, label);
+    tap(&mut f, 1, lower, TouchPhase::Ended);
+    tap(&mut f, 2, upper, TouchPhase::Ended);
+    tap(&mut f, 3, lower, TouchPhase::Cancelled);
+    tap(&mut f, 4, label, TouchPhase::Ended);
+    assert_eq!(*changes.borrow(), [8, 7, 6, 7]);
+
+    f.frame();
+    let idle = f.retained.local_fragment(host).unwrap();
+    let idle_x = value_x(&idle, "7").unwrap();
+    let width = f.text.measure("7", f.app.context.theme.typography.input_font_size).0;
+    assert!((idle_x + width - (field.right() - 7.0)).abs() < 0.001);
+    assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
+    f.batch(
+        [KeyState::Down, KeyState::Up]
+            .into_iter()
+            .map(|state| RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Enter,
+                physical_key: PhysicalKeyCode::Enter,
+                reservation: None,
+                state,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            })
+            .collect(),
+    );
+    f.frame();
+    assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
+    assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+    let editing = f.retained.local_fragment(relation.child()).unwrap();
+    assert!((value_x(&editing, "7").unwrap() - idle_x).abs() < 0.001);
+
+    let input = |text: &str| RawInputEvent::TextInput {
+        window_id: WindowId::PRIMARY,
+        time:      Instant::now(),
+        text:      text.into(),
+        modifiers: Modifiers::default(),
+    };
+    f.batch(vec![input("42")]);
+    let draft = f.tree.composite_editor_snapshot(&relation).unwrap();
+    assert_eq!(draft.text, "42");
+    let mut published = Theme::dark();
+    let mut recolored = Theme::dark();
+    recolored.colors.controls.background = crate::core::paint::Color::from_hex(0x56362c);
+    let mut explicit = Theme::dark();
+    explicit.geometry.spin_box.button_width = 18.0;
+    let intermediate = Theme::dark_with_density(crate::core::theme::DensityMode::Intermediate30);
+    for (theme, trailing) in [
+        (recolored, true),
+        (explicit, false),
+        (intermediate, false),
+        (Theme::light(), false),
+        (Theme::dark(), true),
+    ] {
+        f.app.context.set_theme(theme);
+        assert!(f.app.context.publish_pending_theme(&mut published, &mut f.tree, f.root));
+        f.frame();
+        assert_eq!(f.tree.composite_editor_id(host).unwrap(), relation);
+        assert_eq!(f.tree.composite_child(&relation), Some(editor));
+        assert_eq!(f.tree.composite_editor_snapshot(&relation).unwrap(), draft);
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+
+        let field = f.tree.get_absolute_paint_rect(editor).unwrap();
+        let width = f.text.measure("42", published.typography.input_font_size).0;
+        let expected = if trailing {
+            assert_eq!(field.x, f.rect().x);
+            field.right() - 7.0 - width
+        } else {
+            assert_eq!(field.x, f.rect().x + published.geometry.spin_box.button_width);
+            field.center().x - width * 0.5
+        };
+        let editing = f.retained.local_fragment(relation.child()).unwrap();
+        assert!((value_x(&editing, "42").unwrap() - expected).abs() < 0.001);
+    }
+
+    f.batch(vec![input("123456789012345678901234567890")]);
+    f.frame();
+    let field = f.tree.node(editor).unwrap().widget().as_any().downcast_ref::<TextField>().unwrap();
+    assert!(field.scroll_x_for_test().is_finite() && field.scroll_x_for_test() > 0.0);
+    assert_eq!(f.tree.node(f.root).unwrap().widget().as_any().downcast_ref::<SpinBox>().unwrap().value(), 7);
+    assert_eq!(*changes.borrow(), [8, 7, 6, 7]);
 }
 
 #[test]

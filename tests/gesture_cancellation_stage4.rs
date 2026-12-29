@@ -386,7 +386,13 @@ fn hal397_tap_and_pan_share_one_original_session_across_controls() {
             fixture.render(dpr);
             let root = fixture.root;
             let owner = fixture.owner(node);
-            let point = Point::new(28.0, 92.0);
+            let point = if index == 6 {
+                let [editor] = fixture.tree.children(node).try_into().expect("one SpinBox editor");
+                let field = fixture.tree.get_absolute_paint_rect(editor).unwrap();
+                Point::new(field.right() + 8.0, field.y + field.height * 0.75)
+            } else {
+                Point::new(28.0, 92.0)
+            };
             let pointer = fixture.touch(1, TouchPhase::Started, point).unwrap();
             assert_eq!(fixture.captured(pointer), None, "control {index}");
             assert_eq!(fixture.domain.focus_manager.focused(), None);

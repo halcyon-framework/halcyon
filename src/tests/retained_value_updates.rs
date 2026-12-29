@@ -4443,16 +4443,14 @@ fn selector_focus_projection(
                     visit(&clip.children, clips, borders, labels, indicators);
                     clips.pop();
                 }
-                SceneNode::BorderRect(border)
-                    if border.z_index == crate::core::paint::LAYER_FOCUS || border.border_color == crate::core::scene::Color::from_hex(0x77797b) =>
-                {
+                SceneNode::BorderRect(border) if border.z_index >= crate::core::paint::LAYER_FOCUS => {
                     borders.push((border.clone(), clips.clone()));
                 }
                 SceneNode::Text(label) => labels.push((label.clone(), clips.clone())),
                 SceneNode::Rect(indicator) if indicator.z_index == 2 => {
                     indicators.push(indicator.rect);
                 }
-                SceneNode::RoundedRect(indicator) if indicator.z_index == 2 => {
+                SceneNode::RoundedRect(indicator) if matches!(indicator.z_index, 2 | 3) => {
                     indicators.push(indicator.rect);
                 }
                 _ => {}
@@ -4607,18 +4605,65 @@ fn selector_indicator_only_appearance_preserves_focus_and_values() {
             nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Line(value) => Some((value.a, value.b, value.width, value.color, value.z_index)),
+                    SceneNode::LuminousContour(mark) => Some((mark.points().clone(), mark.core_width(), mark.color(), mark.z_index())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::GradientRect(value) => {
+                        let stops = value.gradient.stops.iter().map(|stop| (stop.offset, stop.color)).collect::<Vec<_>>();
+                        Some((value.rect, stops, value.z_index))
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>(),
         )
     };
     let indicators_before = local_before.each_ref().map(|nodes| indicator_primitives(nodes));
-    assert_eq!(indicators_before[0].4.len(), 2);
+    let checkbox_bounds = indicators_before[0].1[0].0;
+    assert_eq!(checkbox_bounds.size(), Size::new(14.0, 14.0));
+    let [(points, width, ink, mark_layer)] = indicators_before[0].4.as_slice() else {
+        panic!("the checked indicator has one contour")
+    };
+    assert_eq!((*width, *ink), (2.0, crate::core::scene::Color::from_hex(0x151617)));
+    let [start, knee, end] = points.as_ref() else {
+        panic!("the contour has two legs")
+    };
+    assert!(start.x < knee.x && knee.x < end.x && knee.y > start.y && knee.y > end.y);
+    assert!(points.iter().all(|point| checkbox_bounds.contains(*point)));
+    assert!(*mark_layer > indicators_before[0].1[0].3);
     let switch_primitives = &indicators_before[1];
-    assert_eq!(switch_primitives.0.len(), 6, "legacy Dark track, four edges and thumb");
-    assert_eq!(switch_primitives.0[0].0.width * 0.5, switch_primitives.0[5].0.width);
+    let [(track, edge, radius, track_layer)] = switch_primitives.1.as_slice() else {
+        panic!("the Dark switch has one outer track")
+    };
+    let [(knob, ink, knob_layer)] = switch_primitives.0.as_slice() else {
+        panic!("the Dark switch has one square knob")
+    };
+    let [(face, stops, face_layer)] = switch_primitives.5.as_slice() else {
+        panic!("the Dark switch has one track fill")
+    };
+    assert_eq!(track.size(), Size::new(30.0, 16.0));
+    assert_eq!((*edge, *radius), (crate::core::scene::Color::from_hex(0x7a7e82), 2.0));
+    assert_eq!(knob.size(), Size::new(10.0, 10.0));
+    assert_eq!(knob.right(), track.right() - 2.0);
+    assert_eq!(*ink, crate::core::scene::Color::from_hex(0x1b1c1e));
+    assert_eq!(*face, track.expand(-1.0));
+    let on = Color::from_hex(0xbcc1c5);
+    assert_eq!(stops.as_slice(), &[(0.0, on), (1.0, on)]);
+    assert!(track_layer < face_layer && face_layer < knob_layer);
     assert!(switch_primitives.2.is_empty() && switch_primitives.3.is_empty());
+    let check_focus = |nodes: &[crate::core::scene::SceneNode], expected: RectF| {
+        let cues = selector_focus_projection(nodes).0;
+        let [(cue, clips)] = cues.as_slice() else {
+            panic!("only the focused indicator receives an outline")
+        };
+        assert_eq!(cue.rect, expected);
+        assert_eq!(cue.border_width, 2.0);
+        assert_eq!(cue.border_color, crate::core::scene::Color::from_hex(0x86c1dc));
+        assert_eq!(clips.last(), Some(&cue.rect));
+    };
     let check_indicators = |harness: &RetainedSceneTestHarness| {
         for (index, expected) in indicators_before.iter().enumerate() {
             assert_eq!(indicator_primitives(&local(harness, index + 1)), *expected);
@@ -4628,9 +4673,8 @@ fn selector_indicator_only_appearance_preserves_focus_and_values() {
     assert_eq!(domains.primary_state().focus_manager.focused(), Some(owners[1]));
     let before_paint = semantic(&tree);
     let entered = frame(&mut tree, &mut harness, &mut text, &domains);
-    let cues = selector_focus_projection(&entered.scene_root).0;
     assert!(entered.scene_built && !entered.needs_next_frame);
-    assert!(cues.is_empty());
+    check_focus(&entered.scene_root, checkbox_bounds);
     check_indicators(&harness);
     assert_eq!(semantic(&tree), before_paint);
     assert_eq!(labels(&entered.scene_root), labels_before);
@@ -4645,9 +4689,8 @@ fn selector_indicator_only_appearance_preserves_focus_and_values() {
     assert_eq!(domains.primary_state().focus_manager.focused(), Some(owners[2]));
     let before_paint = semantic(&tree);
     let moved = frame(&mut tree, &mut harness, &mut text, &domains);
-    let cues = selector_focus_projection(&moved.scene_root).0;
     assert!(moved.scene_built && !moved.needs_next_frame);
-    assert!(cues.is_empty());
+    check_focus(&moved.scene_root, track.expand(-1.0));
     check_indicators(&harness);
     assert_eq!(semantic(&tree), before_paint);
     assert_eq!(labels(&moved.scene_root), labels_before);
@@ -4658,7 +4701,7 @@ fn selector_indicator_only_appearance_preserves_focus_and_values() {
     tree.mark_paint_dirty(switch);
     let repainted = frame(&mut tree, &mut harness, &mut text, &domains);
     assert!(repainted.scene_built && !repainted.needs_next_frame);
-    assert!(selector_focus_projection(&repainted.scene_root).0.is_empty());
+    check_focus(&repainted.scene_root, track.expand(-1.0));
     check_indicators(&harness);
     assert_eq!(semantic(&tree), before_paint);
     assert_eq!(labels(&repainted.scene_root), labels_before);
@@ -4783,7 +4826,7 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
     assert!(
         resting_borders
             .iter()
-            .all(|(_, color)| *color == crate::core::paint::Color::from_hex(0x96989b).into())
+            .all(|(_, color)| *color == crate::core::scene::Color::from_hex(0x7a7e82))
     );
     router.request_focus_for_widget(&mut tree, owners[1], domains.primary_state_mut());
     assert_eq!(domains.primary_state().focus_manager.focused(), Some(owners[1]));
@@ -4798,8 +4841,9 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
     let cues = selector_focus_projection(&entered.scene_root).0;
     assert_eq!(cues.len(), 1);
     let (cue, clips) = &cues[0];
-    assert_eq!(cue.rect, resting_borders[0].0);
-    assert_eq!(cue.border_color, crate::core::scene::Color::from_hex(0x77797b));
+    assert_eq!(cue.rect, resting_borders[0].0.expand(-1.0));
+    assert_eq!(cue.border_width, 2.0);
+    assert_eq!(cue.border_color, crate::core::scene::Color::from_hex(0x86c1dc));
     assert_eq!(clips.last(), Some(&cue.rect));
     let focused_borders = indicator_borders(&local(&harness, 1));
     assert_eq!(focused_borders, resting_borders);
@@ -6160,11 +6204,13 @@ fn tag_input_default_chrome_preserves_input_material_and_validation_focus() {
                 assert_eq!(resolved.selection, baseline.selection);
 
                 let invalid = theme.tag_input_chrome(state, true, true);
-                assert_eq!(invalid.chrome.border_color, theme.colors.semantic.error);
-                assert_eq!(invalid.chrome.focus_color, resolved.chrome.focus_color);
+                let error_edge = if dark { crate::core::paint::Color::from_hex(0xe0524a) } else { theme.colors.semantic.error };
+                assert_eq!(invalid.chrome.border_color, error_edge);
+                assert_eq!(invalid.chrome.focus_color, if dark && !focused { error_edge } else { resolved.chrome.focus_color });
                 assert_eq!(invalid.chrome.border_width, theme.control_border(focused, false, true).1);
                 assert_eq!(invalid.inner_edge, if focused { resolved.chrome.border_color } else { baseline.inner_edge });
-                assert_eq!(invalid.chrome.fill, resolved.chrome.fill);
+                let error_fill = if dark { Some(crate::core::paint::Color::from_hex(0x2a1c1c)) } else { resolved.chrome.fill };
+                assert_eq!(invalid.chrome.fill, error_fill);
                 assert_eq!(invalid.chrome.radius, resolved.chrome.radius);
                 assert_eq!(invalid.affordance, resolved.affordance);
                 assert_eq!(invalid.caret, resolved.caret);

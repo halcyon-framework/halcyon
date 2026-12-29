@@ -1995,16 +1995,16 @@ mod tests {
         assert_eq!(regular.theme.density, DensityMode::Regular);
         assert_eq!(comfortable.theme.density, DensityMode::Comfortable);
         assert_eq!(intermediate.theme.density, DensityMode::Intermediate30);
-        assert_eq!(default.theme.geometry.text_field.padding_x, 6.0);
-        assert_eq!(default.theme.geometry.text_field.height, 28.0);
+        assert_eq!(default.theme.geometry.text_field.padding_x, 7.0);
+        assert_eq!(default.theme.geometry.text_field.height, 26.0);
         assert_eq!(intermediate.theme.geometry.text_field.padding_x, 7.0);
         assert_eq!(intermediate.theme.geometry.text_field.height, 30.0);
-        assert_eq!(compact.theme.geometry.text_field.padding_x, 3.0);
-        assert_eq!(compact.theme.geometry.text_field.height, 24.0);
-        assert_eq!(regular.theme.geometry.text_field.padding_x, 6.0);
-        assert_eq!(regular.theme.geometry.text_field.height, 28.0);
-        assert_eq!(comfortable.theme.geometry.text_field.padding_x, 8.0);
-        assert_eq!(comfortable.theme.geometry.text_field.height, 32.0);
+        assert_eq!(compact.theme.geometry.text_field.padding_x, 7.0);
+        assert_eq!(compact.theme.geometry.text_field.height, 22.0);
+        assert_eq!(regular.theme.geometry.text_field.padding_x, 7.0);
+        assert_eq!(regular.theme.geometry.text_field.height, 26.0);
+        assert_eq!(comfortable.theme.geometry.text_field.padding_x, 7.0);
+        assert_eq!(comfortable.theme.geometry.text_field.height, 30.0);
 
         for (config, density) in [
             (&default, DensityMode::Regular),
@@ -2025,7 +2025,6 @@ mod tests {
             assert!(config.theme.is_dark());
             assert_eq!(config.ui_interaction_policy, UiInteractionPolicy::NavigationAndCapture);
             assert_eq!(config.ui_scale.get(), 1.0);
-            assert_eq!(config.theme.typography.font_size, 13.0);
             assert_eq!(config.theme.typography.font_size, recipe.typography.font_size);
             assert_eq!(config.theme.colors.controls.background, recipe.colors.controls.background);
             assert_eq!(config.theme.colors.surfaces.content, recipe.colors.surfaces.content);
@@ -2082,11 +2081,13 @@ fn showcase_app_config(args: impl IntoIterator<Item = std::ffi::OsString>) -> Ap
             }
         }
     }
-    let mut theme = Theme::default();
     if let Some((_, density)) = density {
+        let mut theme = config.theme.clone();
         theme.set_density(density);
+        config.with_theme(theme)
+    } else {
+        config
     }
-    config.with_theme(theme)
 }
 
 fn main() {

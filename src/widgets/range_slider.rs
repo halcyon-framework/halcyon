@@ -26,7 +26,8 @@ use crate::{
     },
     utils::id::WidgetInternalId,
     widgets::slider::{
-        NumericHover, SliderDomain, paint_stock_track_indicator, paint_stock_track_thumb, paint_track_fill, paint_track_thumb, paint_track_well,
+        NumericHover, STOCK_DARK_THUMB_SIZE, SliderDomain, paint_stock_track_indicator, paint_stock_track_thumb, paint_track_extent, paint_track_fill,
+        paint_track_thumb, paint_track_well, stock_thumb_rect,
     },
 };
 
@@ -187,6 +188,9 @@ pub struct RangeSlider {
     /// Last Layout-owned outer allocation for the input gate.
     layout_bounds: Size,
 
+    /// Symmetric paint-only reserve inside a stock Dark Track allocation.
+    track_hit_inset: f32,
+
     /// Resolved horizontal body length shared by mapping and paint.
     cached_track_length: f32,
 
@@ -242,6 +246,7 @@ impl RangeSlider {
             center_hover_t: Cell::new(0.0),
             center_hover_anim: Cell::new(None),
             layout_bounds: Size::zero(),
+            track_hit_inset: 0.0,
             cached_track_length: 0.0,
             aligned_parts: None,
             cached_thumb_diameter: 0.0,
@@ -597,7 +602,9 @@ impl RangeSlider {
         let geom = &theme.geometry.slider;
         let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture());
         let (rest_accent, rest_hover) = theme.track_accent_colors(false);
-        let recipe = theme.slider_track_recipe().filter(|_| !self.disabled && theme.ordinary_control_focus());
+        let recipe = theme
+            .slider_track_recipe()
+            .filter(|_| (!self.disabled || theme.is_dark()) && theme.ordinary_control_focus());
         let scale = cx.scale_factor;
         let aligned_legacy = recipe.is_none() && self.aligned_parts.is_some();
 
@@ -670,15 +677,15 @@ impl RangeSlider {
         let fill_width = fill_right - fill_left;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(fill_left, track_rect.y, fill_width, track_rect.height);
-            let fill_color = if let Some(recipe) = recipe {
-                recipe.fill
-            } else if self.disabled {
+            let fill_color = if self.disabled {
                 theme.colors.borders.default
+            } else if let Some(recipe) = recipe {
+                recipe.fill
             } else {
                 let blend = self.hover.value.max(focus_emphasis);
                 accent.lerp(accent_hover, blend)
             };
-            paint_track_fill(cx, fill_rect, track_radius, fill_color, self.disabled, 4);
+            paint_track_extent(cx, fill_rect, track_radius, fill_color, self.disabled, 4);
         }
 
         // Determine which handle is active/focused for z-ordering
@@ -688,12 +695,29 @@ impl RangeSlider {
         };
         let enlarge_thumbs = !self.disabled && (cx.has_capture() || self.drag_mode.is_some());
 
+        let stock_dark_track = self.display_style == TrackDisplayStyle::Track && theme.stock_dark_track_cross_metrics();
+        let visual_thumb = |thumb: RectF| {
+            if !theme.is_dark() {
+                return thumb;
+            }
+
+            let mut center = thumb.center();
+            if stock_dark_track {
+                // HAL-275 keeps the longitudinal center from the existing
+                // track mapping. Center on the logical cross axis so snapping
+                // the hit box cannot trim an otherwise fitting silhouette.
+                center.y = rect.center().y;
+            }
+            stock_thumb_rect(center, rect)
+        };
+
         // Paint both thumbs
         for (handle, thumb_rect) in [(RangeHandle::Low, low_thumb), (RangeHandle::High, high_thumb)] {
             // Keep the entire active handle above the other, including its material.
             let z = if handle == active_or_focused { 8 } else { 5 };
             if let Some(recipe) = recipe {
-                paint_stock_track_thumb(cx, thumb_rect, recipe, self.hover.value, z);
+                let visual = visual_thumb(thumb_rect);
+                paint_stock_track_thumb(cx, visual, recipe, self.hover.value, self.disabled, z);
                 continue;
             }
             let painted_thumb = if enlarge_thumbs { thumb_rect.expand(thumb_diameter * 0.125) } else { thumb_rect };
@@ -716,9 +740,10 @@ impl RangeSlider {
             }
         }
 
-        if let Some(recipe) = recipe.filter(|_| cx.has_capture() || cx.has_focus_cue()) {
+        if let Some(recipe) = recipe.filter(|_| !self.disabled && (cx.has_capture() || cx.has_focus_cue())) {
             let thumb = if active_or_focused == RangeHandle::Low { low_thumb } else { high_thumb };
-            paint_stock_track_indicator(cx, thumb, recipe, 11);
+            let visual = visual_thumb(thumb);
+            paint_stock_track_indicator(cx, visual, recipe, 11);
         }
 
         // Paint label text after track
@@ -875,7 +900,7 @@ impl Widget for RangeSlider {
         self.aligned_parts = None;
 
         let geom_slider = &cx.theme.geometry.slider;
-        let height = match self.display_style {
+        let mut height = match self.display_style {
             TrackDisplayStyle::Track | TrackDisplayStyle::Radial => geom_slider.thumb_diameter.max(geom_slider.track_thickness),
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => cx.theme.geometry.track_bar.bar_height,
         };
@@ -885,7 +910,6 @@ impl Widget for RangeSlider {
         self.cached_handle_hit_width = cx.theme.geometry.track_bar.handle_hit_width;
 
         let mut total_width = track_width;
-        let mut height = height;
 
         if self.label.is_some() {
             let font_size = cx.theme.typography.font_size;
@@ -893,6 +917,14 @@ impl Widget for RangeSlider {
             let label_height = metrics.ascent + metrics.descent;
             height = height.max(label_height);
         }
+
+        let hit_height = height;
+        if self.display_style == TrackDisplayStyle::Track && cx.theme.stock_dark_track_cross_metrics() {
+            // SPEC-HAL-012 INV-012-DESKTOP-CONTROLS and HAL-275. Reserve
+            // paint space around the existing pointer admission band.
+            height = height.max(STOCK_DARK_THUMB_SIZE.height);
+        }
+        let track_hit_inset = |allocated: f32| (allocated.min(height) - hit_height).max(0.0) * 0.5;
 
         if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
@@ -931,6 +963,7 @@ impl Widget for RangeSlider {
                 self.cached_track_length = parts.body.width;
                 self.aligned_parts = Some(parts);
                 self.layout_bounds = size;
+                self.track_hit_inset = track_hit_inset(size.height);
 
                 return LayoutResult::new(size, Size::new(columns.content_width().max(size.width), height.max(size.height)));
             }
@@ -941,6 +974,7 @@ impl Widget for RangeSlider {
         self.cached_track_length = (width - (total_width - track_width)).max(0.0);
         let height = height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds = Size::new(width, height);
+        self.track_hit_inset = track_hit_inset(height);
 
         LayoutResult::fit(self.layout_bounds)
     }
@@ -1026,8 +1060,8 @@ impl Widget for RangeSlider {
                 local_x -= self.aligned_parts.map_or(0.0, |p| p.body.x);
                 let inside = local_x >= 0.0
                     && local_x <= self.aligned_parts.map_or(self.layout_bounds.width, |p| p.body.width)
-                    && local_y >= 0.0
-                    && local_y <= self.layout_bounds.height;
+                    && local_y >= self.track_hit_inset
+                    && local_y <= self.layout_bounds.height - self.track_hit_inset;
 
                 match pe.kind {
                     PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {

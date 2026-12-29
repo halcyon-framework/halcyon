@@ -62,6 +62,15 @@ fn collect_presentation(nodes: &[SceneNode], presentation: &mut Presentation, cl
                     clips:  clips.clone(),
                 });
             }
+            SceneNode::Rect(mark) if mark.z_index == 11 => {
+                presentation.cues.push(FocusCue {
+                    rect:   mark.rect,
+                    color:  mark.color,
+                    width:  0.0,
+                    radius: 0.0,
+                    clips:  clips.clone(),
+                });
+            }
             SceneNode::BorderRect(border) if border.z_index == LAYER_FOCUS || border.z_index == 11 => {
                 presentation.cues.push(FocusCue {
                     rect:   border.rect,
@@ -72,6 +81,10 @@ fn collect_presentation(nodes: &[SceneNode], presentation: &mut Presentation, cl
                 });
             }
             SceneNode::RoundedRect(thumb) if thumb.z_index == 4 || thumb.z_index == 5 => {
+                presentation.thumbs.push((thumb.rect, thumb.color));
+                presentation.thumb_clips.push(clips.clone());
+            }
+            SceneNode::Rect(thumb) if matches!(thumb.z_index, 6 | 9) => {
                 presentation.thumbs.push((thumb.rect, thumb.color));
                 presentation.thumb_clips.push(clips.clone());
             }
@@ -97,6 +110,7 @@ fn collect_presentation(nodes: &[SceneNode], presentation: &mut Presentation, cl
             }
             SceneNode::Rect(handle) if handle.z_index == 4 => {
                 presentation.bar_handles.push((handle.rect, handle.color));
+                presentation.fill.push((0.0, handle.color));
             }
             _ => {}
         }
@@ -289,7 +303,7 @@ fn range_slider_focus_appearance_capture_enlarges_both_round_thumbs() {
 // Each stock palette keeps the same material throughout endpoint interaction.
 #[test]
 fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
-    for (theme, thumb) in [(Theme::light(), 0xf1f2f2), (Theme::dark(), 0x45494c)] {
+    for (theme, thumb, cue_count) in [(Theme::light(), 0xf1f2f2, 1), (Theme::dark(), 0xd5d8da, 2)] {
         for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Radial] {
             for mode in [None, Some(KeyboardAuthorityMode::Navigation), Some(KeyboardAuthorityMode::Capture)] {
                 for pressed in [RangeHandle::Low, RangeHandle::High] {
@@ -301,14 +315,17 @@ fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
                     assert_eq!(bounds, released_bounds);
                     let idle = indicators(&resting, style);
                     let active = indicators(&dragging, style);
+                    assert_eq!(idle.len(), 2);
                     assert_eq!(active, idle);
                     for (_, color) in &active {
                         assert_eq!(*color, Color::from_hex(thumb));
                     }
                     assert_eq!(dragging.thumb_materials, resting.thumb_materials);
+                    assert!(!resting.fill.is_empty());
                     assert_eq!(dragging.fill, resting.fill);
-                    assert_eq!(released.cues.len(), usize::from(mode.is_some()));
-                    assert_eq!(dragging.cues.len(), usize::from(mode.is_some()));
+                    let expected_cues = cue_count * usize::from(mode.is_some());
+                    assert_eq!(released.cues.len(), expected_cues);
+                    assert_eq!(dragging.cues.len(), expected_cues);
                     assert_eq!(indicators(&released, style), idle);
                 }
             }
@@ -325,29 +342,42 @@ fn range_slider_focus_appearance_stock_outline_keeps_endpoint_geometry_and_paren
     assert_eq!(bounds, captured_bounds);
     let idle = indicators(&resting, style);
     let active = indicators(&captured, style);
+    assert_eq!(idle.len(), 2);
+    assert_eq!(active.len(), 2);
     for i in 0..2 {
         assert_eq!(idle[i].0.center(), active[i].0.center());
         assert_eq!(active[i], idle[i]);
-        assert_eq!(active[i].0.width, active[i].0.height, "the emitted endpoint remains a whole circle");
+        assert_eq!(active[i].0.size(), Size::new(8.0, 16.0));
     }
     assert_eq!(resting.thumb_clips, captured.thumb_clips);
     assert!(captured.thumb_clips.iter().all(|clips| clips.contains(&bounds)));
-    assert_eq!(captured.cues.len(), 1);
-    let cue = &captured.cues[0];
-    assert_eq!(cue.rect.center(), idle[0].0.center());
-    assert_eq!(cue.rect.width, 4.0_f32.min(idle[0].0.height * 0.25));
-    assert_eq!(cue.width, 0.0);
-    assert_eq!(cue.color, Color::from_hex(0xa6a9ab));
-    assert!(cue.clips.contains(&bounds));
+    let thumb = idle[0].0;
+    let [outline, mark] = captured.cues.as_slice() else {
+        panic!("expected a Capture outline and center mark")
+    };
+    assert_eq!(outline.rect, thumb.expand(-1.0));
+    assert_eq!(outline.width, theme.focus_ring.captured_width);
+    assert_eq!(outline.color, Color::from_hex(0xd5d8da));
+    assert!(outline.clips.contains(&outline.rect));
+    assert_eq!(mark.rect.center(), thumb.center());
+    assert_eq!(mark.rect.size(), Size::new(2.0, 2.0));
+    assert_eq!(mark.width, 0.0);
+    assert_eq!(mark.color, Color::from_hex(0x111213));
+    assert!(captured.cues.iter().all(|cue| cue.clips.contains(&bounds)));
     for handle in [RangeHandle::Low, RangeHandle::High] {
         let (focused, _) = range_scene_at(&theme, style, Some(KeyboardAuthorityMode::Navigation), 50.0, 50.0, handle, true);
         assert_eq!(focused.thumbs.len(), 2);
         assert_eq!(focused.thumbs[0], focused.thumbs[1]);
         assert!(focused.fill.is_empty());
-        assert_eq!(focused.cues.len(), 1);
-        assert_eq!(focused.cues[0].rect.center(), focused.thumbs[0].0.center());
-        assert_eq!(focused.cues[0].color, Color::from_hex(0xa6a9ab));
-        assert_eq!(cue.width, focused.cues[0].width);
+        let [outline, focus_mark] = focused.cues.as_slice() else {
+            panic!("expected a Navigation outline and center mark")
+        };
+        assert_eq!(outline.rect, focused.thumbs[0].0.expand(-1.0));
+        assert_eq!(outline.width, theme.focus_ring.focused_width);
+        assert_eq!(outline.color, Color::from_hex(0x86c1dc));
+        assert_eq!(focus_mark.rect.center(), focused.thumbs[0].0.center());
+        assert_eq!(focus_mark.color, mark.color);
+        assert_eq!(focus_mark.width, mark.width);
     }
 }
 
@@ -369,8 +399,11 @@ fn range_slider_focus_appearance_same_value_press_remembers_the_actual_endpoint(
                     );
                     let mut thumbs = shown.thumbs.clone();
                     thumbs.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-                    assert_eq!(shown.cues.len(), 1);
-                    assert_eq!(shown.cues[0].rect.center(), thumbs[if handle == RangeHandle::Low { 0 } else { 1 }].0.center());
+                    assert_eq!(thumbs.len(), 2);
+                    assert_eq!(shown.cues.len(), if theme.is_dark() { 2 } else { 1 });
+                    for cue in &shown.cues {
+                        assert_eq!(cue.rect.center(), thumbs[if handle == RangeHandle::Low { 0 } else { 1 }].0.center());
+                    }
                 }
             }
         }

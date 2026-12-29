@@ -26,7 +26,7 @@ use crate::{
     widgets::{
         button::{ButtonSdfRequestSnapshot, ButtonSdfRequestState},
         menu_surface::MenuSurfaceOverlay,
-        trigger_chrome::{TriggerChromeAdornments, TriggerChromeFlags, paint_trigger_chrome},
+        trigger_chrome::{TriggerChromeAdornments, TriggerChromeFlags, paint_trigger_chrome, shape_trigger_caption},
     },
 };
 
@@ -304,9 +304,7 @@ impl DropdownMenu {
 
             let label_rect = RectF::new(rect.x, rect.y, (seam - rect.x).max(0.0), rect.height);
             cx.scene.begin_clip(label_rect, None);
-            let font_size = cx.theme.typography.font_size;
-            let run = cx.text_engine.shape(&self.label, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let (run, metrics) = shape_trigger_caption(cx, &self.label);
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
 
             cx.text_engine
@@ -371,17 +369,24 @@ impl Widget for DropdownMenu {
         self.hovered = false;
     }
 
-    /// Resolves trigger height from current control text metrics and Button padding.
+    /// Resolves trigger height using the same text metrics and vertical fit as Button.
     ///
     /// Text triggers fill finite maximum width or use the existing popup minimum;
     /// icon triggers prefer the resolved height as width, bounded by constraints.
     /// Popup measurement does not change this trigger allocation.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+        let font_size = cx.theme.typography.font_size;
+        let style = cx.theme.desktop_button_caption_style();
+        let metrics = cx
+            .text_engine
+            .metrics_styled(style.as_ref(), font_size)
+            .unwrap_or_else(|_| cx.text_engine.font_metrics(font_size));
         let content_height = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
-        let height = (content_height + 2.0 * cx.theme.geometry.button.padding_y)
-            .min(constraints.max_height)
-            .max(constraints.min_height);
+        let natural_height = cx
+            .theme
+            .button_control_fit()
+            .map_or(content_height + 2.0 * cx.theme.geometry.button.padding_y, |fit| fit.natural_height(content_height));
+        let height = natural_height.min(constraints.max_height).max(constraints.min_height);
 
         let width = if self.trigger_icons.is_some() {
             height.min(constraints.max_width).max(constraints.min_width)
@@ -710,7 +715,7 @@ mod tests {
             let fills = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Rect(rect) => Some((rect.rect, rect.color, rect.z_index)),
+                    SceneNode::RoundedRect(face) => Some((face.rect, face.color, face.radius, face.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -738,11 +743,11 @@ mod tests {
         };
         let mut previous = harness.local_fragment(owner).unwrap();
         let resting = ordinary(&previous);
-        assert_eq!(resting.0, vec![(rect, theme.colors.list.row_background.into(), LAYER_CONTENT)]);
+        assert_eq!(resting.0, vec![(rect, theme.colors.controls.background.into(), 2.0, LAYER_CONTENT)]);
         assert_eq!(resting.1.len(), 1);
         assert_eq!(resting.1[0].0, rect);
-        assert_eq!(resting.1[0].2, theme.colors.borders.default.into());
-        assert_eq!((resting.1[0].3, resting.1[0].4, resting.1[0].5), (1.0, 0.0, LAYER_CONTENT + 1));
+        assert_eq!(resting.1[0].2, theme.colors.controls.border.into());
+        assert_eq!((resting.1[0].3, resting.1[0].4, resting.1[0].5), (1.0, 2.0, LAYER_CONTENT + 1));
         assert_eq!(resting.1[0].1.a, 0.0);
         assert_eq!(resting.2.iter().map(|text| text.0.to_string()).collect::<Vec<_>>(), vec!["Actions".to_string()]);
         assert!(
@@ -765,13 +770,20 @@ mod tests {
                 .all(|node| !matches!(node, SceneNode::BorderRect(border) if border.z_index == LAYER_CONTENT + 4))
         );
         let translate = |source: RectF| RectF::new(source.x + disabled_rect.x - rect.x, source.y + disabled_rect.y - rect.y, source.width, source.height);
-        assert_eq!(disabled_snapshot.0, resting.0.iter().map(|(rect, color, z)| (translate(*rect), *color, *z)).collect::<Vec<_>>());
+        assert_eq!(
+            disabled_snapshot.0,
+            resting
+                .0
+                .iter()
+                .map(|(rect, color, radius, z)| (translate(*rect), *color, *radius, *z))
+                .collect::<Vec<_>>()
+        );
         assert_eq!(
             disabled_snapshot.1,
             resting
                 .1
                 .iter()
-                .map(|(rect, fill, border, width, radius, z)| (translate(*rect), *fill, *border, *width, *radius, *z))
+                .map(|(rect, fill, _, width, radius, z)| (translate(*rect), *fill, theme.colors.borders.subtle.into(), *width, *radius, *z))
                 .collect::<Vec<_>>()
         );
         assert_eq!(disabled_snapshot.2.len(), 1);
@@ -785,7 +797,7 @@ mod tests {
             let enabled_run = text.shape(&enabled.0, enabled.2);
             let disabled_run = text.shape(&disabled.0, disabled.2);
             assert_eq!((disabled_run.width, disabled_run.height), (enabled_run.width, enabled_run.height));
-            assert_eq!(enabled.3, theme.colors.list.text.into());
+            assert_eq!(enabled.3, theme.colors.controls.text.into());
             assert_eq!(disabled.3, theme.colors.typography.muted.into(), "disabled trigger content {} must use the existing muted theme role", disabled.0);
         }
         let mut composed = composition(&initial);
@@ -803,7 +815,7 @@ mod tests {
                 assert_eq!(ring.rect, rect);
                 assert_eq!(ring.border_color, theme.colors.borders.focus.into());
                 assert_eq!(ring.border_width, theme.focus_ring.focused_width);
-                assert_eq!(ring.radius, 0.0);
+                assert_eq!(ring.radius, 2.0);
                 assert_eq!((ring.fill_color.r, ring.fill_color.g, ring.fill_color.b, ring.fill_color.a), (0.0, 0.0, 0.0, 0.0));
                 assert_eq!(ring.z_index, LAYER_CONTENT + 4);
             }
@@ -984,18 +996,19 @@ mod tests {
                 auxiliary: false,
             },
         };
-        assert_ne!(theme.colors.list.row_hover, theme.colors.list.row_background);
+        assert_ne!(theme.colors.controls.background_hover, theme.colors.controls.background);
         router.route_input_event(&mut tree, pointer_move(rect, 2.0), Some(root), &mut text, None, navigation_domains.primary_state_mut(), &mut bindings);
         assert_eq!(navigation_domains.primary_state().hovered_widget, Some(owner));
         let hovered = frame!(&navigation_domains);
         let hover_fragment = harness.local_fragment(owner).unwrap();
         assert_eq!(
             ordinary(&hover_fragment).0,
-            vec![(rect, theme.colors.list.row_hover.into(), LAYER_CONTENT)],
-            "routed enabled hover must immediately use the existing row_hover background"
+            vec![(rect, theme.colors.controls.background_hover.into(), 2.0, LAYER_CONTENT)],
+            "routed enabled hover uses the raised-control hover face"
         );
         let mut hover_ordinary = resting.clone();
-        hover_ordinary.0[0].1 = theme.colors.list.row_hover.into();
+        hover_ordinary.0[0].1 = theme.colors.controls.background_hover.into();
+        hover_ordinary.1[0].2 = theme.colors.controls.border_hover.into();
         assert_eq!(ordinary(&hover_fragment), hover_ordinary);
         assert_eq!(focus_borders(&hover_fragment), focused_borders);
         let hover_composed = changed(&hovered, &harness, &focused_fragment, &hover_composed);
@@ -1143,6 +1156,17 @@ mod tests {
                             layout(&mut tree, root, Constraints::tight(Size::new(800.0, 100.0)), &theme, &mut text);
 
                             let [button, actions, sort, icon] = [button, actions, sort, icon].map(|node| tree.get_absolute_paint_rect(node).unwrap());
+                            if dark && !changed_metrics {
+                                let expected = match density {
+                                    DensityMode::Compact => Some(22.0),
+                                    DensityMode::Regular => Some(26.0),
+                                    DensityMode::Comfortable => Some(30.0),
+                                    DensityMode::Intermediate30 => None,
+                                };
+                                if let Some(expected) = expected {
+                                    assert_eq!(button.height, expected);
+                                }
+                            }
                             for rect in [actions, sort, icon] {
                                 assert_eq!(
                                     (rect.y, rect.bottom()),
@@ -1246,10 +1270,10 @@ mod tests {
         }
 
         for sdf in [false, true] {
-            let mut reference_caret = None;
-            for offset in [3.25, 0.0] {
+            let mut reference_caret: [Option<Vec<RectF>>; 2] = [None, None];
+            for (dark, offset) in [(false, 3.25), (false, 0.0), (true, Theme::dark().typography.baseline_offset), (true, 3.25)] {
                 for enabled in [true, false] {
-                    let mut theme = Theme::light();
+                    let mut theme = if dark { Theme::dark() } else { Theme::light() };
                     theme.typography.baseline_offset = offset;
                     let size = Size::new(120.0, 30.0);
                     let (controller, _) = dropdown_menu_handle();
@@ -1265,10 +1289,11 @@ mod tests {
                     let mut geometry = Vec::new();
                     caret(&menu, &mut geometry);
                     assert!(!geometry.is_empty());
-                    if let Some(reference) = &reference_caret {
-                        assert_eq!(&geometry, reference);
+                    let reference_caret = &mut reference_caret[usize::from(dark)];
+                    if let Some(reference) = reference_caret {
+                        assert_eq!(geometry.as_slice(), reference.as_slice());
                     } else {
-                        reference_caret = Some(geometry);
+                        *reference_caret = Some(geometry);
                     }
 
                     let narrow = Size::new(30.0, 30.0);

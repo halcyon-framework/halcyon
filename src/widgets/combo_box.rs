@@ -1019,7 +1019,8 @@ pub struct ComboBox {
     leading_icon_y_offset: f32,
 
     /// Layout-owned leading reservation, including the icon-to-text gap.
-    leading_width: f32,
+    leading_width:   f32,
+    leading_inset_y: f32,
 
     /// Optional logical path half-extents; no change to the affordance hit area.
     chevron_half_extents: Option<Size>,
@@ -1262,7 +1263,7 @@ impl ComboBox {
     }
 
     /// Fit the passive leading icon while retaining text and disclosure space.
-    fn leading_width_for(&self, available: Size, theme: &Theme) -> f32 {
+    fn leading_width_for(&self, available: Size, inset_y: f32, theme: &Theme) -> f32 {
         if self.leading_icon.is_none() {
             return 0.0;
         }
@@ -1275,7 +1276,7 @@ impl ComboBox {
         // The slot includes one gap. Keep both text insets and one caret's
         // width available after the slot and the arrow compartment.
         let icon_width = available.width - theme.geometry.combo_box.affordance_width - geom.padding_x * 3.0 - theme.typography.caret_thickness;
-        let size = size.min((available.height - geom.padding_y * 2.0).max(0.0)).min(icon_width.max(0.0));
+        let size = size.min((available.height - inset_y * 2.0).max(0.0)).min(icon_width.max(0.0));
         if size > 0.0 { size + geom.padding_x } else { 0.0 }
     }
 
@@ -1634,6 +1635,7 @@ impl ComboBox {
             leading_icon_size: None,
             leading_icon_y_offset: 0.0,
             leading_width: 0.0,
+            leading_inset_y: 4.0,
             chevron_half_extents: None,
             interaction_policy: PopupInteractionPolicy::default(),
             highlighted_id: None,
@@ -2880,17 +2882,24 @@ impl ComboBox {
         let aw = self.affordance_width;
         let cell_integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let selected = self.input_surface_appearance.as_ref().filter(|_| !cell_integrated);
+        let ordinary = !cell_integrated && selected.is_none() && self.frosted_glass.is_none();
+        let desktop = ordinary && t.desktop_input_colors();
+        let pointer_down = desktop && cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
         let chrome_state = if !self.enabled {
             ControlChromeState::Disabled
         } else if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
             ControlChromeState::Focused
+        } else if pointer_down {
+            ControlChromeState::Pressed
+        } else if desktop && self.cell_hovered {
+            ControlChromeState::Hovered
         } else {
             ControlChromeState::Idle
         };
 
-        let style = if !cell_integrated && selected.is_none() && self.frosted_glass.is_none() {
+        let style = if ordinary {
             t.ordinary_input_chrome(chrome_state)
         } else {
             t.input_chrome(chrome_state)
@@ -2910,6 +2919,7 @@ impl ComboBox {
             && !popup_visible;
         let bg_color = match input_background {
             InputBgState::Default if row_hover_face => t.colors.list.row_hover,
+            InputBgState::Default if pointer_down && self.enabled => t.input_chrome(ControlChromeState::Pressed).chrome.fill.unwrap(),
             InputBgState::Default => chrome.fill.unwrap_or(t.colors.surfaces.content),
             InputBgState::Browsing => style.browsing,
             InputBgState::Custom => t.colors.combo_box_input.custom,
@@ -2931,12 +2941,8 @@ impl ComboBox {
             || t.chrome_radius(ControlChromeCategory::RecessedEditable, t.geometry.combo_box.radius, false),
             |value| value.radius().min(bw.max(0.0) * 0.5).min(bh.max(0.0) * 0.5),
         );
-        let physical = !cell_integrated
-            && selected.is_none()
-            && self.frosted_glass.is_none()
-            && t.is_dark()
-            && t.ordinary_control_focus()
-            && t.has_input_surface_recipe(&style);
+        let physical = desktop && t.ordinary_control_focus() && t.has_input_surface_recipe(&style);
+        let emphasized = matches!(chrome_state, ControlChromeState::Focused | ControlChromeState::Captured);
         let edge_thick = if physical {
             crate::widgets::text_field::graphite_input_edge(cx, bw.min(bh))
         } else if cx.has_capture() || cx.has_focus_cue() {
@@ -2954,7 +2960,7 @@ impl ComboBox {
         let inset = if cell_integrated {
             0.0
         } else if physical {
-            2.0 * one_px
+            edge_thick * if emphasized && joined.is_none() { 2.0 } else { 1.0 }
         } else {
             edge_thick + one_px
         };
@@ -3081,6 +3087,9 @@ impl ComboBox {
                 cx.scene.push_path(path, neutral, (layer_offset + LAYER_CONTENT) + 1, None);
             }
             cx.scene.end_clip();
+        } else if physical {
+            let chrome = crate::core::theme::ControlChromeSpec { fill: Some(bg_color), ..chrome };
+            crate::widgets::text_field::paint_desktop_input_shell(cx, snapped, radius, chrome, emphasized, layer_offset);
         } else if let Some(recipe) = &surface_recipe {
             if let Some((offset, blur, color)) = t.control_contact_shadow() {
                 cx.paint_drop_shadow_spread(snapped, radius, offset, 0.0, blur, color, layer_offset + LAYER_CONTENT);
@@ -3139,12 +3148,6 @@ impl ComboBox {
                 cx.scene.push_gradient_rect(rounded_affordance, inner_radius, gradient, layer, None);
             }
             cx.scene.end_clip();
-            if physical && self.enabled {
-                let face = RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), affordance.height);
-                let hover = if self.cell_hovered { 1.0 } else { 0.0 };
-                let pressed = self.cell_hovered && cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
-                crate::widgets::text_field::paint_affordance_edges(cx, face, inner_radius, left..face.right(), hover, pressed, layer + 1);
-            }
         } else {
             // Clip the supported uniform rounding to keep the joined left seam flush.
             cx.scene.begin_clip(affordance, None);
@@ -3166,7 +3169,7 @@ impl ComboBox {
             let size = self
                 .leading_icon_size
                 .map_or(t.typography.input_font_size, |_| (leading_width - padding).max(0.0))
-                .min((rect.height - t.geometry.text_field.padding_y * 2.0).max(0.0))
+                .min((rect.height - self.leading_inset_y * 2.0).max(0.0))
                 .min((rect.width - aw - padding * 2.0).max(0.0));
             if size > 0.0 {
                 let centered_top = (rect.height - size) * 0.5;
@@ -3242,7 +3245,11 @@ impl ComboBox {
         let sep_inset = edge_thick + 2.0 * one_px;
         let sep_top = by + sep_inset;
         let sep_bottom = bb - sep_inset;
-        let separator = selected.map_or(style.inner_edge, InputSurfaceAppearance::inner_edge);
+        let separator = if physical {
+            t.desktop_separator()
+        } else {
+            selected.map_or(style.inner_edge, InputSurfaceAppearance::inner_edge)
+        };
         if selected.is_none() || separator.a > 0.0 {
             cx.scene.push_rounded_rect(
                 RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
@@ -3312,13 +3319,18 @@ impl Widget for ComboBox {
     /// painting does not replace those measurements.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
+        let geom = cx.theme.geometry.text_field;
+        let stock_fit = cx
+            .theme
+            .field_control_fit()
+            .filter(|_| cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone);
+        let metrics = cx.text_engine.font_metrics(cx.theme.typography.input_font_size);
+        let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
+        let height = stock_fit.map_or(line_height + 2.0 * geom.padding_y, |fit| fit.natural_height(line_height));
+        let inset = |height| stock_fit.map_or(geom.padding_y, |fit| fit.inset(height, line_height));
+
         if cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
-            let geom = cx.theme.geometry.text_field;
-            let metrics = cx.text_engine.font_metrics(cx.theme.typography.input_font_size);
-            let line_height =
-                crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
-            let height = geom.padding_y * 2.0 + line_height;
-            let leading_width = self.leading_width_for(Size::new(f32::INFINITY, height), cx.theme);
+            let leading_width = self.leading_width_for(Size::new(f32::INFINITY, height), inset(height), cx.theme);
             let req = crate::core::layout::ControlPartsRequirements {
                 leading: Default::default(),
                 trailing: Default::default(),
@@ -3331,7 +3343,12 @@ impl Widget for ComboBox {
 
         self.affordance_width = affordance_width;
         self.input_font_size = cx.theme.typography.input_font_size;
-        let measured_leading_width = self.leading_width_for(Size::new(constraints.max_width, constraints.max_height), cx.theme);
+        let leading_height = if stock_fit.is_some() {
+            height.clamp(constraints.min_height, constraints.max_height)
+        } else {
+            constraints.max_height
+        };
+        let measured_leading_width = self.leading_width_for(Size::new(constraints.max_width, leading_height), inset(leading_height), cx.theme);
         let text_constraints = Constraints {
             max_width: (constraints.max_width - affordance_width - measured_leading_width).max(0.0),
             ..constraints
@@ -3399,7 +3416,8 @@ impl Widget for ComboBox {
         // Filling also keeps the control width stable across popup open/close
         // and focus changes, instead of collapsing to content between states.
         let text_area = content_width.max(MIN_TEXT_AREA);
-        let leading_width = self.leading_width_for(Size::new(f32::INFINITY, result.size.height), cx.theme);
+        self.leading_inset_y = inset(result.size.height);
+        let leading_width = self.leading_width_for(Size::new(f32::INFINITY, result.size.height), self.leading_inset_y, cx.theme);
         let intrinsic_width = text_padding * 2.0 + text_area + affordance_width + leading_width;
         let natural_width = if constraints.max_width.is_finite() {
             constraints.max_width.max(constraints.min_width)
@@ -3407,7 +3425,7 @@ impl Widget for ComboBox {
             intrinsic_width.max(constraints.min_width)
         };
 
-        let leading_width = self.leading_width_for(Size::new(natural_width, result.size.height), cx.theme);
+        let leading_width = self.leading_width_for(Size::new(natural_width, result.size.height), self.leading_inset_y, cx.theme);
         self.leading_width = leading_width;
         let field_width = (natural_width - affordance_width - leading_width).max(0.0);
         self.selected_mark_layout = self.selected_mark_index().and_then(|index| {
@@ -4780,10 +4798,12 @@ mod text_z_order_tests {
             frame!(0.0);
             let rect = tree.get_absolute_paint_rect(node).unwrap();
             assert_eq!(rect.width, 120.0);
+            assert_eq!(rect.height, if dark { 26.0 } else { 28.0 });
             let child = combo!().text_field.child.unwrap();
             let child_rect = tree.get_absolute_paint_rect(child).unwrap();
             let leading = if selected { theme.typography.input_font_size + theme.geometry.text_field.padding_x } else { 0.0 };
             assert_eq!(child_rect.x, rect.x + leading);
+            assert_eq!((child_rect.y, child_rect.height), (rect.y, rect.height));
             assert_eq!(child_rect.width, rect.width - combo!().affordance_width - leading);
             let peer_rect = tree.get_absolute_paint_rect(peer).unwrap();
             let local = harness.local_fragment(owner).unwrap();
@@ -4842,20 +4862,36 @@ mod text_z_order_tests {
                 assert!(!nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect)));
             } else {
                 if mechanical {
-                    assert_eq!(gradients.len(), 3);
                     let recipe = ordinary_recipe.unwrap();
-                    assert_eq!(gradients[0].gradient, recipe.inner_edge);
-                    assert_eq!(gradients[1].gradient, recipe.face);
-                    assert_eq!(gradients[2].gradient, recipe.affordance);
-                    assert!(nodes.iter().any(|n| matches!(n, SceneNode::Shadow(s)
-                        if s.shape_rect == rect && s.mode == crate::core::scene::ShadowMode::Drop
-                            && s.z_index == LAYER_CONTENT)));
+                    if dark {
+                        assert_eq!(gradients.len(), 1);
+                        assert_eq!(gradients[0].gradient, recipe.affordance);
+                        assert!(nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(face)
+                            if face.rect == rect && face.radius == 2.0 && face.z_index == LAYER_CONTENT + 3
+                                && face.color == ordinary_style.chrome.fill.unwrap().into()
+                        )));
+                        assert!(nodes.iter().any(|n| matches!(n, SceneNode::BorderRect(edge)
+                            if edge.rect == rect && edge.radius == 2.0 && edge.z_index == LAYER_CONTENT + 4
+                                && edge.border_width == 1.0 && edge.border_color == ordinary_style.chrome.border_color.into()
+                        )));
+                        assert!(!nodes.iter().any(|n| matches!(n, SceneNode::Shadow(_))));
+                    } else {
+                        assert_eq!(gradients.len(), 3);
+                        assert_eq!(gradients[0].gradient, recipe.inner_edge);
+                        assert_eq!(gradients[1].gradient, recipe.face);
+                        assert_eq!(gradients[2].gradient, recipe.affordance);
+                        assert!(nodes.iter().any(|n| matches!(n, SceneNode::Shadow(s)
+                            if s.shape_rect == rect && s.mode == crate::core::scene::ShadowMode::Drop
+                                && s.z_index == LAYER_CONTENT)));
+                    }
                 } else {
                     assert!(gradients.is_empty());
                 }
-                assert!(nodes.iter().any(
-                    |n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect && r.radius == 2.0 && r.color == ordinary_style.chrome.border_color.into())
-                ));
+                if !dark || !mechanical {
+                    assert!(nodes.iter().any(
+                        |n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect && r.radius == 2.0 && r.color == ordinary_style.chrome.border_color.into())
+                    ));
+                }
                 assert!(
                     !nodes
                         .iter()

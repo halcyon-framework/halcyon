@@ -1016,8 +1016,8 @@ mod tests {
                         _ => None,
                     })
                     .collect();
-                let highlight = crate::core::scene::Color::from(theme.colors.borders.focus);
-                let resting = crate::core::scene::Color::from_hex(if theme.is_dark() { 0x151718 } else { 0x96989b });
+                let highlight = if theme.is_dark() { crate::core::scene::Color::from_hex(0xc0c4c8) } else { theme.colors.borders.focus.into() };
+                let resting = crate::core::scene::Color::from_hex(if theme.is_dark() { 0x7a7e82 } else { 0x96989b });
                 assert_eq!(borders.len(), 3);
                 for (actual, expected) in borders.iter().zip([highlight, resting, resting]) {
                     for (actual, expected) in [actual.r, actual.g, actual.b, actual.a]

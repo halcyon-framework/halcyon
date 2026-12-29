@@ -2604,3 +2604,164 @@ replacement without artificial layout; a literal color still wins. Obtain
 fresh native ordinary-control views and inspect the four requested refinements
 on the actual default. Reuse unchanged sufficient proof, never old palette
 pixels as evidence of these new values.
+
+## Halcyon Dark — stock desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding for ordinary stock Dark.** JC's desktop design
+governs the complete stock Dark interface. The following values supersede
+conflicting graphite, mechanical, density, focus appearance and relief recipes
+for that scope. Existing default selection, explicit Light/System policy,
+authored styles, materials, dimensions, colors and content retain their
+owners. Use the current Theme, appearance resolution, layout and paint paths.
+Keep the effective-change, invalidation and publication law of §13 and
+HAL-425D/E. No new theme switch, selection registry or global state.
+
+### Measurement and structure
+
+**INV-012-DESKTOP-METRICS.** Lengths are logical pixels at scale 1.0.
+Use the normal scale once. Snap edges through the established geometry owners.
+Keep one shared seam at contacts. Paired contours and offset focus stay inside
+their legal clip and may be inset at contacts. No extension into a neighbor's
+allocation, growth on interaction or competing hit map. Content, explicit
+metrics and accessible minimums still have to fit. Densities below give
+control height, data row height, text size, row gap and pane padding.
+
+| DensityMode | Control | Row | Text | Gap | Padding |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compact | 22 | 20 | 12 | 4 | 8 |
+| Regular (default) | 26 | 24 | 13 | 6 | 12 |
+| Comfortable | 30 | 28 | 14 | 8 | 16 |
+
+Intermediate30 retains its separate established metric recipe. Apply these
+Dark density choices in stock construction, toggle and density changes.
+Keep the public neutral factories and Light recipes. During a density change
+update a stock typography metric when equal to the old stock metric, keeping
+divergent authored values. Respect text fit. The following sizes describe
+Regular unless a role has its own fixed extent.
+
+| Owner | Geometry |
+| --- | --- |
+| Workspace | Top bar 40, footer 24, pane header 30 with horizontal padding 12 and gap 8 |
+| Panes | Dock edge to edge, radius 0, seam 1, body padding 12 and gap 6, section insets 10 vertical and 12 horizontal |
+| Navigation | Tab strip 28 with tab padding 14, toolbar 36 with padding 8 and gap 6, group gap 8, divider 1 with margin 4 |
+| Actions | Action bar 40 with padding 12, gap 8 and one top seam |
+| Groups | Full band 24 with padding 8 and gap 7, or label and rule 18 with top margin 6 and line 1 |
+| Frame | Single unfilled 1 outline, padding 12 top and 10 otherwise, legend at left 8 and top −8 |
+| Forms | Padding 16, row minimum 26, pitch 32, label column 130 shared per pane, label gap 10 |
+| Narrow forms | Stacked label 12/16 with gap 4. Two-column form grid gap 10 vertically and 12 horizontally |
+| Readouts | Key/value row 22 with bottom line and unit slot 44. Validation message 12/16 below its field |
+| Data | Table header 26, row 24, both padded 8 horizontally. List, tree and menu items 24, padding 10, gap 8 |
+| Hierarchy | Tree inset 18 per level. Retain the existing TreeView tracing guidelines, ancestry, disclosure and selection behavior |
+
+Use at most a band then a rule for ordinary grouping. Use a tab or pane for
+deeper groups in stock compositions. Keep forms flush left. No generic nested
+cards, gutters, floating cards or pane shadows. Only menus and dialogs cast
+shadows. This places no depth restriction on an application's data or tree.
+
+### Roles and feedback
+
+**INV-012-DESKTOP-INK.** Hex values denote encoded sRGB. Use the existing
+conversion once. Broad surfaces are flat.
+
+| Role | Values in role order |
+| --- | --- |
+| Workspace, outer bars, pane header | #111213, #1c1d1f, #1f2022 |
+| Panel, band, data well, field, dropdown, button, toolbar/action bar | #26282a, #303234, #17181a, #1b1c1e, #34363a, #3b3d40, #222325 |
+| Table row, even row, editable, group | #212224, #242527, #1b1c1e, #2b2d2f |
+| Seam, strong line, field border, button border | #3a3c3f, #4b4e51, #505357, #56595d |
+| Row line, header right, readout line, section top and bottom | #2c2e30, #3d3f42, #303234, #3d3f42, #1d1e20 |
+| Text primary, secondary, units and hints, disabled, section | #e3e5e7, #a6aaae, #7b7f83, #5c5f62, #c3c6c9 |
+| Selection, leading inset 3, text highlight and foreground | #3c4247, #d5d8da, #3f6a80, #ffffff |
+| Menu, edge, separator | #2e3033, #62666a, #45484b |
+| Critical, text, tint, error edge and field | #c8372f, #f08078, #4a2422, #e0524a, #2a1c1c |
+| Warning, text, tint, warning edge and field, on amber | #e0a526, #eab648, #45381c, #c9962a, #27221a, #1a1405 |
+| Healthy, text, tint, tag and edge | #62b077, #7cc48f, #25382b, #222f26, #3f7a4f |
+| Advisory, tag text, tag and edge | #7fb0c8, #9ccbe0, #22303a, #4d7387 |
+
+**INV-012-DESKTOP-STATE.** Keep state facts independent. Reserve #86c1dc
+for eligible focus and pending changes. Focus outline 2 with offset 1,
+or field edge and one additional ring with field face #161718. Bound it
+within the resident extent when required. Keep Capture distinguishable by
+the existing owner mark or a separate fine inset, without a second focus
+owner. Respect HAL-328 cue eligibility and pointer suppression, selector
+projection and integrated cell ownership. Pending uses a leading 3 bar
+and field inset 5. Caret 1 by 15 in primary ink at Regular. Selection,
+checked, open and pressed remain legible without impersonating focus.
+Never rely on color alone for meaning. Preserve availability, value,
+hover, edit, keyboard, capture, routing, damage and accessibility behavior.
+
+### Controls
+
+**INV-012-DESKTOP-CONTROLS.** Radius 2 for controls, 1 for checks,
+chips and tags. Joined neighbors share one edge (overlap 1) with only
+outer corners rounded. Keep explicit alternative appearances.
+
+* Button padding 12 and gap 6. Top inset white at 6%. Hover #474a4d
+  with #6c7074 edge. Press #2a2c2e with a black inset at 50%, offset 1
+  and depth 2. Disabled #2d2f31 with seam edge and disabled ink, no relief.
+  Icon button square at the control height. Flat rests transparent with
+  secondary ink. Toggled #4a5056 with #8a9096 edge.
+* Primary #b9bec2 with #cfd3d6 edge and #121314 ink, hover #d3d7da,
+  pressed #9a9fa3. Destructive #4a2624 with #b8483f edge and #f4a59f
+  ink, hover #5e2c29 with #d65a50 edge. Confirm danger uses critical
+  fill, error edge and white ink. Application intent is explicit.
+* Field padding 7 and gap 6, hover edge #7a7e82, press #141516,
+  disabled #242527 with #36383a edge. Read-only text value has only
+  a dashed #45484b underline where a readout is appropriate. Text area
+  padding 5 vertical and 7 horizontal, line 18. Numeric content aligns
+  right, unit size 12 in a stable slot about 28. Spinner stepper 16
+  with strong left rule, band fill and 7 by 4 arrows.
+* Checkbox and radio indicator 14 with #7a7e82 edge, hover #c0c4c8,
+  checked #bcc1c5 with #151617 mark and radio dot 8. Switch 30 by 16,
+  square knob 10, inset 2 inside edge. On #bcc1c5 with #1b1c1e knob.
+* Segments use padding 10, dividers #45484b, active #5b6268 with white
+  semibold ink and a 2 bottom bar #d5d8da. Active tab uses panel fill
+  with a 2 top bar #d5d8da.
+* Slider track 4 in #151617 with 1 ring #45484b, extent #9a9fa3,
+  rectangular thumb 8 by 16 in #d5d8da. Preserve established thumb
+  center, mapping, hit target, interpolation and active endpoint order.
+  Rotate axes for vertical movement. Progress 6. Range readout 10
+  with normal zone #4a4e52 and marker 3 in #f0f2f3.
+* Menu vertical inset 3, separator 1 with vertical margin 3, shadow
+  black at 60% with vertical offset 6 and blur 16. Tooltips use a
+  quiet outlined well. Preserve placement, dismissal and focus return.
+* Edit cell #141516 with inset ring 2. Pending bar 3. Numeric columns
+  align right. Limit violation pairs a critical or amber face with
+  semibold ink and a triangle. Retain grid continuity and clipping.
+* Tags and chips 18 high with padding 6. Alarm tags alone can use solid
+  alarm fills. Offline edge dashed. Chip uses button fill. Status square
+  8. Priority badge 16 with a number and square, octagon or advisory
+  ring of width 1.5. Banner minimum 30 with padding 4 by 10 and gap 10,
+  solid alarm or tinted with leading bar 3.
+
+**INV-012-DESKTOP-TYPE.** The Dark target uses IBM Plex Sans with tabular
+digits, body 13/18 weight 400, values and buttons 500, titles and primary
+actions 600, alarm numerals 700. Units 12/16–17. Caps 11/14 weight 600,
+tracking .06em, tag .04em. Readout 30/32 weight 500 at −.01em or 20/24.
+Mono uses IBM Plex Mono 12. Top title 15 weight 600, column heading 12
+weight 500 in secondary ink. Line icons use stroke 1.8, square caps and
+miter joins. Respect authored fonts, platform fallback, script coverage,
+HAL-092A and the actual available faces. Do not label fallback as Plex.
+
+**REQ-012-DESKTOP-PROOF.** Qualify each changed family through real stock
+construction, layout and paint, including applicable state transitions,
+custom and Light controls, scale and clipping, and actual renderer and
+native presentation. Retain working examples. A token test or hand-painted
+facsimile alone cannot establish consumer coverage.
+
+## Stock Dark control height and font fit (2026-12-29)
+
+**Status: Adopted / Binding.** For the three measured Dark presets the
+regular unoverridden vertical control padding is a reserve within the
+declared height. Let content be the existing canonical control line height
+including actual metric and baseline fit, or the larger actual content
+requirement. Use the greater of the declared control height and content
+as the natural height. The symmetric vertical content inset is half the
+remaining nonnegative space. Respect parent constraints. Apply the same
+calculation to intrinsic sizing, final layout, editor viewport, icon and
+text alignment and control groups. Reuse this stock rule across the
+affected controls. Preserve text fit and the canonical baseline exactly
+once. Keep the existing additive padding path for explicit padding and
+typography, Light, custom geometry and Intermediate30. No paint-time size
+correction. Prove actual mounted heights of 22, 26 and 30 with fitting
+stock content and separate real growth for oversize authored content.

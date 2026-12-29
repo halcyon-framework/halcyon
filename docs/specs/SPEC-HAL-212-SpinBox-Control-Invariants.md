@@ -309,3 +309,25 @@ tree-owned embedded TextField supplies its normal content, never a
 second independent outer shell. Existing region allocations, three
 semantic roles and precise hit testing remain unchanged. INV-D4
 continues to govern unaffected Dark and CellIntegrated presentation.
+
+## Stock Dark desktop stepper (2026-12-29)
+
+**Status: Adopted / Binding.** For stock Dark standalone SpinBox, the
+HAL-012 desktop stepper is one trailing 16 logical pixel column inside
+the numeric assembly. This replaces the earlier INV-D4 allocation and
+seam recipe in that scope. Reserve the value region to its left. Split
+the stepper into upper Increment and lower Decrement halves. The shared
+midpoint belongs to Decrement. Keep arrow centers and all hit regions
+inside their actual allocation, including under narrow constraints. Keep
+one outer shell, a single vertical separator, one local horizontal rule
+and 7 by 4 arrows. Retain the actual owner for value focus and Capture.
+Right-align the displayed value and the real resident editor with the
+same inset. Preserve scrolling of overlong input.
+
+Use the same layout-owned regions for editor allocation, display,
+pointer, hover, touch and cursor feedback. Keep three exact logical
+targets and the label exclusion. A live palette switch must update
+geometry and editing alignment together without replacing the editor.
+Preserve existing explicit alternatives, Light and CellIntegrated
+geometry and divider ownership, decimal and integer editing behavior,
+keyboard steps, clamp, cancellation and exactly-once emission.

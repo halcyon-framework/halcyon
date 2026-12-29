@@ -131,7 +131,8 @@ pub struct GroupBox {
     /// Retained public padding data; direct assignment alone does not set effective padding.
     ///
     /// Layout uses the override installed by [`Self::with_padding`] or
-    /// [`Self::with_edge_padding`], otherwise the theme's medium padding.
+    /// [`Self::with_edge_padding`]. Otherwise it uses the stock Dark frame
+    /// insets or the theme's medium padding.
     pub padding: Padding,
 
     /// Explicit paint-stroke multiplier, used only when [`Self::border_color`] is `Some`.
@@ -271,8 +272,14 @@ impl GroupBox {
         self
     }
 
-    fn resolved_padding(&self, theme_padding: f32) -> Padding {
-        self.padding_override.unwrap_or_else(|| Padding::all(theme_padding))
+    fn resolved_padding(&self, theme: &Theme) -> Padding {
+        self.padding_override.unwrap_or_else(|| {
+            if self.uses_recessed_appearance(theme) && theme.stock_dark_pane_padding() {
+                Padding::new(12.0, 10.0, 10.0, 10.0)
+            } else {
+                Padding::all(theme.padding.m)
+            }
+        })
     }
 
     fn uses_recessed_appearance(&self, theme: &Theme) -> bool {
@@ -315,7 +322,7 @@ impl GroupBox {
             .shape_styled(&self.label, self.legend.style.as_ref(), self.legend.font_size)
             .unwrap_or_else(|_| cx.text_engine.shape(&self.label, self.legend.font_size));
         cx.text_engine
-            .draw(&run, text_x, text_y, self.label_color.unwrap_or(cx.theme.colors.typography.primary), GROUPBOX_LABEL_TEXT_LAYER, cx.scene);
+            .draw(&run, text_x, text_y, self.label_color.unwrap_or_else(|| cx.theme.desktop_section_ink()), GROUPBOX_LABEL_TEXT_LAYER, cx.scene);
         cx.scene.end_clip();
     }
 }
@@ -334,8 +341,9 @@ impl Widget for GroupBox {
         // INV-GEOM-SYNC-LEGEND: Prepare effective content insets and legend geometry in Layout.
         // Padding uses the explicit override or theme; border reservation remains theme-owned.
         // The configured font size stays live, and Paint consumes the prepared legend geometry.
-        let padding = self.resolved_padding(cx.theme.padding.m);
+        let padding = self.resolved_padding(cx.theme);
         let border_thickness = cx.theme.borders.b1;
+        let desktop = cx.theme.is_dark() && self.uses_recessed_appearance(cx.theme);
 
         // 1. Measure the configured legend size; Paint uses these same metrics.
         let label_font_size = self.label_size;
@@ -358,6 +366,7 @@ impl Widget for GroupBox {
         let label_height = metrics.line_height.max(glyph_height + 2.0 * cx.theme.typography.baseline_offset.abs());
         let text_top = compute_control_text_baseline_y(label_height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset) - metrics.ascent;
         let frame_center_y = text_top + glyph_height * 0.5;
+        let default_desktop_insets = desktop && self.padding_override.is_none() && cx.theme.stock_dark_pane_padding();
         self.legend = LegendLayout {
             font_size: label_font_size,
             style,
@@ -365,9 +374,9 @@ impl Widget for GroupBox {
             height: glyph_height,
             frame_center_y,
             text_top_y: text_top,
-            margin_left: padding.left,
-            gap: cx.theme.spacing.s,
-            radius: if self.border_color.is_some() {
+            margin_left: if default_desktop_insets { 6.0 } else { padding.left },
+            gap: if default_desktop_insets { 2.0 } else { cx.theme.spacing.s },
+            radius: if desktop || self.border_color.is_some() {
                 0.0
             } else {
                 cx.theme.chrome_radius(ControlChromeCategory::SectionContainer, cx.theme.radii.xs, false)
@@ -456,9 +465,15 @@ impl Widget for GroupBox {
         // Keep the neutral section rule thin; an explicit border retains its thickness.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let rule_height = if self.border_color.is_some() { (self.border_thickness * one_px).max(one_px) } else { one_px };
-
         let is_dark = cx.theme.is_dark();
+        let desktop = is_dark && self.uses_recessed_appearance(cx.theme);
+        let rule_height = if desktop {
+            snap_to_physical(1.0, scale).max(one_px)
+        } else if self.border_color.is_some() {
+            (self.border_thickness * one_px).max(one_px)
+        } else {
+            one_px
+        };
         let border_color = self.border_color.unwrap_or(cx.theme.colors.borders.default);
         let border_y = rect.y + self.legend.frame_center_y - rule_height * 0.5;
 
@@ -489,7 +504,7 @@ impl Widget for GroupBox {
             gap_start + self.legend.gap
         };
 
-        if self.legend.style.is_some() {
+        if self.legend.style.is_some() && !desktop {
             let (start, end) = if self.label.is_empty() { (bx, bx) } else { (gap_start, gap_end) };
             let recipe = cx.theme.recessed_group_box();
             paint_recessed_frame(cx, frame, start, end, &recipe);
@@ -498,7 +513,8 @@ impl Widget for GroupBox {
                 cx.scene.push_rounded_rect(frame, bg_color, corners, GROUPBOX_BACKGROUND_LAYER, cx.scene_key);
             }
             // Retain the caption opening without painting an eraser over the frame.
-            for clip in frame_clips(frame, gap_start, gap_end, rule_height) {
+            let (start, end) = if desktop && self.label.is_empty() { (bx, bx) } else { (gap_start, gap_end) };
+            for clip in frame_clips(frame, start, end, rule_height) {
                 if clip.width > 0.0 && clip.height > 0.0 {
                     cx.scene.begin_clip(clip, None);
                     cx.scene.push_border_rounded_rect(frame, border_color, rule_height, corners, 4, cx.scene_key);

@@ -195,21 +195,22 @@ density does not replace these allocations or scale the entire window.
 
 ## Theme defaults and density
 
-Starting with the `0.299.0-beta` source checkout, an ordinary App opens in
-graphite Dark. Leave the theme unset to use it. To start in Light, pass
+An ordinary App opens in Halcyon Dark. Leave the theme unset to use it.
+Passing `Theme::dark()` selects the same stock regular recipe. To start in Light, pass
 `Theme::light()` to `AppConfig::with_theme`. An explicit product theme or
 system-following choice still controls the application's appearance.
 
-Dark uses flat value wells, raised controls and section headers with narrow
-directional edges. Steel blue distinguishes values and keyboard cues.
-Standard Buttons use this material directly. Selecting `SdfV3` explicitly
-still requests the existing optical profiles. See the [stock Dark
-amendment](../specs/SPEC-HAL-012-Theming.md#stock-graphite-dark-defaults-2026-12-28).
-
-In stock Dark, silver thumbs stand out against the track. A light upper
-edge marks the parts you press, while the value well has a dark upper
-edge and a lighter lower lip. Field captions use secondary text so the
-value is easier to pick out.
+The `0.303.0-beta` stock Dark desktop recipe uses neutral workspace,
+panel and field surfaces. Standard Buttons have a fine upper highlight at
+rest and an inset shade when pressed. A selected segment has a light bottom
+bar. Slider tracks have a neutral extent and rectangular thumbs within the
+existing hit targets. Eligible keyboard focus uses a cyan outline, while
+Capture uses a separate neutral cue. A standalone stock Dark SpinBox
+keeps its value and editor right-aligned beside one trailing stepper.
+The upper half increments and the lower half decrements.
+Field captions use secondary ink.
+Selecting `SdfV3` explicitly still requests the existing optical profiles.
+See the [Halcyon Dark amendment](../specs/SPEC-HAL-012-Theming.md#halcyon-dark--stock-desktop-presentation-2026-12-29).
 
 For a separate caption, import `LabelColorRole` from
 `halcyon::widgets::label` and use
@@ -230,22 +231,27 @@ for captions alongside actual values.
 | `Theme::dark_with_density(density)` | Dark theme with the supplied density. |
 | `DensityMode::default()` | `Regular`. |
 
-The current enum has four variants: `Compact`, `Regular`, `Comfortable`
-and `Intermediate30`. A density selects a control/layout recipe; it is not
-a global geometric scale or a guarantee that every control has one common
-height.
+In stock Dark these nominal sizes are in logical pixels. Content and
+explicit metrics can require a larger allocation.
 
-`Theme::set_density` updates the density field and recomputes `geometry`,
-`spacing` and `list_geom` through their existing recipes. It uses the
-theme's typography and preserves the other configuration fields, including
-Button material policy. Changing a local Theme value alone does not publish
-that value to an already running application.
+| Density | Control height | Data row height | Text size | Row gap | Pane padding |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compact | 22 | 20 | 12 | 4 | 8 |
+| Regular | 26 | 24 | 13 | 6 | 12 |
+| Comfortable | 30 | 28 | 14 | 8 | 16 |
 
-Sources: [DensityMode and Theme](../../src/core/theme.rs), including
-`DensityMode` at line 50, stock constructors at lines 3435–3490,
-`set_density` at line 3510 and `Default for Theme` at line 3686.
-These locations refer to the recorded source revision, not a claim that the
-line numbers remain stable after later edits.
+With stock geometry and typography, these control heights include the
+vertical padding reserve. Controls grow when their measured content needs
+more room. Explicit padding and typography retain their additive sizing.
+See the [stock Dark control fit rule](../specs/SPEC-HAL-012-Theming.md#stock-dark-control-height-and-font-fit-2026-12-29).
+
+`Intermediate30` remains a separate recipe, and Light keeps its own
+measurements. `Theme::set_density` rebuilds geometry and spacing. For stock
+Dark it also updates each typography metric that still matches the previous
+stock recipe. Divergent typography values and the selected Button material
+remain in effect. Publish the changed theme through the application context
+to apply it to a running application. See [the Theme owner](../../src/core/theme.rs)
+and [its stock Dark inputs](../../src/core/theme/graphite.rs).
 
 ## What the Theme contains
 

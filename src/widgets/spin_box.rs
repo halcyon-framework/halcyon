@@ -21,10 +21,10 @@ use crate::{
     core::{
         animation::{Animation, Easing, TransitionHandle},
         composite_text_edit::{CompositeEditOperation, CompositeEditReply, CompositeEditorId},
-        event::{Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind},
+        event::{Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind, PointerType},
         layout::{Constraints, LayoutResult},
-        math::{RectF, Size, snap_to_physical},
-        paint::{LAYER_CONTENT, RoundedCorners, ZIndex},
+        math::{Point, RectF, Size, snap_to_physical},
+        paint::{Color, LAYER_CONTENT, RoundedCorners, ZIndex},
         paragraph::TextAlign,
         text_engine::compute_control_text_baseline_y,
         theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
@@ -177,6 +177,33 @@ enum HitRegion {
     Increment,
 }
 
+/// Local logical geometry published together by the SpinBox layout owner.
+#[derive(Default)]
+struct SpinBoxLayout {
+    width:            f32,
+    control:          RectF,
+    value:            RectF,
+    increment:        RectF,
+    decrement:        RectF,
+    trailing_stepper: bool,
+}
+
+impl SpinBoxLayout {
+    fn hit_region(&self, x: f32, y: f32) -> Option<HitRegion> {
+        let hits = |region: RectF| region.height > 0.0 && x >= region.x && x < region.right() && y >= region.y && y <= region.bottom();
+        // The shared midpoint belongs to Decrement (SPEC-HAL-212).
+        if hits(self.decrement) {
+            Some(HitRegion::Decrement)
+        } else if hits(self.increment) {
+            Some(HitRegion::Increment)
+        } else if hits(self.value) {
+            Some(HitRegion::Value)
+        } else {
+            None
+        }
+    }
+}
+
 /// Integer editor with decrement, numeric-value and increment regions.
 ///
 /// [`Self::new`] and `Default` start at zero with step one, no bounds, no label
@@ -217,18 +244,8 @@ pub struct SpinBox {
     /// Interned application key and writer; emission uses the existing f32 channel.
     binding: Option<(BindingKey, ChangeWriter)>,
 
-    /// Layout-computed bounds used by local hit testing.
-    layout_bounds: Size,
-
-    /// Layout-owned button width, available without theme access during input.
-    cached_button_width: f32,
-
-    /// Total numeric control width, excluding the label.
-    cached_control_width: f32,
-
-    /// Final value-region width used by paint, rather than the theme width hint.
-    /// SPEC-PM-009 keeps layout as the geometry owner.
-    cached_value_width: f32,
+    /// SPEC-PM-009 keeps the value and both step targets in the layout owner.
+    regions: SpinBoxLayout,
 
     /// Layout-observed input font size for event-time operations.
     cached_font_size: f32,
@@ -241,6 +258,10 @@ pub struct SpinBox {
 
     /// Current engine-projected hover amount; never a numeric value transition.
     hover: NumericHover,
+
+    /// The pointer's current step target and the last target during fade out.
+    hovered_step:      Option<HitRegion>,
+    last_hovered_step: Option<HitRegion>,
 
     /// Host hover fact used by the integrated appearance.
     cell_hovered: bool,
@@ -287,8 +308,8 @@ impl SpinBox {
 
     /// Select the shared finite text/caret presentation before mounting.
     ///
-    /// The real integer editor remains centered. This construction choice does
-    /// not animate numeric values or grant left-aligned text-motion behavior.
+    /// The real integer editor follows the host's layout alignment. This choice
+    /// retains the existing numeric-value and text-motion contracts.
     ///
     /// # Panics
     ///
@@ -303,6 +324,7 @@ impl SpinBox {
     pub(crate) fn composite_seed(&self) -> CompositeEditorSeed {
         let mut seed = self.editing_field.construction_seed();
         seed.text = self.value_text.clone();
+        seed.stepper_align = Some(TextAlign::Right);
         seed.palette = crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
         seed
     }
@@ -398,15 +420,14 @@ impl SpinBox {
             value_text:                  String::new(),
             on_value_changed:            None,
             binding:                     None,
-            layout_bounds:               Size::zero(),
-            cached_button_width:         0.0,
-            cached_control_width:        0.0,
-            cached_value_width:          0.0,
+            regions:                     SpinBoxLayout::default(),
             // INV-CONSTRUCTOR-FALLBACK: synced from theme in layout()
             cached_font_size:            13.0,
             cached_text_field_padding_x: 0.0,
             pressed_region:              None,
             hover:                       NumericHover::default(),
+            hovered_step:                None,
+            last_hovered_step:           None,
             cell_hovered:                false,
             focus_t:                     Cell::new(0.0),
             focus_anim:                  Cell::new(None),
@@ -653,22 +674,79 @@ impl SpinBox {
         self.update_value_text();
     }
 
-    /// Classify local X within the cached numeric control, excluding the label (INV-D2).
-    fn hit_region(&self, local_x: f32) -> Option<HitRegion> {
-        if local_x < 0.0 {
-            return None;
-        }
-
-        if local_x < self.cached_button_width {
-            Some(HitRegion::Decrement)
-        } else if local_x >= self.cached_control_width - self.cached_button_width && local_x < self.cached_control_width {
-            Some(HitRegion::Increment)
-        } else if local_x < self.cached_control_width {
-            Some(HitRegion::Value)
-        } else {
-            None
+    fn set_step_hover(&mut self, cx: &mut EventContext, region: Option<HitRegion>) {
+        let step = region.filter(|region| *region != HitRegion::Value);
+        if step != self.hovered_step {
+            self.hovered_step = step;
+            cx.invalidate_paint();
         }
     }
+
+    fn paint_trailing_stepper(&self, cx: &mut PaintContext, origin: Point, face: RectF, radius: f32, band: Color, pressed_fill: Option<Color>) {
+        let theme = cx.theme;
+        let snap = |value| snap_to_physical(value, cx.scale_factor);
+        let x = snap(origin.x + self.regions.increment.x).max(face.x);
+        let column = RectF::new(x, face.y, face.right() - x, face.height);
+        if column.width <= 0.0 || column.height <= 0.0 {
+            return;
+        }
+
+        let midpoint = snap(origin.y + self.regions.decrement.y).clamp(column.y, column.bottom());
+        let stroke = snap(1.0).max(cx.one_px()).min(column.width);
+        let hover_fill = band.lerp(theme.colors.controls.background_hover, self.hover.value);
+        let arrow_ink = if self.state.disabled { theme.disabled_control_ink() } else { theme.colors.typography.primary };
+        let hot_step = if self.cell_hovered { self.hovered_step } else { self.last_hovered_step };
+        let rows = [
+            (HitRegion::Increment, self.regions.increment, column.y, midpoint, -1.0),
+            (HitRegion::Decrement, self.regions.decrement, midpoint, column.bottom(), 1.0),
+        ];
+
+        cx.scene.begin_clip(face, Some(RoundedCorners::uniform(radius)));
+        cx.scene.push_rect(column, band, LAYER_CONTENT + 4, None);
+        for (region, allocated, top, bottom, direction) in rows {
+            let row = RectF::new(column.x, top, column.width, bottom - top);
+            if row.height <= 0.0 {
+                continue;
+            }
+            if let Some(fill) = pressed_fill.filter(|_| self.pressed_region == Some(region)) {
+                cx.scene.push_rect(row, fill, LAYER_CONTENT + 4, None);
+            } else if !self.state.disabled && hot_step == Some(region) && self.hover.value > 0.0 {
+                cx.scene.push_rect(row, hover_fill, LAYER_CONTENT + 4, None);
+            }
+
+            let allocated = allocated.translate(origin.x, origin.y);
+            let center = allocated.center();
+            if let Some(mark) = allocated.intersection(&row) {
+                let half_width = 3.5_f32.min(center.x - mark.x).min(mark.right() - center.x);
+                let half_height = 2.0_f32.min(center.y - mark.y).min(mark.bottom() - center.y);
+                paint_step_arrow(cx, center, half_width, half_height, direction, arrow_ink, LAYER_CONTENT + 6);
+            }
+        }
+
+        // The horizontal rule stops at the single vertical seam.
+        if face.x < column.x {
+            cx.scene
+                .push_rect(RectF::new(column.x, column.y, stroke, column.height), theme.colors.borders.strong, LAYER_CONTENT + 5, None);
+        }
+        let rule = RectF::new(column.x + stroke, midpoint, column.width - stroke, stroke.min(column.bottom() - midpoint));
+        if midpoint > column.y && rule.width > 0.0 && rule.height > 0.0 {
+            cx.scene.push_rect(rule, theme.desktop_separator(), LAYER_CONTENT + 5, None);
+        }
+        cx.scene.end_clip();
+    }
+}
+
+fn paint_step_arrow(cx: &mut PaintContext, center: Point, half_width: f32, half_height: f32, direction: f32, ink: Color, layer: ZIndex) {
+    if half_width <= 0.0 || half_height <= 0.0 {
+        return;
+    }
+    let base_y = center.y - direction * half_height;
+    let mut arrow = crate::renderer::path::Path::new();
+    arrow.move_to(center.x - half_width, base_y);
+    arrow.line_to(center.x + half_width, base_y);
+    arrow.line_to(center.x, center.y + direction * half_height);
+    arrow.close();
+    cx.scene.push_path(arrow, ink, layer, None);
 }
 
 impl Default for SpinBox {
@@ -691,17 +769,13 @@ impl Widget for SpinBox {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.spin_box;
         let integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
-        let control_budget = if integrated && constraints.max_width.is_finite() {
-            let label = self
-                .label
-                .as_ref()
-                .map_or(0.0, |text| cx.text_engine.measure(text, cx.theme.typography.font_size).0 + geom.label_gap);
-            Some((constraints.max_width - label).max(0.0))
-        } else {
-            None
-        };
+        let stepper_width = cx.theme.desktop_spin_stepper_width().filter(|_| !integrated);
+        let label_extent = self
+            .label
+            .as_ref()
+            .map_or(0.0, |text| cx.text_engine.measure(text, cx.theme.typography.font_size).0 + geom.label_gap);
+        let control_budget = (integrated && constraints.max_width.is_finite()).then(|| (constraints.max_width - label_extent).max(0.0));
 
-        let button_width = control_budget.map_or(geom.button_width, |width| geom.button_width.min(width * 0.5));
         let height_font_size = if self.label.is_some() {
             cx.theme.typography.input_font_size.max(cx.theme.typography.font_size)
         } else {
@@ -709,7 +783,13 @@ impl Widget for SpinBox {
         };
         let metrics = cx.text_engine.font_metrics(height_font_size);
         let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
-        let height = geom.height.max(line_height + 2.0 * cx.theme.geometry.text_field.padding_y);
+        let stock_fit = cx
+            .theme
+            .spin_control_fit()
+            .filter(|_| !integrated && height_font_size == cx.theme.typography.input_font_size);
+        let height = stock_fit
+            .map_or(geom.height.max(line_height + 2.0 * cx.theme.geometry.text_field.padding_y), |fit| fit.natural_height(line_height))
+            .clamp(constraints.min_height, constraints.max_height);
 
         // Choose a formatted endpoint by byte length (upper wins ties), or
         // the cached value when unbounded. Measure only that choice, then apply
@@ -734,34 +814,48 @@ impl Widget for SpinBox {
         };
         let floor_w = cx.text_engine.measure("999", font_size).0;
         let natural_value_width = (widest_text_w + padding_x * 2.0).max(floor_w + padding_x * 2.0).max(geom.value_width);
-        let value_width = control_budget.map_or(natural_value_width, |width| (width - 2.0 * button_width).max(0.0));
-
-        let control_width = button_width + value_width + button_width;
-
-        // Cache geometry for handle_event (no theme access in EventContext).
-        self.cached_button_width = button_width;
-        self.cached_control_width = control_width;
-        self.cached_value_width = value_width;
+        let (control_width, value, increment, decrement) = if let Some(stepper_width) = stepper_width {
+            let width = (natural_value_width + stepper_width).min(constraints.max_width);
+            // A narrow allocation still gives both the editor and stepper a share.
+            let stepper = stepper_width.min(width * 0.5);
+            let value_width = width - stepper;
+            let midpoint = height * 0.5;
+            (
+                width,
+                RectF::new(0.0, 0.0, value_width, height),
+                RectF::new(value_width, 0.0, stepper, midpoint),
+                RectF::new(value_width, midpoint, stepper, height - midpoint),
+            )
+        } else {
+            let button_width = control_budget.map_or(geom.button_width, |width| geom.button_width.min(width * 0.5));
+            let value_width = control_budget.map_or(natural_value_width, |width| (width - 2.0 * button_width).max(0.0));
+            let increment_x = button_width + value_width;
+            (
+                increment_x + button_width,
+                RectF::new(button_width, 0.0, value_width, height),
+                RectF::new(increment_x, 0.0, button_width, height),
+                RectF::new(0.0, 0.0, button_width, height),
+            )
+        };
+        let size = Size::new((control_width + label_extent).min(constraints.max_width), height);
+        if self.regions.trailing_stepper != stepper_width.is_some() {
+            self.hovered_step = None;
+            self.last_hovered_step = None;
+        }
+        self.regions = SpinBoxLayout {
+            width: size.width,
+            control: RectF::new(0.0, 0.0, control_width, height),
+            value,
+            increment,
+            decrement,
+            trailing_stepper: stepper_width.is_some(),
+        };
         self.cached_font_size = font_size;
         self.cached_text_field_padding_x = padding_x;
 
-        let mut total_width = control_width;
+        self.editing_field.layout(cx, Constraints::tight(value.size()), value.x, value.y);
 
-        // Add the owned caption after the numeric control.
-        if let Some(label_text) = &self.label {
-            let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-            total_width += geom.label_gap + text_width;
-        }
-
-        let width = total_width.min(constraints.max_width);
-        let height = height.clamp(constraints.min_height, constraints.max_height);
-        self.layout_bounds = Size::new(width, height);
-
-        let tf_constraints = Constraints::tight(Size::new(value_width, height));
-        self.editing_field.layout(cx, tf_constraints, button_width, 0.0);
-
-        LayoutResult::fit(self.layout_bounds)
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -780,19 +874,19 @@ impl Widget for SpinBox {
         let theme = cx.theme;
         let geom = &theme.geometry.spin_box;
 
-        // SPEC-PM-009: all paint geometry read from the layout cache.
-        // geom.* is only the theme input; layout owns the final values.
-        let button_width = self.cached_button_width;
-        let value_width = self.cached_value_width;
-        let control_width = self.cached_control_width;
+        // SPEC-PM-009: derive physical edges from the laid-out regions.
+        let control = self.regions.control.translate(rect.x, rect.y);
+        let field_rect = self.regions.value.translate(rect.x, rect.y);
+        let increment = self.regions.increment.translate(rect.x, rect.y);
+        let decrement = self.regions.decrement.translate(rect.x, rect.y);
 
         // Snap the cached control edges to the physical grid for painting.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let bx = snap_to_physical(rect.x, scale);
-        let by = snap_to_physical(rect.y, scale);
-        let br = snap_to_physical(rect.x + control_width, scale);
-        let bb = snap_to_physical(rect.y + rect.height, scale);
+        let bx = snap_to_physical(control.x, scale);
+        let by = snap_to_physical(control.y, scale);
+        let br = snap_to_physical(control.right(), scale);
+        let bb = snap_to_physical(control.bottom(), scale);
         let bh = bb - by;
 
         let disabled = self.state.disabled;
@@ -821,9 +915,9 @@ impl Widget for SpinBox {
         let field_radius = theme.chrome_radius(ControlChromeCategory::RecessedEditable, theme.geometry.text_field.radius, false);
 
         // The layout cache supplies the three zone widths.
-        let dec_x = bx;
-        let val_x = snap_to_physical(rect.x + button_width, scale);
-        let inc_x = snap_to_physical(rect.x + button_width + value_width, scale);
+        let dec_x = snap_to_physical(decrement.x, scale);
+        let val_x = snap_to_physical(field_rect.x, scale);
+        let inc_x = snap_to_physical(increment.x, scale);
         let dec_w = val_x - dec_x;
         let inc_w = br - inc_x;
 
@@ -831,13 +925,28 @@ impl Widget for SpinBox {
         let defaults = theme.stock_material_colors();
         let perimeter = !cell_integrated && theme.is_dark() && theme.ordinary_control_focus() && theme.has_input_surface_recipe(&field_style);
         let shell_style = if perimeter { theme.ordinary_input_chrome(field_state) } else { theme.input_chrome(button_state) };
-        let recipe = (!cell_integrated
+        let recipe = (!self.regions.trailing_stepper
+            && !cell_integrated
             && theme.colors.controls.background == defaults.controls.background
             && theme.colors.surfaces.content == defaults.surfaces.content)
             .then(|| theme.input_surface_recipe(&shell_style))
             .flatten();
 
-        if cell_integrated {
+        let emphasized = matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured);
+        if self.regions.trailing_stepper {
+            let bounds = RectF::new(bx, by, br - bx, bh);
+            let (face, radius, band) = if perimeter {
+                let (face, radius) = crate::widgets::text_field::paint_desktop_input_shell(
+                    cx, bounds, theme.geometry.text_field.radius, shell_style.chrome, emphasized, 0,
+                );
+                let band = if disabled { field_style.affordance } else { theme.colors.surfaces.level2 };
+                (face, radius, band)
+            } else {
+                let (face, radius) = crate::widgets::text_field::paint_bounded_input_surface(cx, bounds, &field_style, emphasized, None);
+                (face, radius, button_bg)
+            };
+            self.paint_trailing_stepper(cx, rect.pos(), face, radius, band, pressed_bg);
+        } else if cell_integrated {
             cx.scene.begin_clip(rect, None);
             cx.scene.push_rect(rect, field_chrome.fill.unwrap_or(theme.colors.surfaces.content), 2, None);
 
@@ -866,9 +975,9 @@ impl Widget for SpinBox {
         } else if let Some(recipe) = &recipe {
             let (face, radius) = crate::widgets::text_field::paint_bounded_input_surface(
                 cx,
-                RectF::new(rect.x, rect.y, control_width, rect.height),
+                control,
                 &shell_style,
-                perimeter && matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured),
+                perimeter && emphasized,
                 Some(recipe),
             );
 
@@ -888,13 +997,18 @@ impl Widget for SpinBox {
                         } else if perimeter && !disabled && self.hover.value > 0.0 {
                             let fill = shell_style.affordance.lerp(theme.colors.controls.background_hover, self.hover.value);
                             cx.scene.push_rect(compartment, fill, LAYER_CONTENT + 4, None);
+                        } else if perimeter && !disabled {
+                            cx.scene.push_rect(compartment, theme.colors.surfaces.level2, LAYER_CONTENT + 4, None);
                         } else {
                             cx.scene.push_gradient_rect(compartment, 0.0, &recipe.affordance, LAYER_CONTENT + 4, None);
                         }
 
-                        let divider = RectF::new(seam, face.y, one_px, face.height);
+                        let seam_width = if perimeter { snap_to_physical(1.0, scale).max(one_px) } else { one_px };
+                        let seam_x = if region == HitRegion::Decrement { val_x - seam_width } else { seam };
+                        let divider = RectF::new(seam_x, face.y, seam_width, face.height);
                         if let Some(divider) = divider.intersection(&compartment) {
-                            cx.scene.push_rect(divider, shell_style.inner_edge, LAYER_CONTENT + 5, None);
+                            let ink = if perimeter { theme.colors.borders.strong } else { shell_style.inner_edge };
+                            cx.scene.push_rect(divider, ink, LAYER_CONTENT + 5, None);
                         }
                     }
                 }
@@ -914,7 +1028,7 @@ impl Widget for SpinBox {
                 }
             }
 
-            if !perimeter && matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured) {
+            if !perimeter && emphasized {
                 let cue = theme.ordinary_input_chrome(field_state).chrome;
                 let padding = theme.geometry.text_field.padding_x;
                 let left = snap_to_physical(val_x + padding, scale).max(face.x);
@@ -957,13 +1071,8 @@ impl Widget for SpinBox {
             }
         }
 
-        if recipe.is_none() {
-            crate::widgets::text_field::paint_input_surface(
-                cx,
-                RectF::new(rect.x + button_width, rect.y, value_width, rect.height),
-                &field_style,
-                matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured),
-            );
+        if recipe.is_none() && !self.regions.trailing_stepper {
+            crate::widgets::text_field::paint_input_surface(cx, field_rect, &field_style, emphasized);
         }
 
         // The integrated path keeps its flat pressed feedback.
@@ -981,68 +1090,64 @@ impl Widget for SpinBox {
             }
         }
 
-        // Symbol colors
-        let sym_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
-        let sym_width = button_width * 0.4;
-        let sym_thickness = 2.0_f32;
-        let symbol_layer = if recipe.is_some() { LAYER_CONTENT + 6 } else { 6 };
+        if !self.regions.trailing_stepper {
+            let sym_color = if disabled { theme.disabled_control_ink() } else { theme.colors.typography.primary };
+            let symbol_layer = if recipe.is_some() { LAYER_CONTENT + 6 } else { 6 };
+            let centers = [decrement.center(), increment.center()];
+            if perimeter {
+                let half_width = 3.5_f32.min(decrement.width * 0.5);
+                let half_height = 2.0_f32.min(control.height * 0.5);
+                for (center, direction) in centers.into_iter().zip([1.0, -1.0]) {
+                    paint_step_arrow(cx, center, half_width, half_height, direction, sym_color, symbol_layer);
+                }
+            } else {
+                let width = decrement.width * 0.4;
+                for center in centers {
+                    cx.scene
+                        .push_rect(RectF::new(center.x - width * 0.5, center.y - 1.0, width, 2.0), sym_color, symbol_layer, None);
+                }
+                let plus = increment.center();
+                cx.scene
+                    .push_rect(RectF::new(plus.x - 1.0, plus.y - width * 0.5, 2.0, width), sym_color, symbol_layer, None);
+            }
+        }
 
-        // Minus symbol in decrement button (centered)
-        let dec_center_x = rect.x + button_width * 0.5;
-        let dec_center_y = rect.y + rect.height * 0.5;
-        cx.scene.push_rect(
-            RectF::new(dec_center_x - sym_width * 0.5, dec_center_y - sym_thickness * 0.5, sym_width, sym_thickness),
-            sym_color,
-            symbol_layer,
-            None,
-        );
-
-        // Plus symbol in increment button (centered)
-        let inc_center_x = rect.x + button_width + value_width + button_width * 0.5;
-        let inc_center_y = rect.y + rect.height * 0.5;
-
-        // Horizontal bar
-        cx.scene.push_rect(
-            RectF::new(inc_center_x - sym_width * 0.5, inc_center_y - sym_thickness * 0.5, sym_width, sym_thickness),
-            sym_color,
-            symbol_layer,
-            None,
-        );
-
-        // Vertical bar
-        cx.scene.push_rect(
-            RectF::new(inc_center_x - sym_thickness * 0.5, inc_center_y - sym_width * 0.5, sym_thickness, sym_width),
-            sym_color,
-            symbol_layer,
-            None,
-        );
-
-        // The host paints centered cached text only while its tree-owned editor is inactive.
+        // While the editor is inactive the host paints its cached value.
         let font_size = theme.typography.input_font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
-        let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
-        let value_region_x = rect.x + button_width;
-        // The fallback focus cue shares these value-region bounds.
-        let field_rect = RectF::new(value_region_x, rect.y, value_width, rect.height);
+        let baseline_y = field_rect.y + compute_control_text_baseline_y(field_rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
 
         if !self.editing {
             let run = cx.text_engine.shape(&self.value_text, font_size);
-            let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
             let text_y = baseline_y - metrics.ascent;
-            let text_x = value_region_x + (value_width - text_w) * 0.5;
-            let value_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
-
-            cx.text_engine.draw(&run, text_x, text_y, value_color, SPIN_BOX_TEXT_LAYER, cx.scene);
+            let value_color = if disabled { theme.disabled_control_ink() } else { theme.colors.typography.primary };
+            if self.regions.trailing_stepper {
+                let padding = self.cached_text_field_padding_x;
+                let viewport = RectF::new(field_rect.x + padding, field_rect.y, field_rect.width - 2.0 * padding, field_rect.height);
+                if viewport.width > 0.0 && viewport.height > 0.0 {
+                    cx.scene.begin_clip(viewport, None);
+                    cx.text_engine.draw(&run, viewport.right() - run.width, text_y, value_color, SPIN_BOX_TEXT_LAYER, cx.scene);
+                    cx.scene.end_clip();
+                }
+            } else {
+                let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
+                let text_x = if perimeter {
+                    field_rect.x + (field_rect.width - text_w - theme.geometry.text_field.padding_x).max(0.0)
+                } else {
+                    field_rect.x + (field_rect.width - text_w) * 0.5
+                };
+                cx.text_engine.draw(&run, text_x, text_y, value_color, SPIN_BOX_TEXT_LAYER, cx.scene);
+            }
         }
 
         // SPEC-HAL-208: Paint label text after control
         if let Some(label_text) = &self.label {
-            let label_x = rect.x + control_width + geom.label_gap;
+            let label_x = control.right() + geom.label_gap;
             let label_clip = if cell_integrated {
                 None
             } else {
-                // The natural numeric control keeps its geometry. Only the
-                // remaining allocated width belongs to the standalone caption.
+                // Only the allocated space after the numeric assembly
+                // belongs to the standalone caption.
                 RectF::new(label_x, rect.y, (rect.right() - label_x).max(0.0), rect.height).intersection(&cx.authoritative_rect_for_paint().unwrap_or(rect))
             };
 
@@ -1065,7 +1170,7 @@ impl Widget for SpinBox {
         }
 
         // Focus ring on the value field area only, not full widget
-        if recipe.is_none() && !cell_integrated && !matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured) {
+        if recipe.is_none() && !self.regions.trailing_stepper && !cell_integrated && !emphasized {
             let focus_t = self.focus_t.get();
             if focus_t > 0.001 {
                 cx.scene.push_border_rounded_rect(
@@ -1101,17 +1206,6 @@ impl Widget for SpinBox {
         // INV-F1: Disabled is absolute.
         if self.state.disabled {
             return false;
-        }
-
-        if let Event::Pointer(pe) = event {
-            if self.pressed_region.is_none()
-                && pe.local_pos.1 >= 0.0
-                && pe.local_pos.1 < self.layout_bounds.height
-                && pe.local_pos.0 < self.layout_bounds.width
-                && self.hit_region(pe.local_pos.0) == Some(HitRegion::Value)
-            {
-                cx.request_cursor(crate::core::event::CursorIcon::Text);
-            }
         }
 
         // If editing, intercept Enter (commit) / Escape (cancel) before any other dispatch.
@@ -1150,8 +1244,17 @@ impl Widget for SpinBox {
         match event {
             Event::Pointer(pe) => {
                 let (local_x, local_y) = pe.local_pos;
-                let inside_y = local_y >= 0.0 && local_y <= self.layout_bounds.height;
-                let region = if inside_y { self.hit_region(local_x) } else { None };
+                let region = self.regions.hit_region(local_x, local_y);
+                if self.regions.trailing_stepper && pe.kind == PointerEventKind::Move && pe.pointer_type != PointerType::Touch {
+                    self.set_step_hover(cx, region);
+                }
+                if self.pressed_region.is_none()
+                    && region == Some(HitRegion::Value)
+                    && local_y < self.regions.control.height
+                    && local_x < self.regions.width
+                {
+                    cx.request_cursor(crate::core::event::CursorIcon::Text);
+                }
 
                 match pe.kind {
                     // Double-click on value area enters edit mode.
@@ -1352,16 +1455,21 @@ impl Widget for SpinBox {
         }
 
         self.cell_hovered = true;
+        // The hover lifecycle owns the Timeline handle. The routed point
+        // chooses which of the laid-out stepper halves uses the sample.
         self.hover.set_hovered(cx, true);
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.cell_hovered = false;
+        self.last_hovered_step = self.hovered_step.take();
         self.hover.set_hovered(cx, false);
     }
 
     fn on_mount(&mut self) {
         self.hover = NumericHover::default();
+        self.hovered_step = None;
+        self.last_hovered_step = None;
         self.focus_t.set(0.0);
         self.focus_anim.set(None);
     }
@@ -1377,11 +1485,11 @@ impl Widget for SpinBox {
     fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
         use crate::core::event::TouchTarget;
 
-        if self.state.disabled || !(0.0..=self.layout_bounds.height).contains(&hit.local_position.y) {
+        if self.state.disabled {
             return None;
         }
 
-        self.hit_region(hit.local_position.x).map(|region| match region {
+        self.regions.hit_region(hit.local_position.x, hit.local_position.y).map(|region| match region {
             HitRegion::Increment => TouchTarget::Increment,
             HitRegion::Decrement => TouchTarget::Decrement,
             HitRegion::Value => TouchTarget::Editor,
@@ -1453,6 +1561,86 @@ mod tests {
     };
 
     #[test]
+    fn spin_box_stock_stepper_respects_narrow_and_explicit_allocations() {
+        fn arrow_bounds(nodes: &[SceneNode], out: &mut Vec<RectF>) {
+            for node in nodes {
+                match node {
+                    SceneNode::Path(path) => out.push(path.path.bounds()),
+                    SceneNode::Clip(clip) => arrow_bounds(&clip.children, out),
+                    _ => {}
+                }
+            }
+        }
+
+        let dark = Theme::dark();
+        let mut recolored = dark.clone();
+        recolored.colors.controls.background = Color::from_hex(0x56362c);
+        let mut explicit = dark.clone();
+        explicit.geometry.spin_box.button_width = 18.0;
+        let intermediate = Theme::dark_with_density(crate::core::theme::DensityMode::Intermediate30);
+        assert_eq!(intermediate.geometry.spin_box.button_width, 26.0);
+        let icons = crate::core::icons::builtin_registry();
+        let mut text = FontManagerTextEngine::new();
+        let mut tree = WidgetTree::new();
+        let spin = tree.create_root(Box::new(SpinBox::new().with_value(7).with_label("Port")), None, 0);
+        let owner = tree.widget_id_for_node(spin).unwrap();
+        let mut harness = RetainedSceneTestHarness::new();
+
+        for (theme, limit, step_width, trailing) in [
+            (&dark, Size::new(300.0, 60.0), 16.0, true),
+            (&dark, Size::new(34.0, 13.0), 16.0, true),
+            (&dark, Size::new(12.0, 6.0), 6.0, true),
+            (&recolored, Size::new(300.0, 60.0), 16.0, true),
+            (&intermediate, Size::new(300.0, 60.0), 26.0, false),
+            (&explicit, Size::new(300.0, 60.0), 18.0, false),
+        ] {
+            tree.mark_subtree_dirty(spin);
+            harness.frame(&mut tree, spin, Constraints::loose(limit), theme, &mut text, &icons);
+            let widget = tree.node(spin).unwrap().widget().as_any().downcast_ref::<SpinBox>().unwrap();
+            let regions = &widget.regions;
+            assert_eq!(regions.increment.width, step_width);
+            assert_eq!(regions.decrement.width, step_width);
+            assert_eq!(regions.trailing_stepper, trailing);
+            let inc = regions.increment.center();
+            let dec = regions.decrement.center();
+            assert_eq!(regions.hit_region(inc.x, inc.y), Some(HitRegion::Increment));
+            assert_eq!(regions.hit_region(dec.x, dec.y), Some(HitRegion::Decrement));
+            assert_eq!(regions.hit_region(regions.control.right(), inc.y), None);
+            assert_eq!(regions.hit_region(inc.x, regions.control.bottom() + 1.0), None);
+            if !trailing {
+                assert_eq!(regions.decrement.x, 0.0);
+                assert_eq!(regions.value.x, step_width);
+                assert_eq!(inc.y, dec.y);
+                continue;
+            }
+
+            assert_eq!(regions.value.x, 0.0);
+            assert_eq!(regions.value.right(), regions.increment.x);
+            assert_eq!(regions.increment.bottom(), regions.decrement.y);
+            assert_eq!(regions.hit_region(dec.x, regions.decrement.y), Some(HitRegion::Decrement));
+            let bounds = tree.get_rect(spin).unwrap();
+            assert!(regions.control.width <= bounds.width && regions.control.height <= bounds.height);
+            let fragment = harness.local_fragment(owner).unwrap();
+            if std::ptr::eq(theme, &recolored) {
+                assert!(fragment.iter().any(|node| matches!(node, SceneNode::Clip(clip) if clip.children.iter().any(|node| matches!(
+                    node, SceneNode::Rect(face) if face.z_index == LAYER_CONTENT + 4 && face.color == recolored.colors.controls.background.into()
+                )))));
+            }
+            let mut arrows = Vec::new();
+            arrow_bounds(&fragment, &mut arrows);
+            assert_eq!(arrows.len(), 2);
+            for (arrow, region) in arrows.into_iter().zip([regions.increment, regions.decrement]) {
+                assert!(region.contains(arrow.pos()));
+                assert!(region.contains(Point::new(arrow.right(), arrow.bottom())));
+                assert_eq!(arrow.center(), region.center());
+                if limit.height == 60.0 {
+                    assert_eq!(arrow.size(), Size::new(7.0, 4.0));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn spin_box_owned_caption_obeys_allocated_trailing_slot() {
         const CAPTION: &str = "Target px";
         let theme = Theme::light();
@@ -1471,8 +1659,13 @@ mod tests {
         let geometry = |tree: &WidgetTree| {
             let widget = tree.node(spin).unwrap().widget.as_any().downcast_ref::<SpinBox>().unwrap();
             assert_eq!(widget.value(), 2048);
-            assert!(widget.hit_region(widget.cached_control_width + theme.geometry.spin_box.label_gap).is_none());
-            (widget.cached_control_width, widget.cached_button_width, widget.cached_value_width)
+            let regions = &widget.regions;
+            assert!(
+                regions
+                    .hit_region(regions.control.width + theme.geometry.spin_box.label_gap, regions.control.height * 0.5)
+                    .is_none()
+            );
+            (regions.control.width, regions.decrement.width, regions.value.width)
         };
         let caption = |harness: &RetainedSceneTestHarness| {
             let fragment = harness.local_fragment(owner).unwrap();

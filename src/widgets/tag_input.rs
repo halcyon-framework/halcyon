@@ -1498,7 +1498,13 @@ impl Widget for TagInput {
     /// width. Clears host layout demand and synchronizes scrollbar metrics.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let tf = &cx.theme.geometry.text_field;
-        let size = constraints.constrain(Size::new(constraints.max_width, tf.height));
+        let height = cx.theme.field_control_fit().map_or(tf.height, |fit| {
+            let typography = &cx.theme.typography;
+            let metrics = cx.text_engine.font_metrics(typography.input_font_size);
+            let line = crate::core::text_engine::compute_control_line_height(typography.line_height, &metrics, typography.baseline_offset);
+            fit.natural_height(line)
+        });
+        let size = constraints.constrain(Size::new(constraints.max_width, height));
         self.control_height = size.height;
         self.last_layout_width = size.width;
 

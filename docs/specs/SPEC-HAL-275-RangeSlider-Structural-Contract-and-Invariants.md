@@ -229,3 +229,12 @@ stable thumb geometry through hover/drag/Capture, endpoint identity, current
 active-handle stacking, center sliding, value mapping, callbacks and cursor
 restoration. Current authority decoration uses the qualified graphite cue
 values without adding a focus owner or adopting another Draft clause.
+
+## Stock Dark desktop Track (2026-12-29)
+
+**Status: Adopted / Binding.** HAL-012 INV-012-DESKTOP-CONTROLS and
+INV-012-DESKTOP-STATE replace the graphite stock Dark Track disk and fill
+with a stable rectangular thumb and neutral track extent. This is a visual
+change only. Retain endpoint centers, hit geometry, mapping, active order,
+center slide, keyboard and drag behavior, cursor restoration, Bar, Pill,
+Light and explicit alternatives. No other Draft clause is adopted.

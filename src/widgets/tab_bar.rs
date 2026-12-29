@@ -53,7 +53,8 @@ fn paint_tab_face(
         return;
     }
 
-    let radius = 3.0_f32.min(extent * 0.5);
+    let desktop = cx.theme.is_dark();
+    let radius = if desktop { 2.0_f32 } else { 3.0_f32 }.min(extent * 0.5);
     let layer = base + 2;
     let pixel = cx.one_px();
     let bounds_at = |inset: f32| {
@@ -68,7 +69,7 @@ fn paint_tab_face(
     if let Some(contact) = contact.filter(|c| active && c.joined.iter().next().is_some()) {
         // The selection stripe follows the face's rounded top. Below it the
         // panel surface runs between the one-pixel sides to the open join.
-        let crown = snap_to_physical(3.0, cx.scale_factor).max(pixel).min(face.height);
+        let crown = snap_to_physical(if desktop { 2.0 } else { 3.0 }, cx.scale_factor).max(pixel).min(face.height);
         let stripe = RectF::new(face.x, face.y, face.width, crown);
         cx.scene.begin_clip(face, Some(corners_at(0.0)));
         cx.scene.push_rect(face, cx.theme.colors.borders.strong, layer, None);
@@ -76,8 +77,8 @@ fn paint_tab_face(
         // Clip the rounded face to the stripe so its straight top stays
         // opaque and the cut below the two upper corners stays square.
         cx.scene.begin_clip(stripe, None);
-        cx.scene
-            .push_rounded_rect(face, cx.theme.colors.accents.primary, RoundedCorners::uniform(radius), layer + 1, None);
+        let selection = if desktop { cx.theme.desktop_selection_ink() } else { cx.theme.colors.accents.primary };
+        cx.scene.push_rounded_rect(face, selection, RoundedCorners::uniform(radius), layer + 1, None);
         cx.scene.end_clip();
         let bounds = RectF::new(face.x + pixel, face.y + crown, face.width - 2.0 * pixel, face.height - crown);
         let mut ordinary = Rects::default();
@@ -142,6 +143,14 @@ fn paint_tab_face(
         cx.scene.end_clip();
     }
 
+    if desktop && active {
+        let height = snap_to_physical(2.0, cx.scale_factor).min(face.height);
+        cx.scene.begin_clip(face, Some(corners_at(0.0)));
+        cx.scene
+            .push_rect(RectF::new(face.x, face.y, face.width, height), cx.theme.desktop_selection_ink(), layer + 4, None);
+        cx.scene.end_clip();
+    }
+
     if let Some(on_right) = active_neighbor_on_right.filter(|_| recipe.selected_relief && !graphite) {
         // The selected face casts a short contact shade onto the neighboring
         // face. The rail and the selected face keep their original bounds.
@@ -169,7 +178,7 @@ fn paint_vertical_tab_face(
     }
 
     let pixel = cx.one_px();
-    let radius = 3.0f32.min(face.width * 0.5).min(face.height * 0.5);
+    let radius = if cx.theme.is_dark() { 2.0_f32 } else { 3.0_f32 }.min(face.width * 0.5).min(face.height * 0.5);
     let corners =
         |inset: f32| RoundedCorners::new(if first { (radius - inset).max(0.0) } else { 0.0 }, 0.0, if last { (radius - inset).max(0.0) } else { 0.0 }, 0.0);
     // Each shared row boundary belongs to its following row, exactly once.
@@ -204,6 +213,10 @@ fn paint_vertical_tab_face(
     if inner.width > 0.0 && inner.height > 0.0 {
         cx.scene.begin_clip(inner, Some(corners(inset)));
         cx.scene.push_gradient_rect(inner, 0.0, &surface.face, LAYER_CONTENT + 5, None);
+        if cx.theme.is_dark() && active {
+            let height = snap_to_physical(2.0, cx.scale_factor).min(inner.height);
+            cx.scene.push_rect(RectF::new(inner.x, inner.y, inner.width, height), cx.theme.desktop_selection_ink(), LAYER_CONTENT + 6, None);
+        }
         cx.scene.end_clip();
     }
 }
@@ -1081,7 +1094,7 @@ impl TabBar {
             controls.text
         };
         let run = cx.text_engine.shape(label, font_size);
-        let gap = cx.theme.geometry.button.padding_x * 0.5;
+        let gap = cx.theme.tab_padding_x() * 0.5;
         let text_width = if entry.display == TabDisplay::Icon { 0.0 } else { run.width };
         let icon_width = if entry.display == TabDisplay::Text {
             0.0
@@ -1091,7 +1104,7 @@ impl TabBar {
         let dirty_width = if entry.dirty { font_size * 0.5 + gap } else { 0.0 };
         let content_width = text_width + icon_width + dirty_width;
         let start = if self.axis == Axis::Vertical && entry.display != TabDisplay::Icon {
-            primary.x + cx.theme.geometry.button.padding_x
+            primary.x + cx.theme.tab_padding_x()
         } else {
             primary.x + (primary.width - content_width) * 0.5
         };
@@ -1127,23 +1140,24 @@ impl TabBar {
             if let Some(face) = face {
                 let caption = RectF::new(start, text_y, content_width, run.height);
                 let focus_face = if self.composed { face.intersection(&primary).unwrap_or_default() } else { face };
-                if mechanical && cx.theme.is_dark() && cx.theme.ordinary_control_focus() {
-                    // SPEC-HAL-012 INV-012-GRAPHITE-FOCUS. The actual keyboard
-                    // target can differ from the selected tab.
+                let desktop_cue = (mechanical && cx.theme.is_dark() && cx.theme.ordinary_control_focus()).then(|| {
+                    // SPEC-HAL-012 INV-012-DESKTOP-STATE. Reserve the shared
+                    // rail, selection stripe and actual shaped caption.
                     let pixel = cx.one_px();
-                    let crown = if is_active && contact.is_some_and(|c| c.joined.iter().next().is_some()) {
-                        snap_to_physical(3.0, cx.scale_factor).max(pixel)
+                    let top = if is_active {
+                        snap_to_physical(2.0, cx.scale_factor).max(pixel)
                     } else {
-                        0.0
+                        pixel
                     };
-                    // Leave the common separator and any selected stripe
-                    // visible outside the cue. Avoid consuming a tiny face.
-                    let cue = if focus_face.width >= 4.0 * pixel && focus_face.height >= crown + 4.0 * pixel {
-                        RectF::new(focus_face.x + pixel, focus_face.y + crown + pixel, focus_face.width - 2.0 * pixel, focus_face.height - crown - 2.0 * pixel)
-                    } else {
-                        focus_face
-                    };
-                    cx.paint_control_focus(cue, 1.0, f32::INFINITY, cx.has_capture(), layer + 7);
+                    let cue = RectF::new(focus_face.x + pixel, focus_face.y + top, focus_face.width - 2.0 * pixel, focus_face.height - top - pixel);
+                    let clearance = (caption.x - cue.x)
+                        .min(cue.right() - caption.right())
+                        .min(caption.y - cue.y)
+                        .min(cue.bottom() - caption.bottom());
+                    (cue, clearance)
+                });
+                if let Some((cue, clearance)) = desktop_cue.filter(|(_, clearance)| *clearance >= cx.one_px()) {
+                    cx.paint_control_focus(cue, 1.0, clearance, cx.has_capture(), layer + 7);
                 } else if let Some((mark, corners)) = tab_focus_mark(focus_face, rect, caption, abs_rect.center().y, stroke, cx.scale_factor) {
                     // The small mark keeps the original active perimeter distinct.
                     let ink = if mechanical { cx.theme.tab_focus_color() } else { cx.theme.colors.borders.focus };
@@ -1248,14 +1262,14 @@ impl Widget for TabBar {
     /// offsets so the ancestor viewport remains the scroll/clip/reveal owner.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let font_size = cx.theme.typography.font_size;
-        let padding_x = cx.theme.geometry.button.padding_x;
-        let mut height = cx.theme.geometry.button.height;
+        let padding_x = cx.theme.tab_padding_x();
+        let mut height = cx.theme.tab_height();
         let medium = TextStyle {
             font_size,
             weight: FontWeight::Medium,
             ..TextStyle::default()
         };
-        let mechanical = cx.theme.ordinary_tab_bar();
+        let measure_medium = cx.theme.desktop_text_style(FontWeight::Medium).is_some() || cx.theme.ordinary_tab_bar();
 
         self.tab_rects.clear();
         self.primary_rects.clear();
@@ -1265,7 +1279,7 @@ impl Widget for TabBar {
         for entry in &self.tabs {
             let run = cx.text_engine.shape(&entry.label, font_size);
             // Preserve the established tab widths with the common caption style.
-            let width = if mechanical {
+            let width = if measure_medium {
                 cx.text_engine
                     .shape_styled(&entry.label, Some(&medium), font_size)
                     .map_or(run.width, |medium_run| run.width.max(medium_run.width))

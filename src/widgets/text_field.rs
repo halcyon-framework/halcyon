@@ -441,8 +441,9 @@ pub struct TextField {
     /// Descent paired with the current layout-qualified ascent.
     descent: f32,
 
-    /// Theme padding synchronized by Layout for event and paint coordinates.
+    /// Content insets synchronized by Layout for event and paint coordinates.
     padding_x: f32,
+    padding_y: f32,
 
     /// Last policy-qualified shaping width used by synchronous cache rebuilding.
     last_layout_width: f32,
@@ -500,6 +501,9 @@ pub struct TextField {
 
     /// Alignment for fitting content; overflowing text remains left anchored with scroll.
     text_align: TextAlign,
+
+    /// The SpinBox seed supplies both the split and stock stepper alignments.
+    composite_stepper_align: Option<(TextAlign, TextAlign)>,
 
     /// Last painted width used to resolve event-time alignment.
     cached_paint_rect_width: Cell<f32>,
@@ -879,6 +883,7 @@ impl TextField {
             ascent:                   0.0,
             descent:                  0.0,
             padding_x:                6.0, // Default Regular density padding_x, synced from theme in layout()
+            padding_y:                4.0,
             last_layout_width:        Self::SINGLE_LINE_LAYOUT_WIDTH, // INV-TEXT-GEOM-PHASE
             embedded:                 false,
             input_surface_appearance: None,
@@ -898,6 +903,7 @@ impl TextField {
             on_submit_redirect:       None,
             on_escape_redirect:       None,
             text_align:               TextAlign::Left,
+            composite_stepper_align:  None,
             cached_paint_rect_width:  Cell::new(0.0),
             password_mask_advance:    Cell::new(0.0),
             password_mask_font_id:    None,
@@ -1337,7 +1343,7 @@ impl TextField {
             self.ascent,
             self.descent,
             geom.padding_x,
-            geom.padding_y,
+            self.padding_y,
             typography.baseline_offset,
             typography.caret_thickness,
             typography.line_height,
@@ -2896,19 +2902,27 @@ impl TextField {
         self.cached_paint_rect_width.set(rect.width);
 
         let t = cx.theme;
-        let geom = t.geometry.text_field;
+        let standalone = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
+        let ordinary_shell = !self.embedded && self.input_surface_appearance.is_none() && standalone;
+        let desktop = ordinary_shell && t.desktop_input_colors();
+        let pointer_down = desktop && cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
         let chrome_state = if !self.config.is_enabled {
             ControlChromeState::Disabled
         } else if self.text_capture(cx) {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
             ControlChromeState::Focused
+        } else if pointer_down {
+            ControlChromeState::Pressed
+        } else if desktop && self.hover {
+            ControlChromeState::Hovered
         } else {
             ControlChromeState::Idle
         };
-        let standalone = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
-        let ordinary_shell = !self.embedded && self.input_surface_appearance.is_none() && standalone;
-        let style = if ordinary_shell { t.ordinary_input_chrome(chrome_state) } else { t.input_chrome(chrome_state) };
+        let mut style = if ordinary_shell { t.ordinary_input_chrome(chrome_state) } else { t.input_chrome(chrome_state) };
+        if pointer_down && self.config.is_enabled {
+            style.chrome.fill = t.input_chrome(ControlChromeState::Pressed).chrome.fill;
+        }
         let content_color = style.chrome.content_color;
         let editor_recipe = (ordinary_shell && !self.composite_role && self.config.is_enabled && !self.config.is_read_only)
             .then(|| t.text_editor_surface_recipe(&style, chrome_state))
@@ -2931,14 +2945,12 @@ impl TextField {
             }
         }
 
-        let padding_x = geom.padding_x;
-        let padding_y = geom.padding_y;
         let baseline_offset = t.typography.baseline_offset;
         let font_size = t.typography.input_font_size;
         let ascent = self.ascent;
         let descent = self.descent;
 
-        let text_viewport = self.text_viewport(rect, padding_x, padding_y);
+        let text_viewport = self.text_viewport(rect);
         if self.leading_width > 0.0
             && let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id))
         {
@@ -2990,7 +3002,11 @@ impl TextField {
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
-        let caret_height = ascent + descent;
+        let caret_height = if stock_editor && !self.composite_role {
+            t.desktop_caret_height(ascent + descent)
+        } else {
+            ascent + descent
+        };
 
         // Draw text or placeholder with integrated selection/caret backgrounds
         let text = self.state.document.text();
@@ -3178,7 +3194,11 @@ impl TextField {
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
-                let color = t.text_editor_placeholder_color(stock_editor);
+                let color = if desktop && !self.config.is_enabled {
+                    style.chrome.content_color.with_alpha(t.typography.placeholder_opacity)
+                } else {
+                    t.text_editor_placeholder_color(stock_editor)
+                };
                 let mut placeholder_cache = TextLayoutCache::new(font_size, color);
                 placeholder_cache.rebuild(placeholder, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
                 let placeholder_x = align_x_for(placeholder_cache.content_width() - placeholder_cache.caret_thickness());
@@ -3244,6 +3264,7 @@ impl TextField {
     pub(crate) fn from_composite_seed(seed: crate::widgets::composite_edit_host::CompositeEditorSeed) -> Self {
         use crate::widgets::composite_edit_host::CompositeEditorFilter;
         let mut field = Self::new().with_text(seed.text).with_text_align(seed.align);
+        field.composite_stepper_align = seed.stepper_align.map(|stepper| (seed.align, stepper));
         field.set_smooth_caret_prototype(seed.smooth_caret_enabled);
         field.composite_input_palette = seed.palette == crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
         field.embedded = true;
@@ -4081,7 +4102,8 @@ impl TextField {
     }
 
     /// Computes the text viewport after theme padding and any fitted leading icon.
-    fn text_viewport(&self, rect: RectF, padding_x: f32, padding_y: f32) -> RectF {
+    fn text_viewport(&self, rect: RectF) -> RectF {
+        let (padding_x, padding_y) = (self.padding_x, self.padding_y);
         let width = rect.width - padding_x * 2.0 - self.leading_width;
         RectF::new(
             rect.x + padding_x + self.leading_width,
@@ -4241,11 +4263,11 @@ mod config_enforcement_tests {
     }
 }
 
-// SPEC-HAL-012 INV-012-GRAPHITE-FOCUS. The current keyboard owner takes
-// the second physical band only when both sides fit inside the control.
+// SPEC-HAL-012 INV-012-DESKTOP-STATE. Keep a logical edge and inset any
+// additional cue inside the control's own clip.
 pub(super) fn graphite_input_edge(cx: &PaintContext, extent: f32) -> f32 {
     let px = cx.one_px();
-    if cx.has_capture() && extent >= 4.0 * px { 2.0 * px } else { px }
+    snap_to_physical(1.0_f32.min(extent * 0.25), cx.scale_factor).max(px)
 }
 
 /// Reuse the well's second physical band over a raised compartment only.
@@ -4259,7 +4281,7 @@ pub(super) fn paint_affordance_edges(cx: &mut PaintContext, face: RectF, radius:
     let left = (span.start.max(face.x + radius) * scale).ceil() / scale;
     let right = (span.end.min(face.right() - radius) * scale).floor() / scale;
     let width = right - left;
-    if cx.has_capture() || width < px || face.height < px {
+    if cx.theme.desktop_input_colors() || cx.has_capture() || width < px || face.height < px {
         return;
     }
     let (top, bottom) = cx.theme.raised_edges(hover, if pressed { 1.0 } else { 0.0 });
@@ -4281,6 +4303,36 @@ pub(crate) fn paint_bounded_input_surface(
     recipe: Option<&crate::core::theme::InputSurfaceRecipe>,
 ) -> (RectF, f32) {
     paint_input_surface_impl(cx, rect, style, emphasized, None, true, recipe)
+}
+
+/// Paints a stock Dark field's bounded shell and its optional second cue band.
+pub(super) fn paint_desktop_input_shell(
+    cx: &mut PaintContext,
+    bounds: RectF,
+    radius: f32,
+    chrome: crate::core::theme::ControlChromeSpec,
+    emphasized: bool,
+    layer_offset: u32,
+) -> (RectF, f32) {
+    let extent = bounds.width.min(bounds.height).max(0.0);
+    if extent == 0.0 {
+        return (bounds, 0.0);
+    }
+
+    let radius = radius.clamp(0.0, extent * 0.5);
+    let edge = graphite_input_edge(cx, extent).min(extent * 0.25);
+    let face = chrome.fill.unwrap_or(cx.theme.colors.surfaces.content);
+    let corners = RoundedCorners::uniform(radius);
+    cx.scene.push_rounded_rect(bounds, face, corners, layer_offset + LAYER_CONTENT + 3, None);
+    let layer = layer_offset + if emphasized { crate::core::paint::LAYER_FOCUS + 1 } else { LAYER_CONTENT + 4 };
+    cx.scene.push_border_rounded_rect(bounds, chrome.border_color, edge, corners, layer, None);
+    let inner = bounds.expand(-edge);
+    if emphasized {
+        cx.scene
+            .push_border_rounded_rect(inner, chrome.focus_color, edge, RoundedCorners::uniform((radius - edge).max(0.0)), layer + 1, None);
+        return (inner.expand(-edge), (radius - 2.0 * edge).max(0.0));
+    }
+    (inner, (radius - edge).max(0.0))
 }
 
 /// Realizes input chrome and returns its actual face rectangle and radius.
@@ -4308,10 +4360,11 @@ pub(super) fn paint_input_surface_impl(
             .push_rect(RectF::new(bx, by, bw, bh), chrome.fill.unwrap_or(cx.theme.colors.surfaces.content), LAYER_CONTENT + 2, None);
         return (RectF::new(bx, by, bw, bh), 0.0);
     }
-    let physical = recipe.is_some() && cx.theme.is_dark() && cx.theme.ordinary_control_focus();
-    let edge_thick = if emphasized && physical {
-        graphite_input_edge(cx, bw.min(bh))
-    } else if emphasized {
+    if recipe.is_some() && cx.theme.is_dark() && cx.theme.ordinary_control_focus() {
+        let radius = radius.unwrap_or(cx.theme.geometry.text_field.radius);
+        return paint_desktop_input_shell(cx, RectF::new(bx, by, bw, bh), radius, chrome, emphasized, 0);
+    }
+    let edge_thick = if emphasized {
         (chrome.border_width * scale).round().max(1.0) / scale
     } else {
         one_px
@@ -4329,7 +4382,7 @@ pub(super) fn paint_input_surface_impl(
     cx.scene
         .push_rounded_rect(RectF::new(bx, by, bw, bh), chrome.border_color, RoundedCorners::uniform(radius), shell_layer, None);
     // Capture occupies the inner band without moving the face or its contents.
-    let inset = if physical { 2.0 * one_px } else { edge_thick + one_px };
+    let inset = edge_thick + one_px;
     if edge_thick < inset {
         let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
         if let Some(recipe) = recipe {
@@ -4446,12 +4499,28 @@ impl Widget for TextField {
     /// rebuilds stale text geometry, and keeps the logical focus target visible. Handoff
     /// publication belongs to the earlier tree-owned cut, not this Layout method.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        use crate::core::appearance::CellEditorPresentation;
+
+        let host_presentation = if self.composite_role {
+            cx.current_node()
+                .and_then(|node| cx.tree.parent(node))
+                .and_then(|host| cx.tree.node(host))
+                .map(|host| host.cell_editor_presentation)
+        } else {
+            None
+        };
+        let stock_fit = cx.theme.field_control_fit().filter(|_| {
+            cx.cell_editor_presentation() == CellEditorPresentation::Standalone && host_presentation != Some(CellEditorPresentation::CellIntegrated)
+        });
+        let geom = cx.theme.geometry.text_field;
+        let font_size = cx.theme.typography.input_font_size;
+        let metrics = cx.text_engine.font_metrics(font_size);
+        let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
+        let natural_height = stock_fit.map_or(line_height + 2.0 * geom.padding_y, |fit| fit.natural_height(line_height));
+
         // Scoped intrinsic measurement must not consume editing/focus initialization.
         if !self.embedded && cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
-            let geom = cx.theme.geometry.text_field;
-            let metrics = cx.text_engine.font_metrics(cx.theme.typography.input_font_size);
-            let line_height =
-                crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
+            let inset = stock_fit.map_or(geom.padding_y, |fit| fit.inset(natural_height, line_height));
             let req = crate::core::layout::ControlPartsRequirements {
                 leading:    Default::default(),
                 trailing:   Default::default(),
@@ -4461,14 +4530,14 @@ impl Widget for TextField {
                         + cx.theme.typography.caret_thickness
                         + self.leading_width_for(
                             f32::INFINITY,
-                            geom.padding_y * 2.0 + line_height,
+                            natural_height,
                             geom.padding_x,
-                            geom.padding_y,
-                            cx.theme.typography.input_font_size,
+                            inset,
+                            font_size,
                             cx.theme.typography.caret_thickness,
                         ),
                 ),
-                height:     geom.padding_y * 2.0 + line_height,
+                height:     natural_height,
             };
             cx.report_control_parts(req);
             return LayoutResult::fit(Size::new(req.body_width, req.height));
@@ -4485,19 +4554,29 @@ impl Widget for TextField {
             self.state.cursor.preferred_x = None;
             self.state.selection.clear(self.state.cursor.pos);
         }
+
+        if let Some((split, stepper)) = self.composite_stepper_align {
+            // The seeded child follows its direct host's cell presentation.
+            // Palette changes resolve alignment here without changing the resident draft.
+            let uses_stepper = cx.theme.desktop_spin_stepper_width().is_some() && host_presentation == Some(CellEditorPresentation::Standalone);
+            let align = if uses_stepper { stepper } else { split };
+            if self.text_align != align {
+                self.snap_smooth_caret();
+                self.text_align = align;
+            }
+        }
+
         // INV-GEOM-SYNC-TEXTFIELD: Theme geometry sync (CANONICAL LOCATION)
         // Theme → cached field sync MUST happen here in layout(), before paint/event.
         // Paint/event code MUST NOT read theme directly for geometry.
         // Constructor defaults are inert fallbacks only.
-        let geom = cx.theme.geometry.text_field;
-        let font_size = cx.theme.typography.input_font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
-        let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
-        let padding_y = geom.padding_y;
+        let height = natural_height.clamp(constraints.min_height, constraints.max_height);
+        let padding_y = stock_fit.map_or(geom.padding_y, |fit| fit.inset(height, line_height));
         let padding_x = geom.padding_x;
 
         // Sync cached geometry for event handler use
         self.padding_x = padding_x;
+        self.padding_y = padding_y;
 
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
@@ -4520,7 +4599,6 @@ impl Widget for TextField {
 
         // Text viewport width (inside padding)
         let max_width = constraints.max_width;
-        let height = (padding_y * 2.0 + line_height).clamp(constraints.min_height, constraints.max_height);
         self.leading_width = self.leading_width_for(max_width, height, padding_x, padding_y, font_size, cx.theme.typography.caret_thickness);
         let text_width = (max_width - padding_x * 2.0 - self.leading_width).max(0.0);
 
@@ -6291,7 +6369,7 @@ mod smooth_caret_tests {
                     .with_read_only(enabled)
                     .with_password(password);
                 let mut f = Fixture::unfocused_widget_and_text(Box::new(field), FontManagerTextEngine::new());
-                let fg = if enabled { f.theme.colors.typography.primary } else { f.theme.colors.typography.muted };
+                let fg = crate::core::scene::Color::from_hex(if enabled { 0xe3e5e7 } else { 0x5c5f62 });
                 let check = |nodes: &[SceneNode], plain: &str| {
                     let expected = if password { PASSWORD_MASK_TEXT } else { plain };
                     let mut visible_runs = 0;
@@ -6300,7 +6378,7 @@ mod smooth_caret_tests {
                             && !run.text.is_empty()
                         {
                             assert_eq!(run.text, expected);
-                            assert_eq!(run.color, fg.into());
+                            assert_eq!(run.color, fg);
                             visible_runs += 1;
                         }
                     }
@@ -6554,7 +6632,7 @@ mod smooth_caret_tests {
             input_surface_frame(&mut f, 0.100, scale);
             input_surface_frame(&mut plain, 0.100, scale);
             assert!(f.field().state.scroll_x > 0.0);
-            let viewport = f.field().text_viewport(rect, f.field().padding_x, f.theme.geometry.text_field.padding_y);
+            let viewport = f.field().text_viewport(rect);
             assert_eq!(viewport.x, rect.x + f.field().padding_x + f.field().leading_width);
             assert_eq!(viewport.right(), rect.right() - f.field().padding_x);
             f.key(KeyCode::Home, Modifiers::default());
@@ -6576,7 +6654,7 @@ mod smooth_caret_tests {
                 f.width = width;
                 f.tick(time);
                 let actual = f.tree.get_absolute_paint_rect(f.field).unwrap();
-                let viewport = f.field().text_viewport(actual, f.field().padding_x, f.theme.geometry.text_field.padding_y);
+                let viewport = f.field().text_viewport(actual);
                 assert!(viewport.width.is_finite() && viewport.width >= 0.0);
                 assert!(f.field().leading_width.is_finite() && f.field().leading_width >= 0.0);
                 if width == 0.0 {

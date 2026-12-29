@@ -364,3 +364,10 @@ RadioGroup member, application cue eligibility and Capture distinction remain
 controlling. Full-label enclosures remain excluded for these stock selectors.
 Explicit and integrated appearances retain their current qualified contracts.
 This adopts no new interaction, focus state, Capture eligibility or label owner.
+
+## Stock Dark desktop selectors (2026-12-29)
+
+**Status: Adopted / Binding.** HAL-012 INV-012-DESKTOP-CONTROLS and
+INV-012-DESKTOP-STATE replace stock Dark mechanical silhouette, dimensions
+and cue values. Preserve the indicator-local focus contract, existing
+explicit appearance precedence, hit ownership and label association.

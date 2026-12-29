@@ -23,7 +23,7 @@ use crate::{
         math::{Point, RectF, Size, snap_to_physical},
         paint::{Color, ColorStop, GradientDef, GradientKind, LAYER_CONTENT, RoundedCorners, TrackDisplayStyle, ZIndex},
         paragraph::TextAlign,
-        text_engine::compute_control_text_baseline_y,
+        text_engine::{compute_control_line_height, compute_control_text_baseline_y},
         theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
@@ -95,6 +95,14 @@ impl NumericHover {
 pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, z: ZIndex) {
     let colors = &cx.theme.colors;
 
+    if cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some() {
+        cx.scene.push_rect(rect, cx.theme.desktop_separator(), z, cx.scene_key);
+        if rect.width > 2.0 && rect.height > 2.0 {
+            cx.scene.push_rect(rect.expand(-1.0), cx.theme.inactive_track_color(), z + 1, None);
+        }
+        return;
+    }
+
     cx.scene.push_gradient_rect(
         rect,
         radius,
@@ -120,11 +128,6 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
     let edge = cx.one_px().min(rect.height * 0.5).min(rect.width * 0.5);
     let inner = RectF::new(rect.x + edge, rect.y + edge, (rect.width - 2.0 * edge).max(0.0), (rect.height - 2.0 * edge).max(0.0));
     if inner.width > 0.0 && inner.height > 0.0 {
-        if cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some() {
-            cx.scene
-                .push_rounded_rect(inner, cx.theme.inactive_track_color(), RoundedCorners::uniform((radius - edge).max(0.0)), z + 1, None);
-            return;
-        }
         cx.scene.push_gradient_rect(
             inner,
             (radius - edge).max(0.0),
@@ -149,10 +152,21 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
     }
 }
 
-/// Paint the supplied fill at its existing Z. Disabled and stock graphite fills are flat.
-/// The enabled recipe constructs its existing stop Vec; it changes no value/input.
-pub(crate) fn paint_track_fill(cx: &mut PaintContext, rect: RectF, radius: f32, color: Color, disabled: bool, z: ZIndex) {
-    if disabled || (cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some()) {
+/// Paint a Track extent inside the existing centerline mapping.
+pub(super) fn paint_track_extent(cx: &mut PaintContext, rect: RectF, radius: f32, color: Color, disabled: bool, z: ZIndex) {
+    if cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some() {
+        let inner = rect.expand(-1.0);
+        if inner.width > 0.0 && inner.height > 0.0 {
+            cx.scene.push_rect(inner, color, z, None);
+        }
+        return;
+    }
+    paint_track_fill(cx, rect, radius, color, disabled, z);
+}
+
+/// Paint the existing relief fill for Bar and non-desktop Track appearances.
+pub(super) fn paint_track_fill(cx: &mut PaintContext, rect: RectF, radius: f32, color: Color, disabled: bool, z: ZIndex) {
+    if disabled {
         cx.scene.push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
         return;
     }
@@ -194,12 +208,37 @@ pub(crate) fn paint_track_thumb(cx: &mut PaintContext, rect: RectF, color: Color
     paint_track_thumb_with_edge(cx, rect, color, color, pressed, disabled, z);
 }
 
-/// Append the optional contact shadow and stock thumb on successive caller-owned Zs.
-pub(super) fn paint_stock_track_thumb(cx: &mut PaintContext, rect: RectF, recipe: crate::core::theme::SliderTrackRecipe, hover: f32, shadow_layer: ZIndex) {
+pub(super) const STOCK_DARK_THUMB_SIZE: Size = Size::new(8.0, 16.0);
+
+/// Clips the stock Dark paint silhouette at the supplied center to its allocation.
+pub(super) fn stock_thumb_rect(center: Point, allocation: RectF) -> RectF {
+    let size = STOCK_DARK_THUMB_SIZE;
+    RectF::new(center.x - size.width * 0.5, center.y - size.height * 0.5, size.width, size.height)
+        .intersection(&allocation)
+        .unwrap_or(RectF::zero())
+}
+
+/// Paint a qualified stock thumb at the caller's resolved center and layer.
+pub(super) fn paint_stock_track_thumb(
+    cx: &mut PaintContext,
+    rect: RectF,
+    recipe: crate::core::theme::SliderTrackRecipe,
+    hover: f32,
+    disabled: bool,
+    shadow_layer: ZIndex,
+) {
+    if cx.theme.is_dark() {
+        let fill = if disabled {
+            cx.theme.disabled_control_ink()
+        } else {
+            recipe.thumb.lerp(recipe.thumb_hover, hover)
+        };
+        cx.scene.push_rect(rect, fill, shadow_layer + 1, None);
+        return;
+    }
     if let Some((offset, blur, color)) = cx.theme.control_contact_shadow() {
         cx.paint_drop_shadow_spread(rect, rect.height * 0.5, offset, 0.0, blur, color, shadow_layer);
     }
-    // SPEC-HAL-012 INV-012-GRAPHITE-THUMB. Hover affects only the existing disk's ink.
     let fill = recipe.thumb.lerp(recipe.thumb_hover, hover);
     paint_track_thumb_with_edge(cx, rect, fill, recipe.thumb_edge, false, false, shadow_layer + 1);
 }
@@ -213,14 +252,19 @@ pub(super) fn paint_stock_track_indicator(cx: &mut PaintContext, thumb: RectF, r
     }
 
     if cx.theme.is_dark() && cx.theme.ordinary_control_focus() {
-        // SPEC-HAL-012 INV-012-GRAPHITE-FOCUS. The current thumb keeps its
-        // position and center mark even when Capture takes a second pixel.
-        cx.paint_control_focus(thumb, thumb.height * 0.5, f32::INFINITY, cx.has_capture(), z);
+        // SPEC-HAL-012 INV-012-DESKTOP-STATE. Preserve the center mark and
+        // inset the current cue within the admitted paint silhouette.
+        cx.paint_control_focus(thumb, 0.0, f32::INFINITY, cx.has_capture(), z);
     }
     let center = thumb.center();
     let rect = RectF::new(center.x - diameter * 0.5, center.y - diameter * 0.5, diameter, diameter);
-    cx.scene
-        .push_rounded_rect(rect, recipe.thumb_indicator, RoundedCorners::uniform(diameter * 0.5), z, None);
+    if cx.theme.is_dark() {
+        // The small square stays legible at 1x on the stock rectangular thumb.
+        cx.scene.push_rect(rect, recipe.thumb_indicator, z, None);
+    } else {
+        cx.scene
+            .push_rounded_rect(rect, recipe.thumb_indicator, RoundedCorners::uniform(diameter * 0.5), z, None);
+    }
 }
 
 /// Paint shared round-thumb material with explicit fill/edge colors and state.
@@ -1122,7 +1166,13 @@ impl Slider {
         let thumb_diameter_snapped = snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale) - thumb_y_snapped;
         // Keep the cue outside the visible track, with the thumb touching
         // each visible endpoint. Label/value placement retains the outer slot.
-        let cue_outset = Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px;
+        // SPEC-HAL-012 INV-012-DESKTOP-CONTROLS. The new cue and paint
+        // silhouette do not participate in this existing hit/center inset.
+        let cue_outset = if theme.is_dark() && theme.ordinary_control_focus() {
+            1.0 + 3.0 * one_px
+        } else {
+            Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px
+        };
         let inset = if self.aligned_allocation {
             0.0
         } else {
@@ -1155,14 +1205,19 @@ impl Slider {
         if fill_width > 0.0 {
             let fill_rect = RectF::new(bx, by, fill_width, bh);
             let fill_color = if self.state.disabled { theme.colors.borders.default } else { accent };
-            paint_track_fill(cx, fill_rect, bh * 0.5, fill_color, self.state.disabled, 4);
+            paint_track_extent(cx, fill_rect, bh * 0.5, fill_color, self.state.disabled, 4);
         }
 
-        let thumb_rect = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_diameter_snapped, thumb_diameter_snapped);
+        let hit_thumb = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_diameter_snapped, thumb_diameter_snapped);
+        let thumb_rect = if recipe.is_some() && cx.theme.is_dark() {
+            stock_thumb_rect(hit_thumb.center(), rect)
+        } else {
+            hit_thumb
+        };
         let thumb_color = if self.state.disabled { theme.colors.typography.muted } else { accent };
 
-        if let Some(recipe) = recipe.filter(|_| !self.state.disabled) {
-            paint_stock_track_thumb(cx, thumb_rect, recipe, self.hover.value, 5);
+        if let Some(recipe) = recipe.filter(|_| !self.state.disabled || theme.is_dark()) {
+            paint_stock_track_thumb(cx, thumb_rect, recipe, self.hover.value, self.state.disabled, 5);
         } else {
             paint_track_thumb(cx, thumb_rect, thumb_color, false, self.state.disabled, 5);
         }
@@ -1459,6 +1514,10 @@ impl Widget for Slider {
                 let metrics = cx.text_engine.font_metrics(font_size);
                 let label_height = metrics.ascent + metrics.descent;
                 height = height.max(label_height);
+                if let Some(fit) = cx.theme.field_control_fit().filter(|_| self.show_value) {
+                    let line = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
+                    height = height.max(fit.natural_height(line));
+                }
             }
 
             if let Some(label_rect) = self.cached_label_rect {
@@ -1543,6 +1602,10 @@ impl Widget for Slider {
             let metrics = cx.text_engine.font_metrics(font_size);
             let label_height = metrics.ascent + metrics.descent;
             height = height.max(label_height);
+            if let Some(fit) = cx.theme.field_control_fit().filter(|_| self.show_value) {
+                let line = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
+                height = height.max(fit.natural_height(line));
+            }
         }
 
         if let Some(label_rect) = self.cached_label_rect {

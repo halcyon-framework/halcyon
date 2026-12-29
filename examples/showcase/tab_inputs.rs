@@ -362,9 +362,20 @@ mod command_button_tests {
                             })
                             .collect();
                         assert_eq!(cue.len(), usize::from(policy == UiInteractionPolicy::NavigationAndCapture));
+                        let button_key = tree.node(stage).unwrap().widget().id().0;
+                        let optical_face = after.iter().any(|node| matches!(node, SceneNode::Image(image) if image.key == Some(button_key.into())));
                         for cue in cue {
-                            assert_eq!(cue.rect, face);
-                            assert_eq!(cue.radius, 3.0);
+                            if dark && !optical_face {
+                                let snap = |edge: f32| halcyon::core::math::snap_to_physical(edge, scale);
+                                let (left, top) = (snap(face.x), snap(face.y));
+                                let expected = RectF::new(left, top, snap(face.right()) - left, snap(face.bottom()) - top).expand(-1.0);
+                                assert_eq!(cue.rect, expected);
+                                assert_eq!(cue.radius, 1.0);
+                                assert_eq!(cue.border_width, theme.focus_ring.focused_width);
+                            } else {
+                                assert_eq!(cue.rect, face);
+                                assert_eq!(cue.radius, 3.0);
+                            }
                             assert!(cue.z_index > caption.z_index);
                         }
                         let current_caption = after
@@ -1098,13 +1109,9 @@ mod bounded_text_area_tests {
                 });
             }
         };
-        let geom = &form.theme.geometry;
-        let font_size = form.theme.typography.input_font_size;
-        let value_width = (form.text.measure("65535", font_size).0 + geom.text_field.padding_x * 2.0)
-            .max(form.text.measure("999", font_size).0 + geom.text_field.padding_x * 2.0)
-            .max(geom.spin_box.value_width);
-        let spin_rect = form.visible_rect(spin);
-        let increment = Point::new(spin_rect.x + value_width + geom.spin_box.button_width * 1.5, spin_rect.center().y);
+        let [port_editor] = form.tree.children(spin).try_into().expect("one SpinBox editor");
+        let value = form.visible_rect(port_editor);
+        let increment = Point::new(value.right() + 8.0, value.y + value.height * 0.25);
         click(&mut form, increment);
         assert_eq!(form.widget::<SpinBox>(spin).value(), 9444);
         let editor_center = form.visible_rect(editor).center();

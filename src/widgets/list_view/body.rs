@@ -997,6 +997,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 }
             });
             cx.scene.push_rect(row_rect, bg_color, 0, None);
+            if cx.theme.desktop_row_selection() && core.is_selected(row_projection.row_id) {
+                let mark = RectF::new(row_rect.x, row_rect.y, row_rect.width.min(3.0), row_rect.height);
+                cx.scene.push_rect(mark, list_colors.selection_indicator, 1, None);
+            }
 
             if is_focused {
                 focused_row_rect = Some(row_rect);

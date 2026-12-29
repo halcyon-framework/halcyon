@@ -578,7 +578,9 @@ fn button_presentation_modes_use_published_padding_real_icons_and_off_mark_reser
         widgets::button::{Button, ButtonPresentation as P},
     };
     let constraints = Constraints::loose(Size::new(320.0, 180.0));
-    for theme in [Theme::light(), Theme::dark()] {
+    let mut recolored = Theme::dark();
+    recolored.colors.controls.background = Color::from_hex(0x56362c);
+    for theme in [Theme::light(), Theme::dark(), recolored] {
         let mut sizes = Vec::new();
         for policy in [P::TextAndIcon, P::Text, P::Icon] {
             let mut f = ButtonAppearanceFixture::new();
@@ -605,8 +607,12 @@ fn button_presentation_modes_use_published_padding_real_icons_and_off_mark_reser
                 let c = compute_control_line_height(f.theme.typography.line_height, &metrics, f.theme.typography.baseline_offset);
                 let s = IconSize::S.logical_px();
                 let reserve = s + f.theme.spacing.s;
-                assert!((size.width - ((c + p.vertical()).max(s + p.horizontal()) + reserve)).abs() < 0.001);
-                assert!((size.height - (c.max(s) + p.vertical())).abs() < 0.001);
+                if theme.is_dark() {
+                    assert_eq!(size, Size::new(26.0 + reserve, 26.0));
+                } else {
+                    assert!((size.width - ((c + p.vertical()).max(s + p.horizontal()) + reserve)).abs() < 0.001);
+                    assert!((size.height - (c.max(s) + p.vertical())).abs() < 0.001);
+                }
                 assert!(
                     f.button_mut()
                         .set_action_projection(Some(button_presentation_projection(ActionMark::None, "Resolved command", 2)))
@@ -1907,24 +1913,13 @@ fn button_appearance_inspection_describes_the_published_result_without_changing_
     assert_eq!(first.resolution.as_ref(), f.button().resolved_appearance());
     assert_eq!(
         first.layers.iter().map(|layer| layer.profile).collect::<Vec<_>>(),
-        vec![
-            ButtonAppearancePrimitiveProfile::GradientRoundedRect,
-            ButtonAppearancePrimitiveProfile::GradientRoundedRect,
-            ButtonAppearancePrimitiveProfile::BorderRoundedRect,
-        ]
+        vec![ButtonAppearancePrimitiveProfile::SolidRoundedRect, ButtonAppearancePrimitiveProfile::BorderRoundedRect]
     );
     let nodes = button_scene_nodes(&first_frame);
     let surface = nodes
         .iter()
         .find_map(|node| match node {
-            SceneNode::GradientRect(value) if value.z_index == crate::core::paint::LAYER_CONTENT => Some(value),
-            _ => None,
-        })
-        .unwrap();
-    let underlay = nodes
-        .iter()
-        .find_map(|node| match node {
-            SceneNode::GradientRect(value) if value.z_index == crate::core::paint::LAYER_CONTENT - 1 => Some(value),
+            SceneNode::RoundedRect(value) if value.z_index == crate::core::paint::LAYER_CONTENT => Some(value),
             _ => None,
         })
         .unwrap();
@@ -1937,30 +1932,16 @@ fn button_appearance_inspection_describes_the_published_result_without_changing_
         .unwrap();
     let resolved = first.resolution.as_ref().unwrap();
     let resolved_surface = resolved.composition().iter().find(|layer| layer.role == AppearanceRole::Surface).unwrap();
-    let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) = &resolved_surface.primitive else {
-        panic!("default Button must publish its Gradient surface")
+    let AppearancePrimitive::Surface(AppearanceSurface::Solid(face)) = &resolved_surface.primitive else {
+        panic!("stock Dark Button must publish its solid face")
     };
-    let resolved_underlay = resolved.composition().iter().find(|layer| layer.role == AppearanceRole::Underlay).unwrap();
-    let AppearancePrimitive::Surface(AppearanceSurface::Gradient(rim)) = &resolved_underlay.primitive else {
-        panic!("default Button must publish its Gradient underlay")
-    };
-    assert_eq!(&underlay.gradient, rim.definition());
-    assert_eq!(&surface.gradient, gradient.definition());
-    assert_eq!(underlay.radius, resolved.radius());
-    assert!(surface.radius.is_finite() && surface.radius >= 0.0);
-    assert!(surface.radius <= underlay.radius);
-    assert_eq!(underlay.rect, f.tree.get_rect(f.nodes[1]).unwrap());
-    assert_eq!(underlay.rect, border.rect);
-    assert!(surface.rect.x > underlay.rect.x && surface.rect.y > underlay.rect.y);
-    assert!(surface.rect.right() < underlay.rect.right());
-    assert!(surface.rect.bottom() < underlay.rect.bottom());
-    assert_eq!(first.layers[0].role, AppearanceRole::Underlay);
-    assert_eq!(first.layers[0].z_index, underlay.z_index);
-    assert_eq!(first.layers[1].role, AppearanceRole::Surface);
-    assert_eq!(first.layers[1].z_index, surface.z_index);
-    assert_eq!(first.layers[2].role, AppearanceRole::Border);
-    assert_eq!(first.layers[2].z_index, border.z_index);
-    assert!(underlay.z_index < surface.z_index && surface.z_index < border.z_index);
+    assert_eq!(surface.color, (*face).into());
+    assert_eq!(surface.radius, resolved.radius());
+    assert_eq!(surface.rect, f.tree.get_rect(f.nodes[1]).unwrap());
+    assert_eq!(surface.rect, border.rect);
+    assert_eq!((first.layers[0].role, first.layers[0].z_index), (AppearanceRole::Surface, surface.z_index));
+    assert_eq!((first.layers[1].role, first.layers[1].z_index), (AppearanceRole::Border, border.z_index));
+    assert!(surface.z_index < border.z_index);
     let content = nodes
         .iter()
         .find_map(|node| match node {
@@ -2067,7 +2048,8 @@ fn button_appearance_inspection_preserves_fallback_absence_and_unpublished_outco
     );
     assert_eq!(resolved.request().fallback, AppearanceFallbackPolicy::Approve(fallback));
     assert!(resolved.optional_absences().contains(&AppearanceRole::Border));
-    assert_eq!(inspected.layers.iter().map(|layer| layer.role).collect::<Vec<_>>(), vec![AppearanceRole::Underlay, AppearanceRole::Surface]);
+    assert!(resolved.optional_absences().contains(&AppearanceRole::Underlay));
+    assert_eq!(inspected.layers.iter().map(|layer| layer.role).collect::<Vec<_>>(), vec![AppearanceRole::Surface]);
     assert!(
         !button_scene_nodes(&frame)
             .iter()
@@ -2191,34 +2173,22 @@ fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
     );
     let allocation = f.tree.get_rect(f.nodes[1]).unwrap();
     let nodes = button_scene_nodes(&frame);
-    let fills: Vec<_> = nodes
+    let AppearanceSurface::Solid(face) = expected.surface else {
+        panic!("stock Dark uses a solid face")
+    };
+    assert!(expected.underlay.is_none());
+    let face = nodes
         .iter()
-        .filter_map(|node| match node {
-            SceneNode::GradientRect(value) => Some(value),
+        .find_map(|node| match node {
+            SceneNode::RoundedRect(value) if value.color == face.into() => Some(value),
             _ => None,
         })
-        .collect();
-    let AppearanceSurface::Gradient(face) = expected.surface else {
-        unreachable!()
-    };
-    let Some(AppearanceSurface::Gradient(rim)) = expected.underlay else {
-        panic!("default Button must resolve its raised rim")
-    };
-    assert_eq!(fills.len(), 2);
-    let outer = fills.iter().find(|fill| fill.z_index == crate::core::paint::LAYER_CONTENT - 1).unwrap();
-    let inner = fills.iter().find(|fill| fill.z_index == crate::core::paint::LAYER_CONTENT).unwrap();
-    assert_eq!(&outer.gradient, rim.definition());
-    assert_eq!(&inner.gradient, face.definition());
-    assert_eq!(outer.rect, allocation);
-    assert!(inner.rect.x > outer.rect.x && inner.rect.y > outer.rect.y);
-    assert!(inner.rect.right() < outer.rect.right());
-    assert!(inner.rect.bottom() < outer.rect.bottom());
-    for fill in [outer, inner] {
-        assert!(fill.radius.is_finite() && fill.radius >= 0.0);
-        assert!(fill.radius <= fill.rect.width.min(fill.rect.height) * 0.5);
-    }
-    assert!(inner.radius <= outer.radius);
-    assert!(outer.z_index < inner.z_index);
+        .unwrap();
+    assert_eq!(face.rect, allocation);
+    assert_eq!(face.radius, 2.0);
+    assert!(nodes.iter().any(|node| matches!(node, SceneNode::Rect(r)
+        if r.rect == RectF::new(allocation.x + 2.0, allocation.y + 1.0, allocation.width - 4.0, 1.0)
+            && r.color == Color::WHITE.with_alpha(0.06).into())));
     let stroke = expected.border.expect("default Button has a frame");
     let borders: Vec<_> = nodes
         .iter()
@@ -2231,8 +2201,8 @@ fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
     assert_eq!(borders[0].rect, allocation);
     assert_eq!(borders[0].border_color, stroke.color.into());
     assert_eq!(borders[0].border_width, stroke.width);
-    assert_eq!(borders[0].radius, outer.radius);
-    assert!(borders[0].z_index > inner.z_index);
+    assert_eq!(borders[0].radius, face.radius);
+    assert!(borders[0].z_index > face.z_index);
     let text = nodes
         .iter()
         .find_map(|node| match node {
@@ -2275,30 +2245,32 @@ fn button_appearance_relief_small_geometry_preserves_prepared_surface_coverage()
             assert_eq!(allocation.size(), size);
             assert_eq!(f.button().layout_bounds, size);
             let nodes = button_scene_nodes(&before);
-            let fills: Vec<_> = nodes
-                .iter()
-                .filter_map(|node| match node {
-                    SceneNode::GradientRect(value) => Some(value),
+            let fill_geometry = |nodes: &[&SceneNode]| {
+                nodes.iter().filter_map(|node| match node {
+                    SceneNode::GradientRect(value) => Some((value.rect, value.radius, value.z_index)),
+                    SceneNode::RoundedRect(value) => Some((value.rect, value.radius, value.z_index)),
                     _ => None,
-                })
-                .collect();
-            assert_eq!(fills.len(), 2);
-            for fill in &fills {
-                let rect = fill.rect;
+                }).collect::<Vec<_>>()
+            };
+            let fills = fill_geometry(&nodes);
+            assert_eq!(fills.len(), if dark { 1 } else { 2 });
+            for &(rect, radius, _) in &fills {
                 assert!([rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite));
                 assert!(rect.width > 0.0 && rect.height > 0.0);
                 assert!(rect.x >= allocation.x && rect.y >= allocation.y);
                 assert!(rect.right() <= allocation.right());
                 assert!(rect.bottom() <= allocation.bottom());
-                assert!(fill.radius.is_finite() && fill.radius >= 0.0);
-                assert!(fill.radius <= rect.width.min(rect.height) * 0.5);
+                assert!(radius.is_finite() && radius >= 0.0);
+                assert!(radius <= rect.width.min(rect.height) * 0.5);
             }
-            let outer = fills.iter().find(|fill| fill.rect == allocation).unwrap();
-            let inner = fills.iter().find(|fill| fill.rect != allocation).unwrap();
-            assert!(outer.z_index < inner.z_index);
-            assert!(inner.rect.x > allocation.x && inner.rect.y > allocation.y);
-            assert!(inner.rect.right() < allocation.right());
-            assert!(inner.rect.bottom() < allocation.bottom());
+            let outer = fills.iter().find(|fill| fill.0 == allocation).unwrap();
+            if !dark {
+                let inner = fills.iter().find(|fill| fill.0 != allocation).unwrap();
+                assert!(outer.2 < inner.2);
+                assert!(inner.0.x > allocation.x && inner.0.y > allocation.y);
+                assert!(inner.0.right() < allocation.right());
+                assert!(inner.0.bottom() < allocation.bottom());
+            }
             assert!(!frame(&mut f, size).scene_built);
 
             let contract = ButtonAppearanceContract::standard();
@@ -2307,16 +2279,10 @@ fn button_appearance_relief_small_geometry_preserves_prepared_surface_coverage()
             f.button_mut().set_appearance(button_product_style(contract, values, 1).unwrap(), None).unwrap();
             let prepared = frame(&mut f, size);
             let prepared_nodes = button_scene_nodes(&prepared);
-            let prepared_fills: Vec<_> = prepared_nodes
-                .iter()
-                .filter_map(|node| match node {
-                    SceneNode::GradientRect(value) => Some(value),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(prepared_fills.len(), 2);
-            assert!(prepared_fills.iter().all(|fill| fill.rect == allocation));
-            assert!(prepared_fills.iter().all(|fill| fill.radius == radius));
+            let prepared_fills = fill_geometry(&prepared_nodes);
+            assert_eq!(prepared_fills.len(), if dark { 1 } else { 2 });
+            assert!(prepared_fills.iter().all(|fill| fill.0 == allocation));
+            assert!(prepared_fills.iter().all(|fill| fill.1 == radius));
             assert_eq!(*f.button().resolved_appearance().unwrap().metrics(), metrics);
             assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), allocation);
             assert_eq!(f.button().layout_bounds, size);
@@ -2328,15 +2294,7 @@ fn button_appearance_relief_small_geometry_preserves_prepared_surface_coverage()
             f.button_mut().use_default_appearance();
             let restored = frame(&mut f, size);
             let restored_nodes = button_scene_nodes(&restored);
-            let restored_geometry: Vec<_> = restored_nodes
-                .iter()
-                .filter_map(|node| match node {
-                    SceneNode::GradientRect(value) => Some((value.rect, value.radius, value.z_index)),
-                    _ => None,
-                })
-                .collect();
-            let default_geometry: Vec<_> = fills.iter().map(|fill| (fill.rect, fill.radius, fill.z_index)).collect();
-            assert_eq!(restored_geometry, default_geometry);
+            assert_eq!(fill_geometry(&restored_nodes), fills);
             assert_eq!(*f.button().resolved_appearance().unwrap().metrics(), metrics);
             assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), allocation);
             assert_eq!(f.button().layout_bounds, size);
@@ -2403,21 +2361,28 @@ fn button_appearance_default_states_preserve_density_metrics_and_shape() {
                 assert_eq!(value.radius(), radius);
                 assert!(value.radius().is_finite() && value.radius() >= 0.0);
                 let surface = value.composition().iter().find(|layer| layer.role == AppearanceRole::Surface).unwrap();
-                let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) = &surface.primitive else {
-                    panic!("default Button state must use the admitted Gradient path")
-                };
-                let definition = gradient.definition();
-                assert!(
-                    [definition.p0.0, definition.p0.1, definition.p1.0, definition.p1.1,]
-                        .into_iter()
-                        .chain(
-                            definition
-                                .stops
-                                .iter()
-                                .flat_map(|stop| { [stop.offset, stop.color.r, stop.color.g, stop.color.b, stop.color.a,] })
-                        )
-                        .all(f32::is_finite)
-                );
+                if dark {
+                    let face = Color::from_hex(match expected {
+                        ButtonPaintCase::Resting => 0x3b3d40,
+                        ButtonPaintCase::Hovered => 0x474a4d,
+                        ButtonPaintCase::Pressed => 0x2a2c2e,
+                        ButtonPaintCase::Disabled => 0x2d2f31,
+                        _ => unreachable!(),
+                    });
+                    assert!(matches!(&surface.primitive, AppearancePrimitive::Surface(AppearanceSurface::Solid(actual)) if *actual == face));
+                    assert!(value.composition().iter().all(|layer| layer.role != AppearanceRole::Underlay));
+                } else {
+                    let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) = &surface.primitive else {
+                        panic!("Light Button uses the admitted Gradient path")
+                    };
+                    let definition = gradient.definition();
+                    assert!(
+                        [definition.p0.0, definition.p0.1, definition.p1.0, definition.p1.1]
+                            .into_iter()
+                            .chain(definition.stops.iter().flat_map(|stop| [stop.offset, stop.color.r, stop.color.g, stop.color.b, stop.color.a]))
+                            .all(f32::is_finite)
+                    );
+                }
                 let border = value.composition().iter().find(|layer| layer.role == AppearanceRole::Border).unwrap();
                 let AppearancePrimitive::Stroke(stroke) = &border.primitive else {
                     panic!("default Button frame must use the admitted stroke path")
@@ -2917,13 +2882,8 @@ fn button_appearance_public_frame_begin_supports_successive_layouts() {
         assert!(appearance.request().input.framework().focused());
         assert_eq!(appearance.request().input.framework().window(), WindowId::PRIMARY);
         let surface = appearance.composition().iter().find(|layer| layer.role == AppearanceRole::Surface).unwrap();
-        let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) = &surface.primitive else {
-            panic!("default Button must publish its Gradient surface");
-        };
-
-        let underlay = appearance.composition().iter().find(|layer| layer.role == AppearanceRole::Underlay).unwrap();
-        let AppearancePrimitive::Surface(AppearanceSurface::Gradient(rim)) = &underlay.primitive else {
-            panic!("default Button must publish its Gradient underlay");
+        let AppearancePrimitive::Surface(AppearanceSurface::Solid(face)) = &surface.primitive else {
+            panic!("stock Dark Button must publish its solid face");
         };
 
         let mut nodes = Vec::new();
@@ -2931,27 +2891,13 @@ fn button_appearance_public_frame_begin_supports_successive_layouts() {
         let fill = nodes
             .iter()
             .find_map(|node| match node {
-                SceneNode::GradientRect(value) if value.key == Some(button_key.into()) => Some(value),
+                SceneNode::RoundedRect(value) if value.key == Some(button_key.into()) => Some(value),
                 _ => None,
             })
             .unwrap();
-        let outer = nodes
-            .iter()
-            .find_map(|node| match node {
-                SceneNode::GradientRect(value) if value.z_index == crate::core::paint::LAYER_CONTENT - 1 => Some(value),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(outer.rect, button_slot);
-        assert_eq!(&outer.gradient, rim.definition());
-        assert_eq!(outer.radius, appearance.radius());
-        assert_eq!(&fill.gradient, gradient.definition());
-        assert!(fill.rect.x > outer.rect.x && fill.rect.y > outer.rect.y);
-        assert!(fill.rect.right() < outer.rect.right());
-        assert!(fill.rect.bottom() < outer.rect.bottom());
-        assert!(fill.radius.is_finite() && fill.radius >= 0.0);
-        assert!(fill.radius <= outer.radius);
-        assert!(outer.z_index < fill.z_index);
+        assert_eq!(fill.rect, button_slot);
+        assert_eq!(fill.radius, appearance.radius());
+        assert_eq!(fill.color, (*face).into());
         let text = nodes
             .iter()
             .find_map(|node| match node {
@@ -2971,7 +2917,7 @@ fn button_appearance_public_frame_begin_supports_successive_layouts() {
         let viewport_rect = RectF::new(0.0, 0.0, viewport.width, viewport.height);
         assert_eq!(tree.get_viewport(root), Some(viewport_rect));
         assert!(nodes.iter().any(|node| matches!(node, SceneNode::Clip(value) if value.rect == viewport_rect)));
-        let presented = RectF::new(outer.rect.x, outer.rect.y - scroll.offset.1, outer.rect.width, outer.rect.height);
+        let presented = fill.rect.translate(0.0, -scroll.offset.1);
         assert_eq!(presented, RectF::new(24.0, 48.0 - scroll_y, 160.0, 48.0));
         assert!(presented.x >= viewport_rect.x && presented.right() <= viewport_rect.right());
         assert!(presented.y >= viewport_rect.y && presented.bottom() <= viewport_rect.bottom());

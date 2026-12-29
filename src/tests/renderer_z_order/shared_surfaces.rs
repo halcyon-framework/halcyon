@@ -896,7 +896,8 @@ fn tab_chrome_vertical_states_actual_metal() {
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
             let mut faces = Vec::new();
             outer_faces(&ready.scene_root, &mut faces);
-            assert_eq!(faces.iter().map(|(_, r)| *r).collect::<Vec<_>>(), vec![[3.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0, 0.0, 3.0, 0.0]]);
+            let radius = if theme.is_dark() { 2.0 } else { 3.0 };
+            assert_eq!(faces.iter().map(|(_, r)| *r).collect::<Vec<_>>(), vec![[radius, 0.0, 0.0, 0.0], [0.0; 4], [0.0, 0.0, radius, 0.0]]);
             for (index, (face, _)) in faces.iter().enumerate() {
                 corner_pixels(&pixels, scale, *face, index == 0, index == 2);
             }
@@ -922,7 +923,7 @@ fn tab_chrome_vertical_states_actual_metal() {
             faces.clear();
             outer_faces(&single_frame.scene_root, &mut faces);
             assert_eq!(faces.len(), 1);
-            assert_eq!(faces[0].1, [3.0, 0.0, 3.0, 0.0]);
+            assert_eq!(faces[0].1, [radius, 0.0, radius, 0.0]);
             corner_pixels(&single_pixels, scale, faces[0].0, true, true);
             if scale == 1.0 {
                 save_pixels(&output, &single_pixels, &format!("vertical-{name}-single.ppm"));
@@ -1423,7 +1424,8 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             let (panel, ()) = mount(&mut tree, root, surface().with_flex(FlexParams::flexible(1.0))).unwrap();
             shared_surface(&mut tree, SharedSurfaceEdge::tabs(&owner, &bar, &panel)).unwrap();
             let mut retained = RetainedSceneTestHarness::new_at_scale(scale);
-            frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            let neutral = frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            let neutral_pixels = render(&mut renderer, &compositor, target, scale, &neutral);
             let identities = tree.children(root);
             let geometry = [rect(&tree, &bar), rect(&tree, &panel)];
             let bar_owner = tree.widget_id_for_node(tree.resolve_widget(&bar).unwrap()).unwrap();
@@ -1470,14 +1472,14 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             let pixel = 1.0 / scale;
             let (cue, stroke) = cues[0];
             if theme.is_dark() {
-                assert!((stroke - pixel).abs() < 0.001);
+                assert_eq!(stroke, theme.focus_ring.focused_width);
                 let inside = cue.expand(-stroke);
                 assert!(inside.x <= caption.x && inside.right() >= caption.right());
                 assert!(inside.y <= caption.y && inside.bottom() >= caption.bottom(), "caption clears the entire perimeter: {inside:?} {caption:?}");
             } else {
                 assert!(!cue.intersects(&caption), "ordinary caption preserves caption/cue clearance");
             }
-            let rows = (3.0 * scale).round() as u32;
+            let rows = ((if theme.is_dark() { 2.0 } else { 3.0 }) * scale).round() as u32;
             let stripe = RectF::new(face.x, face.y, face.width, rows as f32 * pixel);
             assert!(stripe.bottom() < caption.y, "stripe clears the measured caption: {stripe:?}, {caption:?}");
             assert!(!stripe.intersects(&cue));
@@ -1501,19 +1503,15 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
                 })
                 .expect("one snapped stripe across the selected face");
             assert_eq!(cap.rect, face);
-            assert_eq!(cap.color, theme.colors.accents.primary.into());
+            let stripe_ink = if theme.is_dark() { theme.desktop_selection_ink() } else { theme.colors.accents.primary };
+            assert_eq!(cap.color, stripe_ink.into());
             assert!(
                 interiors
                     .iter()
                     .any(|r| r.x == face.x + pixel && r.y == stripe.bottom() && r.width == face.width - 2.0 * pixel),
                 "surface starts directly below the stripe with one-physical-pixel sides"
             );
-            let accent = theme
-                .colors
-                .accents
-                .primary
-                .to_array()
-                .map(|v| (crate::core::scene::linear_to_srgb(v) * 255.0).round() as u8);
+            let accent = stripe_ink.to_array().map(|v| (crate::core::scene::linear_to_srgb(v) * 255.0).round() as u8);
             for x in [face.x + 5.0, center, face.right() - 5.0] {
                 for row in 0..rows {
                     let actual = at(&pixels, 360, scale, x, stripe.y + (row as f32 + 0.5) * pixel);
@@ -1553,7 +1551,10 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
                 (center, geometry[1].y - 0.5 * pixel),
                 (center, geometry[1].y + 0.5 * pixel),
             ] {
-                assert_eq!(at(&pixels, 360, scale, x, y), fill, "same full surface, lateral interior and open lower join");
+                assert_eq!(at(&neutral_pixels, 360, scale, x, y), fill, "same full surface, lateral interior and open lower join");
+                if !cue.contains(Point::new(x, y)) {
+                    assert_eq!(at(&pixels, 360, scale, x, y), fill, "focus stays inside its own cue");
+                }
             }
             assert_eq!(tree.children(root), identities);
             assert_eq!([rect(&tree, &bar), rect(&tree, &panel)], geometry);

@@ -13,7 +13,7 @@ use crate::core::{
     icon::{IconId, IconSize},
     math::RectF,
     paint::{LAYER_CONTENT, RoundedCorners},
-    text_engine::compute_control_text_baseline_y,
+    text_engine::{GlyphRun, TextMetrics, compute_control_text_baseline_y},
     theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
     widget::PaintContext,
 };
@@ -37,10 +37,22 @@ pub struct TriggerChromeAdornments {
     pub caret: bool,
 }
 
+pub(super) fn shape_trigger_caption(cx: &mut PaintContext, label: &str) -> (GlyphRun, TextMetrics) {
+    let size = cx.theme.typography.font_size;
+    let engine = &mut *cx.text_engine;
+    if let Some(style) = cx.theme.desktop_button_caption_style()
+        && let Ok(metrics) = engine.metrics_styled(Some(&style), size)
+        && let Ok(run) = engine.shape_styled(label, Some(&style), size)
+    {
+        return (run, metrics);
+    }
+
+    (engine.shape(label, size), engine.font_metrics(size))
+}
+
 /// Paint a trigger chrome control surface.
 /// Pure visual — no state, no caching, no behavior.
 pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, flags: &TriggerChromeFlags, adornments: &TriggerChromeAdornments) {
-    let font_size = cx.theme.typography.font_size;
     let padding_x = cx.theme.geometry.button.padding_x;
     let state = if !flags.enabled {
         ControlChromeState::Disabled
@@ -70,10 +82,9 @@ pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, fla
         .push_border_rounded_rect(rect, chrome.border_color, chrome.border_width, corners, LAYER_CONTENT + 1, None);
 
     // Label text
-    let label_run = cx.text_engine.shape(label, font_size);
+    let (label_run, metrics) = shape_trigger_caption(cx, label);
     let label_x = rect.x + padding_x;
     // NOTE: Control captions share Button's glyph baseline; a shaped run's height may include line gap.
-    let metrics = cx.text_engine.font_metrics(font_size);
     let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
     let label_y = baseline_y - metrics.ascent;
     let caret_width = if adornments.caret { IconSize::S.logical_px() + padding_x } else { 0.0 };

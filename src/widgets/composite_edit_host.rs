@@ -29,6 +29,7 @@ pub(crate) enum CompositeEditorPalette {
 pub(crate) struct CompositeEditorSeed {
     pub(crate) text:                 String,
     pub(crate) align:                TextAlign,
+    pub(crate) stepper_align:        Option<TextAlign>,
     pub(crate) filter:               CompositeEditorFilter,
     pub(crate) placeholder:          Option<String>,
     pub(crate) smooth_caret_enabled: bool,
@@ -54,6 +55,7 @@ impl CompositeEditorState {
             seed:                CompositeEditorSeed {
                 text: String::new(),
                 align,
+                stepper_align: None,
                 filter,
                 placeholder: None,
                 smooth_caret_enabled: true,

@@ -1776,6 +1776,24 @@ impl<'a> PaintContext<'a> {
         }
 
         let color = self.theme.control_focus_color(captured);
+        if self.theme.is_dark() && self.theme.ordinary_control_focus() {
+            // SPEC-HAL-012 INV-012-DESKTOP-STATE. Place the cue within the
+            // indicator and reserve its center for the existing value mark.
+            let width = (if captured { self.theme.focus_ring.captured_width } else { self.theme.focus_ring.focused_width }).min(limit);
+            let inset = 1.0_f32.min((limit - width).max(0.0));
+            let cue = rect.expand(-inset);
+            self.scene.begin_clip(cue, None);
+            self.scene.push_border_rounded_rect(
+                cue,
+                color,
+                width,
+                crate::core::paint::RoundedCorners::uniform((radius - inset).clamp(0.0, cue.width.min(cue.height) * 0.5)),
+                layer,
+                None,
+            );
+            self.scene.end_clip();
+            return;
+        }
         let width = if captured && limit >= 2.0 * pixel { 2.0 * pixel } else { pixel };
         let corners = crate::core::paint::RoundedCorners::uniform(radius.min(extent * 0.5));
 

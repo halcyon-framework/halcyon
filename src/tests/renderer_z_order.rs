@@ -2733,12 +2733,12 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
         None
     }
 
-    fn gradient_rect(nodes: &[SceneNode], top: u32, bottom: u32) -> RectF {
+    fn gradient_rect(nodes: &[SceneNode], (top, bottom): (u32, u32), region: impl Fn(RectF) -> bool) -> RectF {
         let top = crate::core::paint::Color::from_hex(top);
         let bottom = crate::core::paint::Color::from_hex(bottom);
         let Some(SceneNode::GradientRect(gradient)) = find_node(nodes, &|node| {
             matches!(node, SceneNode::GradientRect(g)
-                if g.gradient.stops.len() == 2 && g.gradient.stops[0].color == top
+                if region(g.rect) && g.gradient.stops.len() == 2 && g.gradient.stops[0].color == top
                     && g.gradient.stops[1].color == bottom)
         }) else {
             panic!("expected a gradient with stops {top:?}, {bottom:?}");
@@ -2911,14 +2911,14 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                         let nodes = &clip.children;
                         let (header, footer, selected, capture, range, range_pixel, apply, cancel) = if theme.is_dark() {
                             (
-                                (0x383b3d, 0x2c2f30),
-                                (0x343738, 0x292c2d),
-                                (0x3f759b, 0x315d7d),
-                                0xbcc2c4,
-                                0x273d4c,
-                                [39, 61, 76, 255],
-                                (0x4b4e50, 0x383c3e),
-                                (0x414547, 0x303335),
+                                (0x222325, 0x222325),
+                                (0x222325, 0x222325),
+                                (0x5b6268, 0x5b6268),
+                                0xd5d8da,
+                                0x3c4247,
+                                [60, 66, 71, 255],
+                                (0x3b3d40, 0x3b3d40),
+                                (0x3b3d40, 0x3b3d40),
                             )
                         } else {
                             (
@@ -2932,18 +2932,23 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                                 (0xfafafa, 0xe8e9ea),
                             )
                         };
-                        let header = gradient_rect(nodes, header.0, header.1);
-                        let footer = gradient_rect(nodes, footer.0, footer.1);
-                        let selected = gradient_rect(nodes, selected.0, selected.1);
+                        let header = gradient_rect(nodes, header, |rect| rect.y < popup.center().y);
+                        let footer = gradient_rect(nodes, footer, |rect| rect.y > popup.center().y && rect.width == popup.width);
+                        let selected = gradient_rect(nodes, selected, |rect| rect.y >= header.bottom() && rect.bottom() <= footer.y);
                         let pixel = |x: f32, y: f32| {
                             let index = (((y * scale).floor() as usize * (width as f32 * scale) as usize) + (x * scale).floor() as usize) * 4;
                             &rgba[index..index + 4]
                         };
-                        for band in [header, footer, selected] {
+                        for (band, dark_pixel) in [(header, [34, 35, 37, 255]), (footer, [34, 35, 37, 255]), (selected, [91, 98, 104, 255])] {
                             let x = band.x + 4.0;
                             let high = pixel(x, band.y + band.height * 0.18);
                             let low = pixel(x, band.y + band.height * 0.82);
-                            assert!(high[0] > low[0] && high[3] == 255 && low[3] == 255, "real material ramp {band:?}: {high:?}, {low:?}");
+                            if theme.is_dark() {
+                                assert_eq!(high, dark_pixel, "flat Dark upper sample at {band:?}");
+                                assert_eq!(low, dark_pixel, "flat Dark lower sample at {band:?}");
+                            } else {
+                                assert!(high[0] > low[0] && high[3] == 255 && low[3] == 255, "real material ramp {band:?}: {high:?}, {low:?}");
+                            }
                         }
                         let capture = Color::from_hex(capture);
                         assert!(
@@ -2961,18 +2966,19 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                         } else {
                             theme.colors.typography.primary.into()
                         };
-                        let apply_label = find_node(nodes, &|node| {
+                        let Some(SceneNode::Text(apply_label)) = find_node(nodes, &|node| {
                             matches!(node, SceneNode::Text(label)
                         if label.text == "Apply" && label.color == apply_color)
-                        });
-                        assert!(apply_label.is_some());
+                        }) else {
+                            panic!("the Apply label reflects availability")
+                        };
                         if mode == "date-range" {
                             let range = Color::from_hex(range);
                             let Some(SceneNode::Rect(cell)) = find_node(nodes, &|node| matches!(node, SceneNode::Rect(rect) if rect.color == range)) else {
                                 panic!("continuous range fill");
                             };
                             assert_eq!(pixel(cell.rect.x + 4.0, cell.rect.bottom() - 3.0), range_pixel);
-                            gradient_rect(nodes, apply.0, apply.1);
+                            gradient_rect(nodes, apply, |rect| rect.contains(apply_label.position));
                         } else {
                             let muted: Color = theme.date_time_popup_recipe().unwrap().unavailable.into();
                             let Some(SceneNode::RoundedRect(cell)) =
@@ -2987,7 +2993,11 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                                 .is_some()
                             );
                         }
-                        gradient_rect(nodes, cancel.0, cancel.1);
+                        let Some(SceneNode::Text(cancel_label)) = find_node(nodes, &|node| matches!(node, SceneNode::Text(label) if label.text == "Cancel"))
+                        else {
+                            panic!("the Cancel label is present")
+                        };
+                        gradient_rect(nodes, cancel, |rect| rect.contains(cancel_label.position));
                     }
                     let mut ppm = format!("P6\n{} {}\n255\n", (width as f32 * scale) as u32, (height as f32 * scale) as u32).into_bytes();
                     for pixel in rgba.chunks_exact(4) {

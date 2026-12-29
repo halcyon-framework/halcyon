@@ -122,3 +122,12 @@ exact four-mode geometry/spacing/list values, typography and preservation of
 density through theme changes. Source/configuration proof does not by itself
 establish rendered-glyph containment, native presentation, every embedding or
 whole-framework conformance.
+
+## Stock Dark desktop measurements (2026-12-29)
+
+**Status: Adopted / Binding.** HAL-012 INV-012-DESKTOP-METRICS supersedes
+the historic numeric preset preservation and stock typography assertions
+only for the three named stock Dark recipes. Keep Regular as default,
+Intermediate30 independently selectable with its existing recipe, and
+the established neutral factories, Light and explicit application choices.
+Qualify all four modes and both density mutation and palette reconstruction.

@@ -239,7 +239,7 @@ fn property_editor_grid_continuity_and_actual_cues_real_metal() {
                 assert!((header.y - top).abs() < 0.001 && (header.y * scale).fract() > 0.0);
                 let local = frames.local_fragment(tree.node(view).unwrap().id).unwrap();
                 let strokes = rectangles(&local);
-                for (row, rgb) in [(1, [0x1e, 0x1f, 0x21]), (2, [0x44, 0x45, 0x48])] {
+                for (row, rgb) in [(1, [0x2c, 0x2e, 0x30]), (2, [0x3d, 0x3f, 0x42])] {
                     assert!(
                         strokes.iter().any(|r| r.rect.width == header.width
                             && (r.rect.y * scale - row as f32).abs() < 0.001

@@ -5,6 +5,7 @@ use crate::{
         event::{InteractionDomains, KeyState, PhysicalKeyCode, RawButtonState, RawInputEvent},
         input_fusion::InputFusion,
         layout::{Alignment, EdgeInsets},
+        text_engine::TextEngine,
         theme::ControlChromeState,
         widget::Widget,
     },
@@ -263,7 +264,7 @@ fn color_picker_material_shell_markers_and_operations_real_metal() {
             let edge_x = ((popup.x + popup.width * 0.5) * scale) as u32;
             let edge_y = (popup.bottom() * scale).round() as u32 - 1;
             let edge = pixel_at(&rgba, physical_width, edge_x, edge_y);
-            let expected = if dark { [26_u8, 27, 29] } else { [150_u8, 152, 155] };
+            let expected = if dark { [80_u8, 83, 87] } else { [150_u8, 152, 155] };
             assert!(edge[..3].iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "lower rim {edge:?}");
             assert_eq!(tree.get_absolute_paint_rect(field), Some(trigger));
             assert_eq!(tree.get_absolute_paint_rect(inline), Some(inline_rect));
@@ -516,17 +517,21 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
             }
         }
     }
-    fn face(nodes: &[SceneNode]) -> crate::core::scene::GradientRectNode {
+    fn face(nodes: &[SceneNode]) -> (RectF, [Color; 2]) {
         let mut out = Vec::new();
         leaves(nodes, &mut out);
         out.into_iter()
-            .filter_map(|n| match n {
-                SceneNode::GradientRect(n) => Some(n),
+            .filter_map(|node| match node {
+                SceneNode::GradientRect(n) => Some((n.z_index, n.rect, [n.gradient.stops.first()?.color, n.gradient.stops.last()?.color])),
+                SceneNode::RoundedRect(n) if n.z_index == LAYER_CONTENT + 3 => {
+                    let c = n.color;
+                    Some((n.z_index, n.rect, [Color::from_linear(c.r, c.g, c.b, c.a); 2]))
+                }
                 _ => None,
             })
-            .max_by_key(|n| n.z_index)
+            .max_by_key(|(layer, _, _)| *layer)
+            .map(|(_, rect, colors)| (rect, colors))
             .unwrap()
-            .clone()
     }
     fn encoded(value: f32) -> u8 {
         let encoded = if value <= 0.0031308 { 12.92 * value } else { 1.055 * value.powf(1.0 / 2.4) - 0.055 };
@@ -606,14 +611,16 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                         _ => None,
                     })
                     .unwrap();
-                let expected = if index < 2 {
+                let expected = if dark && index == 3 {
+                    Color::from_hex(0x5c5f62)
+                } else if index < 2 && !dark {
                     theme.colors.typography.secondary.with_alpha(0.90)
                 } else {
                     theme.colors.typography.muted.with_alpha(theme.typography.placeholder_opacity)
                 };
                 assert_eq!(glyph.color, crate::core::scene::Color::from(expected));
             }
-            assert_eq!(face(&frames.local_fragment(owners[4]).unwrap()).gradient.stops[0].color, custom_color);
+            assert_eq!(face(&frames.local_fragment(owners[4]).unwrap()).1, [custom_color; 2]);
             let idle = render(last_scene.clone());
             for (index, node) in ids[..2].iter().copied().enumerate() {
                 for state in 0..3 {
@@ -647,23 +654,23 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                         last_scene = frame.scene_root.clone();
                     }
                     let local = frames.local_fragment(owners[index]).unwrap();
-                    let face = face(&local);
+                    let (face, painted) = face(&local);
                     let colors = match (dark, state > 0) {
                         (false, false) => [0xffffff, 0xf2f4f5],
                         (false, true) => [0xffffff, 0xffffff],
-                        (true, _) => [0x1d1e20, 0x1d1e20],
+                        (true, false) => [0x1b1c1e; 2],
+                        (true, true) => [0x161718; 2],
                     }
                     .map(Color::from_hex);
-                    assert_eq!(face.gradient.stops.first().unwrap().color, colors[0]);
-                    assert_eq!(face.gradient.stops.last().unwrap().color, colors[1]);
+                    assert_eq!(painted, colors);
                     let rgba = if state == 0 { idle.clone() } else { render(last_scene.clone()) };
                     let origin = geometry[index];
-                    assert!(origin.contains(face.rect.center()), "the retained fragment keeps its admitted paint coordinates");
+                    assert!(origin.contains(face.center()), "the retained fragment keeps its admitted paint coordinates");
                     let physical_width = (width as f32 * scale) as usize;
                     for phase in [0.25, 0.75] {
-                        let x = ((face.rect.right() - 10.0) * scale).floor() as usize;
-                        let y = ((face.rect.y + face.rect.height * phase) * scale).floor() as usize;
-                        let t = (((y as f32 + 0.5) / scale - face.rect.y) / face.rect.height).clamp(0.0, 1.0);
+                        let x = ((face.right() - 10.0) * scale).floor() as usize;
+                        let y = ((face.y + face.height * phase) * scale).floor() as usize;
+                        let t = (((y as f32 + 0.5) / scale - face.y) / face.height).clamp(0.0, 1.0);
                         let expected = colors[0].lerp(colors[1], t);
                         let expected = [expected.r, expected.g, expected.b].map(encoded);
                         let i = (y * physical_width + x) * 4;
@@ -711,19 +718,19 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                     frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
                     assert!(frame.scene_built && !tree.node(node).unwrap().dirty_layout);
                     last_scene = frame.scene_root.clone();
-                    let face = face(&frames.local_fragment(owners[index]).unwrap());
+                    let (face, painted) = face(&frames.local_fragment(owners[index]).unwrap());
                     let colors = match (dark, press == 0) {
                         (false, false) => [0xffffff, 0xf2f4f5],
                         (false, true) => [0xffffff, 0xffffff],
-                        (true, _) => [0x1d1e20, 0x1d1e20],
+                        (true, false) => [0x1b1c1e; 2],
+                        (true, true) => [0x161718; 2],
                     }
                     .map(Color::from_hex);
-                    assert_eq!(face.gradient.stops.first().unwrap().color, colors[0]);
-                    assert_eq!(face.gradient.stops.last().unwrap().color, colors[1]);
+                    assert_eq!(painted, colors);
                     let rgba = render(last_scene.clone());
-                    let x = ((face.rect.right() - 10.0) * scale).floor() as usize;
-                    let y = ((face.rect.y + face.rect.height * 0.75) * scale).floor() as usize;
-                    let t = (((y as f32 + 0.5) / scale - face.rect.y) / face.rect.height).clamp(0.0, 1.0);
+                    let x = ((face.right() - 10.0) * scale).floor() as usize;
+                    let y = ((face.y + face.height * 0.75) * scale).floor() as usize;
+                    let t = (((y as f32 + 0.5) / scale - face.y) / face.height).clamp(0.0, 1.0);
                     let expected = colors[0].lerp(colors[1], t);
                     let expected = [expected.r, expected.g, expected.b].map(encoded);
                     let offset = (y * (width as f32 * scale) as usize + x) * 4;
@@ -750,7 +757,7 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                     assert_eq!(render(frame.scene_root), idle);
                 } else {
                     let face = face(&frames.local_fragment(owners[0]).unwrap());
-                    assert_eq!(face.gradient.stops[0].color, Color::from_hex(if dark { 0x262729 } else { 0xfafafa }));
+                    assert_eq!(face.1[0], Color::from_hex(if dark { 0x242527 } else { 0xfafafa }));
                 }
                 assert_eq!(ids.map(|id| tree.get_absolute_paint_rect(id).unwrap()), geometry);
             }
@@ -769,12 +776,103 @@ fn text_editor_state_material_preserves_theme_placeholder_overrides() {
     use crate::core::paint::Color;
     for mut theme in [Theme::light(), Theme::dark()] {
         theme.typography.placeholder_opacity = 0.31;
-        assert_eq!(theme.text_editor_placeholder_color(true), theme.colors.typography.secondary.with_alpha(0.31));
+        let stock = if theme.is_dark() { theme.colors.typography.muted } else { theme.colors.typography.secondary };
+        assert_eq!(theme.text_editor_placeholder_color(true), stock.with_alpha(0.31));
         theme.colors.typography.muted = Color::from_hex(0x786040);
         assert_eq!(theme.text_editor_placeholder_color(true), theme.colors.typography.muted.with_alpha(0.31));
         theme.colors.surfaces.content = Color::from_hex(0x405060);
         let style = theme.ordinary_input_chrome(ControlChromeState::Focused);
         assert!(theme.text_editor_surface_recipe(&style, ControlChromeState::Focused).is_none());
+    }
+}
+
+#[test]
+fn range_slider_dark_track_reserves_full_thumbs_on_metal() {
+    use crate::{
+        core::{layout::FlexParams, theme::DensityMode},
+        widgets::{control_alignment_group::ControlAlignmentGroup, range_slider::RangeSlider},
+    };
+
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/evidence/range-thumbs/{}", std::process::id()));
+    std::fs::create_dir_all(&output).unwrap();
+    let (width, height) = (248, 116);
+    for (density, name) in [(DensityMode::Compact, "compact"), (DensityMode::Regular, "regular")] {
+        let theme = Theme::dark_with_density(density);
+        for scale in [1.0, 1.25, 2.0] {
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("native Metal");
+            assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.25)).with_spacing(12.0)), None, 0);
+            let widget = || Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0));
+            let ordinary = tree.add_child(root, widget(), None, 0);
+            let group = tree.add_child(root, Box::new(ControlAlignmentGroup::column()), None, 0);
+            let aligned = tree.add_child(group, widget(), None, 0);
+            tree.set_control_alignment_member(aligned, true);
+            let constrained = tree.add_child(root, widget(), None, 0);
+            tree.set_flex(constrained, FlexParams::fixed(10.0));
+
+            let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+            let frame = frames.frame(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(width as f32, height as f32)),
+                &theme,
+                renderer.text_engine_mut(),
+                &builtin_registry(),
+            );
+            assert!(frame.scene_built);
+            let mut scene = SceneGraph::new();
+            scene.clear_color = theme.colors.surfaces.base0.into();
+            scene.root = frame.scene_root;
+            let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            let physical_width = (width as f32 * scale) as usize;
+            let physical_height = rgba.len() / (physical_width * 4);
+            let pixel = |x: f32, y: f32| {
+                let offset = (((y * scale).floor() as usize) * physical_width + (x * scale).floor() as usize) * 4;
+                <[u8; 4]>::try_from(&rgba[offset..offset + 4]).unwrap()
+            };
+
+            for (node, expected_height) in [(ordinary, 16.0), (aligned, 16.0), (constrained, 10.0)] {
+                let bounds = tree.get_absolute_paint_rect(node).unwrap();
+                assert_eq!(bounds.height, expected_height, "{density:?} {scale}x");
+                let fragment = frames.local_fragment(tree.widget_id_for_node(node).unwrap()).unwrap();
+                let mut thumbs = fragment
+                    .iter()
+                    .filter_map(|node| match node {
+                        SceneNode::Rect(rect) if rect.color == Color::from_hex(0xd5d8da) => Some((rect.rect, rect.z_index)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                thumbs.sort_by(|(left, _), (right, _)| left.x.total_cmp(&right.x));
+                let [(low, low_z), (high, high_z)] = thumbs.as_slice() else {
+                    panic!("{density:?} {scale}x: two visible stock endpoints");
+                };
+                assert!(low_z > high_z);
+                let hit = theme.geometry.slider.thumb_diameter;
+                for (thumb, fraction) in [(*low, 0.25), (*high, 0.75)] {
+                    assert_eq!(thumb.size(), Size::new(8.0, expected_height));
+                    assert_eq!(thumb.intersection(&bounds), Some(thumb));
+                    assert_eq!(thumb.center().y, bounds.center().y);
+                    let center_x = bounds.x + hit * 0.5 + fraction * (bounds.width - hit);
+                    assert!((thumb.center().x - center_x).abs() <= 1.0 / scale);
+                    let x = thumb.center().x;
+                    let top = bounds.y * scale;
+                    let bottom = bounds.bottom() * scale;
+                    for y in [(top.ceil() + 0.5) / scale, (bottom.floor() - 0.5) / scale] {
+                        assert_eq!(pixel(x, y), [213, 216, 218, 255]);
+                    }
+                    for y in [(top.floor() - 0.5) / scale, (bottom.ceil() + 0.5) / scale] {
+                        assert_eq!(pixel(x, y), [17, 18, 19, 255]);
+                    }
+                }
+            }
+
+            let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
+            for pixel in rgba.chunks_exact(4) {
+                ppm.extend_from_slice(&pixel[..3]);
+            }
+            std::fs::write(output.join(format!("{name}-{scale}x.ppm")), ppm).unwrap();
+        }
     }
 }
 
@@ -826,8 +924,10 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             match node {
                 SceneNode::RetainedFragment(fragment) => focus_outlines(&fragment.children, clip, out),
                 SceneNode::Clip(clip) => focus_outlines(&clip.children, Some(clip.rect), out),
-                SceneNode::BorderRect(border) if [0x77797b, 0x55585b, 0x4e7db4].map(Color::from_hex).contains(&border.border_color) => {
-                    out.push((border.rect, border.border_color, border.border_width, clip.unwrap()));
+                SceneNode::BorderRect(border)
+                    if [0x77797b, 0x55585b, 0x86c1dc, 0xd5d8da].map(Color::from_hex).contains(&border.border_color) =>
+                {
+                    out.push((border.rect, border.border_color, border.border_width, clip.unwrap_or(border.rect)));
                 }
                 _ => {}
             }
@@ -839,6 +939,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             match node {
                 SceneNode::RetainedFragment(n) => center_marks(&n.children, out),
                 SceneNode::Clip(n) => center_marks(&n.children, out),
+                SceneNode::Rect(n) if matches!(n.z_index, 8 | 11) && n.rect.width <= 4.0 => out.push((n.rect, n.color)),
                 SceneNode::RoundedRect(n) if matches!(n.z_index, 8 | 11) && n.rect.width <= 4.0 => out.push((n.rect, n.color)),
                 _ => {}
             }
@@ -849,6 +950,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         for node in nodes {
             match node {
                 SceneNode::RoundedRect(edge) if edge.color == color => out.push(edge.rect),
+                SceneNode::Rect(fill) if fill.color == color => out.push(fill.rect),
+                SceneNode::BorderRect(edge) if edge.border_color == color => out.push(edge.rect),
                 SceneNode::Clip(clip) => outlines(&clip.children, color, out),
                 SceneNode::RetainedFragment(fragment) => outlines(&fragment.children, color, out),
                 _ => {}
@@ -935,9 +1038,19 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         captions(&locals[7], &mut labels);
         captions(&locals[8], &mut labels);
         for (caption, weight, color) in [
-            ("First", FontWeight::Regular, theme.colors.controls.text),
+            (
+                "First",
+                if dark {
+                    let requested = theme.desktop_text_style(FontWeight::SemiBold).unwrap();
+                    let face = text.resolve_text_style(&requested).unwrap();
+                    if face.binding.face().weight() == FontWeight::Regular { FontWeight::Medium } else { face.binding.face().weight() }
+                } else {
+                    FontWeight::Regular
+                },
+                if dark { theme.colors.typography.inverse } else { theme.colors.controls.text },
+            ),
             ("Last", FontWeight::Regular, theme.colors.typography.primary),
-            ("Disabled", FontWeight::Regular, theme.colors.typography.muted),
+            ("Disabled", FontWeight::Regular, theme.disabled_control_ink()),
             ("Active tab", FontWeight::Regular, theme.colors.typography.primary),
             ("Other tab", FontWeight::Regular, theme.colors.typography.primary),
             ("Disabled tab", FontWeight::Regular, theme.colors.typography.muted),
@@ -955,12 +1068,15 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
         let physical_width = (width as f32 * scale) as usize;
         let physical_height = (height as f32 * scale) as usize;
-        let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
-        for pixel in rgba.chunks_exact(4) {
-            ppm.extend_from_slice(&pixel[..3]);
-        }
         let name = if dark { "dark" } else { "light" };
-        std::fs::write(output.join(format!("{name}-{scale}x.ppm")), ppm).unwrap();
+        let save_readback = |suffix: &str, pixels: &[u8]| {
+            let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
+            for pixel in pixels.chunks_exact(4) {
+                ppm.extend_from_slice(&pixel[..3]);
+            }
+            std::fs::write(output.join(format!("{name}-{scale}x{suffix}.ppm")), ppm).unwrap();
+        };
+        save_readback("", &rgba);
         let pixel = |x: f32, y: f32| {
             let offset = (((y * scale).floor() as usize) * physical_width + (x * scale).floor() as usize) * 4;
             <[u8; 4]>::try_from(&rgba[offset..offset + 4]).unwrap()
@@ -973,8 +1089,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         for y in ((check_top + 2.0) * scale).ceil() as usize..((check_top + geom.size - 2.0) * scale).floor() as usize {
             for x in ((check.x + 2.0) * scale).ceil() as usize..((check.x + geom.size - 2.0) * scale).floor() as usize {
                 let red = rgba[(y * physical_width + x) * 4];
-                white |= red == if dark { 244 } else { 255 };
-                antialiased |= (150..if dark { 244 } else { 245 }).contains(&red);
+                white |= red == if dark { 21 } else { 255 };
+                antialiased |= if dark { (22..185).contains(&red) } else { (150..245).contains(&red) };
             }
         }
         assert!(white && antialiased, "{scale}x: checkmark needs an opaque core and subpixel coverage");
@@ -997,22 +1113,17 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             let rect = selected.rect;
             assert_eq!(selected.radius, 0.0, "the admitted asymmetric clip owns the end silhouette");
             let top = pixel(rect.x + rect.width * 0.5, rect.y + 2.0);
-            let bottom = pixel(rect.x + rect.width * 0.5, rect.bottom() - 3.0);
+            let bottom = pixel(rect.x + rect.width * 0.5, rect.bottom() - if dark { 4.0 } else { 3.0 });
             if dark {
                 for sample in [top, bottom] {
-                    let target = if index == 2 { [38_u8, 39, 41] } else { [43_u8, 44, 46] };
+                    let target = if index == 2 { [45_u8, 47, 49] } else { [91_u8, 98, 104] };
                     assert!(
                         sample[..3].iter().zip(target).all(|(value, expected)| value.abs_diff(expected) <= 1),
                         "flat selected segment {index} at {scale}x: {sample:?}"
                     );
                 }
-                if index != 2 {
-                    assert_eq!(pixel(rect.center().x, rect.y + 0.5 / scale), [57, 102, 141, 255], "accent selection edge");
-                    let disabled = geometry[index].center().x;
-                    for y in [rect.y + 1.5 / scale, rect.bottom() - 1.5 / scale] {
-                        assert_eq!(pixel(disabled, y), [38, 39, 41, 255], "disabled segment stays flat at {scale}x");
-                    }
-                }
+                let marker = if index == 2 { [123, 127, 131, 255] } else { [213, 216, 218, 255] };
+                assert_eq!(pixel(rect.center().x, rect.bottom() - 2.0), marker, "a distinct bottom bar for the selected segment");
             } else {
                 assert!(top[2] > top[0] && bottom[2] > bottom[0], "blue selected segment {index}");
                 assert_ne!(top, bottom, "the actual selected gradient remains visible");
@@ -1024,14 +1135,19 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 assert_ne!(rounded, pixel(square_x, rect.y), "only the exterior end is rounded");
             }
         }
-        let thumb = painted
-            .iter()
-            .find(|node| node.z_index == 6 && node.rect.width == node.rect.height && node.gradient.stops.len() == 2)
-            .unwrap();
-        let shadow = pixel(thumb.rect.center().x, thumb.rect.bottom() + 0.75);
-        let background = pixel(thumb.rect.center().x + thumb.rect.width * 2.0, thumb.rect.bottom() + 0.75);
+        let thumb = if dark {
+            let mut fills = Vec::new();
+            outlines(&locals[3], Color::from_hex(0xd5d8da), &mut fills);
+            assert_eq!(fills.len(), 1);
+            assert_eq!((fills[0].width, fills[0].height), (8.0, 16.0));
+            fills[0]
+        } else {
+            painted.iter().find(|node| node.z_index == 6 && node.rect.width == node.rect.height && node.gradient.stops.len() == 2).unwrap().rect
+        };
+        let shadow = pixel(thumb.center().x, thumb.bottom() + 0.75);
+        let background = pixel(thumb.center().x + thumb.width * 2.0, thumb.bottom() + 0.75);
         if dark {
-            assert_eq!(shadow, background, "no exterior shadow on the stock graphite thumb");
+            assert_eq!(shadow, background, "no exterior shadow on the stock Dark thumb");
         } else {
             assert!(shadow[..3].iter().zip(&background[..3]).all(|(a, b)| a < b), "real drop-shadow coverage beyond the resting thumb");
         }
@@ -1051,21 +1167,19 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                     matches_color(ramp.gradient.stops.first().unwrap().color, start) && matches_color(ramp.gradient.stops.last().unwrap().color, end)
                 })
             };
-            assert!(has_ramp(&locals[0], 0x2f3032, 0x2f3032));
-            assert!(has_ramp(&locals[0], 0x2b2c2e, 0x2b2c2e));
-            assert!(has_ramp(&locals[4], 0x39668d, 0x39668d));
-            assert!(has_ramp(&locals[4], 0x444548, 0x18191b));
-            assert!(has_ramp(&locals[5], 0x39668d, 0x39668d));
-            assert!(has_ramp(&locals[6], 0x1d1e20, 0x1d1e20));
-            assert!(has_ramp(&locals[8], 0x2b2c2e, 0x2b2c2e));
-            assert!(has_ramp(&tooltip_scene, 0x2f3032, 0x2f3032));
-            assert!(has_ramp(&tooltip_scene, 0x444548, 0x18191b));
+            assert!(has_ramp(&locals[0], 0x3b3d40, 0x3b3d40));
+            assert!(has_ramp(&locals[0], 0x5b6268, 0x5b6268));
+            assert!(has_ramp(&locals[4], 0xbcc1c5, 0xbcc1c5));
+            assert!(has_ramp(&locals[5], 0xbcc1c5, 0xbcc1c5));
+            assert!(has_ramp(&locals[6], 0x17181a, 0x17181a));
+            assert!(has_ramp(&locals[8], 0x2a2c2e, 0x2a2c2e));
+            assert!(has_ramp(&tooltip_scene, 0x17181a, 0x17181a));
 
             // SPEC-HAL-012 INV-012-FIELD-CAPTION-INK. Both strings are
             // produced by the mounted Slider in the measured control row.
             let mut field = Vec::new();
             captions(&locals[3], &mut field);
-            for (name, ink) in [("Speed", 0x96989c), ("42.0", 0xe0e1e4)] {
+            for (name, ink) in [("Speed", 0xa6aaae), ("42.0", 0xe3e5e7)] {
                 assert!(field.iter().any(|(s, _, color)| s == name && *color == Color::from_hex(ink)), "{field:?}");
             }
 
@@ -1073,31 +1187,43 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             // unselected square and round indicators over their real backing.
             for id in [unchecked, radio] {
                 let mut contours = Vec::new();
-                outlines(&frames.local_fragment(tree.widget_id_for_node(id).unwrap()).unwrap(), Color::from_hex(0x424347), &mut contours);
+                let fragment = frames.local_fragment(tree.widget_id_for_node(id).unwrap()).unwrap();
+                assert!(has_ramp(&fragment, 0x17181a, 0x17181a));
+                outlines(&fragment, Color::from_hex(0x7a7e82), &mut contours);
                 let indicator = contours.first().expect("unselected indicator contour");
                 let center = indicator.center();
-                assert_eq!(pixel(center.x, center.y), [29, 30, 32, 255]);
+                let face = pixel(center.x, center.y);
+                assert!(face.iter().zip([23, 24, 26, 255]).all(|(value, expected)| value.abs_diff(expected) <= 1), "{scale}x {face:?}");
                 let edge = pixel(center.x, indicator.y + 0.5 / scale);
-                assert!(edge[0] > 45 && edge[0] <= 66, "{scale}x {indicator:?} {edge:?}");
+                assert!(edge[0].abs_diff(122) <= 2, "{scale}x {indicator:?} {edge:?}");
             }
-            // SPEC-HAL-012 INV-012-GRAPHITE-THUMB. Check actual disk, edge
+            // SPEC-HAL-012 INV-012-GRAPHITE-THUMB. Check the actual thumb, edge
             // and inactive track separately from the active extent.
             let mut tracks = Vec::new();
-            outlines(&locals[3], Color::from_hex(0x1c1d1f), &mut tracks);
+            outlines(&locals[3], Color::from_hex(0x45484b), &mut tracks);
             let track = tracks[0];
-            assert_eq!(pixel(track.right() - track.height, track.center().y), [28, 29, 31, 255]);
+            assert_eq!(track.height, 4.0);
+            assert_eq!(pixel(track.right() - track.height, track.center().y), [21, 22, 23, 255]);
             for id in [ids[3], range] {
                 let fragment = frames.local_fragment(tree.widget_id_for_node(id).unwrap()).unwrap();
-                for color in [0x9a9b9f, 0x39668d] {
+                let admitted_height = tree.get_absolute_paint_rect(id).unwrap().height.min(16.0);
+                for color in [0xd5d8da, 0x9a9fa3] {
                     let mut fills = Vec::new();
                     outlines(&fragment, Color::from_hex(color), &mut fills);
                     assert!(!fills.is_empty(), "flat stock thumb and filled extent");
                     for fill in fills {
-                        let expected = if color == 0x39668d { [57, 102, 141, 255] } else { [154, 155, 159, 255] };
+                        let expected = if color == 0x9a9fa3 { [154, 159, 163, 255] } else { [213, 216, 218, 255] };
                         assert_eq!(pixel(fill.center().x, fill.center().y), expected);
-                        if color == 0x9a9b9f {
-                            let contour = pixel(fill.center().x, fill.y - 0.5 / scale);
-                            assert!(contour[0].abs_diff(26) <= 2, "{scale}x {fill:?} {contour:?}");
+                        if color == 0xd5d8da {
+                            assert!((fill.width - 8.0).abs() < 0.001);
+                            assert!((fill.height - admitted_height).abs() < 0.001);
+                            // Probe whole pixels on both sides. A pixel centered on
+                            // the exact silhouette edge can belong to the thumb.
+                            let physical_top = fill.y * scale;
+                            let inside = pixel(fill.center().x, (physical_top.ceil() + 0.5) / scale);
+                            let contour = pixel(fill.center().x, (physical_top.floor() - 0.5) / scale);
+                            assert_eq!(inside, expected);
+                            assert!(contour[0].abs_diff(17) <= 2, "{scale}x {fill:?} {contour:?}");
                         }
                     }
                 }
@@ -1110,8 +1236,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         };
         let recipe = theme.tab_bar_recipe().unwrap();
         if dark {
-            assert_eq!(recipe.selected.edge, crate::core::paint::Color::from_hex(0x18191b));
-            assert_eq!(recipe.boundary, crate::core::paint::Color::from_hex(0x1e1f21));
+            assert_eq!(recipe.selected.edge, crate::core::paint::Color::from_hex(0x3a3c3f));
+            assert_eq!(recipe.boundary, crate::core::paint::Color::from_hex(0x2c2e30));
         }
         let mut faces = Vec::new();
         let mut inactive_surfaces = 0;
@@ -1157,7 +1283,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 _ => {}
             }
         }
-        assert_eq!((faces.len(), inactive_surfaces, bevels), (3, 2, 1));
+        assert_eq!((faces.len(), inactive_surfaces, bevels), (3, 2, usize::from(!dark)));
         let selected = faces[0];
         let neighbor = faces[1];
         let bevel_width = if dark { px } else { (1.5 * scale).round().max(1.0) * px };
@@ -1165,11 +1291,25 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let y = selected.center().y;
         let left = pixel(selected.x + in_band, y)[0];
         let right = pixel(selected.right() - in_band, y)[0];
-        let bevel_delta = if dark { 20 } else { 35 };
-        assert!(left > right + bevel_delta, "{name} {scale}x: directional bevel must be visible in the actual edge pixels");
         let top = selected.y + px + 0.5 * bevel_width;
         let base = selected.bottom() - 3.0 * px;
-        assert!(pixel(selected.center().x, top)[0] > pixel(selected.center().x, base)[0] + 8, "{scale}x: the upper edge must catch the light");
+        if dark {
+            assert_eq!(left, right, "{scale}x: the tab uses a flat body");
+            let mut bars = Vec::new();
+            outlines(&locals[7], Color::from_hex(0xd5d8da), &mut bars);
+            let [bar] = bars.as_slice() else { panic!("one top selection bar at {scale}x") };
+            let height = crate::core::math::snap_to_physical(2.0, scale);
+            assert_eq!(*bar, RectF::new(selected.x, selected.y, selected.width, height));
+            let x = bar.center().x;
+            let body = pixel(x, bar.bottom() + px);
+            assert_eq!(body, [38, 40, 42, 255]);
+            // The outside contour is antialiased. The inside edge reaches the flat selection ink.
+            assert!(pixel(x, bar.y + 0.5 * px)[0] >= 2 * body[0], "{scale}x: the bar reaches the clipped top");
+            assert_eq!(pixel(x, bar.bottom() - 0.5 * px), [213, 216, 218, 255]);
+        } else {
+            assert!(left > right + 35, "{name} {scale}x: directional bevel must be visible in the actual edge pixels");
+            assert!(pixel(selected.center().x, top)[0] > pixel(selected.center().x, base)[0] + 8, "{scale}x: the upper edge must catch the light");
+        }
         let neutral_top = neighbor.y + 3.0_f32.max(2.5 * px);
         assert!(
             pixel(neighbor.center().x, neutral_top)[0].abs_diff(pixel(neighbor.center().x, base)[0]) <= 8,
@@ -1185,9 +1325,9 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             assert!(((right.x - left.right()) * scale).abs() < 0.001);
         }
         let tooltip_x = 286.0;
-        let tooltip_edge = if dark { [0x1a, 0x1b, 0x1d, 0xff] } else { [0xae, 0xb1, 0xb3, 0xff] };
+        let tooltip_edge = if dark { [0x4b, 0x4e, 0x51, 0xff] } else { [0xae, 0xb1, 0xb3, 0xff] };
         assert_eq!(pixel(tooltip_x, 365.0 + 0.5 / scale), tooltip_edge);
-        let rail_pixel = if dark { [0x1e, 0x1f, 0x21, 0xff] } else { [0xb5, 0xb9, 0xbc, 0xff] };
+        let rail_pixel = if dark { [0x2c, 0x2e, 0x30, 0xff] } else { [0xb5, 0xb9, 0xbc, 0xff] };
         let bottom = (tabs.bottom() * scale).round();
         assert!(strip.children.iter().any(|node| matches!(node, SceneNode::Rect(boundary)
             if boundary.color == recipe.boundary.into()
@@ -1275,14 +1415,14 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                     })
                     .collect::<Vec<_>>();
                 let (points, rest, hot) = if node == stepper {
-                    let x = bounds.x + theme.geometry.spin_box.button_width * 0.5;
+                    let x = bounds.right() - 3.0;
                     let y = ((bounds.y * scale).round() + 4.5) / scale;
-                    (vec![Point::new(x, y)], [47, 48, 50, 255], [66, 67, 70, 255])
+                    (vec![Point::new(x, y)], [48, 50, 52, 255], [71, 74, 77, 255])
                 } else {
                     let mut disks = Vec::new();
-                    outlines(&frames.local_fragment(owner).unwrap(), Color::from_hex(0x9a9b9f), &mut disks);
+                    outlines(&frames.local_fragment(owner).unwrap(), Color::from_hex(0xd5d8da), &mut disks);
                     assert_eq!(disks.len(), if node == range { 2 } else { 1 });
-                    (disks.into_iter().map(|r| r.center()).collect(), [154, 155, 159, 255], [180, 181, 185, 255])
+                    (disks.into_iter().map(|r| r.center()).collect(), [213, 216, 218, 255], [240, 242, 243, 255])
                 };
                 let colors = |pixels: &[u8]| {
                     points
@@ -1335,6 +1475,11 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 assert!(colors(&rising).iter().all(|c| rest[0] < c[0] && c[0] < hot[0]));
                 let settled = render(&mut renderer, step(&mut frames, 100, None));
                 assert_eq!(colors(&settled), vec![hot; points.len()]);
+                if node == stepper {
+                    let other = Point::new(points[0].x, bounds.y + bounds.height * 0.75);
+                    let i = ((other.y * scale).floor() as usize * physical_width + (other.x * scale).floor() as usize) * 4;
+                    assert_eq!(&settled[i..i + 4], &rest, "hover paints only the targeted stepper half");
+                }
                 assert!(!step(&mut frames, 120, None).scene_built);
 
                 // Reverse during the fade. Neither the old target nor its last
@@ -1357,8 +1502,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             }
         }
         if dark {
-            // SPEC-HAL-012 INV-012-GRAPHITE-MICROCONTRAST. Sample the joined
-            // strip on both sides of each one-pixel band, including the join.
+            // SPEC-HAL-012 INV-012-DESKTOP-CONTROLS. Check the selection bar,
+            // neighboring hover and single shared seam inside the same strip.
             let strip = *geometry.last().unwrap();
             let stride = (strip.width + theme.geometry.segmented_control.separator_width) / 3.0;
             let live = strip.center().x - stride;
@@ -1366,29 +1511,26 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             let canary = replay + stride;
             let top = (strip.y * scale).round() as usize;
             let bottom = (strip.bottom() * scale).round() as usize;
+            let mut separators = Vec::new();
+            outlines(locals.last().unwrap(), Color::from_hex(0x45484b), &mut separators);
+            separators.retain(|r| r.width == theme.geometry.segmented_control.separator_width && r.height < strip.height);
+            assert_eq!(separators.len(), 2);
+            for separator in separators {
+                assert_eq!(pixel(separator.center().x, separator.center().y), [69, 72, 75, 255]);
+            }
             let check_strip = |pixels: &[u8], hovered: bool| {
                 let rgb = |x: f32, row: usize| {
                     let i = (row * physical_width + (x * scale).floor() as usize) * 4;
                     &pixels[i..i + 3]
                 };
-                for (outer, inner, face) in [(top, top + 1, top + 2), (bottom - 1, bottom - 2, bottom - 3)] {
-                    assert_eq!(rgb(live, outer), [57, 102, 141], "{scale}x Live selection outline");
-                    // Immediately inside the accent, the existing rounded clip
-                    // and R-012 dither vary by one code. The next row is flat.
-                    assert!(rgb(live, inner).iter().zip([43, 44, 46]).all(|(a, b)| a.abs_diff(b) <= 1), "{scale}x Live stays recessed");
-                    assert_eq!(rgb(live, face), [43, 44, 46]);
-                    for x in [replay, canary] {
-                        let hot = hovered && x == replay;
-                        let upper = if hot { [90, 91, 95] } else { [68, 69, 72] };
-                        assert_eq!(rgb(x, outer), [26, 27, 29], "{scale}x common outer frame");
-                        assert_eq!(rgb(x, inner), if outer == top { upper } else { [24, 25, 27] }, "{scale}x inner rim");
-                        assert_eq!(rgb(x, face), if hot { [66, 67, 70] } else { [47, 48, 50] }, "{scale}x flat face");
-                    }
-                    if !hovered {
-                        let join = (replay + canary) * 0.5;
-                        assert_eq!(rgb(join, inner), rgb(replay, inner), "{scale}x joined rim");
-                        assert_eq!(rgb(join, face), rgb(replay, face), "{scale}x no extra vertical box");
-                    }
+                let at_depth = |depth: f32| (depth * scale).floor() as usize;
+                let inner = top + at_depth(3.0);
+                assert_eq!(rgb(live, inner), [91, 98, 104], "{scale}x flat selected face");
+                assert_eq!(rgb(live, bottom - at_depth(2.0)), [213, 216, 218], "{scale}x Live selection marker");
+                for x in [replay, canary] {
+                    let face = if hovered && x == replay { [71, 74, 77] } else { [59, 61, 64] };
+                    assert_eq!(rgb(x, top), [69, 72, 75], "{scale}x common outer frame");
+                    assert_eq!(rgb(x, inner), face, "{scale}x flat face");
                 }
             };
             check_strip(&rgba, false);
@@ -1441,8 +1583,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 let mut cues = Vec::new();
                 focus_outlines(&frames.local_fragment(owner).unwrap(), None, &mut cues);
                 assert_eq!(cues.len(), 1);
-                assert!((cues[0].2 * scale - 1.0).abs() < 0.001);
-                let expected = faces[1].expand(-px);
+                assert_eq!(cues[0].2, theme.focus_ring.focused_width);
+                let expected = faces[1].expand(-px - 1.0);
                 assert!((cues[0].0.x - expected.x).abs() < 0.001 && (cues[0].0.y - expected.y).abs() < 0.001);
                 assert!((cues[0].0.width - expected.width).abs() < 0.001 && (cues[0].0.height - expected.height).abs() < 0.001);
                 marks.push(cues[0].0);
@@ -1465,7 +1607,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
             let focused = make_frame(&mut frames, &mut tree, &domains, &mut text);
             if node == ids[3] || node == range {
-                let expected = if dark { [0x1a, 0x1b, 0x1d] } else { [0xa6, 0xa9, 0xab] };
+                let expected = if dark { [0x11, 0x12, 0x13] } else { [0xa6, 0xa9, 0xab] };
                 let marks_for = |frames: &RetainedSceneTestHarness| {
                     let mut marks = Vec::new();
                     center_marks(&frames.local_fragment(owner).unwrap(), &mut marks);
@@ -1473,6 +1615,20 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                     marks[0]
                 };
                 let thumbs_for = |frames: &RetainedSceneTestHarness| {
+                    let fragment = frames.local_fragment(owner).unwrap();
+                    if dark {
+                        let mut thumbs = Vec::new();
+                        visit_scene_nodes(&fragment, &mut |node| {
+                            if let SceneNode::Rect(rect) = node
+                                && matches!(rect.z_index, 6 | 9)
+                                && (rect.rect.width - 8.0).abs() < 0.001
+                            {
+                                thumbs.push(rect.rect);
+                            }
+                        });
+                        thumbs.sort_by(|a, b| a.x.total_cmp(&b.x));
+                        return thumbs;
+                    }
                     let mut ramps = Vec::new();
                     gradients(&frames.local_fragment(owner).unwrap(), &mut ramps);
                     let mut thumbs = ramps
@@ -1504,14 +1660,17 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 };
                 same_center(mark, thumbs[0]);
                 assert_eq!(mark.width, 4.0_f32.min(thumbs[0].width * 0.25));
-                assert_eq!(color, Color::from_hex(if dark { 0x1a1b1d } else { 0xa6a9ab }));
+                assert_eq!(color, Color::from_hex(if dark { 0x111213 } else { 0xa6a9ab }));
                 let focused_pixels = render(&mut renderer, focused);
                 check_pixel(&focused_pixels, mark);
                 if dark {
+                    if scale == 1.0 && node == ids[3] {
+                        save_readback("-slider-focus", &focused_pixels);
+                    }
                     let mut cues = Vec::new();
                     focus_outlines(&frames.local_fragment(owner).unwrap(), None, &mut cues);
                     assert_eq!(cues.len(), 1);
-                    assert!((cues[0].2 * scale - 1.0).abs() < 0.001);
+                    assert_eq!(cues[0].2, theme.focus_ring.focused_width);
                     assert!(cues[0].0.contains(mark.center()));
                     outside_clip_unchanged(&rgba, &focused_pixels, cues[0].0);
                 } else {
@@ -1557,10 +1716,14 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                     let mut cues = Vec::new();
                     focus_outlines(&captured.scene_root, None, &mut cues);
                     assert_eq!(cues.len(), 1);
-                    assert!((cues[0].2 * scale - 2.0).abs() < 0.001);
+                    assert_eq!(cues[0].1, Color::from_hex(0xd5d8da));
+                    assert_eq!(cues[0].2, theme.focus_ring.captured_width);
                     let captured_pixels = render(&mut renderer, captured);
                     check_pixel(&captured_pixels, mark);
-                    assert_ne!(captured_pixels, focused_pixels, "Capture occupies a second physical pixel");
+                    if scale == 2.0 && node == range {
+                        save_readback("-range-capture", &captured_pixels);
+                    }
+                    assert_ne!(captured_pixels, focused_pixels, "Capture keeps its own ink and width");
                     outside_clip_unchanged(&focused_pixels, &captured_pixels, cues[0].0);
                 } else {
                     assert_eq!(render(&mut renderer, captured), focused_pixels, "Capture does not change thumb or mark material");
@@ -1609,7 +1772,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                     assert_eq!(thumbs_for(&frames), thumbs);
                     let center = thumbs[0].center();
                     let i = (((center.y * scale).floor() as usize) * physical_width + (center.x * scale).floor() as usize) * 4;
-                    assert_eq!(&dismissed_pixels[i..i + 4], &[180, 181, 185, 255], "{scale}x hovered thumb");
+                    assert_eq!(&dismissed_pixels[i..i + 4], &[240, 242, 243, 255], "{scale}x hovered thumb");
                 }
                 let quiet = make_frame(&mut frames, &mut tree, &domains, &mut text);
                 assert!(!quiet.scene_built && !quiet.needs_next_frame);
@@ -1639,17 +1802,20 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             focus_outlines(&focused.scene_root, None, &mut marks);
             assert_eq!(marks.len(), 1);
             let (indicator, color, focus_width, clip) = marks[0];
-            assert_eq!(color, Color::from_hex(if dark { 0x4e7db4 } else { 0x77797b }));
-            assert!((focus_width * scale - 1.0).abs() < 0.001);
+            assert_eq!(color, Color::from_hex(if dark { 0x86c1dc } else { 0x77797b }));
+            assert!((focus_width - if dark { 2.0 } else { 1.0 / scale }).abs() < 0.001);
             assert_eq!(clip, indicator);
             let focus_pixels = render(&mut renderer, focused);
             outside_clip_unchanged(&rgba, &focus_pixels, indicator);
             let column = (indicator.center().x * scale).floor() as usize;
-            let top = (indicator.y * scale).round() as usize;
-            let bottom = (indicator.bottom() * scale).round() as usize - 1;
+            let top = indicator.y * scale;
+            let bottom = indicator.bottom() * scale;
+            // The Dark inset can land on half pixels. Sample the whole cells
+            // inside both bands so a pixel centered on a clip edge cannot stand in for the cue.
+            let (top, bottom) = if dark { (top.ceil() as usize, bottom.floor() as usize - 1) } else { (top.round() as usize, bottom.round() as usize - 1) };
             for row in [top, bottom] {
                 let i = (row * physical_width + column) * 4;
-                assert_ne!(rgba[i..i + 4], focus_pixels[i..i + 4], "{scale}x: cue must reach both edges, not form a lower stripe");
+                assert_ne!(rgba[i..i + 4], focus_pixels[i..i + 4], "{scale}x: cue at {indicator:?} row {row} must reach both edges");
             }
             if capture {
                 domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Capture;
@@ -1658,7 +1824,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 focus_outlines(&captured.scene_root, None, &mut marks);
                 assert_eq!(marks.len(), 1);
                 assert_eq!(marks[0].0, indicator);
-                assert_eq!(marks[0].1, Color::from_hex(if dark { 0x4e7db4 } else { 0x55585b }));
+                assert_eq!(marks[0].1, Color::from_hex(if dark { 0xd5d8da } else { 0x55585b }));
                 assert!((marks[0].2 * scale - 2.0).abs() < 0.001);
                 assert_eq!(marks[0].3, indicator);
                 outside_clip_unchanged(&focus_pixels, &render(&mut renderer, captured), indicator);
@@ -1680,7 +1846,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         tooltip_tree.mark_paint_dirty(tip);
         let hidden = tooltip_frames.frame(&mut tooltip_tree, tip, Constraints::tight(Size::new(width as f32, height as f32)), &theme, &mut text, &icons);
         let mut outlines_after_hide = Vec::new();
-        outlines(&hidden.scene_root, Color::from_hex(if dark { 0x1a1b1d } else { 0xaeb1b3 }), &mut outlines_after_hide);
+        outlines(&hidden.scene_root, Color::from_hex(if dark { 0x4b4e51 } else { 0xaeb1b3 }), &mut outlines_after_hide);
         assert!(outlines_after_hide.is_empty(), "explicit tooltip retires its whole overlay");
 
         if scale == 1.25 {
@@ -1726,7 +1892,7 @@ fn group_box_recessed_bands_open_under_the_legend_on_metal() {
 
     let palettes = [
         (Theme::light(), [0xc8c6c3, 0xd0cecb, 0xd8d6d3, 0xf6f5f2, 0xe7e6e3, 0xecebe8]),
-        (Theme::dark(), [0x1a1b1d, 0x1e1f21, 0x424345, 0x2c2d2f, 0x27282a, 0x1a1b1d]),
+        (Theme::dark(), [0x3a3c3f, 0x3a3c3f, 0x111213, 0x111213, 0x111213, 0x111213]),
     ];
     let rgba = |value: u32| {
         let [_, r, g, b] = value.to_be_bytes();
@@ -1762,8 +1928,17 @@ fn group_box_recessed_bands_open_under_the_legend_on_metal() {
                     {
                         outer = Some(gradient.mapping_rect());
                     }
+                    if theme.is_dark()
+                        && let SceneNode::BorderRect(border) = node
+                        && border.z_index == 4
+                        && border.border_color == crate::core::paint::Color::from_hex(*outer_top).into()
+                    {
+                        assert_eq!(border.radius, 0.0);
+                        assert_eq!(border.border_width, (1.0 * scale).round() / scale);
+                        outer = Some(border.rect);
+                    }
                 });
-                let outer = outer.expect("actual directional exterior band");
+                let outer = outer.expect("actual section boundary");
                 let mut scene = SceneGraph::new();
                 scene.clear_color = theme.colors.surfaces.base0.into();
                 scene.root = frame.scene_root;
@@ -1777,24 +1952,31 @@ fn group_box_recessed_bands_open_under_the_legend_on_metal() {
                 let top = px(outer.y);
                 let bottom = px(outer.bottom());
                 let x = px(170.0);
+                if theme.is_dark() {
+                    let stroke = px(1.0);
+                    for y in [top, bottom - 1] {
+                        assert_eq!(pixel(x, y), rgba(*outer_top));
+                    }
+                    for y in [top + stroke, bottom - stroke - 1, (top + bottom) / 2] {
+                        assert_eq!(pixel(px(5.0), y), rgba(*canvas), "{scale}x the outline leaves the body unfilled");
+                    }
+                    let gap = px(7.0);
+                    assert_eq!(pixel(gap, top), rgba(if title.is_empty() { *outer_top } else { *canvas }));
+                    if let Some(button) = button {
+                        let bounds = tree.get_absolute_paint_rect(button).unwrap();
+                        let x = px(bounds.x + bounds.width * 0.25);
+                        let y = px(bounds.y);
+                        assert_eq!(pixel(x, y), rgba(0x56595d), "button owns its perimeter");
+                        assert_eq!(pixel(x, y + px(4.0)), rgba(0x3b3d40));
+                        assert!(pixel(x, y + stroke)[0] > 59, "upper inset remains visible on the real button");
+                    }
+                    continue;
+                }
                 approx(pixel(x, top), *outer_top);
                 approx(pixel(x, top + 1), *inner_top);
                 assert_eq!(pixel(x, top + 3), rgba(*fill));
                 approx(pixel(x, bottom - 2), *inner_bottom);
                 approx(pixel(x, bottom - 1), *outer_bottom);
-                if let Some(button) = button {
-                    // A parent plate and its child's gradient can batch separately.
-                    // Check the actual raised rim over the recessed body, not just
-                    // the Button recipe (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
-                    let bounds = tree.get_absolute_paint_rect(button).unwrap();
-                    let x = px(bounds.x + bounds.width * 0.25);
-                    let top = px(bounds.y);
-                    let edge = [0, 1, 2, 3].map(|dy| pixel(x, top + dy));
-                    assert_eq!(edge[3], rgba(0x2f3032));
-                    assert!(edge[0][0] < edge[3][0] && edge[1][0] > edge[3][0], "{scale}x {bounds:?} {edge:?}");
-                    let lower = px(bounds.bottom()) - 1;
-                    assert!(pixel(x, lower)[0] < edge[3][0], "the lower rim remains darker than the face");
-                }
                 let gap = px(theme.padding.m + 2.0);
                 if title.is_empty() {
                     approx(pixel(gap, top), *outer_top);
@@ -1922,13 +2104,14 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             })
         };
         assert_eq!(edge(&idle, tags_rect)[0], edge(&idle, name_rect)[0], "actual chip/dropdown shell above opaque GroupBox");
-        assert_ne!(edge(&idle, tags_rect)[0], edge(&idle, tags_rect)[1]);
+        let adjacent = if dark { scale.round() as usize } else { 1 };
+        assert_ne!(edge(&idle, tags_rect)[0], edge(&idle, tags_rect)[adjacent]);
         {
             let chip_x = tags_rect.x + theme.geometry.text_field.padding_x;
             let x = (chip_x * scale).round() as usize;
             let y = (tags_rect.center().y * scale).floor() as usize;
             let offset = (y * physical_width + x) * 4;
-            let chip_edge = if dark { [0x1a, 0x1b, 0x1d, 255] } else { [0xb5, 0xb9, 0xbc, 255] };
+            let chip_edge = if dark { [0x11, 0x12, 0x13, 255] } else { [0xb5, 0xb9, 0xbc, 255] };
             assert_eq!(&idle[offset..offset + 4], &chip_edge);
         }
         let key = |key_code, physical_key, shift, state| RawInputEvent::Key {
@@ -1995,7 +2178,7 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             );
             let (_, labels) = render(&mut tree, &mut text, &domains, "checked-and-highlighted");
             let row = |name| labels.iter().find(|label| label.text == name && !label.backgrounds.is_empty()).unwrap();
-            let checked = if dark { 0x243442 } else { 0xeef6fc };
+            let checked = if dark { 0x3c4247 } else { 0xeef6fc };
             assert_eq!(row("Work").backgrounds[0].color, Color::from_hex(checked));
             let popup_chrome = theme.tag_input_chrome(ControlChromeState::Captured, false, true);
             assert_eq!(row("Alpha").backgrounds[0].color, popup_chrome.affordance.into());
@@ -2125,6 +2308,10 @@ fn default_input_perimeters_real_metal() {
                                     continuous_face |= n.rect.width >= width - 4.0 * one_px;
                                     None
                                 }
+                                SceneNode::RoundedRect(n) if n.z_index == LAYER_CONTENT + 3 => {
+                                    continuous_face |= n.rect.width >= width - one_px;
+                                    None
+                                }
                                 SceneNode::BorderRect(_) => {
                                     separate_frames += 1;
                                     None
@@ -2143,13 +2330,11 @@ fn default_input_perimeters_real_metal() {
                     let owner = tree.widget_id_for_node(spin).unwrap();
                     let fragment = frames.local_fragment(owner).unwrap();
                     let (continuous_face, separate_frames) = inspect(&fragment, tree.get_absolute_paint_rect(spin).unwrap().width, 1.0 / scale);
-                    assert!(continuous_face, "one stock SpinBox gradient spans the complete body");
-                    assert_eq!(separate_frames, 0, "no independently framed numeric compartment");
+                    assert!(continuous_face, "one stock SpinBox face spans the complete body");
+                    assert_eq!(separate_frames, usize::from(dark), "no independently framed numeric compartment");
                 }
                 let mut scene = SceneGraph::new();
-                // Stock Dark uses the same color for the backing and the
-                // outside seam. Use the actual section body behind the inputs
-                // so a square corner cannot masquerade as a rounded cutout.
+                // Render stock Dark inputs against the ordinary panel body.
                 scene.clear_color = if dark { theme.colors.surfaces.level1 } else { theme.colors.surfaces.base0 }.into();
                 scene.root = frame.scene_root;
                 let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
@@ -2175,47 +2360,38 @@ fn default_input_perimeters_real_metal() {
             };
             let [name_rect, choice_rect, date_rect, tags_rect, spin_rect, notes_rect, calendar_rect, time_rect] = rects;
             let expected = edge(&idle, name_rect);
-            assert_eq!(expected[0], if dark { [0x1a, 0x1b, 0x1d, 255] } else { [0x96, 0x98, 0x9b, 255] });
-            assert_ne!(expected[0], expected[1]);
-            assert_ne!(expected[1], expected[2]);
+            assert_eq!(expected[0], if dark { [0x50, 0x53, 0x57, 255] } else { [0x96, 0x98, 0x9b, 255] });
+            let stroke = px(1.0).max(1);
+            if !dark {
+                assert_ne!(expected[0], expected[1]);
+                assert_ne!(expected[1], expected[2]);
+            }
             let choice_edge = edge(&idle, choice_rect);
             assert_eq!(choice_edge[0], expected[0], "matching standalone outer frame");
             if dark {
                 let close = |sample: [u8; 4], expected: [u8; 3]| {
                     assert!(sample[..3].iter().zip(expected).all(|(value, target)| value.abs_diff(target) <= 1), "{scale}x: {sample:?} vs {expected:?}");
                 };
-                let chrome = theme.ordinary_input_chrome(ControlChromeState::Idle);
-                let rim = theme.input_surface_recipe(&chrome).unwrap().inner_edge;
-                assert_eq!(rim.stops[0].color, crate::core::paint::Color::from_hex(0x151618));
-                assert_eq!(rim.stops[1].color, crate::core::paint::Color::from_hex(0x333436));
-                for rect in [name_rect, choice_rect] {
+                for rect in [name_rect, choice_rect, spin_rect] {
                     let x = px(rect.x + rect.width * 0.25);
                     let top = px(rect.y);
                     let bottom = px(rect.bottom());
-                    close(pixel(&idle, x, top + 1), [22, 23, 25]);
-                    // gradient.wgsl masks the outermost rounded gradient pixel
-                    // at distance -0.5 with 1 - smoothstep(-1, 1, -0.5).
-                    // 27/32 of the lip over the backing in linear light.
-                    close(pixel(&idle, x, bottom - 2), [48, 49, 51]);
-                    // The remaining radius after the two physical bands
-                    // determines whether the face itself has a coverage mask.
-                    let lower = if scale > 1.0 { [33, 34, 36] } else { [29, 30, 32] };
-                    close(pixel(&idle, x, bottom - 3), lower);
-                    for row in [top + 2, top + 3, bottom - 4] {
-                        close(pixel(&idle, x, row), [29, 30, 32]);
+                    for row in [top, top + stroke - 1, bottom - stroke, bottom - 1] {
+                        close(pixel(&idle, x, row), [80, 83, 87]);
+                    }
+                    for row in [top + stroke, top + px(4.0), bottom - stroke - 1] {
+                        close(pixel(&idle, x, row), [27, 28, 30]);
                     }
                 }
-                // The raised parts replace the second band only on their
-                // own span. The adjacent well keeps its opposite direction.
-                for (rect, x) in [
-                    (choice_rect, choice_rect.right() - theme.geometry.combo_box.affordance_width * 0.5),
-                    (spin_rect, spin_rect.x + theme.geometry.spin_box.button_width * 0.5),
-                    (spin_rect, spin_rect.right() - theme.geometry.spin_box.button_width * 0.5),
+                // The adjoining compartments keep their own ink inside the frame.
+                for (rect, x, color) in [
+                    (choice_rect, choice_rect.right() - theme.geometry.combo_box.affordance_width * 0.5, [52, 54, 58]),
+                    (spin_rect, spin_rect.right() - 3.0, [48, 50, 52]),
                 ] {
                     let x = px(x);
-                    assert_eq!(pixel(&idle, x, px(rect.y) + 1), [68, 69, 72, 255], "{scale}x {rect:?}");
-                    assert_eq!(pixel(&idle, x, px(rect.bottom()) - 2), [24, 25, 27, 255], "{scale}x {rect:?}");
-                    assert_eq!(pixel(&idle, x, px(rect.y) + 4), [47, 48, 50, 255]);
+                    close(pixel(&idle, x, px(rect.y)), [80, 83, 87]);
+                    close(pixel(&idle, x, px(rect.bottom()) - 1), [80, 83, 87]);
+                    close(pixel(&idle, x, px(rect.y) + px(4.0)), color);
                 }
             }
             // All palettes share the one-physical-pixel inner perimeter.
@@ -2233,7 +2409,12 @@ fn default_input_perimeters_real_metal() {
             for (name, rect, text_editor_face) in matching {
                 let pixels = edge(&idle, rect);
                 assert_eq!(pixels[0], expected[0], "{name} outer edge at {scale}x");
-                {
+                if dark {
+                    let x = px(rect.x);
+                    let y = px(rect.center().y);
+                    assert_eq!(pixel(&idle, x + stroke - 1, y), expected[0]);
+                    assert_eq!(pixel(&idle, x + stroke, y), [27, 28, 30, 255], "{name} at {scale}x");
+                } else {
                     // The common band follows TextField; ordinary input faces
                     // follow Choice and writable TextArea follows TextField.
                     let y = px(rect.y + rect.height * 0.5) as f32 + 0.5;
@@ -2264,27 +2445,42 @@ fn default_input_perimeters_real_metal() {
             let y = px(spin_rect.y + spin_rect.height * 0.5);
             let right = px(spin_rect.right()) - 1;
             assert_eq!(spin_face[0], expected[0]);
-            assert_ne!(spin_face[1], expected[0]);
+            assert_ne!(pixel(&idle, px(spin_rect.x) + if dark { stroke } else { 1 }, y), expected[0]);
             assert_eq!(pixel(&idle, right, y), expected[0]);
-            assert_ne!(pixel(&idle, right - 1, y), expected[0]);
+            assert_ne!(pixel(&idle, right - if dark { stroke } else { 1 }, y), expected[0]);
             for x in [px(spin_rect.x), right] {
                 for y in [px(spin_rect.y), px(spin_rect.bottom()) - 1] {
                     assert_ne!(pixel(&idle, x, y), expected[0], "rounded SpinBox exterior");
                 }
             }
-            let button_width = theme.geometry.spin_box.button_width;
-            let leading_seam = px(spin_rect.x + button_width);
-            let trailing_seam = px(spin_rect.right() - button_width);
-            {
-                let seam_color = if dark { [0x1e, 0x1f, 0x21, 255] } else { [0xe7, 0xe8, 0xe9, 255] };
-                for seam in [leading_seam - 1, trailing_seam] {
-                    assert_eq!(pixel(&idle, seam, y), seam_color);
-                    assert_ne!(pixel(&idle, seam - 1, y), expected[0]);
-                    assert_ne!(pixel(&idle, seam + 1, y), expected[0]);
-                    for x in seam - 1..=seam + 1 {
-                        assert_eq!(pixel(&idle, x, px(spin_rect.y)), expected[0]);
-                        assert_eq!(pixel(&idle, x, px(spin_rect.bottom()) - 1), expected[0]);
-                    }
+            let check_spin_seam = |seam, thickness, row, ink| {
+                for x in seam..seam + thickness {
+                    assert_eq!(pixel(&idle, x, row), ink);
+                }
+                assert_ne!(pixel(&idle, seam - 1, row), ink);
+                assert_ne!(pixel(&idle, seam + thickness, row), ink);
+                for x in seam - 1..=seam + thickness {
+                    assert_eq!(pixel(&idle, x, px(spin_rect.y)), expected[0]);
+                    assert_eq!(pixel(&idle, x, px(spin_rect.bottom()) - 1), expected[0]);
+                }
+            };
+            if dark {
+                let join = px(spin_rect.right() - 16.0);
+                let midpoint = px(spin_rect.center().y);
+                check_spin_seam(join, stroke, px(spin_rect.y + spin_rect.height * 0.25), [0x4b, 0x4e, 0x51, 255]);
+                assert_eq!(pixel(&idle, join, midpoint), [0x4b, 0x4e, 0x51, 255]);
+                let x = px(spin_rect.right() - 3.0);
+                for row in midpoint..midpoint + stroke {
+                    assert_eq!(pixel(&idle, x, row), [0x45, 0x48, 0x4b, 255]);
+                }
+                for row in [midpoint - 1, midpoint + stroke] {
+                    assert_eq!(pixel(&idle, x, row), [48, 50, 52, 255]);
+                }
+                assert_eq!(pixel(&idle, join - 1, midpoint), [27, 28, 30, 255]);
+            } else {
+                let button_width = theme.geometry.spin_box.button_width;
+                for seam in [px(spin_rect.x + button_width) - 1, px(spin_rect.right() - button_width)] {
+                    check_spin_seam(seam, 1, y, [0xe7, 0xe8, 0xe9, 255]);
                 }
             }
             measurements.push(serde_json::json!({
@@ -2313,12 +2509,15 @@ fn default_input_perimeters_real_metal() {
                     router.enter_capture_with_text_engine(&mut tree, owner, id, domains.primary_state_mut(), Some(&mut text));
                     assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
                     let captured = render(&mut tree, &mut text, &domains, &format!("{kind}-capture"));
-                    // SPEC-HAL-012 INV-012-GRAPHITE-FOCUS. Count actual Metal
-                    // pixels across a straight edge, outside glyphs and corners.
-                    let cue = [0x4e, 0x7d, 0xb4, 0xff];
-                    for (pixels, width) in [(&focused, 1), (&captured, 2)] {
-                        let samples = edge(pixels, rect);
-                        assert_eq!(samples.into_iter().take_while(|&p| p == cue).count(), width, "{kind} {scale}x {samples:?}");
+                    // SPEC-HAL-012 INV-012-DESKTOP-STATE. Sample each cue
+                    // across the two admitted bands, outside glyphs and corners.
+                    for (pixels, cue) in [(&focused, [0x86, 0xc1, 0xdc, 255]), (&captured, [0xd5, 0xd8, 0xda, 255])] {
+                        let x = px(rect.x);
+                        let y = px(rect.center().y);
+                        for offset in 0..2 * stroke {
+                            assert_eq!(pixel(pixels, x + offset, y), cue, "{kind} {scale}x, offset {offset}");
+                        }
+                        assert_eq!(pixel(pixels, x + 2 * stroke, y), [22, 23, 24, 255], "{kind} {scale}x field face");
                     }
                     assert_eq!(tree.get_absolute_paint_rect(id), Some(rect));
                     assert_eq!(tree.concrete_mount(owner), Some(mount));
@@ -2440,22 +2639,10 @@ fn default_input_perimeters_real_metal() {
             for rect in [date_rect, tags_rect, notes_rect] {
                 assert_eq!(edge(&disabled, rect)[0], disabled_edge[0]);
                 if dark {
-                    // The outer pixel keeps the disabled edge role. The next
-                    // physical pixel is the adopted directional inner band,
-                    // not a second copy of the old flat fallback's edge color.
-                    let y = px(rect.y + rect.height * 0.5) as f32 + 0.5;
-                    let phase = (y - (px(rect.y) + 1) as f32) / (px(rect.bottom()) - px(rect.y) - 2) as f32;
-                    let row = (px(name_rect.y) + 1) as f32 + phase * (px(name_rect.bottom()) - px(name_rect.y) - 2) as f32 - 0.5;
-                    let low = pixel(&disabled, px(name_rect.x) + 1, row.floor() as usize);
-                    let high = pixel(&disabled, px(name_rect.x) + 1, row.ceil() as usize);
-                    let actual = edge(&disabled, rect)[1];
-                    assert!(
-                        actual
-                            .iter()
-                            .zip(low.into_iter().zip(high))
-                            .all(|(a, (lo, hi))| *a >= lo.min(hi).saturating_sub(1) && *a <= lo.max(hi).saturating_add(1))
-                    );
-                    assert_ne!(actual, disabled_edge[0], "disabled stock inner band stays distinct");
+                    let x = px(rect.x);
+                    let y = px(rect.center().y);
+                    assert_eq!(pixel(&disabled, x + stroke - 1, y), [54, 56, 58, 255]);
+                    assert_eq!(pixel(&disabled, x + stroke, y), [36, 37, 39, 255]);
                 }
             }
             assert_eq!(ids.map(|id| tree.get_absolute_paint_rect(id).unwrap()), rects);
