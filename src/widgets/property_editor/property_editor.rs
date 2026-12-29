@@ -231,13 +231,29 @@ impl PropertyEditor {
 
     // Explicit configuration; callers retain lawful scheduling and invalidation.
 
-    /// Replaces the stored interaction policy and returns this editor.
+    /// Replaces the stored [`PropertyEditorPolicy`] and returns this editor.
     ///
-    /// The current consumers read its two Tab-boundary fields; other preferences
-    /// remain stored values. This builder does not reconfigure an active session.
+    /// The current consumers read [`PropertyEditorPolicy::tab_at_row_end`] and
+    /// [`PropertyEditorPolicy::tab_at_last_cell`]. Other preferences remain stored values.
+    /// This builder does not reconfigure an active session.
     ///
-    /// ```ignore
-    /// let pe = PropertyEditor::new().with_policy(my_policy);
+    /// This example sets the row-end preference to `StayInRow` and checks that
+    /// the editor retains its original shared substrate.
+    ///
+    /// ```
+    /// use halcyon::widgets::property_editor::{PropertyEditor, PropertyEditorPolicy, TabRowEnd};
+    /// use std::rc::Rc;
+    ///
+    /// let editor = PropertyEditor::new();
+    /// let original = editor.hts_handle();
+    /// let policy = PropertyEditorPolicy {
+    ///     tab_at_row_end: TabRowEnd::StayInRow,
+    ///     ..PropertyEditorPolicy::default()
+    /// };
+    ///
+    /// let editor = editor.with_policy(policy);
+    ///
+    /// assert!(Rc::ptr_eq(&original, &editor.hts_handle()));
     /// ```
     pub fn with_policy(self, policy: PropertyEditorPolicy) -> Self {
         self.core.borrow_mut().policy = policy;

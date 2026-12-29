@@ -1367,7 +1367,7 @@ impl TabularSubstrate {
     //
     // INV-TAB-SEL-2: READ SURFACE SPLIT
     //   - ordered_selection() = AUTHORITATIVE (use for all new code)
-    //   - selection_state()   = DEPRECATED MIRROR (legacy consumers only)
+    //   - legacy_selection_state()   = DEPRECATED MIRROR (legacy consumers only)
     //   - New consumers MUST use ordered_selection()
     //   - Existing consumers should migrate to ordered_selection()
     //
@@ -1410,39 +1410,52 @@ impl TabularSubstrate {
     //
     // =========================================================================
 
-    /// Get the ordered selection state (read-only).
+    /// Borrows the authoritative row selection state. Apply selection changes
+    /// through [`Self::handle_intent`]. [`Self::legacy_selection_state`] is a deprecated mirror.
     ///
-    /// This is the authoritative selection state. The legacy `selection_state()`
-    /// method is deprecated and will be removed once all consumers migrate.
+    /// Selection uses `RowId` keys independently of focus. Keys iterate in arbitrary
+    /// order. Check the row model when you need to resolve a stored key.
+    /// During an active selection transaction, selection queries read the working set.
     ///
     /// # Available Queries
     ///
-    /// **Selection:**
-    /// - `is_selected(row_id)` — Check if a specific row is selected
-    /// - `is_selection_empty()` — Check if no rows are selected
-    /// - `selection_count()` — Get the number of selected rows
-    /// - `selected_keys_iter()` — Iterate over selected RowIds (unordered)
+    /// **Selection**
+    /// - `is_selected(row_id)` checks whether a row key is selected.
+    /// - `is_selection_empty()` checks whether the selection is empty.
+    /// - `selection_count()` returns the number of selected keys.
+    /// - `selected_keys_iter()` iterates over selected keys.
     ///
-    /// **Anchor:**
-    /// - `anchor_key()` — Persistent anchor for range operations
-    /// - `range_anchor_key()` — Dedicated range anchor for Shift+* operations
+    /// **Anchor**
+    /// - `anchor_key()` returns the persistent anchor for range operations.
+    /// - `range_anchor_key()` returns the anchor for Shift range operations.
     ///
-    /// **Transaction:**
-    /// - `is_transactional()` — Check if transactional mode is configured
-    /// - `is_transaction_active()` — Check if a transaction is in progress
-    /// - `working_selection()` — Current working selection (during transaction)
-    /// - `committed_selection()` — Last committed selection
+    /// **Transaction**
+    /// - `is_transactional()` checks whether transactional mode is configured.
+    /// - `is_transaction_active()` checks whether a transaction is in progress.
+    /// - `working_selection()` borrows the current working set.
+    /// - `committed_selection()` borrows the last committed set.
     ///
     /// # Example
     ///
-    /// ```ignore
-    /// let sel = substrate.ordered_selection();
-    /// if sel.is_selected(some_row_id) {
-    ///     // Row is selected
-    /// }
-    /// for &row_id in sel.selected_keys_iter() {
-    ///     // Process each selected row (order not guaranteed)
-    /// }
+    /// This example adds a row and selects it by identity in a fresh standalone flat substrate.
+    ///
+    /// ```
+    /// use halcyon::widgets::tabular_view::{
+    ///     TabularSubstrate,
+    ///     intents::{SelectionIntent, TabularIntent},
+    ///     row::RowId,
+    /// };
+    ///
+    /// let mut table = TabularSubstrate::new();
+    /// let row_id = RowId::new();
+    /// table.add_row(row_id);
+    /// table.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow { row_id }));
+    ///
+    /// let selection = table.ordered_selection();
+    ///
+    /// assert!(selection.is_selected(row_id));
+    /// assert_eq!(selection.selection_count(), 1);
+    /// assert!(selection.selected_keys_iter().any(|&selected| selected == row_id));
     /// ```
     pub fn ordered_selection(&self) -> &OrderedSelectionState<row::RowId> {
         &self.ordered_selection_state

@@ -298,9 +298,20 @@ impl HierarchicalTabularSubstrate {
     /// Returns the column's supplied ID; caller identity/configuration obligations remain.
     /// Geometry is resolved later through the existing layout path.
     ///
-    /// ```ignore
-    /// let col_id = hts.add_column(Column::new(120.0).with_flex(1.0));
-    /// self.value_column_ids.push(col_id);
+    /// Keep the returned ID to look up the column through [`Self::column_model`].
+    ///
+    /// ```
+    /// use halcyon::engines::hierarchical::HierarchicalTabularSubstrate;
+    /// use halcyon::model::tabular::column::Column;
+    ///
+    /// let mut table = HierarchicalTabularSubstrate::new();
+    /// let column = Column::new(120.0).with_flex(1.0);
+    /// let id = column.id;
+    /// let before = table.revision();
+    ///
+    /// assert_eq!(table.add_column(column), id);
+    /// assert_eq!(table.column_model().get(id).and_then(|column| column.flex), Some(1.0));
+    /// assert_eq!(table.revision(), before + 1);
     /// ```
     pub fn add_column(&mut self, column: Column) -> ColumnId {
         let id = column.id;
