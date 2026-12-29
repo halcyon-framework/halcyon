@@ -260,14 +260,43 @@ impl SurfaceCompiledData {
 ///
 /// # Usage
 ///
-/// ```ignore
-/// // Multi-surface rendering path:
-/// // Native single-frame driver. Browser App handles Pending through its
-/// // completion wake and resumes the same renderer preparation.
-/// let compiled = renderer.compile_multi(&draw_plan)?.expect_ready("native Compile");
-/// let outputs = renderer.render_multi(compiled);
-/// for output in outputs {
-///     renderer.submit_and_present(output);
+/// For an ordinary frame outside the App's loading presentation, supply an
+/// existing renderer and an already built `DrawPlan` for its registered targets.
+/// [`compile_multi`](crate::renderer::wgpu_renderer::WgpuRenderer::compile_multi)
+/// prepares the plan. `?` propagates any `RendererCompileError` to the caller.
+///
+/// [`RendererCompileOutcome::map`](crate::renderer::RendererCompileOutcome::map)
+/// transforms only `Ready`, passing `NoTargets` and any browser `Pending` identity
+/// through intact. The same renderer's
+/// [`render_multi`](crate::renderer::wgpu_renderer::WgpuRenderer::render_multi)
+/// consumes the ready plan. The helper passes each original output once to
+/// `submit_and_present` and advances the frame once after the loop.
+///
+/// For `Pending`, the caller retains the identity and the same renderer while
+/// preparation completes. The browser App registers a completion wake and resumes
+/// the same preparation. `Ready(())` reports plan processing only. Output
+/// production, submission success and physical presentation are separate outcomes.
+///
+/// ```no_run
+/// use halcyon::compositor::MultiSurfaceContract;
+/// use halcyon::renderer::{
+///     DrawPlan, MultiTargetDrawPlan, RendererCompileError, RendererCompileOutcome,
+///     wgpu_renderer::WgpuRenderer,
+/// };
+///
+/// fn draw_frame(
+///     renderer: &mut WgpuRenderer,
+///     plan: &DrawPlan<MultiSurfaceContract>,
+/// ) -> Result<RendererCompileOutcome<()>, RendererCompileError> {
+///     let preparation = renderer.compile_multi(plan)?;
+///
+///     Ok(preparation.map(|compiled: MultiTargetDrawPlan| {
+///         for output in renderer.render_multi(compiled) {
+///             renderer.submit_and_present(output);
+///         }
+///
+///         renderer.advance_frame();
+///     }))
 /// }
 /// ```
 pub struct MultiTargetDrawPlan {
