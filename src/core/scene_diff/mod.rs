@@ -490,28 +490,38 @@ pub enum DeltaReaction {
     Update(SceneNodeKey),
 }
 
-/// Iterator adapter that converts a SceneDelta into DeltaReactions.
+/// Visits the identity-only reactions in an owned delta.
 ///
-/// This is the SEALED consumption interface. All diff consumption MUST
-/// go through this iterator to ensure the contract is enforced.
+/// [`SceneDelta::into_reactions`] consumes the delta and yields inserts, removes
+/// and updates in that order. [`Self::from_vec`] follows the supplied order.
 ///
 /// # Usage (Phase-6+)
 ///
-/// ```ignore
-/// for reaction in delta.into_reactions() {
-///     match reaction {
-///         DeltaReaction::Insert(key) => { /* declare intent */ }
-///         DeltaReaction::Remove(key) => { /* declare intent */ }
-///         DeltaReaction::Update(key) => { /* declare intent */ }
-///     }
-/// }
+/// This isolated check supplies all three keys explicitly. Key-only snapshots
+/// cannot tell whether a node's content changed.
+///
+/// ```
+/// use halcyon::core::{scene_diff::{DeltaReaction, SceneDelta}, scene_identity::SceneNodeKey};
+///
+/// let [inserted, removed, updated] = [1, 2, 3].map(SceneNodeKey::new);
+/// let delta = SceneDelta {
+///     inserts: vec![inserted],
+///     removes: vec![removed],
+///     updates: vec![updated],
+/// };
+///
+/// assert_eq!(delta.reaction_count(), 3);
+/// let mut reactions = delta.into_reactions();
+/// assert_eq!(reactions.next(), Some(DeltaReaction::Insert(inserted)));
+/// assert_eq!(reactions.next(), Some(DeltaReaction::Remove(removed)));
+/// assert_eq!(reactions.next(), Some(DeltaReaction::Update(updated)));
+/// assert_eq!(reactions.next(), None);
 /// ```
 ///
 /// # Contract Enforcement
 ///
-/// - Consumers receive `DeltaReaction`, not raw key vectors
-/// - Order: inserts first, then removes, then updates
-/// - No direct access to SceneDelta fields during iteration
+/// The iterator yields only [`DeltaReaction`] values. Use the owned iterator for
+/// reaction traversal and inspect the shared delta directly for diagnostics.
 pub struct DeltaReactionIter {
     /// Phase-8: Support creating from pre-collected reactions
     inner: DeltaReactionIterInner,
@@ -664,49 +674,39 @@ impl ExactSizeIterator for DeltaReactionIter {}
 // These extensions require explicit SPEC-HAL-083 Phase-7 approval.
 // ============================================================================
 
-/// Trait for consuming SceneDelta reactions.
-///
-/// This is a SEALED trait - implementations declare intent but do NOT
-/// execute reactions in Phase-6. All methods must be side-effect-free.
+/// Observes a borrowed [`SceneDelta`] and [`SceneGraph`] during dispatch.
 ///
 /// # Contract
 ///
-/// - Consumers receive `&SceneDelta` and `&SceneGraph`
-/// - Registration order determines dispatch order
-/// - Ordered, explicit, non-magical
+/// [`dispatch_scene_diff`] calls explicitly registered consumers in registration
+/// order. Consumers may log or validate read-only inputs. Keep production
+/// observations free of external side effects and leave renderer, GPU and
+/// cache state untouched.
 ///
 /// # Phase-13 Interface
 ///
-/// Consumers now receive:
-/// - `&SceneDelta` - the structural diff (inserts, removes, updates)
-/// - `&SceneGraph` - the current frame's scene graph for node lookup
-///
-/// This allows consumers to:
-/// - Inspect delta counts without iteration
-/// - Look up node data by key from the scene graph
-/// - Prepare for future GPU cache operations (Phase-14+)
+/// Phase 13 introduced the shared delta and scene inputs for counts and node
+/// lookup. This prepared the later cache path, which runs separately.
 pub trait SceneDiffConsumer: std::fmt::Debug {
     /// Human-readable name for debugging and registration diagnostics.
     fn name(&self) -> &'static str;
 
-    /// Process a scene diff.
+    /// Observes the structural diff and current scene.
     ///
     /// # Arguments
     ///
-    /// - `delta`: The structural diff containing insert/remove/update keys
-    /// - `scene`: The current frame's scene graph (for node lookup by key)
+    /// - `delta` borrows the insert, remove and update keys.
+    /// - `scene` borrows the current scene for node lookup by key.
     ///
     /// # Phase-13 Contract
     ///
-    /// Implementations may:
-    /// - Log counts and diagnostics
-    /// - Validate delta contents
-    /// - Iterate reactions via `delta.into_reactions()`
+    /// Use [`SceneDelta::reaction_count`] or borrow the key vectors for counts.
+    /// For owned reaction traversal, `delta.clone().into_reactions()` copies the
+    /// key vectors and then passes ownership to [`SceneDelta::into_reactions`].
     ///
-    /// Implementations MUST NOT:
-    /// - Allocate GPU resources
-    /// - Modify renderer state
-    /// - Have persistent side effects across frames
+    /// Consumers may log counts and diagnostics or validate the input. GPU
+    /// resource allocation, renderer and cache mutation, and persistent effects
+    /// across frames are outside this observer contract.
     fn process(&mut self, delta: &SceneDelta, scene: &SceneGraph);
 
     /// Returns the number of keys this consumer is currently tracking.
@@ -718,26 +718,44 @@ pub trait SceneDiffConsumer: std::fmt::Debug {
     }
 }
 
-/// Registration container for SceneDiff consumers.
-///
-/// Holds consumers in deterministic order (registration order).
-/// Exposes iteration but not mutation during dispatch.
+/// Stores explicitly registered consumers in registration order.
 ///
 /// # Contract
 ///
-/// - Consumers are stored in registration order
-/// - Dispatch iterates in registration order
-/// - No mutation allowed during dispatch
-/// - Phase-6: `dispatch` is a NOP
+/// Use [`dispatch_scene_diff`] for production dispatch. Registrations stay fixed
+/// while the gate calls each consumer's [`SceneDiffConsumer::process`] mutably.
+/// [`Self::dispatch`] is for internal and test use. It was a no-op in Phase 6.
 ///
 /// # Usage (Phase-7+)
 ///
-/// ```ignore
-/// let mut consumers = SceneDiffConsumers::new();
-/// consumers.register(Box::new(MyConsumer::new()));
+/// This isolated example checks registration names in order and uses the gate
+/// in both modes. Disabled skips consumers. Enabled calls them in registration
+/// order. Both modes borrow the delta and scene.
 ///
-/// // After computing delta:
-/// consumers.dispatch(delta);
+/// ```
+/// use halcyon::core::{
+///     scene::SceneGraph,
+///     scene_diff::{LoggingConsumer, SceneDelta, SceneDiffConsumers, SceneDiffExecutionMode, dispatch_scene_diff},
+/// };
+///
+/// let mut consumers = SceneDiffConsumers::new();
+/// assert!(consumers.is_empty());
+/// consumers.register(Box::new(LoggingConsumer::new("summary")));
+/// consumers.register(Box::new(LoggingConsumer::new("inspection")));
+///
+/// assert_eq!(consumers.consumer_count(), 2);
+/// assert!(consumers.consumer_names().eq(["summary", "inspection"]));
+///
+/// let delta = SceneDelta::default();
+/// let scene = SceneGraph::new();
+/// let mode = SceneDiffExecutionMode::default();
+/// assert_eq!(mode, SceneDiffExecutionMode::Disabled);
+///
+/// dispatch_scene_diff(mode, &mut consumers, &delta, &scene);
+/// dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, &delta, &scene);
+///
+/// assert_eq!(delta.reaction_count(), 0);
+/// assert!(scene.root.is_empty());
 /// ```
 #[derive(Debug, Default)]
 pub struct SceneDiffConsumers {
@@ -820,69 +838,65 @@ impl SceneDiffConsumers {
 // Until Phase-8 lands, execution is FORBIDDEN.
 // ============================================================================
 
-/// Execution mode for SceneDiff consumption.
+/// Selects whether [`dispatch_scene_diff`] calls registered consumers.
 ///
-/// This enum controls whether diff reactions are actually processed.
+/// [`Self::Disabled`] is the default and skips all callbacks. [`Self::Enabled`]
+/// calls them in registration order with borrowed inputs. The mandatory cache
+/// path uses [`dispatch_cache_operations`] independently.
 ///
 /// # Phase-7 Contract
 ///
-/// - `Disabled`: Default. Delta is consumed but no reactions are processed.
-/// - `Enabled`: **PANICS** in Phase-7. Execution is not yet permitted.
+/// Before activation, the gate did nothing in Disabled mode and panicked in
+/// Enabled mode to keep execution unavailable.
 ///
 /// # Phase-8+ Contract
 ///
-/// When Phase-8 lands, `Enabled` will:
-/// - Iterate reactions via `into_reactions()`
-/// - Call `consumer.process_delta()` for each registered consumer
-/// - Actually execute the consumption pipeline
+/// Phase 8 activated registered consumers through the same gate. The current
+/// [`SceneDiffConsumer::process`] interface borrows the delta and scene.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SceneDiffExecutionMode {
-    /// Default mode. Delta is consumed but reactions are NOT processed.
-    /// This is the only safe mode in Phase-7.
+    /// Skip all consumer calls. This is the default mode.
+    /// The delta and scene remain borrowed inputs.
     #[default]
     Disabled,
 
-    /// Execution mode. **PANICS in Phase-7.**
-    ///
-    /// This mode exists to define the activation boundary.
-    /// It will be enabled in Phase-8 when execution is permitted.
+    /// Call each registered consumer's [`SceneDiffConsumer::process`] in order.
+    /// Each receives the same shared delta and scene.
     Enabled,
 }
 
-/// Dispatch a SceneDelta through the execution gate.
+/// Dispatches borrowed scene inputs through the only production consumer entry point.
 ///
-/// This is the ONLY legal entry point for SceneDiff execution.
-/// All diff consumption in production code MUST go through this function.
+/// [`SceneDiffExecutionMode::Disabled`] skips all consumers by default.
+/// [`SceneDiffExecutionMode::Enabled`] calls each registered consumer in order.
+/// The mandatory scene cache update uses a separate dispatch path.
 ///
 /// # Arguments
 ///
-/// * `mode` - Execution mode (must be `Disabled` in Phase-7)
-/// * `consumers` - Registered consumers
-/// * `delta` - The delta to dispatch
-/// * `scene` - The current frame's scene graph
+/// - `mode` selects whether registered consumers are called.
+/// - `consumers` supplies the receivers mutably in registration order.
+/// - `delta` borrows the frame's inserts, removes and updates.
+/// - `scene` borrows the current scene for lookup by key.
 ///
 /// # Phase-7 Behavior
 ///
-/// - `Disabled`: Delta is consumed, nothing happens. This is safe.
-/// - `Enabled`: **PANICS** with message:
-///   "SPEC-HAL-083 Phase-7: execution not yet permitted"
+/// Historically, Disabled did nothing and Enabled panicked with
+/// `SPEC-HAL-083 Phase-7: execution not yet permitted`.
 ///
 /// # Phase-13 Behavior
 ///
-/// - `Disabled`: Same as Phase-7 (NOP)
-/// - `Enabled`: Iterates consumers and calls `process(&delta, &scene)`
+/// Phase 13 introduced the current [`SceneDiffConsumer::process`] dispatch.
+/// Each consumer receives the same shared delta and scene.
 ///
 /// # Why this gate exists
 ///
-/// - Freezes the activation surface
-/// - Prevents accidental execution before enabled
-/// - Makes the execution boundary explicit and auditable
-/// - Ensures future activation cannot bypass this gate
+/// One explicit, auditable gate kept execution unavailable until authorized
+/// and kept activation in a single place when consumers became operational.
 ///
 /// # Phase-13 Update
 ///
-/// Consumers now receive `&SceneDelta` and `&SceneGraph` directly.
-/// This allows inspection without collecting reactions.
+/// Borrowed inputs support count and node inspection without cloning or
+/// collecting reactions.
 pub fn dispatch_scene_diff(mode: SceneDiffExecutionMode, consumers: &mut SceneDiffConsumers, delta: &SceneDelta, scene: &SceneGraph) {
     match mode {
         SceneDiffExecutionMode::Disabled => {
@@ -923,18 +937,44 @@ pub fn dispatch_scene_diff(mode: SceneDiffExecutionMode, consumers: &mut SceneDi
 // - Phase-9+ will add production consumers
 // ============================================================================
 
-/// A debug consumer that counts and stores reactions.
+/// A test-only consumer that records insert, remove and update keys.
 ///
-/// This is a TEST-ONLY consumer that proves the execution pipeline works.
-/// It has NO external side effects and does NOT touch renderer/GPU/caches.
+/// It confines effects to the recorded keys for local assertions. The
+/// [`SceneDiffConsumer::process`] implementation reads only the delta.
 ///
 /// # Usage
 ///
-/// ```ignore
+/// In an isolated test, call the counter directly with a borrowed delta and
+/// an empty scene. Use [`dispatch_scene_diff`] for production dispatch.
+///
+/// ```
+/// use halcyon::core::{
+///     scene::SceneGraph,
+///     scene_diff::{DebugCountingConsumer, SceneDelta, SceneDiffConsumer},
+///     scene_identity::SceneNodeKey,
+/// };
+///
+/// let [inserted, removed, updated] = [1, 2, 3].map(SceneNodeKey::new);
+/// let delta = SceneDelta {
+///     inserts: vec![inserted],
+///     removes: vec![removed],
+///     updates: vec![updated],
+/// };
+/// let scene = SceneGraph::new();
 /// let mut consumer = DebugCountingConsumer::new();
-/// // ... register and dispatch ...
-/// assert_eq!(consumer.insert_count(), 3);
-/// assert_eq!(consumer.remove_count(), 1);
+///
+/// consumer.process(&delta, &scene);
+/// assert_eq!(consumer.inserted_keys(), &[inserted]);
+/// assert_eq!(consumer.removed_keys(), &[removed]);
+/// assert_eq!(consumer.updated_keys(), &[updated]);
+/// assert_eq!((consumer.insert_count(), consumer.remove_count(), consumer.update_count()), (1, 1, 1));
+///
+/// consumer.process(&delta, &scene);
+/// assert_eq!((consumer.insert_count(), consumer.remove_count(), consumer.update_count()), (2, 2, 2));
+/// assert_eq!(consumer.tracked_key_count(), 6);
+///
+/// consumer.clear();
+/// assert_eq!(consumer.tracked_key_count(), 0);
 /// ```
 #[derive(Debug, Default)]
 pub struct DebugCountingConsumer {
