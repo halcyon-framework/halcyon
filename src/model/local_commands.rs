@@ -405,8 +405,8 @@ impl LocalCommandReport {
         *self == Self::default()
     }
 
-    /// Whether any refusal, notification failure or missing-forward observation exists.
-    /// Accepted, delivered and intentionally cancelled counts alone are not failures.
+    /// True for refused emissions, failed notifications or missing forwarding. Acceptance, delivery and intentional cancellation alone are informational.
+    /// A refused write alone leaves this flag false. Inspect [`LocalCommandSettlement::state`] for outstanding projection.
     pub fn has_failures(&self) -> bool {
         self.notification_failures.nonzero() || self.settlement_not_forwarded.nonzero() || self.refused.iter().any(|count| count.nonzero())
     }
@@ -459,16 +459,16 @@ pub enum LocalCommandWork<C> {
     ProjectOnly,
 }
 
-/// The application callback's result for a checkpoint projection.
+/// Whether the projection callback brought the checkpoint's output in sync with the current model.
 ///
-/// The settlement method determines how a refusal affects input. The outcome
-/// reports the state of the view separately from domain success or presentation.
+/// The application owns validation. Successfully projecting a rejection message can return [`Self::Complete`].
+/// The settlement method determines how a refusal affects input. Rendering and presentation are separate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalCommandProjection {
-    /// The projected view is current for this checkpoint.
+    /// The projected output reflects current application state at this checkpoint.
     Complete,
 
-    /// The view could not be brought current. Already delivered commands stay delivered.
+    /// Output remains outstanding. Settlement leaves earlier command effects in place.
     /// Required settlement fences dependent input. An independent readout waits
     /// for recovery while delivery and input continue under the ordinary budget.
     Refused,
@@ -478,9 +478,9 @@ impl LocalCommandProjection {
     /// Report one ordinary checked widget write as a projection outcome (HAL-425F §9.1.2).
     ///
     /// Borrows the supplied context for this call. Without a tree, returns
-    /// [`Refused`](Self::Refused) and skips both callbacks. With a tree, calls
+    /// [`Self::Refused`] and skips both callbacks. With a tree, calls
     /// `write` once. Either `Ok(false)` (already current) or `Ok(true)` (changed)
-    /// returns [`Complete`](Self::Complete). On error, ends the tree reborrow,
+    /// returns [`Self::Complete`]. On error, ends the tree reborrow,
     /// passes the original [`WidgetAccessError`] to `on_error` once, and returns
     /// `Refused`. The caller decides how to handle the error.
     ///
@@ -515,39 +515,39 @@ impl LocalCommandProjection {
     }
 }
 
-/// Remaining work at a settlement boundary, separate from domain success.
+/// Work remaining for the receiving scope. The application owns the outcome of each command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalCommandSettlementState {
-    /// No queued command or outstanding projection remains at this boundary.
+    /// No queued command or outstanding projection remains. A successfully projected application rejection can reach this state.
     Complete,
 
-    /// Queued commands remain beyond the frozen prefix, available permits or cap.
-    /// Valid dependent input is preserved while ordinary paced continuation proceeds.
+    /// The frozen prefix, available permits or per-settlement cap left commands queued.
+    /// The owner preserves valid dependent input for ordinary paced continuation.
     Pending,
 
     /// A required projection or independent readout remains outstanding.
     ///
-    /// This takes precedence over [`Pending`](Self::Pending), even without a
-    /// retry opportunity. Only a required refusal fences dependent input.
-    /// Queued readout work continues under the ordinary budget.
+    /// For a live scope this takes precedence over [`Self::Pending`], even without a
+    /// recovery opportunity. Only a required refusal fences dependent input.
+    /// Queued commands for an independent readout can still run under the ordinary budget.
     ProjectionRefused,
 
-    /// The original scope is retired; remaining original queued work is cancelled.
+    /// Retirement takes precedence and cancels the original scope's remaining queued work.
     Retired,
 }
 
-/// One settlement call's delivery count, remaining state and consumed receipt.
+/// One settlement call's delivery count, [`LocalCommandSettlementState`] and consumed [`LocalCommandReport`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalCommandSettlement {
     /// Commands transferred by this call, excluding projection-only callbacks.
-    /// This counts delivery rather than domain commits or presented frames.
+    /// Domain commits and presented frames are separate from this count.
     pub delivered: usize,
 
-    /// Whether work is complete, queued, awaiting projection or retired.
+    /// Remaining work. `Ok(settlement)` can contain [`LocalCommandSettlementState::ProjectionRefused`].
     pub state: LocalCommandSettlementState,
 
-    /// Accumulated observations consumed at this return, including prior emissions.
-    /// Inspect failures even when `state` reports a projection refusal.
+    /// Observations consumed at this return, including prior emissions. Check [`LocalCommandReport::has_failures`] alongside [`Self::state`].
+    /// An entry `Err` carries a [`LocalCommandSettleError`], delivers nothing and leaves this receipt intact.
     pub report: LocalCommandReport,
 }
 
@@ -902,23 +902,23 @@ impl<C: 'static> LocalCommands<C> {
 
     /// Settle with separate application-state reduction and required projection callbacks.
     ///
-    /// Uses the required checkpoint policy of [`Self::settle`]. Each delivered
-    /// command calls `reduce` once, then `project`. A projection-only retry calls
-    /// `project` alone. Empty,
-    /// ineligible or already-forwarded checkpoints gain no extra callback. The
-    /// original owner, frozen-prefix, budget and refusal rules remain unchanged.
+    /// Uses the required checkpoint policy of [`Self::settle`]. Each delivered command calls `reduce` once.
+    /// After it returns normally, `project` reads the resulting state and reports a [`LocalCommandProjection`].
+    /// A projection-only recovery calls `project` alone. Empty, ineligible or already-forwarded
+    /// checkpoints add no callback. The original owner, frozen-prefix, budget and refusal rules apply.
     ///
-    /// `state` is borrowed only for this call and requires no `'static`, framework
-    /// trait, `Clone`, `Debug` or `Default` bound. Command meaning, domain refusal
-    /// and projection bookkeeping remain application-owned. A completed projection
-    /// certifies the required current view, not domain success or presentation.
+    /// The call borrows `state` only for its duration and requires no `'static`, framework
+    /// trait, `Clone`, `Debug` or `Default` bound. The application owns command meaning,
+    /// validation and projection bookkeeping. [`LocalCommandProjection::Complete`] can show a domain rejection.
+    /// Inspect the [`LocalCommandSettlement`] for remaining work and receipt failures. Rendering is separate.
+    /// Refused projection leaves prior application changes and writes in place.
     ///
     /// # Errors
     ///
-    /// Returns the full settlement result and consumed receipt unchanged from
-    /// [`Self::settle`], including its admission errors and blocked/retired states.
-    /// The caller must observe failures; this adapter neither replays a reduced
-    /// command nor schedules a projection retry.
+    /// Returns the full result of [`Self::settle`], including blocked or retired states
+    /// and the consumed receipt. An entry error delivers nothing and leaves the
+    /// receipt intact. The adapter neither replays a reduced command nor schedules
+    /// a projection retry.
     pub fn settle_with<S>(
         &mut self,
         cx: &mut ScreenContext<'_>,
@@ -931,25 +931,25 @@ impl<C: 'static> LocalCommands<C> {
 
     /// Settle commands whose entire projection is an independent readout (HAL-425F §9.1.3).
     ///
-    /// Forward once from the actual containing Screen's action flush with its
-    /// supplied context. Apply preceding owned values first and keep one policy
-    /// for the receiving scope. Use [`Self::settle_with`] or [`Self::settle`]
-    /// for input dependencies such as editor contents, focus and availability.
+    /// Forward once from the actual containing Screen's action flush with its supplied context.
+    /// Apply preceding owned values first and keep one policy for the receiving scope.
+    /// Use [`Self::settle_with`] or [`Self::settle`] for any input dependency, such as editor
+    /// contents, focus or availability.
     ///
-    /// Every command delivered from the frozen prefix calls `reduce` once,
-    /// then `project`. A readout refusal leaves output outstanding and keeps
-    /// admission, budget continuation and independent input available. The
-    /// refusal requests no frame. At a genuine recovery opportunity, `project`
-    /// runs once before delivery. Idle traversal, repaint and animation alone
-    /// do not request retries.
-    /// A successful equal or changed write clears the refusal. Project current
-    /// state so recovery never repeats a command or restores a stale value.
+    /// Each command delivered from the frozen prefix calls `reduce` once. When it returns normally,
+    /// `project` reads the resulting state. In an independent counter, a click takes the count from 7 to 8.
+    /// If [`WidgetTree::set_label_text`] fails, the count stays at 8 and the readout remains outstanding.
+    /// When a genuine recovery opportunity is offered, `project` runs once before further delivery.
+    /// It reads the current count without running `reduce` again. If the readout is still outstanding,
+    /// a second click's command can be accepted and delivered under the ordinary budget, taking the count to 9.
+    /// If that write also fails, a later recovery can project 9. An equal or changed success clears
+    /// the outstanding projection.
     ///
-    /// An outstanding readout returns [`LocalCommandSettlementState::ProjectionRefused`]
-    /// ahead of `Pending`. The report still counts each delivered command.
-    /// Retirement takes precedence and cancels remaining original work. An
-    /// outstanding required refusal retains its input fence through failed retries.
-    /// This call borrows `state` and retains neither callback.
+    /// A readout refusal keeps admission, budget continuation and independent input available. It requests no frame.
+    /// Idle traversal, repaint and animation alone do not request retries.
+    /// An outstanding readout returns [`LocalCommandSettlementState::ProjectionRefused`] ahead of [`LocalCommandSettlementState::Pending`].
+    /// Each delivered command is counted. Retirement takes precedence and cancels remaining original work.
+    /// An outstanding required refusal retains its input fence through failed retries. This call borrows `state` and retains neither callback.
     ///
     /// # Errors
     ///
@@ -974,6 +974,7 @@ impl<C: 'static> LocalCommands<C> {
         mut project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection,
     ) -> Result<LocalCommandSettlement, LocalCommandSettleError> {
         self.settle_at_checkpoint(cx, policy, |work, cx| {
+            // SPEC-HAL-425F §9.1.1. ProjectOnly writes current state without reducing another command.
             if let LocalCommandWork::Command(command) = work {
                 reduce(state, command);
             }
