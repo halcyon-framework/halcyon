@@ -160,11 +160,11 @@ impl App {
 
     /// Run the application with the given initial screen.
     ///
-    /// Native platforms block until the window is closed. The browser schedules
-    /// asynchronous GPU initialization and transfers the same loop to its host.
-    /// Successful startup calls the Screen's `mount` hook (including its legacy
-    /// `build` bridge). GPU or application-font refusal is reported once through
-    /// the default diagnostic, without activating the Screen.
+    /// Native platforms block until startup is refused or the window closes. The browser
+    /// schedules startup, including GPU initialization, asynchronously and transfers the same loop to its host.
+    /// Successful startup calls the Screen's `mount` hook (including its legacy `build` bridge).
+    /// The default path diagnoses the first returned GPU, application-font or window-chrome refusal
+    /// without activating the Screen.
     pub fn run<S: Screen + 'static>(self, screen: S) {
         self.run_with_startup_error_handler(screen, report_startup_error);
     }
@@ -174,8 +174,8 @@ impl App {
     /// The callback receives the original [RendererInitError] once on refusal.
     /// Native platforms block as in [Self::run]. On Web, the callback runs
     /// from the asynchronous startup path.
-    /// Application-font admission failure uses the default diagnostic and never
-    /// invokes this GPU-only callback. Success invokes no error callback.
+    /// Application-font and window-chrome refusals use the default diagnostic and
+    /// never invoke this GPU-only callback. Success invokes no error callback.
     pub fn run_with_gpu_init_error_handler<S: Screen + 'static>(self, screen: S, on_gpu_init_error: impl FnOnce(RendererInitError) + 'static) {
         self.run_with_startup_error_handler(screen, move |error| {
             dispatch_legacy_startup_error(error, on_gpu_init_error);
@@ -184,23 +184,22 @@ impl App {
 
     /// Run with an owned, once-only callback for a returned startup refusal.
     ///
-    /// GPU creation, application-font admission and initial surface creation run
-    /// in that order. The first refusal delivers its original cause; successful
-    /// startup invokes no error callback. Other runtime/invariant failures are
-    /// outside this boundary.
+    /// Startup checks window configuration before creating a loop. It then creates
+    /// the GPU renderer, admits immutable application fonts, creates the initial
+    /// surface and installs any custom chrome before Screen activation. The callback
+    /// receives the first returned cause and never runs on success. Arbitrary
+    /// runtime and invariant failures are outside this boundary.
     ///
-    /// Native execution blocks until refusal or ordinary application exit. Web
-    /// schedules the same startup asynchronously and returns immediately.
-    /// On Web, the callback runs from that continuation after owned canvas/overlay
-    /// cleanup and initiation of bootstrap termination; it does not wait for
-    /// `LoopExiting`. The callback needs no `Send` bound. App owns both it and the
-    /// already-constructed Screen.
-    /// On refusal, the Screen is dropped once without framework lifecycle,
-    /// construction or input calls; partial native/Web resources are retired by
-    /// their existing owners. No catalog retry or font substitution is performed.
-    ///
-    /// This complete current-source example deliberately supplies an invalid
-    /// asset and retains the typed cause in caller-owned, non-`Send` state:
+    /// Native execution blocks until refusal or ordinary application exit. Web schedules
+    /// the same startup asynchronously and returns immediately. For a refusal after
+    /// bootstrap, the Web continuation cleans up its canvas and overlay and initiates
+    /// termination before the callback runs, without waiting for `LoopExiting`. An early
+    /// configuration refusal has no loop or canvas to remove. The callback needs no
+    /// `Send` bound. App owns both it and the already-constructed Screen.
+    /// On refusal, the Screen is dropped once without lifecycle, construction or input
+    /// calls. Existing owners retire partial native and Web resources. Admission is
+    /// never retried, and fonts are never substituted to recover from refusal.
+    /// This complete example supplies an invalid asset and keeps the cause in caller-owned, non-`Send` state.
     ///
     /// ```no_run
     /// use halcyon::core::app::{App, AppConfig, AppStartupError, Screen, ScreenFrameContext};
@@ -230,6 +229,7 @@ impl App {
     ///         match &error {
     ///             AppStartupError::FontAdmission(cause) => eprintln!("Check font assets: {cause}"),
     ///             AppStartupError::GpuInitialization(cause) => eprintln!("GPU unavailable: {cause}"),
+    ///             AppStartupError::WindowChrome(cause) => eprintln!("Window chrome unavailable: {cause}"),
     ///         }
     ///         *receiver.borrow_mut() = Some(error);
     ///     });

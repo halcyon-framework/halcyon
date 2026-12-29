@@ -250,3 +250,22 @@ light default theme (`src/core/theme.rs:2289-2293`), invalidation triage
 (`src/core/app.rs:1265-1276`), INV-REBUILD-ROOT
 (`src/core/app.rs:5664-5668`), profile authorization
 (`src/core/agent_server.rs:41-51`).
+
+## C19 AppStartupError
+
+**Open, contradictory / implemented.** This entry covers the source reviewed
+on 2026-12-29 at `25ba9957fabb50f4fabe0b8d05c9cf370786db2b` only.
+
+[HAL-018 §22.2](../../specs/SPEC-HAL-018-App-Framework.md#222-app-owned-typed-delivery)
+is **Accepted / Binding for this scoped addition**. Its exhaustive declaration
+lists GPU initialization and application font admission. The current
+[`AppStartupError`](../../../src/core/app.rs#L9913-L9920) also contains
+`WindowChrome(WindowChromeError)`. The [configuration check](../../../src/core/app/run.rs#L250-L253)
+can return it before event loop creation. The [chrome installation](../../../src/core/app/run.rs#L533-L534)
+can return it after initial surface creation.
+
+A two-arm match fails to compile against this checkout. The
+[startup example](../text-and-typography.md#handle-a-refused-asset) handles
+each variant. [HAL-424](../../specs/SPEC-HAL-424-Custom-Window-Chrome-and-Framework-Managed-Geometry.md)
+remains **Draft / Inactive for production**. The added arm describes the
+current API and makes no platform support or production adoption claim.

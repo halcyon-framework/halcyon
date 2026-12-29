@@ -9903,19 +9903,19 @@ fn write_blueprint_shortcut_snapshot(snapshot: &TreeSnapshot) {
     }
 }
 
-/// A returned refusal from GPU initialization or application-font admission.
+/// A returned refusal before Screen activation, delivered by [`App::run_with_startup_error_handler`].
 ///
-/// Delivered before framework Screen activation by
-/// [`App::run_with_startup_error_handler`]. The contained error is the original
-/// returned cause and is also available through [`std::error::Error::source`].
-/// This boundary does not include arbitrary later runtime or invariant failures.
+/// Covers incompatible window configuration before loop creation, GPU or initial surface creation,
+/// application-font admission, and later retained chrome installation.
+/// The contained error is the original cause, also available through [`std::error::Error::source`].
+/// Arbitrary runtime and invariant failures are outside this boundary.
 #[derive(Debug)]
 pub enum AppStartupError {
     /// Renderer creation or initial surface creation was refused.
     GpuInitialization(crate::renderer::wgpu_renderer::RendererInitError),
     /// The existing application-font catalog admission was refused.
     FontAdmission(crate::core::text_engine::TextInputError),
-    /// The explicit retained chrome declaration could not be admitted.
+    /// The chrome and geometry settings were incompatible with this runtime, or custom chrome installation failed.
     WindowChrome(WindowChromeError),
 }
 
