@@ -332,6 +332,101 @@ fn test_push_icon_through_paint_context() {
 }
 
 #[test]
+fn desktop_instrument_text_field_icon_uses_its_registry_without_moving_text() {
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            icon::{IconRegistry, IconRenderMode, IconRole},
+            icon_builder::IconBuilder,
+            layout::Constraints,
+            math::Size,
+            scene::SceneNode,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::{flex::Flex, text_field::TextField},
+    };
+
+    fn paths(nodes: &[SceneNode]) -> Vec<RectF> {
+        nodes
+            .iter()
+            .flat_map(|node| match node {
+                SceneNode::Path(path) => vec![path.path.bounds()],
+                SceneNode::RetainedFragment(node) => paths(&node.children),
+                SceneNode::Clip(node) => paths(&node.children),
+                SceneNode::Scroll(node) => paths(&node.children),
+                SceneNode::Layer(node) => paths(&node.children),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn text_positions(nodes: &[SceneNode]) -> Vec<(String, f32, f32, f32)> {
+        nodes
+            .iter()
+            .flat_map(|node| match node {
+                SceneNode::Text(text) => vec![(text.text.clone(), text.position.x, text.position.y, text.font_size)],
+                SceneNode::RetainedFragment(node) => text_positions(&node.children),
+                SceneNode::Clip(node) => text_positions(&node.children),
+                SceneNode::Scroll(node) => text_positions(&node.children),
+                SceneNode::Layer(node) => text_positions(&node.children),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    let stock = builtin_registry();
+    let custom = IconRegistry::new(Box::leak(
+        vec![
+            IconBuilder::new(24.0)
+                .rect(3.0, 10.0, 18.0, 4.0)
+                .build(IconId::MINUS, "authored-field-mark", IconRole::Action, IconRenderMode::Fill),
+        ]
+        .into_boxed_slice(),
+    ));
+    for (registry, thickness) in [(&stock, 1.8), (&custom, 4.0 * 14.0 / 24.0)] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let field = tree.add_child(
+            root,
+            Box::new(
+                TextField::new()
+                    .with_text("Filter")
+                    .with_leading_icon(IconId::MINUS)
+                    .with_leading_icon_size(14.0),
+            ),
+            None,
+            0,
+        );
+        let identity = tree.widget_id_for_node(field).unwrap();
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let mut frames = RetainedSceneTestHarness::new_at_scale(2.0);
+        let mut previous_rect = None;
+        let mut previous_text = None;
+        for theme in [Theme::dark(), Theme::light(), Theme::dark()] {
+            frames.frame(&mut tree, root, Constraints::tight(Size::new(320.0, 26.0)), &theme, &mut text, registry);
+            let local = frames.local_fragment(identity).expect("the mounted field owns a retained fragment");
+            let marks = paths(&local);
+            assert_eq!(marks.len(), 1);
+            assert!((marks[0].height - thickness).abs() < 0.0001);
+            let rect = tree.get_absolute_paint_rect(field).unwrap();
+            assert!(marks[0].x >= rect.x && marks[0].right() <= rect.right());
+            assert!(marks[0].y >= rect.y && marks[0].bottom() <= rect.bottom());
+            let positions = text_positions(&local);
+            assert_eq!(positions.iter().map(|text| text.0.as_str()).collect::<String>(), "Filter");
+            if let Some(previous) = &previous_text {
+                assert_eq!(&positions, previous);
+            }
+            previous_text = Some(positions);
+            assert_eq!(tree.widget_id_for_node(field), Some(identity));
+            if let Some(previous) = previous_rect {
+                assert_eq!(rect, previous);
+            }
+            previous_rect = Some(rect);
+        }
+    }
+}
+
+#[test]
 fn disclosure_indicator_paints_vertical_bar_affordance() {
     let tree = WidgetTree::new();
     let theme = Theme::default();

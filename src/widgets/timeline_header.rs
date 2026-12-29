@@ -74,7 +74,7 @@ impl Widget for TimelineHeader {
         let tier_h = cx.theme.list_geom.row_height;
         let pad = cx.theme.list_geom.padding_x;
         let font_size = cx.theme.typography.font_size;
-        let bg = cx.theme.colors.surfaces.level1;
+        let bg = cx.theme.colors.list.header_background;
         let separator = cx.theme.colors.borders.subtle;
         let text_color = cx.theme.colors.typography.secondary;
 
@@ -92,7 +92,7 @@ impl Widget for TimelineHeader {
                     cx.scene.push_rect(RectF::new(cell_x, row_y, 1.0, tier_h), separator, LAYER_CONTENT, None);
                 }
 
-                let run = cx.text_engine.shape(&cell.label, font_size);
+                let run = cx.theme.ui_value(font_size).shape(cx.text_engine, &cell.label);
                 let text_x = cell_x + pad;
                 let text_y = row_y + (tier_h - run.height) / 2.0;
                 cx.text_engine.draw(&run, text_x, text_y, text_color, LAYER_CONTENT + 1, cx.scene);

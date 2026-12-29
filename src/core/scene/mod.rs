@@ -2486,10 +2486,11 @@ impl SceneBuilder {
 
     /// SPEC-HAL-265: Push an icon from an `IconSpec` + `IconRegistry`.
     ///
-    /// Convenience method that looks up the definition by `spec.id`.
+    /// Looks up `spec.id`, including the registered built-in's precomputed
+    /// desktop outline at standard sizes. Caller-owned definitions stay authored.
     /// Returns `true` if the icon was found and emitted, `false` if missing (no panic).
     pub fn push_icon_spec(&mut self, spec: &crate::core::icon::IconSpec, registry: &crate::core::icon::IconRegistry, x: f32, y: f32, z_index: ZIndex) -> bool {
-        if let Some(def) = registry.get(spec.id) {
+        if let Some(def) = registry.get_for_size(spec.id, spec.size) {
             self.push_icon(def, x, y, spec.size, spec.color, z_index);
             true
         } else {

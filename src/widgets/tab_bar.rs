@@ -1106,7 +1106,7 @@ impl TabBar {
 
         // Display controls icon/text emission; dirty is a separate passive mark.
         if entry.display != TabDisplay::Text {
-            if let Some(glyph) = entry.icon.and_then(|icon| cx.icon_registry.get(icon)) {
+            if let Some(glyph) = entry.icon.and_then(|icon| cx.icon_registry.get_for_size(icon, font_size)) {
                 cx.scene
                     .push_icon(glyph, start, primary.center().y - font_size * 0.5, font_size, text_color, content_layer);
             }

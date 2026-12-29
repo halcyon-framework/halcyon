@@ -3188,6 +3188,7 @@ impl ComboBox {
                 let centered_top = (rect.height - size) * 0.5;
                 let clearance = centered_top.max(0.0);
                 let offset = self.leading_icon_y_offset.clamp(-clearance, clearance);
+                let definition = cx.icon_registry.presentation(definition, size);
                 cx.scene.push_icon(
                     definition,
                     snap_to_physical(rect.x + padding, scale),

@@ -124,6 +124,7 @@ pub(super) fn light(role: u32) -> Color {
         0x212224 => 0xf1f1f1,
         0x2b2d2f => 0xd2d2d2,
         0xf08078 => 0xa9231d,
+        0xeab648 => 0x7a5100,
         _ => role,
     })
 }
@@ -205,6 +206,8 @@ pub(super) fn geometry(density: DensityMode, typography: &TypographySpec) -> Geo
     geometry.slider.track_thickness = TRACK_THICKNESS;
     geometry.progress_bar.track_thickness = 6.0;
     geometry.progress_bar.radius = 2.0;
+    geometry.busy_indicator.track_thickness = 6.0;
+    geometry.busy_indicator.radius = 2.0;
     geometry.spin_box.height = height;
     geometry.spin_box.button_width = STEPPER_WIDTH;
     geometry.spin_box.radius = 2.0;

@@ -125,3 +125,31 @@ They emit no action and introduce no data binding, observation or frame
 request. The existing ordinary setters and older dense readout families retain
 their prior contracts. Qualification belongs to HAL407's checked-operation
 proof and does not claim new visual acceptance of the existing palette.
+
+## 12. Shared desktop defaults (2026-12-29)
+
+**Status: Adopted / Binding.** This scopes the default measurements and
+ink in §§2–3 and §§6–10 to the HAL-012 desktop design. Keep readout owner,
+hierarchy, interaction, shared baseline, active metric fit, accessible
+text, retained content and explicit ReadoutAppearance precedence.
+
+For StatusGrid and KeyValueStrip use the same label and value rule.
+In the three stock densities use the base text size for a Medium value
+and one less for the Regular label. Resolve labels through secondary
+and values through primary ink, keeping semantic content and actual
+font fit. Use the same real bindings for overflow, natural size,
+selection, baselines, tooltips and paint. A key-value row uses 22 with
+one bottom seam in regular arrangements that own such a row. A unit
+slot is 44 where a distinct unit exists. Do not split a string into
+value and unit. Do not turn horizontal strips into vertical tables.
+
+Use the 18 high status tag role with 6 horizontal padding, radius 1
+and an 11 SemiBold caption for a stock StatusBadge. Keep actual fit for
+larger content and explicit icons. Use tinted semantic backgrounds with
+their corresponding readable text and edge. A generic message level
+does not imply an alarm priority or offline status. For a split
+LabelValueReadout keep the measured 24 Regular height, value-first
+hierarchy and common baseline in §10, with square shared seam, radius
+2 and restrained desktop ink and fills. Preserve presence, content and
+appearance checks. Retain the no-op, current severity and availability
+semantics, real action, single surface and focus ownership.

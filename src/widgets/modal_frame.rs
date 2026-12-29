@@ -171,8 +171,8 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
         cx.scene.begin_clip(title_clip, None);
     }
 
-    if let Some(definition) = icon.and_then(|id| cx.icon_registry.get(id)) {
-        let color = if destructive { cx.theme.colors.semantic.error } else { cx.theme.colors.accents.primary };
+    if let Some(definition) = icon.and_then(|id| cx.icon_registry.get_for_size(id, ICON_SIZE)) {
+        let color = if destructive { cx.theme.colors.semantic.error } else { cx.theme.colors.typography.secondary };
         cx.scene
             .push_icon(definition, card.x + heading_inset, heading_top + (heading.height - ICON_SIZE) * 0.5, ICON_SIZE, color, base + 5);
     }

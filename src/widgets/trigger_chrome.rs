@@ -106,7 +106,7 @@ pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, fla
             let size = IconSize::S.logical_px();
             cx.scene.begin_clip(rect, Some(corners));
             cx.scene
-                .push_icon(icon, rect.x + rect.width - padding_x - size, rect.y + (rect.height - size) * 0.5, size, content_color, LAYER_CONTENT + 3);
+                .push_icon(cx.icon_registry.presentation(icon, size), rect.x + rect.width - padding_x - size, rect.y + (rect.height - size) * 0.5, size, content_color, LAYER_CONTENT + 3);
             cx.scene.end_clip();
         }
     }

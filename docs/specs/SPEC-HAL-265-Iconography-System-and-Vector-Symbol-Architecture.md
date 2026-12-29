@@ -791,3 +791,30 @@ three advertised sizes. Check the actual emitted layers and allocated
 bounds at the default window size, including a translated origin. The
 same consumer must also handle an empty registry and a different
 inventory without retaining definitions from an earlier paint.
+
+## Shared desktop line symbols (2026-12-29)
+
+**Status: Adopted / Binding, scoped to built-in UI line symbols.** This
+qualifies HAL-095's physical width recommendation at this presentation.
+Preserve the builtin legibility and registry contracts, explicit
+custom symbols, filled artwork and authored assets. The nominal stroke
+through the ordinary UI path is 1.8 logical pixels at the requested
+standard size with square ends and miter joins. Use the same authored
+centerline for all density and DPI variants, accounting for viewbox
+scale once. Bound acute miters and degenerate segments. Keep ink inside
+the viewbox and allocated clip. Reuse computed filled paths and the
+existing registry, paint, cache identity and vector path. No new GPU
+pipeline, runtime font glyph, guessed replacement by numeric ID, change
+to public IconSpec or repurposing of Logo/Image assets.
+
+For these builtins a private precomputed size-specific filled outline
+may be carried by the existing immutable registry. Resolve it only
+for those registered builtins at existing standard sizes. Preserve
+ordinary registry construction and lookup, exact public traversal and
+caller definitions even where their supplied ID coincides. No per-draw
+path rebuild, shared mutable switch or library-wide reassignment of the
+IconBuilder primitives. Revalidate actual changed geometry and its
+identity and rendered legibility. Include a compact sheet of all symbols
+in their standard and muted presentations at 12, 14 and 16 for 1× and 2×
+in both palettes through the real drawing route. Retain the current raw
+definition tests and include the actual shared stock selection path in both palettes.

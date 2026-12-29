@@ -968,11 +968,11 @@ impl Widget for TreeViewBody {
 
                     if vr.has_children {
                         let folder_id = if vr.expanded { IconId::FOLDER_OPEN } else { IconId::FOLDER };
-                        if let Some(def) = cx.icon_registry.get(folder_id) {
+                        if let Some(def) = cx.icon_registry.get_for_size(folder_id, icon_size) {
                             cx.scene.push_icon(def, icon_x, icon_y, icon_size, icon_color, LAYER_CONTENT);
                         }
                     } else {
-                        if let Some(def) = cx.icon_registry.get(IconId::FILE) {
+                        if let Some(def) = cx.icon_registry.get_for_size(IconId::FILE, icon_size) {
                             cx.scene.push_icon(def, icon_x, icon_y, icon_size, icon_color, LAYER_CONTENT);
                         }
                     }

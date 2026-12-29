@@ -11,16 +11,16 @@ use crate::{
     core::{
         layout::{Constraints, EdgeInsets, LayoutResult},
         math::RectF,
-        paint::Color,
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
+    engines::cell_source::Severity,
     model::{
         form_binder::FormBinder,
         notification::{NotificationLevel, NotificationManager},
     },
     utils::id::WidgetInternalId,
-    widgets::{button::Button, flex::Flex, flex_spacer::FlexSpacer, label::Label},
+    widgets::{button::Button, flex::Flex, flex_spacer::FlexSpacer, label::Label, readout::StatusBadge},
 };
 
 use crate::core::app::{ScreenContext, ScreenFrameContext};
@@ -69,7 +69,7 @@ impl NotificationLogWidget {
     /// Appends a separate ordinary subtree under the supplied parent/slot and returns its root.
     ///
     /// Clones entries newest-first, releases the manager borrow, then records their
-    /// raw dismissal IDs and creates rows showing fixed severity indicators, messages
+    /// raw dismissal IDs and creates rows showing themed severity captions, messages
     /// and dismiss Buttons. A nonempty snapshot also gets Clear All; an empty one
     /// shows No notifications. Title, timestamp and action metadata are not displayed.
     ///
@@ -100,26 +100,21 @@ impl NotificationLogWidget {
                     .add_child(root, Box::new(Flex::row().with_spacing(8.0).with_padding(EdgeInsets::symmetric(8.0, 6.0))), None, s);
                 s += 1;
 
-                // Choose the fixed severity glyph and color before installing row children.
-                let indicator = match entry.level {
-                    NotificationLevel::Error => "\u{25cf}",
-                    NotificationLevel::Warning => "\u{25b3}",
-                    NotificationLevel::Info => "\u{25cb}",
-                };
-                let level_color = match entry.level {
-                    NotificationLevel::Error => Color::from_srgb(0x83 as f32 / 255.0, 0x35 as f32 / 255.0, 0x35 as f32 / 255.0, 1.0),
-                    NotificationLevel::Warning => Color::from_srgb(0x79 as f32 / 255.0, 0x63 as f32 / 255.0, 0x21 as f32 / 255.0, 1.0),
-                    NotificationLevel::Info => Color::from_srgb(0x38 as f32 / 255.0, 0x58 as f32 / 255.0, 0x7D as f32 / 255.0, 1.0),
+                // Preserve the supplied level as both a word and a theme-resolved status.
+                let (caption, severity) = match entry.level {
+                    NotificationLevel::Error => ("Error", Severity::Error),
+                    NotificationLevel::Warning => ("Warning", Severity::Warning),
+                    NotificationLevel::Info => ("Info", Severity::Info),
                 };
 
-                cx.tree.add_child(row, Box::new(Label::new(indicator).with_color(level_color)), None, 0);
+                cx.tree.add_child(row, Box::new(StatusBadge::new(caption).with_severity(severity)), None, 0);
                 cx.tree.add_child(row, Box::new(Label::new(&entry.message)), None, 1);
                 cx.tree.add_child(row, Box::new(FlexSpacer::new()), None, 2);
 
                 // Bind dismissal to the snapshot's immutable raw-ID key through an ordinary Button.
                 let key = format!("dismiss_{}", entry.id.0);
                 let btn = cx.tree.add_child(row, Box::new(Label::new("")), None, 3);
-                let lbl = cx.tree.add_child(btn, Box::new(Label::new("\u{00d7}")), None, 0);
+                let lbl = cx.tree.add_child(btn, Box::new(Label::new("Dismiss")), None, 0);
                 cx.tree.replace_widget_only(btn, Box::new(Button::new(lbl).with_binding(&key, writer.clone())));
             }
 

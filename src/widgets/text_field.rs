@@ -2962,6 +2962,7 @@ impl TextField {
             && let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id))
         {
             let size = self.leading_width - self.padding_x;
+            let definition = cx.icon_registry.presentation(definition, size);
             let centered_top = (rect.height - size) * 0.5;
             let clearance = centered_top.max(0.0);
             let offset = self.leading_icon_y_offset.clamp(-clearance, clearance);
@@ -6572,6 +6573,7 @@ mod smooth_caret_tests {
                 })
                 .collect();
             let mail = icons.get(IconId::MAIL).unwrap();
+            let mail = icons.presentation(mail, size);
             let x = snap_to_physical(rect.x + padding, scale);
             let y = snap_to_physical(rect.y + (rect.height - size) * 0.5, scale);
             let expected: Vec<_> = mail

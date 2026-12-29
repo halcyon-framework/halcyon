@@ -346,7 +346,7 @@ impl Widget for DatePickerField {
         let icon_x = aff_rect.x - icon_margin - icon_size;
         let icon_y = rect.y + (rect.height - icon_size) / 2.0;
 
-        if let Some(def) = cx.icon_registry.get(IconId::CALENDAR) {
+        if let Some(def) = cx.icon_registry.get_for_size(IconId::CALENDAR, icon_size) {
             cx.scene.push_icon(def, icon_x, icon_y, icon_size, t.colors.typography.secondary, content_layer);
         }
     }

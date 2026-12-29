@@ -10,6 +10,8 @@
 pub mod axis;
 pub mod axis_authority;
 pub mod color_scheme;
+#[cfg(test)]
+mod desktop_tests;
 pub mod grid;
 pub mod hit_proxy;
 pub mod market_detail;
@@ -3684,6 +3686,7 @@ impl Plot {
         };
 
         let font_size = config.font_size;
+        let font = cx.theme.ui_body(font_size);
         let label_color = config.color;
         let bg_color = config.bg_color;
         let padding = 4.0_f32;
@@ -3710,8 +3713,9 @@ impl Plot {
                 }),
                 None => format_value_for_interval(tick, y_tick_interval),
             };
-            let (text_w, _) = cx.text_engine.measure(&text, font_size);
-            let metrics = cx.text_engine.metrics(&text, font_size);
+            let run = font.shape(cx.text_engine, &text);
+            let text_w = run.width;
+            let metrics = run.metrics();
             let text_h = metrics.line_height;
 
             // Vertically centered on tick, clamped to rect bounds
@@ -3726,7 +3730,6 @@ impl Plot {
             cx.scene
                 .push_rect(RectF::new(label_x - padding * 0.5, label_y, text_w + padding, text_h), bg_color, bg_layer, None);
 
-            let run = cx.text_engine.shape(&text, font_size);
             cx.text_engine
                 .draw(&run, label_x, label_y, label_color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
         }
@@ -3746,8 +3749,9 @@ impl Plot {
                 }),
                 None => format_value_for_interval(tick, x_tick_interval),
             };
-            let (text_w, _) = cx.text_engine.measure(&text, font_size);
-            let metrics = cx.text_engine.metrics(&text, font_size);
+            let run = font.shape(cx.text_engine, &text);
+            let text_w = run.width;
+            let metrics = run.metrics();
             let text_h = metrics.line_height;
 
             // Centered on tick, clamped to rect bounds
@@ -3762,7 +3766,6 @@ impl Plot {
             cx.scene
                 .push_rect(RectF::new(label_x - padding * 0.5, label_y, text_w + padding, text_h), bg_color, bg_layer, None);
 
-            let run = cx.text_engine.shape(&text, font_size);
             cx.text_engine
                 .draw(&run, label_x, label_y, label_color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
         }
@@ -4032,7 +4035,8 @@ impl Plot {
         });
 
         let font_size = 10.0;
-        let line_height = 12.0;
+        let font = cx.theme.ui_body(font_size);
+        let line_height = font.metrics(cx.text_engine).line_height.max(12.0);
         let padding_x = 6.0;
         let padding_y = 3.0;
 
@@ -4049,7 +4053,7 @@ impl Plot {
                 .tag
                 .iter()
                 .map(|line| {
-                    let (w, _) = cx.text_engine.measure(&line.text, font_size);
+                    let (w, _) = font.measure(cx.text_engine, &line.text);
                     w
                 })
                 .fold(0.0f32, f32::max)
@@ -4080,7 +4084,7 @@ impl Plot {
                     line.color.unwrap_or(self.color_scheme.annotation_text)
                 };
 
-                let run = cx.text_engine.shape(&line.text, font_size);
+                let run = font.shape(cx.text_engine, &line.text);
                 cx.text_engine.draw(&run, tag_x, text_y, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             }
         }
@@ -4103,7 +4107,7 @@ impl Plot {
                 .tag
                 .iter()
                 .map(|line| {
-                    let (w, _) = cx.text_engine.measure(&line.text, font_size);
+                    let (w, _) = font.measure(cx.text_engine, &line.text);
                     w
                 })
                 .fold(0.0f32, f32::max)
@@ -4134,7 +4138,7 @@ impl Plot {
                     line.color.unwrap_or(self.color_scheme.annotation_text)
                 };
 
-                let run = cx.text_engine.shape(&line.text, font_size);
+                let run = font.shape(cx.text_engine, &line.text);
                 cx.text_engine
                     .draw(&run, text_x, text_y, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             }
@@ -4161,9 +4165,8 @@ impl Plot {
                     self.resolve_default_color(region.fill_color, crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.1), self.color_scheme.annotation_fill);
                 let color = fill_color.with_alpha((fill_color.a * 3.0).min(1.0));
 
-                let (text_w, _) = cx.text_engine.measure(label, font_size);
-                let text_x = center_x - text_w / 2.0;
-                let run = cx.text_engine.shape(label, font_size);
+                let run = font.shape(cx.text_engine, label);
+                let text_x = center_x - run.width / 2.0;
                 cx.text_engine
                     .draw(&run, text_x, center_y, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             }
@@ -4172,7 +4175,10 @@ impl Plot {
 
     fn paint_chart_info(&self, cx: &mut PaintContext, rect: RectF) {
         let font_size = 11.0;
-        let line_h = 14.0;
+        let title_font = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
+        let label_font = cx.theme.ui_body(font_size);
+        let value_font = cx.theme.ui_value(font_size);
+        let line_h = title_font.metrics(cx.text_engine).line_height.max(14.0);
         let overlay_rect = chart_info_overlay_rect(rect);
         let text_x = overlay_rect.x;
         let mut text_y = overlay_rect.y;
@@ -4182,7 +4188,7 @@ impl Plot {
 
         // Static info lines (always visible)
         for line in &self.chart_info {
-            let run = cx.text_engine.shape(line, font_size);
+            let run = title_font.shape(cx.text_engine, line);
             cx.text_engine
                 .draw(&run, text_x, text_y, title_color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             text_y += line_h;
@@ -4230,12 +4236,12 @@ impl Plot {
                                     ($label:expr, $lc:expr, $value:expr, $vc:expr) => {{
                                         let lbl = $label;
                                         let val = $value;
-                                        let lbl_run = cx.text_engine.shape(lbl, font_size);
-                                        let (lw, _) = cx.text_engine.measure(lbl, font_size);
+                                        let lbl_run = label_font.shape(cx.text_engine, lbl);
+                                        let lw = lbl_run.width;
                                         cx.text_engine
                                             .draw(&lbl_run, x, text_y, $lc, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
-                                        let val_run = cx.text_engine.shape(val, font_size);
-                                        let (vw, _) = cx.text_engine.measure(val, font_size);
+                                        let val_run = value_font.shape(cx.text_engine, val);
+                                        let vw = val_run.width;
                                         cx.text_engine
                                             .draw(&val_run, x + lw, text_y, $vc, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
                                         x += lw + vw + gap;
@@ -4309,8 +4315,10 @@ impl Plot {
         } else {
             crate::plot::grid::format_value(world_y)
         };
-        let (text_w, _) = cx.text_engine.measure(&y_text, font_size);
-        let metrics = cx.text_engine.metrics(&y_text, font_size);
+        let font = cx.theme.ui_value(font_size);
+        let run = font.shape(cx.text_engine, &y_text);
+        let text_w = run.width;
+        let metrics = run.metrics();
         let text_h = metrics.line_height;
         let label_w = text_w + padding_x * 2.0;
         let label_h = text_h + padding_y * 2.0;
@@ -4318,7 +4326,6 @@ impl Plot {
         let label_y = (rect.y + cy_local - label_h / 2.0).max(rect.y).min(rect.y + rect.height - label_h);
 
         cx.scene.push_rect(RectF::new(label_x, label_y, label_w, label_h), bg_color, label_layer, None);
-        let run = cx.text_engine.shape(&y_text, font_size);
         cx.text_engine
             .draw(&run, label_x + padding_x, label_y + padding_y, text_color, label_layer + 1, cx.scene);
 
@@ -4334,8 +4341,9 @@ impl Plot {
         } else {
             crate::plot::grid::format_value(world_x)
         };
-        let (text_w, _) = cx.text_engine.measure(&x_text, font_size);
-        let metrics = cx.text_engine.metrics(&x_text, font_size);
+        let run = font.shape(cx.text_engine, &x_text);
+        let text_w = run.width;
+        let metrics = run.metrics();
         let text_h = metrics.line_height;
         let label_w = text_w + padding_x * 2.0;
         let label_h = text_h + padding_y * 2.0;
@@ -4343,7 +4351,6 @@ impl Plot {
         let label_y = rect.y + rect.height - label_h;
 
         cx.scene.push_rect(RectF::new(label_x, label_y, label_w, label_h), bg_color, label_layer, None);
-        let run = cx.text_engine.shape(&x_text, font_size);
         cx.text_engine
             .draw(&run, label_x + padding_x, label_y + padding_y, text_color, label_layer + 1, cx.scene);
     }
@@ -4575,7 +4582,7 @@ impl Widget for Plot {
             if let Some((label, lx, ly)) = self.tools[self.active_tool_index].gesture_label() {
                 let color = self.color_scheme.tool_color;
                 let font_size = 11.0;
-                let run = cx.text_engine.shape(&label, font_size);
+                let run = cx.theme.ui_body(font_size).shape(cx.text_engine, &label);
                 cx.text_engine
                     .draw(&run, rect.x + lx, rect.y + ly, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
             }

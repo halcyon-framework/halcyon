@@ -940,10 +940,12 @@ impl Button {
         };
         if let Some(mark) = mark_icon.and_then(|id| cx.icon_registry.get(id)) {
             let size = glyph.min(content.height);
+            let mark = cx.icon_registry.presentation(mark, size);
             cx.scene
                 .push_icon(mark, x, content.center().y - size * 0.5, size, color, BUTTON_CONTENT_Z_INDEX);
         }
         if let Some(icon) = registered {
+            let icon = cx.icon_registry.presentation(icon, ink_width);
             cx.scene
                 .push_icon(icon, x + mark_slot, content.center().y - ink_width * 0.5, ink_width, color, BUTTON_CONTENT_Z_INDEX);
         } else if let Some(run) = fallback {
@@ -1870,7 +1872,7 @@ impl Widget for Button {
                     ActionMark::Off | ActionMark::None => None,
                 };
                 for (reserved, glyph) in [(mark != ActionMark::None, mark_icon), (icon.is_some(), icon)] {
-                    if let Some(glyph) = glyph.and_then(|id| cx.icon_registry.get(id)) {
+                    if let Some(glyph) = glyph.and_then(|id| cx.icon_registry.get_for_size(id, glyph_size)) {
                         cx.scene
                             .push_icon(glyph, label_x, rect.center().y - glyph_size * 0.5, glyph_size, content_color, BUTTON_CONTENT_Z_INDEX);
                     }

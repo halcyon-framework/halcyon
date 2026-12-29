@@ -245,7 +245,7 @@ impl DropdownMenu {
         if let Some(icon) = cx.icon_registry.get(id) {
             let size = IconSize::M.logical_px().min(available);
             cx.scene
-                .push_icon(icon, rect.x + (rect.width - size) * 0.5, rect.y + (rect.height - size) * 0.5, size, color, z);
+                .push_icon(cx.icon_registry.presentation(icon, size), rect.x + (rect.width - size) * 0.5, rect.y + (rect.height - size) * 0.5, size, color, z);
         } else {
             let mut font = cx.theme.ui_value(cx.theme.typography.font_size);
             let mut run = font.shape(cx.text_engine, &self.label);
@@ -318,7 +318,7 @@ impl DropdownMenu {
                 let size = IconSize::S.logical_px();
                 let color = if enabled && open { cx.theme.colors.accents.primary } else { content };
                 cx.scene
-                    .push_icon(icon, caret_rect.x + (caret_rect.width - size) * 0.5, rect.y + (rect.height - size) * 0.5, size, color, 3);
+                    .push_icon(cx.icon_registry.presentation(icon, size), caret_rect.x + (caret_rect.width - size) * 0.5, rect.y + (rect.height - size) * 0.5, size, color, 3);
             }
             cx.scene.end_clip();
             cx.scene.end_clip();

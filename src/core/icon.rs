@@ -230,7 +230,9 @@ pub struct IconDefinition {
 /// A widget-facing request for an icon and its presentation values.
 ///
 /// [`SceneBuilder::push_icon_spec`](crate::core::scene::SceneBuilder::push_icon_spec)
-/// looks up `id` and forwards `size` and `color`.
+/// looks up `id` and forwards `size` and `color`. Registered built-in symbols
+/// use their precomputed desktop outline at a standard icon size; custom
+/// registries and raw definitions retain their authored geometry.
 /// [`SceneBuilder::push_icon`](crate::core::scene::SceneBuilder::push_icon)
 /// emits filled layer paths with their stored fill rules regardless of the
 /// request's `mode` and `stroke_width` or the definition's `default_mode`.
@@ -253,13 +255,46 @@ pub struct IconSpec {
 
 /// Static lookup structure for icon definitions.
 pub struct IconRegistry {
-    definitions: &'static [IconDefinition],
+    definitions:      &'static [IconDefinition],
+    builtin_outlines: &'static [BuiltinIconOutlines],
+}
+
+// Existing named icon sizes and the stock 13px caption-sized icon slots.
+pub(crate) const BUILTIN_ICON_SIZES: [f32; 6] = [10.0, 12.0, 13.0, 14.0, 16.0, 20.0];
+
+pub(crate) struct BuiltinIconOutlines {
+    pub original: &'static IconDefinition,
+    pub sizes:    [IconDefinition; 6],
 }
 
 impl IconRegistry {
     /// Creates a registry backed by the supplied static slice in its existing order.
     pub const fn new(definitions: &'static [IconDefinition]) -> Self {
-        Self { definitions }
+        Self {
+            definitions,
+            builtin_outlines: &[],
+        }
+    }
+
+    pub(crate) fn with_builtin_outlines(definitions: &'static [IconDefinition], builtin_outlines: &'static [BuiltinIconOutlines]) -> Self {
+        Self { definitions, builtin_outlines }
+    }
+
+    /// Resolve only outlines prepared for this exact borrowed built-in entry.
+    /// Raw lookup, duplicate IDs and independent caller registries stay unchanged.
+    pub(crate) fn presentation<'a>(&'a self, definition: &'a IconDefinition, size: f32) -> &'a IconDefinition {
+        let Some(index) = BUILTIN_ICON_SIZES.iter().position(|&standard| standard == size) else {
+            return definition;
+        };
+
+        self.builtin_outlines
+            .iter()
+            .find(|entry| std::ptr::eq(entry.original, definition))
+            .map_or(definition, |entry| &entry.sizes[index])
+    }
+
+    pub(crate) fn get_for_size(&self, id: IconId, size: f32) -> Option<&IconDefinition> {
+        self.get(id).map(|definition| self.presentation(definition, size))
     }
 
     /// Searches the slice in order and returns the first matching definition,

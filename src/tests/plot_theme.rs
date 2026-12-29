@@ -25,7 +25,7 @@ fn plot_defaults_resolve_from_the_active_theme() {
     assert_ne!(expected_light.background, expected_light.bar);
     assert_ne!(expected_light.background, expected_light.line);
     assert_ne!(expected_light.background, expected_light.marker_fill);
-    assert_eq!(expected_light.background, Color::from_hex(0xFAFBFC));
+    assert_eq!(expected_light.background, Color::from_hex(0xf4f4f4));
     assert_ne!(expected_light.background, Color::WHITE);
 
     let mut line = LineSeries::new();
@@ -51,7 +51,7 @@ fn plot_defaults_resolve_from_the_active_theme() {
     plot.update(0.0, &mut dark_cx);
 
     assert_eq!(plot.color_scheme, PlotColorScheme::dark());
-    assert_eq!(plot.color_scheme.background, Color::BLACK);
+    assert_eq!(plot.color_scheme.background, Color::from_hex(0x17181a));
     assert_eq!(plot.color_scheme.candle_up, Color::from_linear(0.0, 1.0, 0.0, 1.0));
     assert_eq!(plot.color_scheme.candle_down, Color::from_linear(1.0, 0.0, 0.0, 1.0));
     assert_eq!(plot.color_scheme.volume_scrim, Color::from_linear(0.0, 0.0, 0.0, 0.65));

@@ -765,7 +765,7 @@ impl Widget for NodeFlowSurface {
     /// and optional minimap remain paint geometry, not graph execution or widget children.
     /// The ordinary surface border follows the clipped content.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let policy = SpatialVisualPolicy::for_theme(cx.theme.is_dark());
+        let policy = cx.theme.spatial_visual_policy();
         cx.scene.push_rect(rect, policy.canvas_background, Z_BACKGROUND, cx.scene_key);
 
         // Clip staged content to the actual surface rectangle; the ordinary border follows afterward.
@@ -1180,7 +1180,7 @@ fn paint_minimap(cx: &mut PaintContext, viewport: RectF, projection: &NodeGraphP
 }
 
 fn paint_text(cx: &mut PaintContext, position: (f32, f32), text: &str, font_size: f32, color: Color, z_index: u32) {
-    let run = cx.text_engine.shape(text, font_size);
+    let run = cx.theme.ui_body(font_size).shape(cx.text_engine, text);
     cx.scene
         .push_text_with_backgrounds(&run, position.0, position.1, color, Vec::new(), z_index, None);
 }

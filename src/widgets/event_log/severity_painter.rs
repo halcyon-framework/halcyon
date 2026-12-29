@@ -6,7 +6,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use crate::{
-    core::{math::RectF, paint::Color, text_engine::GlyphRun, widget::PaintContext},
+    core::{math::RectF, paint::Color, text_engine::GlyphRun, theme::Theme, widget::PaintContext},
     widgets::{
         list_view::{CellPainter, DefaultCellPainter},
         tabular_view::{
@@ -24,7 +24,7 @@ use super::{
 
 /// Read-only severity decoration and default text-cell delegation for EventLog.
 ///
-/// Paints a fixed-palette square in the configured severity column and delegates
+/// Paints a theme-resolved square in the configured severity column and delegates
 /// the configured timestamp/source/message columns to DefaultCellPainter. Unknown
 /// columns are ignored. The expansion callback adds only the severity band;
 /// the mounted TextBlock child paints detail content.
@@ -59,14 +59,13 @@ impl EventLogCellPainter {
         }
     }
 
-    fn level_color(level: EventLogLevel) -> Color {
+    fn level_color(level: EventLogLevel, theme: &Theme) -> Color {
         match level {
-            EventLogLevel::Trace => Color::from_hex(0x7F8C8D),    // muted gray
-            EventLogLevel::Debug => Color::from_hex(0x95A5A6),    // lighter gray
-            EventLogLevel::Info => Color::from_hex(0x3498DB),     // blue
-            EventLogLevel::Warning => Color::from_hex(0xF39C12),  // amber
-            EventLogLevel::Error => Color::from_hex(0xE74C3C),    // red
-            EventLogLevel::Critical => Color::from_hex(0xE74C3C), // red
+            EventLogLevel::Trace => theme.colors.typography.muted,
+            EventLogLevel::Debug => theme.colors.typography.secondary,
+            EventLogLevel::Info => theme.colors.typography.primary,
+            EventLogLevel::Warning => theme.colors.semantic.warning,
+            EventLogLevel::Error | EventLogLevel::Critical => theme.colors.semantic.error,
         }
     }
 
@@ -81,7 +80,7 @@ impl EventLogCellPainter {
 
     // Centre the existing fixed-size severity square within the supplied cell.
     fn paint_severity_indicator(&self, cx: &mut PaintContext, rect: RectF, level: EventLogLevel) {
-        let color = Self::level_color(level);
+        let color = Self::level_color(level, cx.theme);
         let cx_center = rect.x + rect.width / 2.0;
         let cy_center = rect.y + rect.height / 2.0;
         let size = Self::indicator_size(level);
@@ -126,7 +125,7 @@ impl CellPainter for EventLogCellPainter {
 
     /// Paints only the vertical severity band in the configured severity column.
     ///
-    /// Uses the same fixed color/indicator width as the row square. Does not paint
+    /// Uses the same theme color/indicator width as the row square. Does not paint
     /// expanded detail text or mutate entry/expansion state.
     fn paint_expansion(&self, cx: &mut PaintContext, rect: RectF, row_id: RowId, column_id: ColumnId) {
         // Severity column: paint a vertical colored band spanning the expansion height.
@@ -134,7 +133,7 @@ impl CellPainter for EventLogCellPainter {
             let source = self.source.borrow();
 
             if let Some(level) = source.level_for_row(row_id) {
-                let color = Self::level_color(level);
+                let color = Self::level_color(level, cx.theme);
                 // Match indicator width from paint_severity_indicator, centered in column.
                 let size = Self::indicator_size(level);
                 let cx_center = rect.x + rect.width / 2.0;

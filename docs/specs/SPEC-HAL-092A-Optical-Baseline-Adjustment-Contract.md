@@ -264,3 +264,29 @@ text-native background span by compensating its relative offset. Keep
 the current overlay primitive owners and layer order. This correction
 does not make the tooltip a control, adopt the draft tooltip designs,
 alter free-flowing text, or authorize a global font/raster correction.
+
+## 14. Shared desktop control baseline — 2026-12-29
+
+**Status: Binding. Supersedes the wasm32 bounded-control default in
+§12 and the corresponding reference in §13.**
+
+The current desktop uses one bounded-control placement default. Set
+`TypographySpec::default().baseline_offset` to **-1.0 logical px**
+on all targets. Native placement stays unchanged. Use this existing
+placement input once via HAL-092 §8A. This decision covers bounded
+controls and the shared tooltip. An explicit offset including zero
+still has its exact signed meaning. Keep application caption offsets.
+
+The mounted browser controls with the current stock typography show
+the same downward displacement in numeric fields, single-line input,
+date, time and slider readout relative to their actual surfaces.
+Validate the common default against these controls, adjacent icons and
+mixed captions in both palettes. Keep ascenders and descenders intact.
+Never position individual strings or change the offset with the data.
+
+Preserve the HAL-012 shared editor mark axis. The stock adjustment
+affects glyph placement only. It must not move that axis, alter the
+selection extent or displace authored adjustments. Input ranges and
+the viewport remain stable. Preserve the existing renderer correction,
+metric, snapping, line flow and hit-testing rules. Do not introduce
+per-widget or per-face offsets, palette branches or a second default.

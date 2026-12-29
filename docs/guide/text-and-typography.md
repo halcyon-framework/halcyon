@@ -27,6 +27,16 @@ governing-specs:
 
 # Text and typography
 
+Stock single-line controls and tooltips use
+`TypographySpec::default().baseline_offset == -1.0` logical pixels on every
+target. Apply this signed glyph-origin adjustment once through
+[`compute_control_text_baseline_y`](../../src/core/text_engine.rs).
+Explicit offsets, including zero, keep their exact meaning. The stock editor's
+selection and caret remain on the control axis; the optical glyph adjustment
+does not shift their marks. Placeholder alpha is the configured
+`TypographySpec::placeholder_opacity` applied to muted ink, without a separate
+opacity override in the editor.
+
 Use `Label` for a caption and `TextBlock` for a wrapping paragraph. They use
 the application's text engine and admitted fonts. An ordinary application
 does not need to construct a rasterizer, manage the glyph atlas, or obtain

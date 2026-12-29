@@ -548,7 +548,7 @@ impl Widget for TimelineCanvas {
 
                         // INV-336-R4: deterministic label rule.
                         if let Some(label) = &d.label {
-                            let run = cx.text_engine.shape(label, font_size);
+                            let run = cx.theme.ui_body(font_size).shape(cx.text_engine, label);
                             let ty = bar.y + (bar.height - run.height) / 2.0;
                             if label_fits_inside(run.width, bar.width, pad) {
                                 cx.text_engine.draw(&run, bar.x + pad, ty, label_inside, LAYER_CONTENT + 1, cx.scene);
@@ -602,7 +602,7 @@ impl Widget for TimelineCanvas {
             }
 
             if let Some(label) = &m.label {
-                let run = cx.text_engine.shape(label, font_size);
+                let run = cx.theme.ui_body(font_size).shape(cx.text_engine, label);
                 cx.text_engine.draw(&run, mx + 3.0, rect.y + 2.0, label_secondary, LAYER_CONTENT + 1, cx.scene);
             }
         }

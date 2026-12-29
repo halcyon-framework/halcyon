@@ -568,13 +568,13 @@ impl MenuSurfaceOverlay {
                         };
 
                         let mark_x = row.x + p.key.padding_x + gutter;
-                        if let Some(def) = mark_icon.and_then(|id| cx.icon_registry.get(id)) {
+                        if let Some(def) = mark_icon.and_then(|id| cx.icon_registry.get_for_size(id, p.key.font.size)) {
                             cx.scene
                                 .push_icon(def, mark_x, row.y + (row.height - p.key.font.size) * 0.5, p.key.font.size, color, z + 5);
                         }
 
                         let icon_x = mark_x + geometry.leading_mark_width;
-                        if let Some(def) = icon.and_then(|icon| cx.icon_registry.get(icon)) {
+                        if let Some(def) = icon.and_then(|icon| cx.icon_registry.get_for_size(icon, p.key.font.size)) {
                             cx.scene
                                 .push_icon(def, icon_x, row.y + (row.height - p.key.font.size) * 0.5, p.key.font.size, color, z + 5);
                         }
@@ -601,6 +601,7 @@ impl MenuSurfaceOverlay {
                             && let Some(def) = cx.icon_registry.get(if left { IconId::CHEVRON_LEFT } else { IconId::CHEVRON_RIGHT })
                         {
                             let size = IconSize::S.logical_px();
+                            let def = cx.icon_registry.presentation(def, size);
                             cx.scene.push_icon(
                                 def,
                                 if left { row.x + p.key.padding_x + 4.0 } else { row.right() - p.key.padding_x - gutter + 4.0 },

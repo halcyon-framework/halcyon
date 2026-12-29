@@ -1,4 +1,5 @@
 mod graphite;
+mod instruments;
 
 use crate::core::{
     appearance::ButtonMaterialPolicy,
@@ -1029,14 +1030,15 @@ pub struct TypographySpec {
 
     /// Signed logical offset for metric-based control text placement, positive downward.
     ///
-    /// Defaults to `0.0` on wasm32 and `-1.0` on native targets. Editable consumers
-    /// keep caret and selection paint on their existing shared placement anchor.
+    /// Defaults to `-1.0` on every target. Stock single-line editors remove that
+    /// default glyph correction from their shared caret and selection axis,
+    /// while retaining any additional authored baseline displacement.
     /// The renderer's raster-only optical adjustment has separate ownership.
     pub baseline_offset: f32,
 
     /// Configured alpha for placeholder text.
-    /// The stock editor recipe uses alpha `0.90` while this value and the muted text
-    /// color equal their stock defaults.
+    /// Editors apply this alpha to the effective muted placeholder color.
+    /// The stock editor has no separate opacity override.
     pub placeholder_opacity: f32,
 
     /// Width of an editor caret in logical units.
@@ -1059,14 +1061,14 @@ impl Default for TypographySpec {
     /// Return stock text sizes and editor-paint inputs.
     ///
     /// Ordinary text uses size 13, editable values use 14, and line height is 20.
-    /// The signed baseline offset is 0 on wasm32 and -1 on native targets.
+    /// The signed bounded-control baseline offset is -1 on every target.
     fn default() -> Self {
         Self {
             font_size:                  13.0, // T-M token (SPEC-HAL-092 §4)
             input_font_size:            14.0,
             line_height:                20.0, // 5×4U grid (SPEC-HAL-092 §3)
-            // SPEC-HAL-092A §12: bounded-control baseline placement.
-            baseline_offset:            if cfg!(target_arch = "wasm32") { 0.0 } else { -1.0 },
+            // SPEC-HAL-092A §14: one bounded-control glyph placement default.
+            baseline_offset:            -1.0,
             placeholder_opacity:        0.45,
             caret_thickness:            1.5,
             caret_margin:               4.0,
@@ -1529,35 +1531,35 @@ impl ColorSpec {
         };
 
         let gauge = GaugeColors {
-            track:      Color::from_hex(0x28282E),
-            fill:       Color::from_hex(0x4080B8),
-            needle:     Color::from_hex(0xE8E8EC),
-            tick:       Color::from_hex(0x58585E),
-            tick_label: Color::from_hex(0x8A8A90),
+            track:      Color::from_hex(graphite::TRACK),
+            fill:       Color::from_hex(graphite::ACCENT),
+            needle:     Color::from_hex(graphite::THUMB_HOVER),
+            tick:       borders.strong,
+            tick_label: typography.secondary,
         };
 
         let plot = PlotColors {
-            background:                 Color::BLACK,
-            grid:                       Color::from_srgb(0.25, 0.25, 0.25, 0.08),
-            crosshair:                  Color::from_srgb(0.8, 0.8, 0.8, 0.7),
-            synced_crosshair:           Color::from_srgb(0.5, 0.5, 0.5, 0.5),
-            label_text:                 Color::from_srgb(0.8, 0.8, 0.8, 0.9),
-            label_background:           Color::from_srgb(0.1, 0.1, 0.1, 0.7),
-            info_title:                 Color::from_srgb(0.9, 0.9, 0.9, 0.9),
-            info_data:                  Color::from_srgb(0.85, 0.85, 0.85, 0.85),
-            info_label:                 Color::from_srgb(0.5, 0.5, 0.5, 0.5),
-            crosshair_label_text:       Color::from_srgb(1.0, 1.0, 1.0, 0.95),
-            crosshair_label_background: Color::from_srgb(0.15, 0.15, 0.2, 0.9),
-            selection_fill:             Color::from_srgb(0.4, 0.8, 1.0, 0.12),
-            selection_border:           Color::from_srgb(0.4, 0.85, 1.0, 0.5),
-            box_selection_border:       Color::from_srgb(0.2, 0.5, 1.0, 0.5),
-            tool:                       Color::from_srgb(1.0, 1.0, 1.0, 0.9),
-            ghost_line:                 Color::from_srgb(0.5, 0.5, 0.5, 0.3),
-            tool_overlay:               Color::from_linear(1.0, 1.0, 1.0, 0.8),
-            tool_guide:                 Color::from_linear(0.5, 0.5, 0.5, 0.4),
-            tool_horizontal_line:       Color::from_linear(0.8, 0.8, 0.8, 0.6),
-            tool_preview_fill:          Color::from_linear(0.3, 0.5, 1.0, 0.1),
-            tool_preview_border:        Color::from_linear(0.3, 0.5, 1.0, 0.6),
+            background:                 surfaces.content,
+            grid:                       borders.subtle.with_alpha(0.65),
+            crosshair:                  typography.secondary.with_alpha(0.7),
+            synced_crosshair:           typography.muted.with_alpha(0.5),
+            label_text:                 typography.secondary,
+            label_background:           surfaces.level1.with_alpha(0.96),
+            info_title:                 typography.primary,
+            info_data:                  typography.primary,
+            info_label:                 typography.secondary,
+            crosshair_label_text:       typography.primary,
+            crosshair_label_background: surfaces.level1,
+            selection_fill:             typography.secondary.with_alpha(0.12),
+            selection_border:           typography.secondary.with_alpha(0.55),
+            box_selection_border:       borders.strong.with_alpha(0.8),
+            tool:                       typography.primary.with_alpha(0.9),
+            ghost_line:                 typography.muted.with_alpha(0.3),
+            tool_overlay:               typography.primary.with_alpha(0.8),
+            tool_guide:                 typography.muted.with_alpha(0.4),
+            tool_horizontal_line:       typography.secondary.with_alpha(0.6),
+            tool_preview_fill:          typography.secondary.with_alpha(0.1),
+            tool_preview_border:        typography.secondary.with_alpha(0.6),
             candle_up:                  Color::from_linear(0.0, 1.0, 0.0, 1.0),
             candle_down:                Color::from_linear(1.0, 0.0, 0.0, 1.0),
             bar:                        Color::from_srgb(0.3, 0.5, 1.0, 0.7),
@@ -1575,10 +1577,10 @@ impl ColorSpec {
             volume_neutral_bullish:     Color::from_linear(0.4, 0.3, 0.12, 0.6),
             volume_bullish:             Color::from_linear(0.0, 0.8, 0.0, 0.6),
             volume_scrim:               Color::from_linear(0.0, 0.0, 0.0, 0.65),
-            annotation_neutral:         Color::from_srgb(0.5, 0.5, 0.5, 0.8),
-            annotation_line:            Color::from_srgb(1.0, 1.0, 1.0, 0.8),
-            annotation_fill:            Color::from_srgb(0.5, 0.5, 0.5, 0.1),
-            annotation_text:            Color::WHITE,
+            annotation_neutral:         typography.secondary.with_alpha(0.8),
+            annotation_line:            typography.primary.with_alpha(0.8),
+            annotation_fill:            typography.secondary.with_alpha(0.1),
+            annotation_text:            typography.primary,
             info_up:                    Color::from_srgb(0.18, 0.80, 0.44, 0.95),
             info_down:                  Color::from_srgb(0.94, 0.33, 0.33, 0.95),
         };
@@ -1698,34 +1700,34 @@ impl ColorSpec {
 
         let gauge = GaugeColors {
             track:      graphite::light(graphite::TRACK),
-            fill:       accents.primary,
-            needle:     typography.primary,
+            fill:       graphite::light(graphite::ACCENT),
+            needle:     graphite::light(graphite::THUMB_HOVER),
             tick:       borders.strong,
             tick_label: typography.secondary,
         };
 
         let plot = PlotColors {
-            background:                 graphite::light(graphite::WELL),
-            grid:                       Color::from_hex(0xAEB7C2).with_alpha(0.32),
-            crosshair:                  Color::from_hex(0x3F4852).with_alpha(0.78),
-            synced_crosshair:           Color::from_hex(0x66717D).with_alpha(0.58),
-            label_text:                 Color::from_hex(0x2B333B).with_alpha(0.96),
-            label_background:           Color::from_hex(0xEEF1F4).with_alpha(0.97),
-            info_title:                 Color::from_hex(0x252C33).with_alpha(0.96),
-            info_data:                  Color::from_hex(0x303840).with_alpha(0.92),
-            info_label:                 Color::from_hex(0x56616C).with_alpha(0.82),
-            crosshair_label_text:       typography.inverse.with_alpha(0.98),
-            crosshair_label_background: accents.primary.with_alpha(0.94),
-            selection_fill:             accents.primary.with_alpha(0.12),
-            selection_border:           accents.primary.with_alpha(0.55),
-            box_selection_border:       accents.primary.with_alpha(0.65),
-            tool:                       accents.primary.with_alpha(0.9),
-            ghost_line:                 Color::from_hex(0x56616C).with_alpha(0.38),
-            tool_overlay:               accents.primary.with_alpha(0.8),
-            tool_guide:                 Color::from_hex(0x56616C).with_alpha(0.48),
-            tool_horizontal_line:       Color::from_hex(0x3F4852).with_alpha(0.68),
-            tool_preview_fill:          accents.primary.with_alpha(0.1),
-            tool_preview_border:        accents.primary.with_alpha(0.6),
+            background:                 surfaces.content,
+            grid:                       borders.subtle.with_alpha(0.65),
+            crosshair:                  typography.secondary.with_alpha(0.7),
+            synced_crosshair:           typography.muted.with_alpha(0.5),
+            label_text:                 typography.secondary,
+            label_background:           surfaces.level1.with_alpha(0.96),
+            info_title:                 typography.primary,
+            info_data:                  typography.primary,
+            info_label:                 typography.secondary,
+            crosshair_label_text:       typography.primary,
+            crosshair_label_background: surfaces.level1,
+            selection_fill:             typography.secondary.with_alpha(0.12),
+            selection_border:           typography.secondary.with_alpha(0.55),
+            box_selection_border:       borders.strong.with_alpha(0.8),
+            tool:                       typography.primary.with_alpha(0.9),
+            ghost_line:                 typography.muted.with_alpha(0.3),
+            tool_overlay:               typography.primary.with_alpha(0.8),
+            tool_guide:                 typography.muted.with_alpha(0.4),
+            tool_horizontal_line:       typography.secondary.with_alpha(0.6),
+            tool_preview_fill:          typography.secondary.with_alpha(0.1),
+            tool_preview_border:        typography.secondary.with_alpha(0.6),
             candle_up:                  semantic.success,
             candle_down:                semantic.error,
             bar:                        accents.primary.with_alpha(0.58),
@@ -1743,10 +1745,10 @@ impl ColorSpec {
             volume_neutral_bullish:     typography.secondary.with_alpha(0.32),
             volume_bullish:             semantic.success.with_alpha(0.5),
             volume_scrim:               Color::TRANSPARENT,
-            annotation_neutral:         Color::from_hex(0x4F5B66).with_alpha(0.78),
-            annotation_line:            Color::from_hex(0x303840).with_alpha(0.82),
-            annotation_fill:            Color::from_hex(0x546271).with_alpha(0.06),
-            annotation_text:            Color::from_hex(0x20262D),
+            annotation_neutral:         typography.secondary.with_alpha(0.8),
+            annotation_line:            typography.primary.with_alpha(0.8),
+            annotation_fill:            typography.secondary.with_alpha(0.1),
+            annotation_text:            typography.primary,
             info_up:                    semantic.success.with_alpha(0.95),
             info_down:                  semantic.error.with_alpha(0.95),
         };
@@ -2693,6 +2695,20 @@ impl Theme {
 
     pub(crate) fn ui_value(&self, size: f32) -> crate::core::text_engine::UiText {
         self.ui_text(size, crate::platform::font_manager::DesktopFont::Medium)
+    }
+
+    /// Neutral stock progress; authored accent channels remain independent of gauges.
+    pub(crate) fn progress_colors(&self) -> (Color, Color) {
+        let stock = self.stock_material_colors();
+        let resolve = |value, default| if value == default { stock.gauge.fill } else { value };
+        (resolve(self.colors.accents.primary, stock.accents.primary), resolve(self.colors.accents.hover, stock.accents.hover))
+    }
+
+    /// Progress keeps its authored content surface, never a caller's gauge track.
+    pub(crate) fn progress_track_color(&self) -> Color {
+        let stock = self.stock_material_colors();
+        let content = self.colors.surfaces.content;
+        if content == stock.surfaces.content { stock.gauge.track } else { content }
     }
 
     pub(crate) fn desktop_section_ink(&self) -> Color {
@@ -4411,13 +4427,8 @@ mod tests {
         let top_gap = baseline - ascent;
         let bottom_gap = control_height - (baseline + descent);
 
-        if cfg!(target_arch = "wasm32") {
-            assert_eq!(typography.baseline_offset, 0.0);
-            assert_eq!(top_gap, bottom_gap);
-        } else {
-            assert_eq!(typography.baseline_offset, -1.0);
-            assert_eq!(bottom_gap - top_gap, 2.0);
-        }
+        assert_eq!(typography.baseline_offset, -1.0);
+        assert_eq!(bottom_gap - top_gap, 2.0);
     }
 
     #[test]

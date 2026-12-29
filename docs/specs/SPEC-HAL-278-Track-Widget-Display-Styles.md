@@ -217,3 +217,14 @@ Bugs encountered and documented for future reference:
 - Custom handle shapes
 - Animated style transitions
 - RangeSlider Radial
+
+## Shared desktop Track appearance (2026-12-29)
+
+**Status: Adopted / Binding.** The current HAL-012 and HAL-275 desktop
+Track amendments qualify the table's old circular Slider and RangeSlider
+handle descriptions in both stock palettes. Preserve the established hit target,
+value mapping, track fallback and all explicit alternatives. Stock
+ProgressBar and BusyIndicator Track use the measured 6 thickness, a quiet
+track and neutral readable extent, retaining existing clipping and
+disabled distinction. Keep Bar, Pill and Radial modes, label, active
+animation and determinate owner semantics.

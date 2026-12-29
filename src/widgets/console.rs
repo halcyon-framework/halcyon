@@ -2298,8 +2298,8 @@ impl Widget for ConsoleBody {
                     Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
                     Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
                     Some(ConsoleLevel::Info) => cx.theme.colors.typography.primary,
-                    Some(ConsoleLevel::Warn) => Color::from_hex(0xF39C12),
-                    Some(ConsoleLevel::Error) => Color::from_hex(0xE74C3C),
+                    Some(ConsoleLevel::Warn) => cx.theme.desktop_warning_ink(),
+                    Some(ConsoleLevel::Error) => cx.theme.desktop_error_ink(),
                     None => cx.theme.colors.typography.primary,
                 };
 
@@ -2424,8 +2424,8 @@ impl Widget for ConsoleBody {
                     Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
                     Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
                     Some(ConsoleLevel::Info) => cx.theme.colors.typography.primary,
-                    Some(ConsoleLevel::Warn) => Color::from_hex(0xF39C12),
-                    Some(ConsoleLevel::Error) => Color::from_hex(0xE74C3C),
+                    Some(ConsoleLevel::Warn) => cx.theme.desktop_warning_ink(),
+                    Some(ConsoleLevel::Error) => cx.theme.desktop_error_ink(),
                     None => cx.theme.colors.typography.primary,
                 };
 

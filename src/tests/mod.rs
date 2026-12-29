@@ -123,6 +123,7 @@ mod combo_box_input;
 mod console_retained_scroll;
 mod custom_render_pass;
 mod custom_render_preparation;
+mod desktop_instruments;
 mod exclusion_flow;
 mod focus_authority;
 mod focus_scroll_neutrality;

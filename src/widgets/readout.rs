@@ -81,6 +81,10 @@ impl ReadoutTypography {
 
     fn for_theme(text_engine: &mut dyn TextEngine, theme: &Theme) -> Self {
         let mut typography = Self::from_base_font_size(theme.typography.font_size);
+        if theme.density != crate::core::theme::DensityMode::Intermediate30 {
+            typography.label_size = (theme.typography.font_size - 1.0).max(10.0).round();
+            typography.value_size = theme.typography.font_size.max(11.0).round();
+        }
         typography.desktop = true;
         let metrics = typography.label_font().metrics(text_engine);
         typography.label_line_height = metrics.line_height.ceil().max(typography.label_line_height);
@@ -1211,7 +1215,7 @@ impl StatusGrid {
                 status_grid_cell_label_rect(cell, typography),
                 &cell_data.label,
                 typography.label_font(),
-                colors.typography.muted,
+                colors.typography.secondary,
                 overflow,
                 label_selection,
             );
@@ -1251,7 +1255,7 @@ impl StatusGrid {
                 status_grid_wide_label_rect(row_rect, typography),
                 &row.label,
                 typography.label_font(),
-                colors.typography.muted,
+                colors.typography.secondary,
                 overflow,
                 label_selection,
             );
@@ -1295,7 +1299,7 @@ impl StatusGrid {
                     RectF::new(x, metric_rect.y + 3.0, metric_w * 0.58, 18.0),
                     &metric.label,
                     typography.label_font(),
-                    colors.typography.muted,
+                    colors.typography.secondary,
                     overflow,
                     label_selection,
                 );
@@ -1667,7 +1671,7 @@ impl KeyValueStrip {
                 RectF::new(x, y, item_w * 0.34, 18.0),
                 &item.label,
                 typography.label_font(),
-                colors.typography.muted,
+                colors.typography.secondary,
                 self.overflow,
                 label_selection,
             );

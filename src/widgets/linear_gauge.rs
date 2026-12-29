@@ -337,7 +337,7 @@ fn paint_linear_gauge_horizontal(
             if cfg.tick_marks.show_labels {
                 let v = cfg.min + (i as f64 / total as f64) * (cfg.max - cfg.min);
                 let lt = if (cfg.max - cfg.min).abs() >= 10.0 { format!("{:.0}", v) } else { format!("{:.1}", v) };
-                let run = cx.text_engine.shape(&lt, 10.0);
+                let run = cx.theme.ui_body(10.0).shape(cx.text_engine, &lt);
                 let lx = tx - run.width * 0.5;
                 let ly = if ticks_before { ty - run.height - 1.0 } else { ty + tick_len + 2.0 };
 
@@ -394,7 +394,7 @@ fn paint_linear_gauge_horizontal(
         + if !ticks_before {
             tick_len
                 + if cfg.tick_marks.show_labels && tick_len > 0.0 {
-                    let m = cx.text_engine.font_metrics(10.0);
+                    let m = cx.theme.ui_body(10.0).metrics(cx.text_engine);
                     m.ascent + m.descent.abs() + 2.0
                 } else {
                     0.0
@@ -409,7 +409,7 @@ fn paint_linear_gauge_horizontal(
             None => format!("{:.0}", value),
         };
 
-        let run = cx.text_engine.shape(&text, cx.theme.typography.font_size);
+        let run = cx.theme.ui_value(cx.theme.typography.font_size).shape(cx.text_engine, &text);
         let tx = bar_rect.x + (bar_rect.width - run.width) * 0.5;
 
         cx.text_engine
@@ -418,13 +418,13 @@ fn paint_linear_gauge_horizontal(
 
     if let Some(label) = &cfg.label {
         let fs = cx.theme.typography.font_size;
-        let run = cx.text_engine.shape(label, fs);
+        let run = cx.theme.ui_body(fs).shape(cx.text_engine, label);
         let tx = bar_rect.x + (bar_rect.width - run.width) * 0.5;
-        let m = cx.text_engine.font_metrics(fs);
+        let m = cx.theme.ui_value(fs).metrics(cx.text_engine);
         let off = if cfg.show_value { m.ascent + m.descent.abs() + 4.0 } else { 0.0 };
 
         cx.text_engine
-            .draw(&run, tx, text_y_base + 4.0 + off, cx.theme.colors.typography.muted, LAYER_CONTENT + 6, cx.scene);
+            .draw(&run, tx, text_y_base + 4.0 + off, cx.theme.colors.typography.secondary, LAYER_CONTENT + 6, cx.scene);
     }
 }
 
@@ -520,7 +520,7 @@ fn paint_linear_gauge_vertical(
                 if cfg.tick_marks.show_labels {
                     let v = cfg.min + (i as f64 / total as f64) * (cfg.max - cfg.min);
                     let lt = if (cfg.max - cfg.min).abs() >= 10.0 { format!("{:.0}", v) } else { format!("{:.1}", v) };
-                    let run = cx.text_engine.shape(&lt, 10.0);
+                    let run = cx.theme.ui_body(10.0).shape(cx.text_engine, &lt);
 
                     cx.text_engine
                         .draw(&run, tx - run.width - 2.0, ty - run.height * 0.5, cx.theme.colors.gauge.tick_label, LAYER_CONTENT + 6, cx.scene);
@@ -533,7 +533,7 @@ fn paint_linear_gauge_vertical(
                 if cfg.tick_marks.show_labels {
                     let v = cfg.min + (i as f64 / total as f64) * (cfg.max - cfg.min);
                     let lt = if (cfg.max - cfg.min).abs() >= 10.0 { format!("{:.0}", v) } else { format!("{:.1}", v) };
-                    let run = cx.text_engine.shape(&lt, 10.0);
+                    let run = cx.theme.ui_body(10.0).shape(cx.text_engine, &lt);
 
                     cx.text_engine
                         .draw(&run, tx + tick_len + 2.0, ty - run.height * 0.5, cx.theme.colors.gauge.tick_label, LAYER_CONTENT + 6, cx.scene);
@@ -592,7 +592,7 @@ fn paint_linear_gauge_vertical(
         };
 
         let font_size = cx.theme.typography.font_size;
-        let run = cx.text_engine.shape(&text, font_size);
+        let run = cx.theme.ui_value(font_size).shape(cx.text_engine, &text);
         let tx = bar_rect.x + (bar_w - run.width) * 0.5;
         let ty = bar_rect.y + bar_rect.height + 4.0;
 
@@ -602,14 +602,14 @@ fn paint_linear_gauge_vertical(
 
     if let Some(label) = &cfg.label {
         let font_size = cx.theme.typography.font_size;
-        let run = cx.text_engine.shape(label, font_size);
+        let run = cx.theme.ui_body(font_size).shape(cx.text_engine, label);
         let tx = bar_rect.x + (bar_w - run.width) * 0.5;
-        let metrics = cx.text_engine.font_metrics(font_size);
+        let metrics = cx.theme.ui_value(font_size).metrics(cx.text_engine);
         let line_h = metrics.ascent + metrics.descent.abs();
         let offset = if cfg.show_value { line_h + 4.0 } else { 0.0 };
         let ty = bar_rect.y + bar_rect.height + 4.0 + offset;
 
-        cx.text_engine.draw(&run, tx, ty, cx.theme.colors.typography.muted, LAYER_CONTENT + 6, cx.scene);
+        cx.text_engine.draw(&run, tx, ty, cx.theme.colors.typography.secondary, LAYER_CONTENT + 6, cx.scene);
     }
 }
 
@@ -641,7 +641,7 @@ impl Widget for LinearGauge {
                     total_h += tick_len;
 
                     if cfg.tick_marks.show_labels {
-                        let label_metrics = cx.text_engine.font_metrics(10.0);
+                        let label_metrics = cx.theme.ui_body(10.0).metrics(cx.text_engine);
                         let label_h = label_metrics.ascent + label_metrics.descent.abs();
                         total_h += label_h + 2.0;
                     }
@@ -649,7 +649,7 @@ impl Widget for LinearGauge {
 
                 if cfg.show_value || cfg.label.is_some() {
                     let font_size = cx.theme.typography.font_size;
-                    let metrics = cx.text_engine.font_metrics(font_size);
+                    let metrics = cx.theme.ui_value(font_size).metrics(cx.text_engine);
                     let line_h = metrics.ascent + metrics.descent.abs();
 
                     if cfg.show_value {
@@ -688,7 +688,7 @@ impl Widget for LinearGauge {
 
                 if cfg.show_value || cfg.label.is_some() {
                     let font_size = cx.theme.typography.font_size;
-                    let metrics = cx.text_engine.font_metrics(font_size);
+                    let metrics = cx.theme.ui_value(font_size).metrics(cx.text_engine);
                     let line_h = metrics.ascent + metrics.descent.abs();
 
                     if cfg.show_value {

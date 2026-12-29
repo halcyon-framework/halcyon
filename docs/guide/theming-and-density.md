@@ -20,6 +20,21 @@ governing-specs:
 
 # Theme and density
 
+The current stock instrument surfaces use the same desktop design in Light and
+Dark. Gauge tracks and ordinary progress use neutral ink; plot, timeline and log
+chrome uses the data well, seams and secondary captions. Explicit gauge zones,
+series colors, ANSI spans and instance appearances retain their own meaning.
+`Theme.colors.gauge` and `Theme.colors.plot` configure their own families.
+Progress and busy indicators retain authored accent channels and track surfaces
+from `colors.surfaces.content`. Sparkline's series color wins over its authored
+primary accent fallback. A gauge-only recolor affects none of those consumers.
+
+Compact status badges use an 18px minimum height, 6px horizontal padding and an
+11px SemiBold caption. Dense readout labels use one point below the density's
+body size; values use the body size in Medium. Larger actual content still has
+to fit. The [compact readout owner](../../src/widgets/readout/compact.rs) retains
+explicit `ReadoutAppearance` values and a common measured baseline.
+
 Choose an application theme with `Theme`, then pass it to
 `AppConfig::with_theme`. Start with a stock light or dark configuration;
 choose a density explicitly when the application's layout calls for one.

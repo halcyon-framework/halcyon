@@ -60,7 +60,8 @@ impl Widget for OrderBookBody {
         let row_h = state.row_h;
         let spread_h = state.spread_h;
         let font_size = state.config.font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
+        let font = cx.theme.ui_value(font_size);
+        let metrics = font.metrics(cx.text_engine);
         let text_color = cx.theme.colors.typography.primary;
 
         let pad = 4.0;
@@ -114,27 +115,27 @@ impl Widget for OrderBookBody {
             let price_c = if new_t > 0.0 { state.config.ask_color.lerp(Color::WHITE, new_t) } else { state.config.ask_color };
             let amount_c = if qty_t > 0.0 { text_color.lerp(Color::WHITE, qty_t) } else { text_color };
 
-            let run = cx.text_engine.shape(&format_price(&state.config, level.price), font_size);
+            let run = font.shape(cx.text_engine, &format_price(&state.config, level.price));
             cx.text_engine.draw(&run, col_price_left, text_y, price_c, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
             let atxt = format_qty(&state.config, level.quantity);
-            let (aw, _) = cx.text_engine.measure(&atxt, font_size);
-            let run = cx.text_engine.shape(&atxt, font_size);
+            let run = font.shape(cx.text_engine, &atxt);
+            let aw = run.width;
             cx.text_engine
                 .draw(&run, col_amount_right - aw, text_y, amount_c, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
             let ttxt = format_total(&state.config, cum);
-            let (tw, _) = cx.text_engine.measure(&ttxt, font_size);
-            let run = cx.text_engine.shape(&ttxt, font_size);
+            let run = font.shape(cx.text_engine, &ttxt);
+            let tw = run.width;
             cx.text_engine
                 .draw(&run, col_total_right - tw, text_y, text_color, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
-            // Hover: blue tint + left edge bar (reads through red/green bars)
+            // Hover stays a neutral row cue over the authored bid/ask encoding.
             if state.hovered_row == Some(display_i) {
-                let hover_tint = cx.theme.colors.accents.primary.with_alpha(0.25);
+                let hover_tint = cx.theme.colors.list.row_hover.with_alpha(0.25);
                 cx.scene
                     .push_rect(RectF::new(rect.x, y, rect.width, row_h), hover_tint, LAYER_CONTENT + 5, None);
-                let edge = cx.theme.colors.accents.primary.with_alpha(0.9);
+                let edge = cx.theme.colors.list.selection_indicator;
                 cx.scene.push_rect(RectF::new(rect.x, y, 3.0, row_h), edge, LAYER_CONTENT + 6, None);
             }
 
@@ -164,8 +165,8 @@ impl Widget for OrderBookBody {
             (Some(a), Some(b)) => format_price(&state.config, a - b),
             _ => "\u{2014}".into(),
         };
-        let (stw, _) = cx.text_engine.measure(&spread_text, font_size);
-        let run = cx.text_engine.shape(&spread_text, font_size);
+        let run = font.shape(cx.text_engine, &spread_text);
+        let stw = run.width;
         cx.text_engine
             .draw(&run, rect.x + (rect.width - stw) / 2.0, y + (spread_h - font_size) / 2.0, spread_color, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
@@ -174,13 +175,13 @@ impl Widget for OrderBookBody {
         let pct_pad = 4.0_f32;
 
         let bid_pct = format!("{:.1}%", bid_frac * 100.0);
-        let run = cx.text_engine.shape(&bid_pct, font_size);
+        let run = font.shape(cx.text_engine, &bid_pct);
         cx.text_engine
             .draw(&run, rect.x + pct_pad, y + (spread_h - font_size) / 2.0, dim_text, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
         let ask_pct = format!("{:.1}%", (1.0 - bid_frac) * 100.0);
-        let (apw, _) = cx.text_engine.measure(&ask_pct, font_size);
-        let run = cx.text_engine.shape(&ask_pct, font_size);
+        let run = font.shape(cx.text_engine, &ask_pct);
+        let apw = run.width;
         cx.text_engine
             .draw(&run, rect.x + rect.width - apw - pct_pad, y + (spread_h - font_size) / 2.0, dim_text, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
@@ -212,27 +213,27 @@ impl Widget for OrderBookBody {
             let price_c = if new_t > 0.0 { state.config.bid_color.lerp(Color::WHITE, new_t) } else { state.config.bid_color };
             let amount_c = if qty_t > 0.0 { text_color.lerp(Color::WHITE, qty_t) } else { text_color };
 
-            let run = cx.text_engine.shape(&format_price(&state.config, level.price), font_size);
+            let run = font.shape(cx.text_engine, &format_price(&state.config, level.price));
             cx.text_engine.draw(&run, col_price_left, text_y, price_c, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
             let atxt = format_qty(&state.config, level.quantity);
-            let (aw, _) = cx.text_engine.measure(&atxt, font_size);
-            let run = cx.text_engine.shape(&atxt, font_size);
+            let run = font.shape(cx.text_engine, &atxt);
+            let aw = run.width;
             cx.text_engine
                 .draw(&run, col_amount_right - aw, text_y, amount_c, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
             let ttxt = format_total(&state.config, bid_cum);
-            let (tw, _) = cx.text_engine.measure(&ttxt, font_size);
-            let run = cx.text_engine.shape(&ttxt, font_size);
+            let run = font.shape(cx.text_engine, &ttxt);
+            let tw = run.width;
             cx.text_engine
                 .draw(&run, col_total_right - tw, text_y, text_color, ORDER_BOOK_TEXT_LAYER, cx.scene);
 
             let row_idx = ask_count + 1 + display_i;
             if state.hovered_row == Some(row_idx) {
-                let hover_tint = cx.theme.colors.accents.primary.with_alpha(0.25);
+                let hover_tint = cx.theme.colors.list.row_hover.with_alpha(0.25);
                 cx.scene
                     .push_rect(RectF::new(rect.x, y, rect.width, row_h), hover_tint, LAYER_CONTENT + 5, None);
-                let edge = cx.theme.colors.accents.primary.with_alpha(0.9);
+                let edge = cx.theme.colors.list.selection_indicator;
                 cx.scene.push_rect(RectF::new(rect.x, y, 3.0, row_h), edge, LAYER_CONTENT + 6, None);
             }
 

@@ -168,12 +168,12 @@ impl ProgressBar {
 
         if let Some(label_text) = &self.label {
             let text_x = rect.x + track_length + geom.label_gap;
-            let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let font = theme.ui_body(theme.typography.font_size);
+            let run = font.shape(cx.text_engine, label_text);
+            let metrics = font.metrics(cx.text_engine);
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
-            let text_color = if self.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+            let text_color = if self.disabled { theme.disabled_control_ink() } else { theme.colors.typography.primary };
 
             cx.text_engine.draw(&run, text_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
@@ -192,7 +192,7 @@ impl ProgressBar {
         let track_rect = RectF::new(rect.x, track_y, track_length, track_thickness);
 
         // Track background + border
-        let track_bg = theme.colors.surfaces.content;
+        let track_bg = theme.progress_track_color();
         let track_border = theme.colors.borders.default;
 
         let stack = DecorationStack::background(track_bg, track_radius).with_border(BorderStyle::new(geom.border_thickness, track_border, track_radius));
@@ -209,6 +209,7 @@ impl ProgressBar {
         let fill_width = track_length * self.value;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(rect.x, track_y, fill_width, track_thickness);
+            let (fill, end) = theme.progress_colors();
             if self.disabled {
                 let fill_color = theme.colors.borders.default;
                 cx.scene
@@ -222,11 +223,11 @@ impl ProgressBar {
                     &[
                         crate::core::paint::ColorStop {
                             offset: 0.0,
-                            color:  theme.colors.accents.primary,
+                            color:  fill,
                         },
                         crate::core::paint::ColorStop {
                             offset: 1.0,
-                            color:  theme.colors.accents.hover,
+                            color:  end,
                         },
                     ],
                     3,
@@ -247,14 +248,14 @@ impl ProgressBar {
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
         // Rectangular bar background and border.
-        cx.scene.push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
+        cx.scene.push_rect(bar_rect, theme.progress_track_color(), 1, None);
         cx.scene.push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
 
         // Fill
         let fill_width = track_length * self.value;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(rect.x, bar_y, fill_width, bar_height);
-            let fill_color = if self.disabled { theme.colors.borders.default } else { theme.colors.accents.primary };
+            let fill_color = if self.disabled { theme.colors.borders.default } else { theme.progress_colors().0 };
             cx.scene.push_rect(fill_rect, fill_color, 3, None);
         }
 
@@ -273,14 +274,14 @@ impl ProgressBar {
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
         // Rounded capsule background and border.
-        cx.scene.push_rounded_rect(bar_rect, theme.colors.surfaces.content, corners, 1, None);
+        cx.scene.push_rounded_rect(bar_rect, theme.progress_track_color(), corners, 1, None);
         cx.scene.push_border_rounded_rect(bar_rect, theme.colors.borders.default, 1.0, corners, 2, None);
 
         // Fill
         let fill_width = track_length * self.value;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(rect.x, bar_y, fill_width, bar_height);
-            let fill_color = if self.disabled { theme.colors.borders.default } else { theme.colors.accents.primary };
+            let fill_color = if self.disabled { theme.colors.borders.default } else { theme.progress_colors().0 };
             cx.scene.push_rounded_rect(fill_rect, fill_color, corners, 3, None);
         }
 
@@ -291,8 +292,8 @@ impl ProgressBar {
         let theme = cx.theme;
         let size = theme.geometry.track_bar.bar_height * 2.0;
 
-        let track_color = theme.colors.surfaces.content;
-        let fill_color = if self.disabled { theme.colors.borders.default } else { theme.colors.accents.primary };
+        let track_color = theme.progress_track_color();
+        let fill_color = if self.disabled { theme.colors.borders.default } else { theme.progress_colors().0 };
 
         let gauge_rect = RectF::new(rect.x, rect.y, size, size);
         let empty_zones = [(0.0, 0.0, [0.0; 4]); 4];
@@ -350,16 +351,14 @@ impl Widget for ProgressBar {
 
             // Account for label height.
             if self.label.is_some() {
-                let font_size = cx.theme.typography.font_size;
-                let metrics = cx.text_engine.font_metrics(font_size);
+                let metrics = cx.theme.ui_body(cx.theme.typography.font_size).metrics(cx.text_engine);
                 let label_height = metrics.ascent + metrics.descent;
                 height = height.max(label_height);
             }
 
             // Reserve the right-side label gap and measured width.
             if let Some(label_text) = &self.label {
-                let font_size = cx.theme.typography.font_size;
-                let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+                let text_width = cx.theme.ui_body(cx.theme.typography.font_size).shape(cx.text_engine, label_text).width;
                 total_width += geom.label_gap + text_width;
             }
 
@@ -381,16 +380,14 @@ impl Widget for ProgressBar {
 
         // Account for label height
         if self.label.is_some() {
-            let font_size = cx.theme.typography.font_size;
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let metrics = cx.theme.ui_body(cx.theme.typography.font_size).metrics(cx.text_engine);
             let label_height = metrics.ascent + metrics.descent;
             height = height.max(label_height);
         }
 
         // Account for label width
         if let Some(label_text) = &self.label {
-            let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            let text_width = cx.theme.ui_body(cx.theme.typography.font_size).shape(cx.text_engine, label_text).width;
             total_width += geom.label_gap + text_width;
         }
 

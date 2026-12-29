@@ -6,6 +6,7 @@ mod compound_fill;
 mod image_view;
 #[cfg(target_os = "macos")]
 mod input_perimeters;
+mod instruments;
 mod modal_composition;
 #[cfg(target_os = "macos")]
 mod path_gradient;

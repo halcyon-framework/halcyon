@@ -2074,6 +2074,7 @@ impl<S: DataSource> ListView<S> {
 
             if let Some(icon) = cx.icon_registry.get(IconId::SETTINGS) {
                 let icon_size = IconSize::L.logical_px();
+                let icon = cx.icon_registry.presentation(icon, icon_size);
                 cx.scene.push_icon(
                     icon,
                     btn_rect.x + (btn_rect.width - icon_size) / 2.0,

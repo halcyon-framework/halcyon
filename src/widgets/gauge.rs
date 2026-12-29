@@ -366,7 +366,8 @@ impl Widget for Gauge {
         }
 
         // Tick mark params
-        let tick_color = [0.6, 0.6, 0.6, 1.0];
+        let tick = cx.theme.colors.gauge.tick;
+        let tick_color = [tick.r, tick.g, tick.b, tick.a];
 
         // Push the radial gauge primitive
         cx.scene.push_radial_gauge(
@@ -411,7 +412,7 @@ impl Widget for Gauge {
                 let ly = center_y - label_radius * angle_rad.cos();
 
                 let label_text = if (cfg.max - cfg.min).abs() >= 10.0 { format!("{:.0}", value) } else { format!("{:.1}", value) };
-                let run = cx.text_engine.shape(&label_text, font_size);
+                let run = cx.theme.ui_body(font_size).shape(cx.text_engine, &label_text);
 
                 cx.text_engine
                     .draw(&run, lx - run.width * 0.5, ly - run.height * 0.5, cx.theme.colors.typography.secondary, LAYER_CONTENT + 3, cx.scene);
@@ -421,7 +422,7 @@ impl Widget for Gauge {
         // Value text
         if cfg.show_value {
             let text = if let Some(ref fmt) = cfg.formatter { fmt(display_val) } else { format!("{:.0}", display_val) };
-            let run = cx.text_engine.shape(&text, 18.0);
+            let run = cx.theme.ui_value(20.0).shape(cx.text_engine, &text);
             let text_x = rect.x + (rect.width - run.width) * 0.5;
             let text_y = rect.y + rect.height * 0.5 - run.height * 0.5;
 
@@ -430,7 +431,7 @@ impl Widget for Gauge {
 
             // Label below value
             if let Some(ref label) = cfg.label {
-                let label_run = cx.text_engine.shape(label, 12.0);
+                let label_run = cx.theme.ui_body(12.0).shape(cx.text_engine, label);
                 let label_x = rect.x + (rect.width - label_run.width) * 0.5;
                 let label_y = text_y + run.height + 4.0;
 

@@ -9,7 +9,7 @@ use crate::{
         layout::{Constraints, LayoutResult},
         math::{RectF, Size},
         ordered_selection::{OrderedSelectionAction, reduce_ordered_selection},
-        paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode},
+        paint::{LAYER_CONTENT, RoundedCorners},
         widget::{EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
@@ -344,9 +344,8 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
             let ghost_rect = RectF::new(ghost_x, ghost_y, snap.item_width, snap.item_height);
 
-            // Drop shadow
-            cx.scene
-                .push_shadow(ghost_rect, 0.0, ShadowMode::Drop, (0.0, 4.0), 0.0, 12.0, Color::from_srgb(0.0, 0.0, 0.0, 0.4), LAYER_CONTENT + 10, None);
+            // A drag keeps its existing stacked offset and an outlined flat ghost.
+            cx.scene.push_border_rect(ghost_rect, cx.theme.colors.borders.strong, 1.0, LAYER_CONTENT + 12, None);
 
             // Ghost background (elevated)
             cx.scene.push_rect(ghost_rect, cx.theme.colors.surfaces.level2, LAYER_CONTENT + 11, None);
@@ -357,7 +356,8 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             // Count badge for multi-item drag
             if drag_count > 1 {
                 let badge_text = format!("{}", drag_count);
-                let (bw, _) = cx.text_engine.measure(&badge_text, 11.0);
+                let font = cx.theme.ui_text(11.0, crate::platform::font_manager::DesktopFont::SemiBold);
+                let (bw, _) = font.measure(cx.text_engine, &badge_text);
                 let badge_w = bw + 10.0;
                 let badge_h = 18.0;
                 let badge_x = ghost_x + snap.item_width - badge_w - 4.0;
@@ -365,15 +365,15 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
                 cx.scene.push_rounded_rect(
                     RectF::new(badge_x, badge_y, badge_w, badge_h),
-                    cx.theme.colors.accents.primary,
-                    RoundedCorners::uniform(badge_h / 2.0),
+                    cx.theme.colors.controls.background,
+                    RoundedCorners::uniform(1.0),
                     LAYER_CONTENT + 12,
                     None,
                 );
 
-                let run = cx.text_engine.shape(&badge_text, 11.0);
+                let run = font.shape(cx.text_engine, &badge_text);
                 cx.text_engine
-                    .draw(&run, badge_x + 5.0, badge_y + 2.0, cx.theme.colors.typography.inverse, LAYER_CONTENT + 13, cx.scene);
+                    .draw(&run, badge_x + 5.0, badge_y + 2.0, cx.theme.colors.typography.primary, LAYER_CONTENT + 13, cx.scene);
             }
         }
     }

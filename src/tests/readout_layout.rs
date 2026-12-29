@@ -214,18 +214,20 @@ fn status_grid_and_key_value_strip_share_theme_owned_readout_typography() {
             KeyboardAuthorityMode::Navigation,
         );
         StatusGrid::paint_snapshot(&mut paint_cx, RectF::new(0.0, 0.0, 220.0, 50.0), 1, &[StatusGridCell::new("Status field", "Status value")], &[], &[]);
-        KeyValueStrip::new(vec![KeyValueItem::new("Strip field", "Strip value")]).paint_strip(&mut paint_cx, RectF::new(0.0, 60.0, 320.0, 34.0));
+        KeyValueStrip::new(vec![KeyValueItem::new("Strip field", "Strip value")])
+            .with_columns(1)
+            .paint_strip(&mut paint_cx, RectF::new(0.0, 60.0, 320.0, 34.0));
     }
 
     let graph = scene.build();
     for label in ["Status field", "Strip field"] {
         let node = find_text_node(&graph.root, label).expect("readout label text node");
-        assert_eq!(node.font_size, 11.0);
-        assert_eq!(node.color, theme.colors.typography.muted.into());
+        assert_eq!(node.font_size, 12.0);
+        assert_eq!(node.color, theme.colors.typography.secondary.into());
     }
     for value in ["Status value", "Strip value"] {
         let node = find_text_node(&graph.root, value).expect("readout value text node");
-        assert_eq!(node.font_size, 12.0);
+        assert_eq!(node.font_size, 13.0);
         assert_eq!(node.color, theme.colors.typography.primary.into());
     }
 }
@@ -241,8 +243,8 @@ fn status_grid_label_clip_regions_cover_active_font_metrics() {
     let interpolated_rects = HashMap::new();
     let mut overlay_regions: Vec<OverlayHitRegion> = Vec::new();
     let mut tooltip_triggers = Vec::new();
-    let label_size = (theme.typography.font_size - 2.0).max(10.0).round();
-    let label_line_height = text_engine.font_metrics(label_size).line_height.ceil();
+    let label_size = 12.0;
+    let label_line_height = theme.ui_body(label_size).metrics(&mut text_engine).line_height.ceil();
     {
         let mut paint_cx = PaintContext::new(
             &tree,

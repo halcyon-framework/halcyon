@@ -165,7 +165,7 @@ fn compact_readout_real_metal_states_icons_split_contour_light_dark_1x_2x() {
         let before = render(&mut tree, &mut text, &mut frames, &domains, &mut renderer, "resting");
         let badge_rect = tree.get_absolute_paint_rect(badge).unwrap();
         let readout_rect = tree.get_absolute_paint_rect(readout).unwrap();
-        assert_eq!(badge_rect.height, 20.0);
+        assert_eq!(badge_rect.height, 18.0);
         assert_eq!(readout_rect.height, 24.0);
         for node in tree.children(summary) {
             assert_eq!(tree.get_absolute_paint_rect(node).unwrap().height, 24.0);

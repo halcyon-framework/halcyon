@@ -3,10 +3,13 @@
 //! Icons are authored using `IconBuilder` geometric primitives.
 //! Stroke-style icons use filled polygons calibrated for ordinary control sizes.
 
-use crate::core::{icon::*, icon_builder::IconBuilder};
+use crate::core::icon::*;
 
-fn def_close() -> IconDefinition {
-    IconBuilder::new(24.0).line(5.5, 5.5, 18.5, 18.5, 2.2).line(18.5, 5.5, 5.5, 18.5, 2.2).build(
+mod desktop;
+use desktop::BuiltinBuilder;
+
+fn def_close(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width).line(5.5, 5.5, 18.5, 18.5, 2.2).line(18.5, 5.5, 5.5, 18.5, 2.2).build(
         IconId::CLOSE,
         "close",
         IconRole::Action,
@@ -14,10 +17,10 @@ fn def_close() -> IconDefinition {
     )
 }
 
-fn def_chevron_right() -> IconDefinition {
+fn def_chevron_right(width: Option<f32>) -> IconDefinition {
     // At 12 logical pixels, a two-unit diagonal can collapse under the
     // existing filled-path vertex snapping. Three units preserve its ink.
-    IconBuilder::new(24.0).line(8.0, 4.5, 16.0, 12.0, 3.0).line(16.0, 12.0, 8.0, 19.5, 3.0).build(
+    BuiltinBuilder::new(24.0, width).line(8.0, 4.5, 16.0, 12.0, 3.0).line(16.0, 12.0, 8.0, 19.5, 3.0).build(
         IconId::CHEVRON_RIGHT,
         "chevron-right",
         IconRole::Navigation,
@@ -25,8 +28,8 @@ fn def_chevron_right() -> IconDefinition {
     )
 }
 
-fn def_chevron_down() -> IconDefinition {
-    IconBuilder::new(24.0).line(4.5, 8.0, 12.0, 16.0, 3.0).line(12.0, 16.0, 19.5, 8.0, 3.0).build(
+fn def_chevron_down(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width).line(4.5, 8.0, 12.0, 16.0, 3.0).line(12.0, 16.0, 19.5, 8.0, 3.0).build(
         IconId::CHEVRON_DOWN,
         "chevron-down",
         IconRole::Navigation,
@@ -34,8 +37,8 @@ fn def_chevron_down() -> IconDefinition {
     )
 }
 
-fn def_chevron_left() -> IconDefinition {
-    IconBuilder::new(24.0).line(16.0, 4.5, 8.0, 12.0, 3.0).line(8.0, 12.0, 16.0, 19.5, 3.0).build(
+fn def_chevron_left(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width).line(16.0, 4.5, 8.0, 12.0, 3.0).line(8.0, 12.0, 16.0, 19.5, 3.0).build(
         IconId::CHEVRON_LEFT,
         "chevron-left",
         IconRole::Navigation,
@@ -43,24 +46,24 @@ fn def_chevron_left() -> IconDefinition {
     )
 }
 
-fn def_plus() -> IconDefinition {
+fn def_plus(width: Option<f32>) -> IconDefinition {
     // Original authored as manual rects (vertex order differs from line_segment).
     // rect() preserves the original move_to/line_to sequence for hash parity.
-    IconBuilder::new(24.0)
-        .rect(5.0, 11.0, 14.0, 2.0)
-        .rect(11.0, 5.0, 2.0, 14.0)
+    BuiltinBuilder::new(24.0, width)
+        .line_rect(5.0, 11.0, 14.0, 2.0)
+        .line_rect(11.0, 5.0, 2.0, 14.0)
         .build(IconId::PLUS, "plus", IconRole::Action, IconRenderMode::Fill)
 }
 
-fn def_minus() -> IconDefinition {
+fn def_minus(width: Option<f32>) -> IconDefinition {
     // Original authored as manual rect — rect() preserves vertex order.
-    IconBuilder::new(24.0)
-        .rect(5.0, 11.0, 14.0, 2.0)
+    BuiltinBuilder::new(24.0, width)
+        .line_rect(5.0, 11.0, 14.0, 2.0)
         .build(IconId::MINUS, "minus", IconRole::Action, IconRenderMode::Fill)
 }
 
-fn def_check() -> IconDefinition {
-    IconBuilder::new(24.0).line(4.0, 12.0, 10.0, 18.0, 3.0).line(10.0, 18.0, 20.0, 6.0, 3.0).build(
+fn def_check(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width).line(4.0, 12.0, 10.0, 18.0, 3.0).line(10.0, 18.0, 20.0, 6.0, 3.0).build(
         IconId::CHECK,
         "check",
         IconRole::Status,
@@ -68,8 +71,8 @@ fn def_check() -> IconDefinition {
     )
 }
 
-fn def_search() -> IconDefinition {
-    IconBuilder::new(24.0).ring(10.0, 10.0, 4.0, 6.0).line(14.0, 14.0, 20.0, 20.0, 3.0).build(
+fn def_search(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width).ring(10.0, 10.0, 4.0, 6.0).line(14.0, 14.0, 20.0, 20.0, 3.0).build(
         IconId::SEARCH,
         "search",
         IconRole::Action,
@@ -77,33 +80,33 @@ fn def_search() -> IconDefinition {
     )
 }
 
-fn def_arrow_up() -> IconDefinition {
-    IconBuilder::new(24.0)
+fn def_arrow_up(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
         .line(12.0, 20.0, 12.0, 5.0, 2.0)
         .line(12.0, 4.0, 6.0, 10.0, 3.0)
         .line(12.0, 4.0, 18.0, 10.0, 3.0)
         .build(IconId::ARROW_UP, "arrow-up", IconRole::Navigation, IconRenderMode::Stroke)
 }
 
-fn def_arrow_down() -> IconDefinition {
-    IconBuilder::new(24.0)
+fn def_arrow_down(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
         .line(12.0, 4.0, 12.0, 19.0, 2.0)
         .line(12.0, 20.0, 6.0, 14.0, 3.0)
         .line(12.0, 20.0, 18.0, 14.0, 3.0)
         .build(IconId::ARROW_DOWN, "arrow-down", IconRole::Navigation, IconRenderMode::Stroke)
 }
 
-fn def_warning() -> IconDefinition {
-    IconBuilder::new(24.0)
+fn def_warning(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
         .polygon(&[(12.0, 4.0), (21.0, 20.0), (3.0, 20.0)])
         .build(IconId::WARNING, "warning", IconRole::Status, IconRenderMode::Fill)
 }
 
-fn def_folder() -> IconDefinition {
+fn def_folder(width: Option<f32>) -> IconDefinition {
     use crate::core::icon::LayerRole;
     // Classic folder: back panel, front face, tab.
     // Rendered back-to-front (layers[0] painted first).
-    IconBuilder::new(24.0)
+    BuiltinBuilder::new(24.0, width)
         // Layer 0: back panel visible above front face (shadow tone)
         .layer(LayerRole::Shadow)
         .polygon(&[(2.0, 4.0), (22.0, 4.0), (22.0, 10.0), (2.0, 10.0)])
@@ -116,11 +119,11 @@ fn def_folder() -> IconDefinition {
         .build(IconId::FOLDER, "folder", IconRole::Structural, IconRenderMode::Fill)
 }
 
-fn def_file() -> IconDefinition {
+fn def_file(width: Option<f32>) -> IconDefinition {
     use crate::core::icon::LayerRole;
     // Open interior keeps the page and folded corner readable even when
     // all existing layer tones resolve to the same monochrome ink.
-    IconBuilder::new(24.0)
+    BuiltinBuilder::new(24.0, width)
         .layer(LayerRole::Base)
         .polyline(&[(14.0, 3.0), (5.0, 3.0), (5.0, 21.0), (19.0, 21.0), (19.0, 8.0)], 2.0)
         .layer(LayerRole::Highlight)
@@ -130,11 +133,11 @@ fn def_file() -> IconDefinition {
         .build(IconId::FILE, "file", IconRole::Structural, IconRenderMode::Fill)
 }
 
-fn def_folder_open() -> IconDefinition {
+fn def_folder_open(width: Option<f32>) -> IconDefinition {
     use crate::core::icon::LayerRole;
     // Open folder: lid tilted back, front face slightly shorter.
     // Rendered back-to-front (layers[0] painted first).
-    IconBuilder::new(24.0)
+    BuiltinBuilder::new(24.0, width)
         // Layer 0: Shadow (back panel / lid, tilted)
         .layer(LayerRole::Shadow)
         .polygon(&[(2.0, 2.0), (22.0, 2.0), (22.0, 8.0), (2.0, 8.0)])
@@ -147,10 +150,10 @@ fn def_folder_open() -> IconDefinition {
         .build(IconId::FOLDER_OPEN, "folder-open", IconRole::Structural, IconRenderMode::Fill)
 }
 
-fn def_calendar() -> IconDefinition {
+fn def_calendar(width: Option<f32>) -> IconDefinition {
     use crate::core::icon::LayerRole;
     // Calendar: rounded-rect body, top bar, two hang-tabs, three dot grid.
-    IconBuilder::new(24.0)
+    BuiltinBuilder::new(24.0, width)
         // Layer 0 (Shadow): calendar body outline/frame
         .layer(LayerRole::Shadow)
         .rounded_rect(3.0, 5.0, 18.0, 16.0, 1.5)
@@ -175,9 +178,9 @@ fn def_calendar() -> IconDefinition {
         .build(IconId::CALENDAR, "calendar", IconRole::Entity, IconRenderMode::Fill)
 }
 
-fn def_select_all() -> IconDefinition {
+fn def_select_all(width: Option<f32>) -> IconDefinition {
     use crate::core::icon::LayerRole;
-    IconBuilder::new(24.0)
+    BuiltinBuilder::new(24.0, width)
         .layer(LayerRole::Shadow)
         .polygon(&[(3.0, 2.0), (13.0, 2.0), (13.0, 12.0), (3.0, 12.0)])
         .layer(LayerRole::Base)
@@ -188,9 +191,9 @@ fn def_select_all() -> IconDefinition {
         .build(IconId::SELECT_ALL, "select-all", IconRole::Action, IconRenderMode::Fill)
 }
 
-fn def_clear_all() -> IconDefinition {
+fn def_clear_all(width: Option<f32>) -> IconDefinition {
     use crate::core::icon::LayerRole;
-    IconBuilder::new(24.0)
+    BuiltinBuilder::new(24.0, width)
         .layer(LayerRole::Base)
         .polygon(&[(4.0, 4.0), (20.0, 4.0), (20.0, 20.0), (4.0, 20.0)])
         .layer(LayerRole::Highlight)
@@ -201,7 +204,7 @@ fn def_clear_all() -> IconDefinition {
         .build(IconId::CLEAR_ALL, "clear-all", IconRole::Action, IconRenderMode::Fill)
 }
 
-fn def_settings() -> IconDefinition {
+fn def_settings(width: Option<f32>) -> IconDefinition {
     // Each quadrant is one simple contour, including its inner opening.
     let mut quadrant = [
         (12.0, 2.0),
@@ -218,7 +221,7 @@ fn def_settings() -> IconDefinition {
         (15.0, 9.0),
         (12.0, 8.0),
     ];
-    let mut builder = IconBuilder::new(24.0);
+    let mut builder = BuiltinBuilder::new(24.0, width);
     for _ in 0..4 {
         builder = builder.layer(LayerRole::Base).polygon(&quadrant);
         for (x, y) in &mut quadrant {
@@ -228,11 +231,11 @@ fn def_settings() -> IconDefinition {
     builder.build(IconId::SETTINGS, "settings", IconRole::Action, IconRenderMode::Fill)
 }
 
-fn def_globe() -> IconDefinition {
+fn def_globe(width: Option<f32>) -> IconDefinition {
     // Each half-rim is a simple contour supported by the icon fill path.
     // The mirrored meridians meet the rim at (12,3) and (12,21).
     let angle = 9.0_f32.atan2(6.75).to_degrees();
-    IconBuilder::new(24.0)
+    BuiltinBuilder::new(24.0, width)
         .arc_stroke(12.0, 12.0, 9.25, -90.0, 90.0, 1.5)
         .layer(LayerRole::Base)
         .arc_stroke(12.0, 12.0, 9.25, 90.0, 270.0, 1.5)
@@ -260,8 +263,8 @@ fn def_globe() -> IconDefinition {
         .build(IconId::GLOBE, "globe", IconRole::Status, IconRenderMode::Fill)
 }
 
-fn def_mail() -> IconDefinition {
-    IconBuilder::new(24.0)
+fn def_mail(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
         .polyline(&[(3.0, 5.0), (3.0, 19.0), (21.0, 19.0), (21.0, 5.0)], 2.0)
         .layer(LayerRole::Base)
         .line(3.0, 5.0, 21.0, 5.0, 2.0)
@@ -270,8 +273,8 @@ fn def_mail() -> IconDefinition {
         .build(IconId::MAIL, "mail", IconRole::Entity, IconRenderMode::Fill)
 }
 
-fn def_briefcase() -> IconDefinition {
-    IconBuilder::new(24.0)
+fn def_briefcase(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
         .polyline(&[(3.0, 8.0), (3.0, 20.0), (21.0, 20.0), (21.0, 8.0)], 2.0)
         .layer(LayerRole::Base)
         .line(3.0, 8.0, 21.0, 8.0, 2.0)
@@ -286,8 +289,8 @@ fn def_briefcase() -> IconDefinition {
 // Registry
 // ============================================================================
 
-fn def_sun() -> IconDefinition {
-    let mut builder = IconBuilder::new(24.0)
+fn def_sun(width: Option<f32>) -> IconDefinition {
+    let mut builder = BuiltinBuilder::new(24.0, width)
         .arc_stroke(12.0, 12.0, 4.5, 0.0, 180.0, 2.0)
         .layer(LayerRole::Base)
         .arc_stroke(12.0, 12.0, 4.5, 180.0, 360.0, 2.0)
@@ -304,8 +307,8 @@ fn def_sun() -> IconDefinition {
     builder.build(IconId::SUN, "sun", IconRole::Action, IconRenderMode::Fill)
 }
 
-fn def_moon() -> IconDefinition {
-    IconBuilder::new(24.0)
+fn def_moon(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
         .arc_stroke(12.0, 12.0, 9.0, -90.0, -360.0, 2.0)
         .layer(LayerRole::Base)
         .arc_stroke(21.0, 3.0, 9.0, 90.0, 180.0, 2.0)
@@ -315,8 +318,8 @@ fn def_moon() -> IconDefinition {
         .build(IconId::MOON, "moon", IconRole::Action, IconRenderMode::Fill)
 }
 
-fn def_trash() -> IconDefinition {
-    IconBuilder::new(24.0)
+fn def_trash(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
         .polyline(&[(6.0, 8.0), (7.5, 20.0), (16.5, 20.0), (18.0, 8.0)], 2.0)
         .layer(LayerRole::Base)
         .line(4.0, 6.0, 20.0, 6.0, 2.0)
@@ -330,33 +333,48 @@ fn def_trash() -> IconDefinition {
 /// Construct the registry of built-in icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
-    let defs: &'static [IconDefinition] = Box::leak(Box::new([
-        def_close(),
-        def_chevron_right(),
-        def_chevron_down(),
-        def_plus(),
-        def_minus(),
-        def_check(),
-        def_search(),
-        def_arrow_up(),
-        def_arrow_down(),
-        def_warning(),
-        def_folder(),
-        def_file(),
-        def_folder_open(),
-        def_calendar(),
-        def_select_all(),
-        def_clear_all(),
-        def_settings(),
-        def_globe(),
-        def_mail(),
-        def_briefcase(),
-        def_chevron_left(),
-        def_sun(),
-        def_moon(),
-        def_trash(),
-    ]));
-    IconRegistry::new(defs)
+    let factories: [fn(Option<f32>) -> IconDefinition; 24] = [
+        def_close,
+        def_chevron_right,
+        def_chevron_down,
+        def_plus,
+        def_minus,
+        def_check,
+        def_search,
+        def_arrow_up,
+        def_arrow_down,
+        def_warning,
+        def_folder,
+        def_file,
+        def_folder_open,
+        def_calendar,
+        def_select_all,
+        def_clear_all,
+        def_settings,
+        def_globe,
+        def_mail,
+        def_briefcase,
+        def_chevron_left,
+        def_sun,
+        def_moon,
+        def_trash,
+    ];
+    let definitions: &'static [IconDefinition] = Box::leak(factories.iter().map(|make| make(None)).collect::<Vec<_>>().into_boxed_slice());
+    // HAL-265: prepare the 1.8 logical-pixel outlines once, alongside the exact
+    // raw entries that own them. Custom registries have no such association.
+    let outlines = Box::leak(
+        definitions
+            .iter()
+            .zip(factories)
+            .map(|(original, make)| BuiltinIconOutlines {
+                original,
+                sizes: BUILTIN_ICON_SIZES.map(|size| make(Some(1.8 * original.viewbox_width / size))),
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+
+    IconRegistry::with_builtin_outlines(definitions, outlines)
 }
 
 #[cfg(test)]

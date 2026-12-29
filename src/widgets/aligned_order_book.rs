@@ -730,7 +730,8 @@ impl Widget for AlignedOrderBook {
             AlignedOrderBookRowLayout::ReadableAnchored => self.config.row_height,
         };
         let font_size = self.config.font_size.min(label_height - 2.0);
-        let metrics = cx.text_engine.font_metrics(font_size.max(8.0));
+        let font = cx.theme.ui_value(font_size.max(8.0));
+        let metrics = font.metrics(cx.text_engine);
         let text_color = cx.theme.colors.typography.primary;
         let secondary = cx.theme.colors.typography.secondary;
         let presented_snapshot = self.presented_snapshot();
@@ -811,10 +812,10 @@ impl Widget for AlignedOrderBook {
                 let text_y = y + (height - (metrics.ascent + metrics.descent)) * 0.5;
                 let price = projected_price_label(&self.config, level);
                 let quantity = projected_quantity_label(&self.config, level);
-                let (price_width, _) = cx.text_engine.measure(&price, font_size.max(8.0));
-                let price_run = cx.text_engine.shape(&price, font_size.max(8.0));
-                let quantity_run = cx.text_engine.shape(&quantity, font_size.max(8.0));
-                let (quantity_width, _) = cx.text_engine.measure(&quantity, font_size.max(8.0));
+                let price_run = font.shape(cx.text_engine, &price);
+                let quantity_run = font.shape(cx.text_engine, &quantity);
+                let price_width = price_run.width;
+                let quantity_width = quantity_run.width;
                 let price_x = match level.side {
                     BookSideKind::Bid => center_x - price_width - 4.0,
                     BookSideKind::Ask => center_x + 4.0,
@@ -845,7 +846,7 @@ impl Widget for AlignedOrderBook {
             cx.scene
                 .push_rect(RectF::new(rect.x, y, rect.width, SUMMARY_HEIGHT), cx.theme.colors.surfaces.level2.with_alpha(0.94), LAYER_CONTENT + 10, None);
             let text = format!("{} {} · {}", summary.level_count, label, format_qty(&self.config, summary.quantity));
-            let run = cx.text_engine.shape(&text, self.config.font_size);
+            let run = cx.theme.ui_body(self.config.font_size).shape(cx.text_engine, &text);
             cx.text_engine.draw(&run, rect.x + 4.0, y + 2.0, secondary, LAYER_CONTENT + 11, cx.scene);
         }
     }

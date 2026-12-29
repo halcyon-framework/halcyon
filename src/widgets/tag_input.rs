@@ -73,7 +73,7 @@ fn paint_chip_close(cx: &mut PaintContext, close: RectF, hovered: bool, layer: u
             .push_rounded_rect(RectF::new(x, y, size, size), fill, RoundedCorners::uniform(radius), layer, None);
     }
 
-    cx.scene.push_icon(icon, x, y, size, ink, layer + 1);
+    cx.scene.push_icon(cx.icon_registry.presentation(icon, size), x, y, size, ink, layer + 1);
 
     true
 }
@@ -2092,13 +2092,13 @@ impl Widget for TagInput {
 
             let clr_x = aff_right - combo_aw - icon_slot + (icon_slot - icon_size) / 2.0;
             let clr_y = rect.y + (rect.height - icon_size) / 2.0;
-            if let Some(def) = cx.icon_registry.get(IconId::CLEAR_ALL) {
+            if let Some(def) = cx.icon_registry.get_for_size(IconId::CLEAR_ALL, icon_size) {
                 cx.scene.push_icon(def, clr_x, clr_y, icon_size, clr_color, text_layer);
             }
 
             let sel_x = aff_right - combo_aw - icon_slot * 2.0 + (icon_slot - icon_size) / 2.0;
             let sel_y = rect.y + (rect.height - icon_size) / 2.0;
-            if let Some(def) = cx.icon_registry.get(IconId::SELECT_ALL) {
+            if let Some(def) = cx.icon_registry.get_for_size(IconId::SELECT_ALL, icon_size) {
                 cx.scene.push_icon(def, sel_x, sel_y, icon_size, sel_color, text_layer);
             }
 
@@ -2298,7 +2298,7 @@ impl Widget for TagInput {
                                 } else {
                                     t.colors.typography.inverse
                                 };
-                                cx.scene.push_icon(icon, check_rect.x, check_rect.y, check_size, mark_color, mark_layer);
+                                cx.scene.push_icon(cx.icon_registry.presentation(icon, check_size), check_rect.x, check_rect.y, check_size, mark_color, mark_layer);
                             }
                         }
                     }

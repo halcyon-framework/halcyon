@@ -488,14 +488,8 @@ impl CompactReadout {
         let m = appearance.metrics;
 
         let region = |cx: &mut LayoutContext, text: &str, icon: Option<IconId>, padding: Padding, size, weight, icon_size: Option<f32>, fixed: Option<f32>| {
-            let run = cx
-                .text_engine
-                .shape_styled(text, Some(&text_style(size, weight)), size)
-                .expect("UI-TYPOGRAPHY-INPUT: Readout measurement failed");
-            let metrics = cx
-                .text_engine
-                .metrics_styled(Some(&text_style(size, weight)), size)
-                .expect("UI-TYPOGRAPHY-INPUT: Readout metrics failed");
+            let run = shape_text(cx.text_engine, text, size, weight);
+            let metrics = text_metrics(cx.text_engine, size, weight);
 
             let i = icon.map_or(0.0, |_| icon_size.unwrap_or(size));
 
@@ -533,7 +527,14 @@ impl CompactReadout {
         let bottom = (if self.label_present() { m.label_padding.bottom } else { 0.0 }).max(if self.value_present() { m.value_padding.bottom } else { 0.0 });
         let text_height = label.2.max(value.2) + label.3.max(value.3) + top + bottom;
 
-        (label.0, value.0, m.height.unwrap_or(20.0_f32.max(text_height).max(label.1.max(value.1))))
+        let content_height = text_height.max(label.1.max(value.1));
+        let height = if self.appearance.is_none() {
+            m.height.unwrap_or(20.0).max(content_height)
+        } else {
+            m.height.unwrap_or(20.0_f32.max(content_height))
+        };
+
+        (label.0, value.0, height)
     }
 
     fn layout(&mut self, cx: &mut LayoutContext, c: Constraints) -> LayoutResult {
@@ -618,10 +619,7 @@ impl CompactReadout {
         let outer = RectF::new(x, y, (snap_to_physical(rect.x + rect.width, scale) - x).max(0.0), (snap_to_physical(rect.y + rect.height, scale) - y).max(0.0));
 
         // The label's measured/fixed width leaves the remaining allocation to the value.
-        let label_run = cx
-            .text_engine
-            .shape_styled(self.label.as_deref().unwrap_or(""), Some(&text_style(m.label_font_size, m.label_weight)), m.label_font_size)
-            .expect("UI-TYPOGRAPHY-INPUT: Readout label failed");
+        let label_run = shape_text(cx.text_engine, self.label.as_deref().unwrap_or(""), m.label_font_size, m.label_weight);
 
         let label_width = if self.label_present() {
             m.label_width.unwrap_or_else(|| {
@@ -644,16 +642,8 @@ impl CompactReadout {
         let value_content = RectF::new(rect.x + text_label_width, outer.y, rect.width - text_label_width, outer.height);
 
         // Present regions share metric ascent/descent; glyph content never sets the baseline.
-        let label_metrics = self.label_present().then(|| {
-            cx.text_engine
-                .metrics_styled(Some(&text_style(m.label_font_size, m.label_weight)), m.label_font_size)
-                .expect("UI-TYPOGRAPHY-INPUT: Readout label metrics failed")
-        });
-        let value_metrics = self.value_present().then(|| {
-            cx.text_engine
-                .metrics_styled(Some(&text_style(m.value_font_size, m.value_weight)), m.value_font_size)
-                .expect("UI-TYPOGRAPHY-INPUT: Readout value metrics failed")
-        });
+        let label_metrics = self.label_present().then(|| text_metrics(cx.text_engine, m.label_font_size, m.label_weight));
+        let value_metrics = self.value_present().then(|| text_metrics(cx.text_engine, m.value_font_size, m.value_weight));
         let baseline_ascent = label_metrics.map_or(0.0, |m| m.ascent).max(value_metrics.map_or(0.0, |m| m.ascent));
         let baseline_descent = label_metrics.map_or(0.0, |m| m.descent).max(value_metrics.map_or(0.0, |m| m.descent));
         let top = (if self.label_present() { m.label_padding.top } else { 0.0 }).max(if self.value_present() { m.value_padding.top } else { 0.0 });
@@ -737,6 +727,44 @@ fn text_style(size: f32, weight: FontWeight) -> TextStyle {
     }
 }
 
+fn text_font(size: f32, weight: FontWeight) -> Option<crate::core::text_engine::UiText> {
+    use crate::platform::font_manager::DesktopFont;
+    let role = match weight {
+        FontWeight::Regular => DesktopFont::Regular,
+        FontWeight::Medium => DesktopFont::Medium,
+        FontWeight::SemiBold => DesktopFont::SemiBold,
+        FontWeight::Bold => DesktopFont::Bold,
+        _ => return None,
+    };
+
+    Some(crate::core::text_engine::UiText::new(size, Some(role)))
+}
+
+fn shape_text(engine: &mut dyn crate::core::text_engine::TextEngine, text: &str, size: f32, weight: FontWeight) -> crate::core::text_engine::GlyphRun {
+    if let Some(run) = text_font(size, weight).and_then(|font| font.try_shape_desktop(engine, text)) {
+        return run;
+    }
+
+    // Unavailable faces and explicit weights outside the admitted set retain
+    // the engine's existing styled fallback rather than a synthetic weight.
+    engine
+        .shape_styled(text, Some(&text_style(size, weight)), size)
+        .expect("UI-TYPOGRAPHY-INPUT: Readout shaping failed")
+}
+
+fn text_metrics(engine: &mut dyn crate::core::text_engine::TextEngine, size: f32, weight: FontWeight) -> crate::core::text_engine::TextMetrics {
+    if let Some(font) = text_font(size, weight)
+        && let Some(binding) = engine.font_face_catalog().and_then(|catalog| font.binding(&catalog))
+        && let Ok(metrics) = engine.metrics_bound_text(size, &binding)
+    {
+        return metrics;
+    }
+
+    engine
+        .metrics_styled(Some(&text_style(size, weight)), size)
+        .expect("UI-TYPOGRAPHY-INPUT: Readout metrics failed")
+}
+
 fn natural_region_width(text_width: f32, icon_width: f32, text: &str, padding: Padding) -> f32 {
     let gap = if icon_width > 0.0 && !text.is_empty() { 4.0 } else { 0.0 };
     (text_width + icon_width + gap + padding.horizontal()).ceil()
@@ -768,12 +796,8 @@ fn paint_region(
     let icon_size = icon.map_or(0.0, |_| icon_size.unwrap_or(font_size));
     let gap = if icon_size > 0.0 && !text.is_empty() { 4.0 } else { 0.0 };
     let available = (inner.width - icon_size - gap).max(0.0);
-    let style = text_style(font_size, weight);
     let display = text;
-    let mut run = cx
-        .text_engine
-        .shape_styled(display, Some(&style), font_size)
-        .expect("UI-TYPOGRAPHY-INPUT: Readout text failed");
+    let mut run = shape_text(cx.text_engine, display, font_size, weight);
 
     // Fit within the text remainder, retaining an empty fallback if ellipsis cannot fit.
     if run.width > available {
@@ -782,10 +806,7 @@ fn paint_region(
         while end > 0 {
             end = display[..end].char_indices().next_back().map_or(0, |(i, _)| i);
             let candidate = format!("{}...", &display[..end]);
-            run = cx
-                .text_engine
-                .shape_styled(&candidate, Some(&style), font_size)
-                .expect("UI-TYPOGRAPHY-INPUT: Readout ellipsis failed");
+            run = shape_text(cx.text_engine, &candidate, font_size, weight);
 
             if run.width <= available {
                 break;
@@ -793,10 +814,7 @@ fn paint_region(
         }
 
         if run.width > available {
-            run = cx
-                .text_engine
-                .shape_styled("", Some(&style), font_size)
-                .expect("UI-TYPOGRAPHY-INPUT: Readout empty text failed");
+            run = shape_text(cx.text_engine, "", font_size, weight);
         }
     }
 
@@ -811,7 +829,7 @@ fn paint_region(
     // Text keeps the shared baseline; the icon retains independent vertical centering.
     cx.scene.begin_clip(inner, None);
 
-    if let Some(def) = icon.and_then(|id| cx.icon_registry.get(id)) {
+    if let Some(def) = icon.and_then(|id| cx.icon_registry.get_for_size(id, icon_size)) {
         cx.scene
             .push_icon(def, x, inner.y + ((inner.height - icon_size) * 0.5).max(0.0), icon_size, color, 3);
     }
@@ -859,7 +877,7 @@ fn default_appearance(theme: &Theme, severity: Severity) -> ReadoutAppearance {
             fill:    base,
             content: primary,
         },
-        radius: 4.0,
+        radius: 1.0,
         border: Some(border),
         seam:   Some(border),
     };
@@ -887,11 +905,18 @@ fn default_appearance(theme: &Theme, severity: Severity) -> ReadoutAppearance {
     let mut selected = resting;
     selected.border = Some(AppearanceStroke { color: semantic, width: 1.0 });
     selected.value.fill = mix(base, semantic, 0.12);
-    let font_size = (theme.typography.font_size - 1.0).max(11.0);
+    let font_size = 11.0;
     ReadoutAppearance {
         metrics: ReadoutMetrics {
             label_font_size: font_size,
             value_font_size: font_size,
+            label_weight: FontWeight::SemiBold,
+            value_weight: FontWeight::SemiBold,
+            label_padding: Padding { top: 1.0, right: 6.0, bottom: 1.0, left: 6.0 },
+            value_padding: Padding { top: 1.0, right: 6.0, bottom: 1.0, left: 6.0 },
+            label_icon_size: Some(12.0),
+            value_icon_size: Some(12.0),
+            height: Some(18.0),
             ..Default::default()
         },
         resting,
@@ -933,7 +958,7 @@ fn default_split_appearance(theme: &Theme, severity: Severity) -> ReadoutAppeara
             fill:    value_fill,
             content: contrasted_color(source, value_fill, theme.is_dark()),
         },
-        radius: 4.0,
+        radius: 2.0,
         border: Some(border),
         seam:   Some(border),
     };

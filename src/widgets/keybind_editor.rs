@@ -477,7 +477,7 @@ impl Widget for KeybindEditor {
         // Measure the prompt, value or placeholder used by the current local state.
         let font_size = cx.theme.typography.font_size;
         let display = self.current_display();
-        let (text_width, _) = cx.text_engine.measure(&display, font_size);
+        let (text_width, _) = cx.theme.ui_body(font_size).measure(cx.text_engine, &display);
 
         let geom = cx.theme.geometry.text_field;
         let content_width = text_width + 2.0 * geom.padding_x;
@@ -527,16 +527,17 @@ impl Widget for KeybindEditor {
         let snapped = RectF::new(bx, by, bw, bh);
 
         // Background fill.
-        cx.scene.push_rect(snapped, t.colors.surfaces.content, 2, cx.scene_key);
+        let chrome = t.input_chrome(crate::core::theme::ControlChromeState::Idle);
+        cx.scene
+            .push_rect(snapped, chrome.chrome.fill.unwrap_or(t.colors.surfaces.content), 2, cx.scene_key);
 
-        // Project the existing focus/Capture border state onto the same four
-        // edge primitives; otherwise retain the shadow/highlight pair.
+        // Project focus/Capture onto the same flat field perimeter.
         let (border_color, border_w_logical) = t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
         let edge_thick = if cx.has_focus_cue() { border_w_logical } else { one_px };
         let (top_color, bottom_color) = if cx.has_focus_cue() {
             (border_color, border_color)
         } else {
-            (t.colors.borders.shadow, t.colors.borders.highlight)
+            (chrome.chrome.border_color, chrome.chrome.border_color)
         };
 
         cx.scene.push_rect(RectF::new(bx, by, bw, edge_thick), top_color, 3, None);
@@ -550,12 +551,13 @@ impl Widget for KeybindEditor {
         let display = self.current_display();
         if !display.is_empty() {
             let font_size = t.typography.font_size;
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let font = t.ui_body(font_size);
+            let metrics = font.metrics(cx.text_engine);
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, t.typography.baseline_offset);
             let text_top_y = baseline_y - metrics.ascent;
             let text_x = rect.x + geom.padding_x;
             let text_color = if self.in_capture { t.colors.typography.muted } else { t.colors.typography.primary };
-            let run = cx.text_engine.shape(&display, font_size);
+            let run = font.shape(cx.text_engine, &display);
 
             cx.text_engine.draw(&run, text_x, text_top_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
@@ -564,9 +566,10 @@ impl Widget for KeybindEditor {
         if !self.in_capture {
             if let Some(conflict) = &self.last_conflict {
                 let font_size = t.typography.font_size;
-                let metrics = cx.text_engine.font_metrics(font_size);
+                let font = t.ui_body(font_size);
+                let metrics = font.metrics(cx.text_engine);
                 let line_y = rect.y + rect.height + metrics.ascent;
-                let run = cx.text_engine.shape(&conflict.message, font_size);
+                let run = font.shape(cx.text_engine, &conflict.message);
 
                 cx.text_engine
                     .draw(&run, rect.x + geom.padding_x, line_y, t.colors.semantic.warning, LAYER_CONTENT + 2, cx.scene);

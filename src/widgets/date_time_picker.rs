@@ -1387,6 +1387,7 @@ impl Widget for DateTimePicker {
             .get(if self.mode().has_date() { IconId::CALENDAR } else { IconId::CHEVRON_DOWN })
         {
             let size = theme.geometry.text_field.icon_size.min(rect.height - padding);
+            let icon = cx.icon_registry.presentation(icon, size);
             cx.scene.push_icon(
                 icon,
                 rect.right() - affordance_width + (affordance_width - size) * 0.5,

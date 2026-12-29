@@ -16,7 +16,8 @@ use crate::{
         event::{Event, EventPhase, PointerButton, PointerEventKind},
         layout::{Constraints, LayoutResult},
         math::{RectF, Size},
-        paint::{Color, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan},
+        paint::LAYER_OVERLAY,
+        text_engine::compute_control_text_baseline_y,
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::{NodeId, OverlayHitRegion},
     },
@@ -27,22 +28,18 @@ use crate::{
 // Paint bands for the primary toast, rear peeks and expanded overflow.
 
 // Position 2 (furthest back peek) — lowest band
-const TOAST_P2_SHADOW_LAYER: u32 = LAYER_OVERLAY + 3;
 const TOAST_P2_BG_LAYER: u32 = LAYER_OVERLAY + 4;
 const TOAST_P2_TEXT_LAYER: u32 = LAYER_OVERLAY + 5;
 
 // Position 1 (middle peek)
-const TOAST_P1_SHADOW_LAYER: u32 = LAYER_OVERLAY + 6;
 const TOAST_P1_BG_LAYER: u32 = LAYER_OVERLAY + 7;
 const TOAST_P1_TEXT_LAYER: u32 = LAYER_OVERLAY + 8;
 
 // Position 0 (primary / front) — highest band, occludes all peers
-const TOAST_P0_SHADOW_LAYER: u32 = LAYER_OVERLAY + 9;
 const TOAST_P0_BG_LAYER: u32 = LAYER_OVERLAY + 10;
 const TOAST_P0_TEXT_LAYER: u32 = LAYER_OVERLAY + 11;
 
 // Position 3+ (expanded overflow) — same as P1 band, only visible when expanded
-const TOAST_PN_SHADOW_LAYER: u32 = LAYER_OVERLAY + 6;
 const TOAST_PN_BG_LAYER: u32 = LAYER_OVERLAY + 7;
 const TOAST_PN_TEXT_LAYER: u32 = LAYER_OVERLAY + 8;
 
@@ -59,7 +56,7 @@ const ACTION_PADDING_X: f32 = 8.0;
 const ACTION_PADDING_Y: f32 = 3.0;
 const ANIM_ENTRY_MS: f32 = 220.0;
 const ANIM_EXIT_MS: f32 = 180.0;
-const TOAST_RADIUS: f32 = 8.0;
+const TOAST_RADIUS: f32 = 2.0;
 const ACCENT_STRIPE_W: f32 = 3.0;
 const STACK_PEEK_OFFSET: f32 = 8.0;
 const STACK_SCALE_1: f32 = 0.95;
@@ -78,6 +75,86 @@ enum StackState {
     Expanding,
     Expanded,
     Collapsing,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        core::{
+            animation::Timeline,
+            event::KeyboardAuthorityMode,
+            icons::builtin_registry,
+            rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
+            scene::{SceneBuilder, SceneNode},
+            text_engine::TextEngine,
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        model::toast::ToastAction,
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
+
+    #[test]
+    fn toast_shared_flat_surface_preserves_action_level_and_timing() {
+        for theme in [Theme::dark(), Theme::light()] {
+            for action in [None, Some(ToastAction { label: "Dismiss".into() })] {
+                let manager = Rc::new(RefCell::new(ToastManager::new()));
+                manager.borrow_mut().push("Notice", 10_000, action);
+                manager.borrow().advance_lifecycle(0, false, 0, 180);
+                let mut widget = ToastWidget::new(manager.clone());
+                let mut tree = WidgetTree::new();
+                let mut text = FontManagerTextEngine::new_with_system_ui();
+                {
+                    let _layout = LayoutAuthorityGuard::enter();
+                    widget.layout(&mut LayoutContext::new(&mut tree, &mut text, &theme), Constraints::tight(Size::new(640.0, 320.0)), &[]);
+                }
+                let mut scene = SceneBuilder::new();
+                let icons = builtin_registry();
+                let timeline = Timeline::new();
+                let rects = Default::default();
+                let mut overlays = Vec::new();
+                let mut tooltips = Vec::new();
+                {
+                    let _paint = PaintAuthorityGuard::enter();
+                    let mut cx = PaintContext::new(
+                        &tree,
+                        &mut scene,
+                        &theme,
+                        &mut text,
+                        &icons,
+                        1000,
+                        &timeline,
+                        &rects,
+                        &mut overlays,
+                        &mut tooltips,
+                        2.0,
+                        None,
+                        KeyboardAuthorityMode::Navigation,
+                    );
+                    widget.paint(&mut cx, RectF::new(0.0, 0.0, 640.0, 320.0), &[]);
+                }
+                let graph = scene.build();
+                assert!(!graph.root.iter().any(|node| matches!(node, SceneNode::Shadow(_))));
+                assert!(graph.root.iter().any(|node| matches!(node, SceneNode::Rect(rect)
+                    if rect.rect.width == 3.0 && rect.color == theme.colors.typography.secondary.into())));
+                let caption = graph
+                    .root
+                    .iter()
+                    .find_map(|node| match node {
+                        SceneNode::Text(text) if text.text == "Notice" => Some(text),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(caption.binding, theme.ui_body(theme.typography.font_size).binding(&text.font_face_catalog().unwrap()));
+                let entries = manager.borrow().active_entries();
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].duration_ms, 10_000);
+                assert_eq!(entries[0].show_at_ms.get(), Some(0));
+                assert_eq!(entries[0].dismiss_state.get(), DismissState::Visible);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +339,7 @@ impl Widget for ToastWidget {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let screen_size = Size::new(constraints.max_width, constraints.max_height);
         let font_size = cx.theme.typography.font_size;
+        let font = cx.theme.ui_body(font_size);
 
         let mgr = self.manager.borrow();
         let entries = mgr.active_entries();
@@ -274,7 +352,8 @@ impl Widget for ToastWidget {
         let mut topmost_toast_w = 0.0_f32;
 
         for entry in &entries {
-            let (msg_w, msg_h) = cx.text_engine.measure(&entry.message, font_size);
+            let message = font.shape(cx.text_engine, &entry.message);
+            let (msg_w, msg_h) = (message.width, message.height);
 
             let mut content_w = msg_w;
             let mut action_rect = None;
@@ -282,7 +361,8 @@ impl Widget for ToastWidget {
             let mut action_h = 0.0;
 
             if let Some(ref action) = entry.action {
-                let (act_text_w, act_text_h) = cx.text_engine.measure(&action.label, font_size);
+                let action_text = font.shape(cx.text_engine, &action.label);
+                let (act_text_w, act_text_h) = (action_text.width, action_text.height);
                 action_w = act_text_w + ACTION_PADDING_X * 2.0;
                 action_h = act_text_h + ACTION_PADDING_Y * 2.0;
                 content_w += ACTION_GAP + action_w;
@@ -358,6 +438,7 @@ impl Widget for ToastWidget {
     fn paint(&self, cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
         let now_ms = cx.frame_time_ms();
         let font_size = cx.theme.typography.font_size;
+        let font = cx.theme.ui_body(font_size);
 
         // Step 1 — Advance stack transition
         let stack_state = self.stack_state.get();
@@ -559,11 +640,11 @@ impl Widget for ToastWidget {
 
             let draw_rect = RectF::new(visual_x, visual_y, visual_w, visual_h);
 
-            let (shadow_layer, bg_layer, text_layer) = match position {
-                0 => (TOAST_P0_SHADOW_LAYER, TOAST_P0_BG_LAYER, TOAST_P0_TEXT_LAYER),
-                1 => (TOAST_P1_SHADOW_LAYER, TOAST_P1_BG_LAYER, TOAST_P1_TEXT_LAYER),
-                2 => (TOAST_P2_SHADOW_LAYER, TOAST_P2_BG_LAYER, TOAST_P2_TEXT_LAYER),
-                _ => (TOAST_PN_SHADOW_LAYER, TOAST_PN_BG_LAYER, TOAST_PN_TEXT_LAYER),
+            let (bg_layer, text_layer) = match position {
+                0 => (TOAST_P0_BG_LAYER, TOAST_P0_TEXT_LAYER),
+                1 => (TOAST_P1_BG_LAYER, TOAST_P1_TEXT_LAYER),
+                2 => (TOAST_P2_BG_LAYER, TOAST_P2_TEXT_LAYER),
+                _ => (TOAST_PN_BG_LAYER, TOAST_PN_TEXT_LAYER),
             };
 
             // Clip rear peeks to the strip above the front toast's current rectangle.
@@ -578,117 +659,29 @@ impl Widget for ToastWidget {
 
             // Entry/exit opacity modulates the surface; stack opacity also modulates foreground.
             let bg_opacity: f32 = anim_opacity;
-            let fg_opacity: f32 = visual_opacity; // text, border, shadow use full stack opacity
+            let fg_opacity: f32 = visual_opacity; // text and border use full stack opacity
 
             let colors = cx.theme.colors;
-            let is_dark = cx.theme.is_dark();
-
-            // Shadow
-            let shadow_alpha = if is_dark { 0.35 } else { 0.18 } * fg_opacity;
-
-            cx.scene.push_shadow(
-                draw_rect,
-                TOAST_RADIUS,
-                ShadowMode::Drop,
-                (0.0, 3.0),
-                0.0,
-                12.0,
-                Color::from_srgb(0.0, 0.0, 0.0, shadow_alpha),
-                shadow_layer,
-                None,
-            );
-
-            // Register the background through the text-native span.
-            let bg_color = if is_dark { colors.surfaces.level3 } else { colors.surfaces.card }.with_alpha(bg_opacity);
-            // SPEC-HAL-269 INV-BG-FILL (proposed) puts the base toast fill in a text background span.
-            let bg_run = cx.text_engine.shape(" ", font_size);
-
-            cx.scene.push_text_with_backgrounds(
-                &bg_run,
-                draw_rect.x,
-                draw_rect.y,
-                bg_color,
-                vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width:    draw_rect.width,
-                    height:   draw_rect.height,
-                    color:    bg_color,
-                }],
-                bg_layer,
-                None,
-            );
-
-            // Subtle gradient overlay on top of flat fill: darken bottom edge slightly.
-            use crate::core::paint::{ColorStop, GradientDef, GradientKind};
-
-            let overlay_top = if is_dark {
-                Color::from_srgb(1.0, 1.0, 1.0, 0.04 * bg_opacity)
-            } else {
-                Color::from_srgb(1.0, 1.0, 1.0, 0.18 * bg_opacity)
-            };
-
-            let overlay_bottom = if is_dark {
-                Color::from_srgb(0.0, 0.0, 0.0, 0.08 * bg_opacity)
-            } else {
-                Color::from_srgb(0.0, 0.0, 0.0, 0.035 * bg_opacity)
-            };
-
-            let grad = GradientDef {
-                kind:  GradientKind::Linear,
-                stops: vec![
-                    ColorStop {
-                        offset: 0.0,
-                        color:  overlay_top,
-                    },
-                    ColorStop {
-                        offset: 1.0,
-                        color:  overlay_bottom,
-                    },
-                ],
-                p0:    (0.0, 0.0),
-                p1:    (0.0, 1.0),
-            };
-
-            cx.scene.push_gradient_rect(draw_rect, TOAST_RADIUS, &grad, bg_layer, None);
-
-            // Top edge highlight
-            let highlight = RectF::new(draw_rect.x + TOAST_RADIUS, draw_rect.y + 0.5, draw_rect.width - TOAST_RADIUS * 2.0, 1.0);
-            cx.scene
-                .push_rect(highlight, colors.borders.highlight.with_alpha(if is_dark { 0.12 * fg_opacity } else { 0.65 * fg_opacity }), bg_layer, None);
-
-            // Border
-            cx.scene.push_border_rect(
-                draw_rect,
-                if is_dark {
-                    colors.borders.strong.with_alpha(0.55 * fg_opacity)
-                } else {
-                    colors.borders.default.with_alpha(0.85 * fg_opacity)
-                },
-                1.0,
-                bg_layer,
-                None,
-            );
+            // Notices share one flat panel and seam; only menus/dialogs cast shadows.
+            cx.scene.push_rounded_rect(draw_rect, colors.surfaces.level1.with_alpha(bg_opacity),
+                crate::core::paint::RoundedCorners::uniform(TOAST_RADIUS), bg_layer, None);
+            cx.scene.push_border_rect(draw_rect, colors.borders.default.with_alpha(fg_opacity), 1.0, bg_layer, None);
 
             if collapsed_peek {
                 continue;
             }
 
             // Left accent stripe
-            let accent_color_base = if entry.action.is_some() {
-                colors.semantic.success.with_alpha(fg_opacity)
-            } else {
-                colors.accents.primary.with_alpha(fg_opacity)
-            };
+            let accent_color_base = colors.typography.secondary.with_alpha(fg_opacity);
             // Inset top/bottom by 4px so the stripe floats as an accent bar, not a full bleed.
             let stripe_inset = 4.0;
             let stripe_rect = RectF::new(draw_rect.x + 1.0, draw_rect.y + stripe_inset, ACCENT_STRIPE_W, (draw_rect.height - stripe_inset * 2.0).max(0.0));
             cx.scene.push_rect(stripe_rect, accent_color_base, text_layer, None);
 
             // Message text
-            let msg_run = cx.text_engine.shape(&entry.message, font_size);
+            let msg_run = font.shape(cx.text_engine, &entry.message);
             let text_x = draw_rect.x + ACCENT_STRIPE_W + TOAST_PADDING_H;
-            let text_y = draw_rect.y + (draw_rect.height - msg_run.height) * 0.5;
+            let text_y = draw_rect.y + compute_control_text_baseline_y(draw_rect.height, msg_run.ascent, msg_run.descent, cx.theme.typography.baseline_offset) - msg_run.ascent;
             let text_color = colors.typography.primary.with_alpha(fg_opacity);
             cx.scene
                 .push_text_with_backgrounds(&msg_run, text_x, text_y, text_color, vec![], text_layer, None);
@@ -700,19 +693,19 @@ impl Widget for ToastWidget {
                     let act_y = act_layout_rect.y + (visual_y - toast_rect.y);
                     let act_rect = RectF::new(act_x, act_y, act_layout_rect.width, act_layout_rect.height);
                     let action = entry.action.as_ref().unwrap();
-                    let act_run = cx.text_engine.shape(&action.label, font_size);
+                    let act_run = font.shape(cx.text_engine, &action.label);
                     let target = ToastControlTarget::Action(*id);
                     let hovered = self.hover_target.get() == Some(target);
                     let pressed = self.press_target.get() == Some(target) && hovered;
                     let act_text_color = if pressed {
-                        colors.accents.hover.darken(0.12).with_alpha(fg_opacity)
+                        colors.typography.primary.with_alpha(0.8 * fg_opacity)
                     } else if hovered {
-                        colors.accents.hover.with_alpha(fg_opacity)
+                        colors.typography.primary.with_alpha(fg_opacity)
                     } else {
-                        colors.accents.primary.with_alpha(fg_opacity)
+                        colors.typography.secondary.with_alpha(fg_opacity)
                     };
                     let text_x = act_rect.x + (act_rect.width - act_run.width) * 0.5;
-                    let text_y = act_rect.y + (act_rect.height - act_run.height) * 0.5 + if pressed { 1.0 } else { 0.0 };
+                    let text_y = act_rect.y + compute_control_text_baseline_y(act_rect.height, act_run.ascent, act_run.descent, cx.theme.typography.baseline_offset) - act_run.ascent + if pressed { 1.0 } else { 0.0 };
 
                     cx.scene
                         .push_text_with_backgrounds(&act_run, text_x, text_y, act_text_color, vec![], text_layer, None);
@@ -727,7 +720,7 @@ impl Widget for ToastWidget {
             // Show the nearly collapsed count badge only above three active entries.
             if position == 0 && t_transition < 0.3 && active_count > 3 {
                 let badge_text = format!("+{}", active_count - 1);
-                let badge_run = cx.text_engine.shape(&badge_text, font_size);
+                let badge_run = font.shape(cx.text_engine, &badge_text);
                 let badge_opacity = (1.0 - t_transition / 0.3) * fg_opacity;
                 let badge_x = draw_rect.x + draw_rect.width - TOAST_PADDING_H - badge_run.width;
                 let badge_y = draw_rect.y + TOAST_PADDING_V;
@@ -748,7 +741,7 @@ impl Widget for ToastWidget {
             let clear_opacity = t_transition * 0.8;
             let ca = self.clear_all_rect.get();
             if ca.width > 0.0 {
-                let clear_run = cx.text_engine.shape("Clear all", font_size);
+                let clear_run = font.shape(cx.text_engine, "Clear all");
                 // Right-aligned in clear_all_rect
                 let clear_x = ca.x + ca.width - clear_run.width;
                 let clear_y = ca.y + (ca.height - clear_run.height) / 2.0;

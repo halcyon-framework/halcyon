@@ -436,7 +436,7 @@ impl Widget for ActionPalette {
             let mut x = row_rect.x + padding_m;
             for (slot, icon) in [(has_mark, mark), (has_icon, projection.and_then(|p| p.icon))] {
                 if slot {
-                    if let Some(icon) = icon.and_then(|id| cx.icon_registry.get(id)) {
+                    if let Some(icon) = icon.and_then(|id| cx.icon_registry.get_for_size(id, text_size)) {
                         cx.scene
                             .push_icon(icon, x, row_rect.center().y - text_size * 0.5, text_size, row_color, LAYER_CONTENT + 1);
                     }

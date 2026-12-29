@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.308.0-beta] - 2026-12-29
+
+- Apply shared desktop roles to stock instruments, plot chrome, readouts, logs and notices while retaining authored series, status and ANSI colors. Use registered readout typography and flat notification surfaces.
+- Render registered built-in line symbols with prepared 1.8px outlines at standard UI sizes, preserving raw definitions and custom registries.
+- Share the -1px bounded-control glyph placement default on native and web, keeping the editor mark axis unchanged.
+
 ## [0.307.0-beta] - 2026-12-29
 
 - Share stock desktop geometry, IBM Plex typography and control silhouettes between Light and Dark. Live palette changes retain control and editor geometry, with centered single-line selection and caret marks.

@@ -338,7 +338,7 @@ impl MeasuredChoiceItem {
 
                 match &mark.payload {
                     ChoiceMarkPayload::Icon(id) => {
-                        if let Some(definition) = cx.icon_registry.get(*id) {
+                        if let Some(definition) = cx.icon_registry.get_for_size(*id, size) {
                             cx.scene
                                 .push_icon(definition, snap_to_physical(mark_x, cx.scale_factor), snap_to_physical(y, cx.scale_factor), size, color, layer);
                         }

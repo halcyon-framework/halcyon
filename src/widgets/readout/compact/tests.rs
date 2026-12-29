@@ -39,12 +39,10 @@ fn compact_readout_common_control_baseline_is_metric_owned_and_content_stable() 
             }
             let metrics = widget.inner.appearance(&theme).metrics;
             let mut text = FontManagerTextEngine::new_with_system_ui();
-            let label = text
-                .metrics_styled(Some(&text_style(metrics.label_font_size, metrics.label_weight)), metrics.label_font_size)
-                .unwrap();
-            let value = text
-                .metrics_styled(Some(&text_style(metrics.value_font_size, metrics.value_weight)), metrics.value_font_size)
-                .unwrap();
+            let label_binding = text_font(metrics.label_font_size, metrics.label_weight).unwrap().binding(&text.font_face_catalog().unwrap()).unwrap();
+            let value_binding = text_font(metrics.value_font_size, metrics.value_weight).unwrap().binding(&text.font_face_catalog().unwrap()).unwrap();
+            let label = text.metrics_bound_text(metrics.label_font_size, &label_binding).unwrap();
+            let value = text.metrics_bound_text(metrics.value_font_size, &value_binding).unwrap();
             let mut tree = crate::core::widget_tree::WidgetTree::new();
             if custom {
                 let natural = widget
@@ -81,9 +79,9 @@ fn compact_readout_common_control_baseline_is_metric_owned_and_content_stable() 
                     }
                     for node in nodes {
                         let weight = if node.font_size == metrics.label_font_size { metrics.label_weight } else { metrics.value_weight };
-                        let run = text
-                            .shape_styled(&node.text, Some(&text_style(node.font_size, weight)), node.font_size)
-                            .unwrap();
+                        let binding = if weight == metrics.label_weight && node.font_size == metrics.label_font_size { &label_binding } else { &value_binding };
+                        let run = text.shape_bound_text(&node.text, node.font_size, binding).unwrap();
+                        assert_eq!(node.binding.as_ref(), Some(binding), "the actual registered face reaches paint");
                         let baseline = node.position.y + run.ascent;
                         assert!(baseline.is_finite());
                         assert!((baseline - expected).abs() < 0.001, "{caption}/{count}: {baseline} != {expected}");

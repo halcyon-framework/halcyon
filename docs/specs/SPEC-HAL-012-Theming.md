@@ -2995,3 +2995,51 @@ correction. This correction belongs to glyph origins only. Remove that
 stock correction from the mark axis before snapping, preserving any
 additional authored baseline displacement. At stock settings the mark
 axis therefore coincides with the single-line control center.
+
+## Specialist surfaces, notification and information roles (2026-12-29)
+
+**Status: Adopted / Binding for both stock palettes.**
+
+**INV-012-ONE-DESIGN.** Light and Dark select ink alone. The stock
+appearance, including controls, indicators, symbols and instruments,
+uses one shared construction, layout, typography, geometry and paint
+structure. Preserve the same states, hit zones, stroke geometry, clipping
+and measured text. No branch by palette identity may select another
+stock shape, control configuration, material layout or interaction.
+A user-authored change of effective inputs keeps its own authority.
+
+**INV-012-INSTRUMENTS.** Resolve specialist surfaces through the same
+desktop Theme. Use the data well for plots, timelines and logs, the
+table and seam roles for their rows and guides, the panel and header
+roles for the surrounding work area and the text hierarchy for ticks,
+secondary labels and units. Resolve unconfigured gauge tracks, quiet
+grid lines, markers and fills through the appropriate neutral track,
+separator, marker and progress roles. Keep value positions and data
+scales unchanged. A supplied plot scheme, series and point override,
+threshold, zone, author formatting or explicit track style still wins.
+Data encoding may identify distinct series with their established
+colors. Do not recolor a document, image, model, series, node port,
+ANSI span or external render target as if it were window chrome.
+Preserve existing rulers, readback, precision, selection and hit
+geometry, high-frequency updates, virtualization and scroll ownership.
+
+**INV-012-SIGNALS.** Use the desktop text and status roles on unconfigured
+events, diagnostics and notifications. Preserve the actual level supplied
+by their owner. Keep its non-color cues, including shape, indicator size,
+label, level or explicit glyph. Pair important state with an understandable
+cue. No inferred validation, priority, threshold, telemetry, action or
+acknowledgment behavior. Use a restrained flat panel and seam for transient
+notices with a leading 3 status mark where applicable. Keep actual
+notification placement, timing, clipping, dismissal and input policy.
+Do not add an independent clock, semantic command, effect or shadow.
+Keep separate muted units and secondary text distinct from disabled ink.
+
+**REQ-012-INSTRUMENTS.** Qualify the current stock widget inventory,
+including passive output, readouts, data tools and application chrome.
+For each family record its actual existing owner, whether it paints
+anything, stock defaults, applied or inherited change, explicit exceptions
+and relevant evidence. A public widget with a stale hardcoded stock
+appearance needs correction. Preserve unrelated public configurations.
+Exercise real retained values and explicit styles, both palettes, scaling,
+clipping and native application use. The audit is an evidence record,
+not a new registry or a replacement for visible corrections.

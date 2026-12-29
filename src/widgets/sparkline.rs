@@ -20,7 +20,7 @@ use crate::{
 
 /// Raw display inputs owned by a [`Sparkline`], without validation.
 ///
-/// Defaults are 60×16 logical units, theme accent color, `fill = true` and
+/// Defaults are 60×16 logical units, neutral theme progress ink, `fill = true` and
 /// `live = false`. Layout returns the configured dimensions directly rather
 /// than enforcing the parent's constraints.
 pub struct SparklineConfig {
@@ -31,7 +31,8 @@ pub struct SparklineConfig {
     pub height: f32,
 
     /// Filled-path color override. `None`, the default, resolves the theme's
-    /// primary accent at paint time.
+    /// neutral progress extent at paint time, retaining an authored primary
+    /// accent. Gauge color overrides do not affect this series.
     pub color: Option<Color>,
 
     /// Stored fill preference, defaulting to true. Paint currently does not read
@@ -159,8 +160,8 @@ impl Widget for Sparkline {
         path.line_to(rect.x + w, rect.y + h); // bottom-right
         path.close();
 
-        // INV-308-5: color from config or theme accent
-        let color = self.config.color.unwrap_or(cx.theme.colors.accents.primary);
+        // INV-012-INSTRUMENTS: authored series color wins over the quiet stock extent.
+        let color = self.config.color.unwrap_or(cx.theme.progress_colors().0);
 
         // SPEC-HAL-308 INV-308-3 (draft) emits a path into the parent's scene.
         cx.scene.push_path(path, color, 2, None);
