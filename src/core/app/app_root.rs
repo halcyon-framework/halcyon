@@ -31,9 +31,9 @@ impl AppRoot {
         }
     }
 
-    /// Create a new AppRoot with the given context and initial root node.
-    ///
-    /// SPEC-HAL-020 Stage 3: Automatically registers built-in actions.
+    /// Creates the root with the supplied context and root node (SPEC-HAL-020 Stage 3).
+    /// It calls [`register_builtin_actions`](crate::runtime::register_builtin_actions) on the context's registry.
+    /// Calling it manually as well appends the tagged navigation bindings a second time.
     pub fn new(mut context: AppContext, root_node: NodeId) -> Self {
         // SPEC-HAL-020 Stage 3: Register built-in actions at startup
         crate::runtime::register_builtin_actions(&mut context.registry);

@@ -1,8 +1,11 @@
-//! Action definitions, layered key bindings and the existing runtime bootstrap.
-//! The public modules and reexports expose typed semantic values, legacy compatibility
-//! and configuration APIs. Registration and matching remain distinct from qualified
-//! execution; [`register_builtin_actions`](crate::runtime::builtins::register_builtin_actions)
-//! supplies the existing startup defaults.
+//! Use the public modules and reexports for typed semantic operations, legacy
+//! descriptors and layered key binding configuration. Registering an action,
+//! matching a binding and authorizing execution are separate steps.
+//!
+//! [`ActionRegistry::new`] creates an empty registry. [`AppRoot::new`](crate::core::app::AppRoot::new)
+//! installs built-ins in its context's registry. For a standalone registry that needs
+//! those defaults, call [`register_builtin_actions`] once. Each call appends the
+//! tagged navigation bindings.
 
 pub mod actions;
 pub mod binding_registry;

@@ -468,7 +468,11 @@ impl ActionRegistry {
         self.revision
     }
 
-    /// Constructs an empty definition index and binding table without installing built-ins.
+    /// Constructs an empty definition index and an empty binding table.
+    ///
+    /// [`AppRoot::new`](crate::core::app::AppRoot::new) installs built-ins in its context's registry.
+    /// For a standalone registry that needs the same defaults, call
+    /// [`register_builtin_actions`](crate::runtime::register_builtin_actions) once.
     pub fn new() -> Self {
         Self {
             actions:          HashMap::new(),

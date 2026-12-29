@@ -22,8 +22,9 @@ use crate::{
 /// tagged entries again, so this bootstrap is not idempotent. Existing metadata
 /// conflicts follow the compatibility registration paths and are not returned here.
 ///
-/// The existing `AppRoot::new` calls this for its context's registry. This function
-/// registers defaults without invoking their theme, palette or engine handlers.
+/// [`AppRoot::new`](crate::core::app::AppRoot::new) calls this for its context's registry.
+/// Call it once for a standalone registry if you want the same defaults.
+/// Registration invokes none of the handlers.
 pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     // Application legacy actions.
     registry.add(Action {
