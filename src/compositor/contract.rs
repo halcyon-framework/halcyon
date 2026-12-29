@@ -22,9 +22,16 @@
 //!
 //! # Usage
 //!
-//! ```ignore
-//! // Current compositor contract:
+//! ```
+//! use halcyon::compositor::{BaseContract, Compositor, SceneKey, SurfaceStackSnapshot};
+//! use halcyon::prelude::RectF;
+//!
+//! let bounds = RectF::new(0.0, 0.0, 640.0, 480.0);
+//! let mut compositor = Compositor::new(bounds);
+//! let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
+//!
 //! let snapshot: SurfaceStackSnapshot<BaseContract> = compositor.snapshot();
+//! assert_eq!(snapshot.iter().next().map(|item| item.id), Some(surface));
 //! ```
 
 use std::{marker::PhantomData, num::NonZeroU64};
@@ -43,12 +50,20 @@ use std::{marker::PhantomData, num::NonZeroU64};
 ///
 /// # Usage
 ///
-/// ```ignore
-/// // Create a scene key (panics if zero)
-/// let key = SceneKey::new(1);
+/// ```
+/// use halcyon::compositor::{Compositor, SceneKey};
+/// use halcyon::prelude::RectF;
 ///
-/// // Use the constant for base surface
-/// compositor.set_surface_scene_key(surface_id, SceneKey::BASE);
+/// assert_eq!(SceneKey::try_new(0), None);
+/// assert_eq!(SceneKey::try_new(1), Some(SceneKey::BASE));
+///
+/// let bounds = RectF::new(0.0, 0.0, 640.0, 480.0);
+/// let mut compositor = Compositor::new(bounds);
+/// let surface = compositor.create_surface(0, bounds, SceneKey::new(2));
+/// compositor.set_surface_scene_key(surface, SceneKey::BASE);
+///
+/// let snapshot = compositor.snapshot();
+/// assert_eq!(snapshot.iter().next().map(|item| item.scene_key), Some(SceneKey::BASE.get()));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneKey(NonZeroU64);
@@ -179,8 +194,14 @@ impl Contract for MultiSurfaceContract {
 ///
 /// Use this in function bounds to restrict APIs to the current contract:
 ///
-/// ```ignore
-/// fn current_contract_only<P: AssertBaseContract>() { ... }
+/// ```
+/// use halcyon::compositor::{AssertBaseContract, BaseContract};
+///
+/// fn base_limit<P: AssertBaseContract>() -> usize {
+///     P::MAX_SURFACES
+/// }
+///
+/// assert_eq!(base_limit::<BaseContract>(), 1);
 /// ```
 pub trait AssertBaseContract: Contract {}
 impl AssertBaseContract for BaseContract {}
@@ -189,8 +210,20 @@ impl AssertBaseContract for BaseContract {}
 ///
 /// Use this in function bounds to restrict APIs to multi-surface contract:
 ///
-/// ```ignore
-/// fn multi_surface_only<P: AssertMultiSurfaceContract>() { ... }
+/// ```
+/// use halcyon::compositor::{AssertMultiSurfaceContract, Compositor, SceneKey, SurfaceStackSnapshot};
+/// use halcyon::prelude::RectF;
+///
+/// fn base_count<P: AssertMultiSurfaceContract>(snapshot: &SurfaceStackSnapshot<P>) -> usize {
+///     snapshot.len()
+/// }
+///
+/// let bounds = RectF::new(0.0, 0.0, 640.0, 480.0);
+/// let mut compositor = Compositor::new(bounds);
+/// compositor.create_surface(0, bounds, SceneKey::BASE);
+/// compositor.create_surface(1, bounds, SceneKey::new(2));
+///
+/// assert_eq!(base_count(&compositor.snapshot_multi()), 2);
 /// ```
 pub trait AssertMultiSurfaceContract: Contract {}
 impl AssertMultiSurfaceContract for MultiSurfaceContract {}
@@ -230,11 +263,16 @@ pub fn assert_base_contract_surface_count(surface_count: usize) {
 ///
 /// Downstream types can use this to inherit contract semantics:
 ///
-/// ```ignore
-/// pub struct CompiledDrawPlan<P: Phase> {
-///     _base_contract: BaseContract<P>,
-///     // ... other fields
+/// ```
+/// use halcyon::compositor::{BaseContract, Contract, Contracted};
+///
+/// struct PlanInfo<P: Contract> {
+///     contract: Contracted<P>,
 /// }
+///
+/// let plan = PlanInfo { contract: Contracted::<BaseContract>::new() };
+/// assert_eq!(plan.contract.phase_name(), BaseContract::NAME);
+/// assert_eq!(plan.contract.max_surfaces(), 1);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Contracted<P: Contract> {
