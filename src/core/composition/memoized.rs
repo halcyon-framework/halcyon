@@ -139,12 +139,14 @@ impl<M: 'static, V: 'static> Memoized<M, V> {
         (self.read)(model)
     }
 
-    /// Make an owned reusable source for a Label, ProgressBar or ordinary caller.
+    /// Make an owned reusable source for [`ViewBuilder::label`](super::ViewBuilder::label),
+    /// [`ViewBuilder::progress`](super::ViewBuilder::progress) or an ordinary caller.
     ///
-    /// Each call reads this same cache and then runs select, including on hits.
-    /// T is one fixed owned 'static result. The source outlives the borrow of
-    /// this helper and can survive the original variable. Several sources can
-    /// share it without cloning the helper.
+    /// With a complete key, two sources from one helper can share an expensive summary.
+    /// Each read uses the same cache and runs `select`, including its formatting, even on a hit.
+    /// `T` is one fixed owned `'static` result. The source outlives the borrow of
+    /// this helper and can survive the original variable. Several sources share
+    /// the cache without cloning the helper.
     ///
     /// SPEC-HAL-427 INV-427-MEMO-PROJECTION keeps every checked property write
     /// and refused-write recovery independent of computation reuse.

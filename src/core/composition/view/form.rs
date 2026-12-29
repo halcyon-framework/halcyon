@@ -76,15 +76,20 @@ impl<M> ViewFormBuilder<M> {
         self.inner.button(caption)
     }
 
-    /// Declares ordinary Label text with one fixed `T: Display + 'static` result.
+    /// Declares a Label using [`ViewBuilder::label`] for the form's required projection.
     ///
-    /// The source reads the current model. Formatting precedes checked equality;
-    /// use an owned String for text borrowed from that particular model call.
+    /// The source reads the current model and has one fixed `T: Display + 'static` result type.
+    /// Use an owned `String` for text borrowed from that model call.
+    /// Formatting precedes checked equality. Share a calculation with a progress source
+    /// using [`Memoized::map`](super::super::Memoized::map).
     pub fn label<T: Display + 'static>(&mut self, source: impl Fn(&M) -> T + 'static) {
         self.inner.label(source);
     }
 
-    /// Declares a determinate ProgressBar through its existing value clamp.
+    /// Declares a determinate ProgressBar using [`ViewBuilder::progress`] for required projection.
+    ///
+    /// The setter applies the existing `0..=1` clamp to the `f32` value before comparison.
+    /// Share a calculation with a label source using [`Memoized::map`](super::super::Memoized::map).
     pub fn progress(&mut self, source: impl Fn(&M) -> f32 + 'static) {
         self.inner.progress(source);
     }
@@ -121,11 +126,17 @@ impl<M> ViewFormBuilder<M> {
 
     /// Observes each refused field write instead of its default diagnostic.
     ///
-    /// The last registration wins. The observer has no mutable model or UI
-    /// capability. The [`ViewFieldError`] index counts editable fields from zero
-    /// in declaration order. Label and progress outputs have separate indices.
-    /// Missing tree and other View failures still use
-    /// [`View::on_error`](super::View::on_error).
+    /// The last registration wins. The observer receives a reference to the [`ViewFieldError`]
+    /// without mutable model or UI access.
+    ///
+    /// Field indices count only editable fields from zero in declaration order.
+    /// [`ViewError::Output`](super::ViewError::Output) uses one separate zero-based
+    /// sequence for dynamic labels and progress bars together, also in declaration order.
+    /// With an editable field, dynamic label and progress bar declared in that order,
+    /// failures use field 0, output 0 and output 1 respectively.
+    ///
+    /// A missing tree and other View failures still follow the
+    /// [`View::on_error`](super::View::on_error) policy.
     pub fn on_field_error(&mut self, observer: impl Fn(&ViewFieldError) + 'static) {
         self.on_field_error = Some(Box::new(observer));
     }

@@ -412,18 +412,18 @@ impl<M> ViewBuilder<M> {
         }
     }
 
-    /// Declares a Label using the source's Display representation.
-    ///
-    /// The stored source has one fixed `T: Display + 'static` result. Use an
-    /// owned String for text computed from a borrow of the model, or a static
-    /// string for a fixed choice. The checked setter can take the String's
-    /// buffer or compare the borrowed text before copying. The source runs
-    /// once at installation and on eligible projection passes.
+    /// Declares a Label source with one fixed `T: Display + 'static` result type. It runs once at
+    /// installation and on eligible passes. Use an owned `String` for borrowed model text or `&'static str` for a fixed choice.
+    /// Formatting or derivation can run again before the checked byte comparison, even for equal text.
+    /// [`set_label_text`](crate::core::widget_tree::WidgetTree::set_label_text) moves the buffer or copies borrowed text on change.
+    /// Share a costly calculation across outputs with [`Memoized::map`](super::Memoized::map).
     pub fn label<T: Display + 'static>(&mut self, source: impl Fn(&M) -> T + 'static) {
         self.children.push(Declaration::Label(Box::new(move |model| display_text(source(model)))));
     }
 
-    /// Declares a determinate ProgressBar using its ordinary value clamp.
+    /// Declares an `f32` source for a determinate ProgressBar, read at installation and on eligible projection passes.
+    /// [`set_progress_value`](crate::core::widget_tree::WidgetTree::set_progress_value) applies the `0..=1` clamp
+    /// before comparison. A change invalidates only paint. See [`Memoized::map`](super::Memoized::map) for shared computation.
     pub fn progress(&mut self, source: impl Fn(&M) -> f32 + 'static) {
         self.children.push(Declaration::Progress(Box::new(source)));
     }
@@ -601,6 +601,7 @@ fn project_outputs<M>(
                     outcome = LocalCommandProjection::Refused;
                     form.expect("a field output belongs to its form installation").diagnose(*field_index, cause);
                 }
+                // SPEC-HAL-427 §8. Fields use their own indices, so only labels and progress bars advance the shared index.
                 continue;
             }
         };
