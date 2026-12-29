@@ -227,7 +227,7 @@ To show an admitted result through a View, keep this order.
 | --- | --- |
 | [`UiWakeHandle::wake`](../../src/core/app.rs#L8428-L8442) returns `Ok(())` | A native loop notification was queued. |
 | [`Model::admit`](../../examples/async_analysis/model.rs#L356-L407) accepts a completion | The application accepted that ticket's result under its own relevance rules. |
-| [`ViewNotifier::refresh`](../../src/core/composition/view.rs#L359-L371) returns `Ok(Queued)` or `Ok(QueuedNotificationUnavailable)` | The original View's bounded intake accepted a refresh. |
+| [`ViewNotifier::refresh`](../../src/core/composition/view.rs#L465-L467) returns `Ok(Queued)` or `Ok(QueuedNotificationUnavailable)` | The original View's bounded intake accepted a refresh. |
 | A checked source write completes | The mounted widget accepted that property value, including equality. |
 
 `QueuedNotificationUnavailable` means notification failed after the refresh
@@ -235,6 +235,14 @@ was queued. That failure does not withdraw it. The receipt exposes the
 failure, so treat it as admitted work when deciding whether to resend.
 Layout, painting and presentation still have their ordinary owners.
 A rendered or presented result needs separate evidence from those owners.
+
+If that View uses the `0.301.0-beta` source's optional
+[`Memoized` calculation](data-and-update-patterns.md#share-a-computed-presentation-value),
+publish accepted ticket data and its complete key before explicitly
+refreshing at this same UI boundary. Reading or memoizing a result never
+sends a refresh. A cache hit certifies neither application relevance nor a
+completed checked write. This source-link connection adds no new worker or
+native presentation qualification to the earlier Async Analysis records.
 
 The notifier stays at the UI owner. Workers carry owned results and the
 native wake capability. The `Rc<Cell<u32>>` in Independent Views is that

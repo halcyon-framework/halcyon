@@ -3,7 +3,7 @@ use super::super::model::Edit;
 use super::{
     super::{
         app::todo_theme,
-        model::{DateFilter, Planner, SortField, StatusFilter, TaskId},
+        model::{Counts, DateFilter, Planner, SortField, StatusFilter, TaskId},
         views::{
             footer::FooterView,
             inspector::TaskForm,
@@ -23,7 +23,7 @@ use halcyon::{core::widget_tree::NodeId, prelude::TextField, widgets::progress_b
 use halcyon::{
     core::{
         app::{Screen, ScreenContext, ScreenFrameContext},
-        composition::{ListViewMount, flex, mount},
+        composition::{ListViewMount, Memoized, flex, mount},
         event::FusedInputEvent,
         layout::FlexParams,
         math::Point,
@@ -77,6 +77,7 @@ enum Intent {
 
 // NOTE: The screen recreates this bundle at mount; its views retain the handles captured from that tree.
 struct Mounted {
+    summary:             Memoized<Planner, (Counts, usize)>,
     toolbar:                ToolbarView,
     footer:                 FooterView,
     projects:               WidgetHandle<TreeView>,
@@ -210,8 +211,10 @@ impl Mounted {
         }
 
         let selection_available = planner.current().is_some();
-        let counts = planner.counts();
-        let matching = planner.matching_count();
+        // SPEC-HAL-427 INV-427-KEY. This Mounted keeps one Planner. Its checked
+        // order-input revision covers committed data, filters and the calendar.
+        // Selection, status and unapplied drafts do not affect either count.
+        let (counts, matching) = *self.summary.get(&planner);
         drop(planner);
 
         if self.selection_available != selection_available {
@@ -862,6 +865,9 @@ impl Screen for TodoScreen {
         let footer = FooterView::mount(tree, root, cx.app.theme.padding.m);
 
         let mut mounted = Mounted {
+            // SPEC-HAL-427 INV-427-MEMO-PROJECTION. Cache the calculation only.
+            // Every project call below still performs all checked footer writes.
+            summary: Memoized::new(Planner::order_input_revision, |planner| (planner.counts(), planner.matching_count())),
             toolbar,
             footer,
             projects,
@@ -1255,10 +1261,17 @@ mod context_tests {
 
         let initial = frame(&mut tree, 1080.0);
         let initial_counts = todo.model.borrow().counts();
+        let initial_summary = todo.mounted.as_ref().unwrap().summary.get(&todo.model.borrow());
         let mut ink = Vec::new();
         captions(&initial.root, &mut ink);
 
         assert!(ink.contains(&format!("{}/{} completed · {:.0}%", initial_counts.completed, initial_counts.total, initial_counts.progress() * 100.0)));
+
+        todo.status = "Summary reused".into();
+        todo.update(&mut tree);
+        assert!(Rc::ptr_eq(&initial_summary, &todo.mounted.as_ref().unwrap().summary.get(&todo.model.borrow())));
+        assert!(tree.read_widget(&labels[2], |label| label.text.ends_with(" · Summary reused")).unwrap());
+        frame(&mut tree, 1080.0);
 
         let geometry: Vec<_> = nodes.iter().map(|&node| tree.get_absolute_paint_rect(node).unwrap()).collect();
         todo.update(&mut tree);
@@ -1343,6 +1356,95 @@ mod context_tests {
                 .iter()
                 .all(|&node| !tree.node(node).unwrap().dirty_layout && !tree.node(node).unwrap().dirty_paint)
         );
+    }
+
+    #[test]
+    fn view_summary_todo_key_tracks_filters_calendar_and_committed_data() {
+        let mut todo = TodoScreen::new();
+        let mut app = AppContext::new(todo_theme(false));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        todo.mount(&mut ScreenFrameContext {
+            app:         &mut app,
+            tree:        &mut tree,
+            parent_node: root,
+        });
+        let mounted = todo.mounted.as_mut().unwrap();
+        let handles = [mounted.footer.completion.clone(), mounted.footer.matches.clone(), mounted.footer.status.clone()];
+        let nodes = handles.each_ref().map(|handle| tree.resolve_widget(handle).unwrap());
+        let snapshot = |mounted: &Mounted| {
+            let planner = todo.model.borrow();
+            let current = mounted.summary.get(&planner);
+            assert_eq!(*current, (planner.counts(), planner.matching_count()));
+            current
+        };
+        let original = snapshot(mounted);
+
+        // Use the ordinary ListView keyboard owner to change actual selection.
+        let host = tree.resolve_widget(mounted.tasks.handle()).unwrap();
+        let owner = tree.widget_id_for_node(host).unwrap();
+        let tree_ptr = &mut tree as *mut WidgetTree;
+        let mut event_cx = EventContext::new(owner, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
+        let event = Event::Key(KeyEvent {
+            key_code:     KeyCode::Home,
+            physical_key: PhysicalKeyCode::Unknown,
+            is_down:      true,
+            is_repeat:    false,
+            modifiers:    Modifiers::default(),
+            text:         None,
+        });
+        assert!(
+            tree.node_mut(host)
+                .unwrap()
+                .widget_mut()
+                .handle_event(&mut event_cx, &event, EventPhase::Target)
+        );
+        mounted.project(&mut tree, &todo.model, "Selection changed");
+        assert!(Rc::ptr_eq(&original, &snapshot(mounted)));
+        assert_eq!(tree.read_widget(&handles[2], |label| label.text.clone()).unwrap(), "1 task selected · Selection changed");
+
+        // The Home row is completed. Use the fixture's open task for a draft.
+        let edited = TaskId(1);
+        assert!(!todo.model.borrow().task(edited).unwrap().completed);
+        assert!(todo.model.borrow_mut().edit(edited, Edit::Title("Unapplied draft".into())));
+        mounted.project(&mut tree, &todo.model, "Draft pending");
+        assert!(Rc::ptr_eq(&original, &snapshot(mounted)));
+        assert!(tree.read_widget(&handles[2], |label| label.text.ends_with(" · Draft pending")).unwrap());
+
+        let mut previous = original.clone();
+        for filter in [StatusFilter::Completed, StatusFilter::Open, StatusFilter::All] {
+            todo.model.borrow_mut().filter(|filters| filters.status = filter);
+            mounted.project(&mut tree, &todo.model, "");
+            let current = snapshot(mounted);
+            assert!(!Rc::ptr_eq(&previous, &current));
+            assert_eq!(
+                tree.read_widget(&handles[1], |label| label.text.clone()).unwrap(),
+                if current.1 == 1 { "1 matching task".into() } else { format!("{} matching tasks", current.1) }
+            );
+            previous = current;
+        }
+
+        let tomorrow = todo.model.borrow().today().succ_opt().unwrap();
+        todo.model.borrow_mut().set_today(tomorrow);
+        mounted.project(&mut tree, &todo.model, "");
+        let tomorrow_summary = snapshot(mounted);
+        assert!(!Rc::ptr_eq(&previous, &tomorrow_summary));
+        assert_ne!(original.0.today, tomorrow_summary.0.today);
+        assert!(todo.model.borrow_mut().apply(edited).unwrap());
+        mounted.project(&mut tree, &todo.model, "Saved");
+        let saved = snapshot(mounted);
+        assert!(!Rc::ptr_eq(&tomorrow_summary, &saved));
+        assert!(todo.model.borrow_mut().complete(edited, true));
+        mounted.project(&mut tree, &todo.model, "Completed");
+        let completed = snapshot(mounted);
+        assert!(!Rc::ptr_eq(&saved, &completed));
+        assert_eq!(completed.0.completed, original.0.completed + 1);
+        assert_eq!(
+            tree.read_widget(&handles[0], |label| label.text.clone()).unwrap(),
+            format!("{}/{} completed · {:.0}%", completed.0.completed, completed.0.total, completed.0.progress() * 100.0)
+        );
+        assert_eq!(handles.each_ref().map(|handle| tree.resolve_widget(handle).unwrap()), nodes);
+        assert_eq!(*original, (Planner::new(todo.model.borrow().today().pred_opt().unwrap()).counts(), original.1));
     }
 
     #[test]

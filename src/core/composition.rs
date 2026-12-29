@@ -189,7 +189,9 @@ pub use bar_customization::{
 };
 mod window_regions;
 pub use window_regions::{WindowRegion, WindowRegionOperation, WindowRegionRecipe, window_move_region, window_resize_region};
+mod memoized;
 mod view;
+pub use memoized::Memoized;
 pub use view::{View, ViewBuilder, ViewButton, ViewError, ViewFieldError, ViewFormBuilder, ViewMountError, ViewNotifier, ViewOutputKind, ViewTextField};
 
 /// Mount one retained anchored body during the attached native primary base

@@ -42,7 +42,8 @@ sampled before the next layout may need only the latest reading. A Save
 command needs the latest editor contents **and** the fact that Save ran.
 
 The following readout examples use the native `0.298.0-beta` checkout with
-default features. The editable-form section identifies its newer source scope.
+default features. The editable-form and shared-summary sections identify their
+newer source scopes.
 The earlier comparison at `b6945ecbf40837cd08723d8a7588f087657851c2`
 was checked with `0.292.0-beta`.
 
@@ -91,6 +92,8 @@ Queued work can be retired before delivery.
 | --- | --- | --- |
 | First mount | No click to handle | Once each, for initial properties |
 | Delivered button activation | Once for that activation | After that handler |
+| Delivered form Submit or captured Enter | Once, after pending field edits | After that handler |
+| Admitted form value-only transfer | Apply each pending field edit once | Once after transfer if no command or recovery pass already covers it |
 | Accepted explicit refresh, when delivered | No click handler | Read the latest state |
 | Offered recovery after a refused output | No replay of the earlier handler | Read current state again |
 | New command failure with configured model feedback | The command failure callback can update state | May show that feedback through the same sources |
@@ -108,6 +111,67 @@ expensive, keep an application-owned cached result beside all of its actual
 inputs. View supplies neither field dependency discovery nor implicit
 memoization. [The cost of an equal write](#is-an-equal-write-free) includes
 the computations that precede the setter.
+
+### Share a computed presentation value
+
+Use the optional `halcyon::core::composition::Memoized` when several
+outputs need the same expensive calculation and the application can supply
+a complete, inexpensive key. Direct sources remain useful for simple reads
+or calculations whose dependencies cannot be expressed safely.
+
+The complete [Shared Summary example](../../examples/view_summary.rs) uses
+the `0.301.0-beta` source checkout. Run
+`cargo run --locked --example view_summary`. This is source guidance,
+not a registry availability claim. `Batch` owns four immutable job sizes,
+a completed prefix and an independent details choice. Inside its View
+description, one helper supplies both outputs.
+
+~~~rust
+let summary = Memoized::new(|batch: &Batch| batch.completed, Batch::summarize);
+view.label(summary.map(|summary| format!("{} of {} work units complete", summary.done, summary.total)));
+view.progress(summary.map(Summary::progress));
+~~~
+
+The sizes are fixed for this model's lifetime, so the bounded completed
+prefix covers every varying summary input. **Complete next** changes that
+key. Its first activation displays 3 of 29 work units and progress 3/29.
+**Toggle details** changes another label with the same key. Both summary
+selectors still run, and the same snapshot supplies their values.
+
+`new` evaluates nothing. Each `get` or mapped-source call extracts an
+owned key and compares it with the one retained key. A miss computes once.
+A hit returns the same `Rc` snapshot. `map` owns its source and runs
+its selector on every request, including formatting. Old snapshots survive
+if ordinary application code retains their `Rc`. A, B, A computes three
+times. No Clone bound on the model, key or result is required.
+
+Equal keys must mean interchangeable results for this entire instance.
+Include source identity, data revisions, filter, date, locale and configuration
+when they affect the calculation. A tuple can combine independent inputs.
+Omitting one can display stale data. Construct inside the View description
+for a fresh cache per installation. There is no dependency discovery,
+implicit observation or promised speedup.
+
+The [TODO Mounted summary](../../examples/todo/screens/home.rs) uses
+`Planner::order_input_revision` for its own surviving Planner. That revision
+covers committed data, filters and calendar changes. Selection, status and
+unapplied drafts do not affect its counts. Its ordinary projection still
+updates live selection and status captions.
+
+A reused calculation says which inputs produced a number. It says nothing
+about which mount received the complete projection. Every eligible pass
+still calls the checked setters. A refused write can recover from the same
+snapshot without repeating the command or calculation. Memoization sends no
+refresh and certifies no display completion.
+
+The 2026-12-29 native default-feature checks for this `0.301.0-beta`
+candidate cover calculation counts, routed controls, temporary checked
+refusal and recovery, fresh installation and TODO footer state. Use
+`cargo test --locked -p halcyon-rs view_summary`,
+`cargo test --locked --example view_summary` and
+`cargo test --locked --example todo`. These are workload and state checks
+on macOS arm64, not latency measurements or physical presentation evidence.
+Earlier form and readout records below keep their own source scopes.
 
 ### Refresh a reading shared by two views
 
@@ -333,17 +397,18 @@ equivalent, while a stale handle cannot be made valid by supplying
 the same number. Reject invalid readings in the application if needed.
 A floating-point NaN compares unequal even to itself.
 
-Now inspect the [task summary](../../examples/todo/screens/home.rs#L212-L235).
-Before the footer can compare its labels, the [planner](../../examples/todo/model/mod.rs#L360-L373)
-has already counted tasks and matches. An equal property write saves
-downstream work. It cannot recover time spent scanning the collection.
+Now inspect `Mounted::project` in the [task summary](../../examples/todo/screens/home.rs).
+In the `0.301.0-beta` source it obtains counts and matches through
+the [explicit shared calculation](#share-a-computed-presentation-value).
+The [planner's scans](../../examples/todo/model/mod.rs#L360-L373) run on a
+key miss. An equal setter cannot recover work already spent on a miss,
+key extraction or formatting in a selector.
 
-If that scan matters, cache the result beside the inputs that determine
-it. A selection alone can change the footer while leaving both
-counts intact. A filter can change the matching count without changing
-the total. A different day can change the overdue count with no task
-edit. Distinguish “which inputs produced this number?” from “which
-mount received the complete projection?”. For the latter, record the
+A selection alone changes the footer while leaving both counts intact.
+A filter can change the matching count without changing the total.
+A different day can change the overdue count with no task edit.
+Distinguish “which inputs produced this number?” from “which mount
+received the complete projection?”. For the latter, record the
 revision only [after all required writes succeed](#extract-a-reusable-readout).
 Invalidate that record when replacing the view. A single flag set
 before either operation can suppress a necessary retry.

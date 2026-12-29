@@ -420,3 +420,143 @@ writes. Existing non-form Views acquire no binder, slots or scan of inputs.
    the current-source guide and public item documentation under HAL-309.
    Distinguish application rejection, input admission, projection and
    physical presentation.
+
+## 9. Sharing a derived value across outputs (2026-12-29)
+
+**Status** Adopted, additive contract. Delivery requires §9.4. This
+specializes the user computation in §5. It leaves the decision to
+project, all checked writes, §§6 and 8 recovery and the application
+ownership rules of [HAL-409](SPEC-HAL-409-Application-State-and-Communication.md)
+§§2–3 unchanged.
+
+### 9.1 Developer expression
+
+One report may supply a count and a progress bar. Changing the selection
+may change a third label without changing the report. In the
+[TODO screen](../../examples/todo/screens/home.rs), the planner at
+0.300.0-beta also counts tasks and matches on requests that only change
+selection or status. Comparing each final label cannot save work already spent
+traversing the collection.
+
+**REQ-427-MEMO.** Offer an explicit, optional `Memoized<M, V>` in
+`halcyon::core::composition`. Use ordinary Rust inputs, methods and
+closures. A source may still compute directly on every request.
+This complete consumer fixture expresses two uses of one computation.
+
+~~~rust
+use halcyon::{core::composition::Memoized, prelude::*};
+
+struct Batch {
+    revision: u64,
+    jobs: Vec<bool>,
+}
+
+struct Summary {
+    done: usize,
+    total: usize,
+}
+
+impl Batch {
+    fn summarize(&self) -> Summary {
+        Summary {
+            done: self.jobs.iter().filter(|done| **done).count(),
+            total: self.jobs.len(),
+        }
+    }
+}
+
+impl Summary {
+    fn progress(&self) -> f32 {
+        if self.total == 0 { 0.0 } else { self.done as f32 / self.total as f32 }
+    }
+}
+
+fn main() {
+    let batch = Batch { revision: 1, jobs: vec![true, false] };
+    let review = View::new(batch, |view| {
+        let summary = Memoized::new(|batch: &Batch| batch.revision, Batch::summarize);
+        view.label(summary.map(|s| format!("{} of {} complete", s.done, s.total)));
+        view.progress(summary.map(Summary::progress));
+    });
+
+    App::new(AppConfig::new("Batch").with_size(440.0, 240.0)).run(review);
+}
+~~~
+
+### 9.2 Key and lifetime
+
+**INV-427-KEY.** `Memoized::new(key, compute)` starts empty and evaluates
+neither function. Each read obtains an owned key from `&M`. For an empty
+entry or a key unequal to the single retained key, evaluate
+`compute(&M) -> V` once and install the new pair only after it returns.
+For an equal key return the same snapshot. A, B, A computes three times.
+Do not clone M, K or V. K requires Eq. Use no implicit hash, model address,
+widget identity, frame number or change discovery.
+
+The application must ensure that equal keys imply interchangeable
+snapshots for the whole lifetime of this instance. Include all relevant
+data, configuration, date, locale and source identity, as applicable.
+A revision scoped to one document cannot distinguish two documents with
+the same revision. Keep a separate instance per source or include its
+identity. A tuple may combine independent revisions. Conservative extra
+misses are lawful. Prefer a direct source if the dependencies cannot be
+given a correct, inexpensive key. No wrapping revision, mutable key alias,
+independent side effect, reentrant computation or dependency cycle is part
+of this contract.
+
+**INV-427-SNAPSHOT.** `get(&self, &M) -> Rc<V>` returns a shared snapshot
+to ordinary application code. `map(&self, select)` returns a reusable
+owned `Fn(&M) -> T` for existing output declarations. Each call reads
+the same instance and invokes `select(&V) -> T`, including on a hit.
+It retains the computation independently of the original variable.
+Use fixed owned results and UI-local `'static` functions. No application
+framework trait or extra model fields are required by the helper.
+
+An instance owns at most its functions and one cached pair. Old values
+may survive in explicitly retained snapshots. Distinct instances never
+share entries implicitly. Construct inside a View description for a
+fresh cache on every installation. Ordinary lifetime and last-owner
+drop govern release. No global, model reference retained from a read,
+widget target, command capability or registration. No storage or read
+cost on the ordinary path that does not opt in.
+
+### 9.3 Projection and cost
+
+**INV-427-MEMO-PROJECTION.** An entry describes a computed value only.
+It certifies no applied revision, widget access, validation result or
+presentation. A hit still selects a value on each request. Preserve the
+ordinary checked property operation on each §5 pass and the original
+projection outcome owner, including partial refusal and recovery.
+A failed write leaves a reusable computation and an outstanding write.
+Retry against the current model. Never repeat an application edit or
+command to refresh a value. Never skip a setter because a key matched.
+The helper supplies no wake, observation, polling, scheduling, dirty flag,
+effect, edit channel or additional Inspector event.
+
+Key extraction, equality, shared ownership and each selector still cost
+work. Formatting inside a selector still runs. A miss also pays for
+computation and storage of a new snapshot. Document those boundaries.
+Do not promise a speedup for simple reads or a bound on application data.
+
+### 9.4 Required qualification
+
+1. Compile the fixture. Use a public runnable example sharing one real
+   summary between Label and ProgressBar. Exercise distinct changes to
+   the data and to an independent presentation choice. Keep the existing
+   plain counter and editor paths.
+2. Count key, compute and selector calls. Cover cold and equal reads,
+   separate tuple dependencies, A to B to A, independent instances,
+   non-Clone inputs, keys and results, retained old snapshots, lifetime
+   after the original variable drops and final release.
+3. Exercise actual mounted outputs including a checked refusal, recovery
+   with the same key, later changed input, idle and remount. Observe
+   repaired content, peer writes and exactly-once handlers independently
+   of computation counts.
+4. Use the same abstraction in TODO for counts and matching tasks. Keep
+   selection, status, order, availability and every checked footer write
+   live. Prove reuse on unrelated changes and compare against fresh
+   planner results on relevant changes including filters, date and
+   committed data. Preserve existing TODO behavior and tests.
+5. Link both consumer paths in the current-source guide under HAL-309.
+   Explain how an incomplete key leads to stale data and how a direct
+   source avoids that risk.

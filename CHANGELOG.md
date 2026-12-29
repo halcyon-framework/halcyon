@@ -11,6 +11,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.301.0-beta] - 2026-12-29
+
+- Share an explicitly keyed presentation calculation between ordinary output sources with `Memoized`. Retain immutable snapshots while keeping checked projection and recovery independent from cache reuse.
+- Use one keyed task summary in the TODO footer and add a runnable weighted-summary View with an independent presentation choice.
+
 ## [0.300.0-beta] - 2026-12-29
 
 - Declare editable drafts in `View::form` with borrowed text sources, owned edit handlers and optional submit handlers. Pending values settle before commands; checked field projection preserves equal editing state and retries refused presentation without repeating application work.

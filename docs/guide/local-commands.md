@@ -20,8 +20,9 @@ It should write **8**. Adding one again would invent a click.
 
 This guide shows where to put those operations. The original counter and
 readout evidence below retains its `0.298.0-beta` scope. The editable
-`View::form` path uses the current `0.300.0-beta` source checkout with native
-default features, not a registry availability claim. Run the examples from
+`View::form` path was introduced and checked in `0.300.0-beta` with native
+default features. The optional shared-summary path below uses the
+`0.301.0-beta` source checkout, not a registry availability claim. Run the examples from
 the checkout root; start with [Learn by building](index.md#learn-by-building).
 
 | Step | Example | What it adds |
@@ -30,6 +31,7 @@ the checkout root; start with [Learn by building](index.md#learn-by-building).
 | 2 | [Command order](../../examples/command_order.rs) | Distinct activations whose order changes the result |
 | 3 | [Independent views](../../examples/independent_views.rs) | Two mounted views, explicit refresh and determinate progress |
 | 4 | [Message form](../../examples/view_form.rs) | Editable draft, Submit, Clear and application validation through View |
+| 4a | [Shared Summary](../../examples/view_summary.rs) | [Reuse a calculation](data-and-update-patterns.md#share-a-computed-presentation-value) without skipping checked writes or recovery |
 | 5 | [Local commands](../../examples/local_commands.rs) | Explicit scopes and an editor's values-before-command protocol |
 
 ~~~sh
@@ -37,12 +39,20 @@ cargo run --locked --example hello_world
 cargo run --locked --example command_order
 cargo run --locked --example independent_views
 cargo run --locked --example view_form
+cargo run --locked --example view_summary
 cargo run --locked --example local_commands
 ~~~
 
 For a separate Cargo application, start with [Getting started](getting-started.md#current-source-your-first-native-application).
 That source recipe copies the actual Hello World file. Its published 0.280 recipe
 has a separate API and qualification scope.
+
+In Shared Summary, a data activation changes the calculation key. Toggle
+details changes independent presentation with the same key. Both are ordinary
+deliveries. A failed output remains a failed checked write even when the
+calculation succeeded. Recovery reuses the snapshot at an equal key and
+projects again without repeating a handler. The current native source checks
+exercise that refusal and recovery separately from calculation counts.
 
 ## 1. Connect a click to a counter
 

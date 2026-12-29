@@ -200,9 +200,9 @@ implementation **implemented**). These framework operations have
 
 | Operation | Contract | Source |
 | --- | --- | --- |
-| Differentiate document and view tabs | [HAL-420 sections 1–5](../specs/SPEC-HAL-420-Tab-Strip-Composition.md) | [`MountedDocumentTabs`](../../src/core/composition.rs#L1340) |
+| Differentiate document and view tabs | [HAL-420 sections 1–5](../specs/SPEC-HAL-420-Tab-Strip-Composition.md) | [`MountedDocumentTabs`](../../src/core/composition.rs) |
 | Receive editor values before commands | [HAL-409](../specs/SPEC-HAL-409-Application-State-and-Communication.md) | [`FormBinder::bind`](../../src/model/form_binder.rs#L517) |
-| Replace one child at settlement | [HAL-408 section 24](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md), [HAL-410 sections 3–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md) | [`replace_single_child`](../../src/core/composition.rs#L2119-L2176) |
+| Replace one child at settlement | [HAL-408 section 24](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md), [HAL-410 sections 3–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md) | [`replace_single_child`](../../src/core/composition.rs) |
 
 Continue with [results that arrive after a switch](background-jobs.md)
 or [independent editors in two windows](multi-window-editors.md).

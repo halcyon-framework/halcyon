@@ -113,7 +113,7 @@ list.finalize_config();
 mount(tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture()).expect("TODO task ListView assembly")
 ~~~
 
-Call `finalize_config` yourself. Give [`list_view`](../../src/core/composition.rs#L428-L500)
+Call `finalize_config` yourself. Give [`list_view`](../../src/core/composition.rs)
 the intact list before extracting a body or connecting a scroll link.
 It wires one horizontal offset and freeze flag across the assembly.
 Keep the returned `ListViewMount`. Use `handle()` for checked host access.
@@ -182,7 +182,7 @@ The files and IDs are example choices (authority **none**, implementation
 | Scope | Authority | Implementation |
 | --- | --- | --- |
 | Provider order and windows | [HAL-353 sections 2–3 and 7](../specs/SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md), binding | Implemented [window types](../../src/widgets/tabular_view/data_adapter.rs#L357-L380) and TODO provider above |
-| Standard list assembly | [HAL-408 section 13](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md), binding | Implemented [assembly](../../src/core/composition.rs#L2341) |
+| Standard list assembly | [HAL-408 section 13](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md), binding | Implemented [`list_view` assembly](../../src/core/composition.rs) |
 | Broader data and tree contracts | [HAL-188](../specs/SPEC-HAL-188-Data-Source-and-Mutation-Contracts.md) and [HAL-262](../specs/SPEC-HAL-262-TreeView-Widget-Surface-Semantics-and-Parity-Law.md), draft-intent | Implemented [provider operations](../../src/widgets/tabular_view/data_adapter.rs#L572) and [tree setup](../../src/widgets/tree_view/tree_view.rs#L389-L446) used here |
 
 Continue with [an editor that survives switching documents](document-workspace.md)
@@ -225,7 +225,7 @@ Choose **HF Data**, find **High-Frequency Data** and follow
 The screen owns handles for both composites. It updates the list's
 source, calls `refresh_visible_cells` inside `update_widget`, then
 resolves the **body** and marks it paint dirty. It checks the result
-of each operation. Compare [TODO](../../examples/todo/screens/home.rs#L187-L195),
+of each operation. Compare `Mounted::project` in [TODO](../../examples/todo/screens/home.rs),
 which first compares its input revision and records it after the refresh.
 
 Why both calls? [ListView](../../src/widgets/list_view/list_view.rs#L414-L445)

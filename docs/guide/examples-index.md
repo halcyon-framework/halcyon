@@ -25,6 +25,7 @@ Run these examples from the checkout root.
 | [command_order](../../examples/command_order.rs) | Add1, Double and Reset preserve observable per-scope order |
 | [independent_views](../../examples/independent_views.rs) | Two mounted views, explicit refresh, two readouts and determinate progress |
 | [view_form](../../examples/view_form.rs) | [Edit a draft, Submit or Clear through View](data-and-update-patterns.md#what-about-a-field-the-user-edits) |
+| [view_summary](../../examples/view_summary.rs) | [Share a keyed calculation across text and progress](data-and-update-patterns.md#share-a-computed-presentation-value) |
 | [local_commands](../../examples/local_commands.rs) | Independent counters, values-before-command and recovery after an editor readout fails |
 | [form_field](../../examples/form_field.rs) | [Validate the title at Save and keep the result while typing](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) |
 | [shipment_review](../../examples/shipment_review.rs) | [Review and reserve an editable quantity](application-structure.md#review-and-reserve-a-shipment) |
@@ -35,6 +36,7 @@ cargo run --locked --example hello_world
 cargo run --locked --example command_order
 cargo run --locked --example independent_views
 cargo run --locked --example view_form
+cargo run --locked --example view_summary
 cargo run --locked --example local_commands
 cargo run --locked --example form_field
 cargo run --locked --example shipment_review
@@ -47,7 +49,15 @@ The [three-step review](application-structure.md#keep-one-screen-while-the-user-
 goes in `src/bin/review.rs` in the separate `halcyon-counter` project.
 Run `cargo test --locked --bin review` from that project.
 
-The new `view_form` target uses the `0.300.0-beta` source checkout on
+The `view_summary` target and TODO footer use `Memoized` in the
+`0.301.0-beta` source candidate on 2026-12-29. Native default-feature
+checks on macOS arm64 cover the example, routed data and independent
+presentation changes, checked refusal and recovery and live TODO outputs.
+Run `cargo test --locked --example view_summary` and
+`cargo test --locked --example todo`. Calculation counts are not latency
+measurements, and these checks make no physical presentation claim.
+
+The earlier `view_form` qualification used the `0.300.0-beta` source checkout on
 2026-12-29, native default features (`aarch64-apple-darwin`). It is a
 complete public-import application. Its two state tests and the registered
 mounted form tests check validation, edit/command order, retained fields and

@@ -2954,6 +2954,9 @@ mod view_tests;
 #[path = "local_commands_tests/view_form_tests.rs"]
 mod view_form_tests;
 
+#[path = "local_commands_tests/view_summary_tests.rs"]
+mod view_summary_tests;
+
 #[path = "../../../examples/view_form.rs"]
 #[allow(dead_code)]
 mod view_form_example;
