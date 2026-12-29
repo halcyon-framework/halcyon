@@ -16,16 +16,33 @@ use crate::{
 ///
 /// Its natural size is zero under loose constraints. A flex parent can allocate
 /// space through tight constraints after distributing growth with the child's
-/// flex parameters. Construction does not install a grow factor: use
-/// `tree.set_flex(node, FlexParams::flexible(1.0))` after adding it to the tree.
+/// flex parameters. Configure a positive grow weight separately with
+/// [`WidgetTree::set_flex`](crate::core::widget_tree::WidgetTree::set_flex) on an added child or
+/// [`WidgetRecipe::with_flex`](crate::core::composition::WidgetRecipe::with_flex) in a recipe.
 /// The spacer paints nothing and is not hit-testable. [`Default`] creates the
 /// same spacer as [`Self::new`].
 ///
+/// For one fixed request, use [`FixedSpacer`](crate::widgets::fixed_spacer::FixedSpacer).
+/// For regular gaps between children, use [`Flex::with_spacing`](crate::widgets::flex::Flex::with_spacing).
+///
 /// # Examples
-/// ```ignore
-/// // Flex spacer between two buttons in a row
-/// let spacer = tree.add_child(row, Box::new(FlexSpacer::new()), None, 0);
-/// tree.set_flex(spacer, FlexParams::flexible(1.0));
+///
+/// This isolated tree places a spacer between two buttons and gives it a grow weight of `1.0`.
+///
+/// ```
+/// use halcyon::prelude::{Button, Flex, FlexParams, FlexSpacer, WidgetTree};
+///
+/// let mut tree = WidgetTree::new();
+/// let row = tree.create_root(Box::new(Flex::row()), None, 0);
+/// let back = tree.add_child(row, Box::new(Button::with_text("Back")), None, 0);
+/// let gap = tree.add_child(row, Box::new(FlexSpacer::new()), None, 0);
+/// let next = tree.add_child(row, Box::new(Button::with_text("Next")), None, 0);
+///
+/// assert_eq!(tree.get_flex(gap).grow, 0.0);
+/// tree.set_flex(gap, FlexParams::flexible(1.0));
+///
+/// assert_eq!(tree.children(row), [back, gap, next]);
+/// assert_eq!(tree.get_flex(gap).grow, 1.0);
 /// ```
 pub struct FlexSpacer {
     id: WidgetInternalId,

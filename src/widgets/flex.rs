@@ -126,6 +126,10 @@ impl Flex {
     }
 
     /// Sets the logical gap between adjacent children along the main axis.
+    ///
+    /// For one requested gap, use a [`FixedSpacer`](crate::widgets::fixed_spacer::FixedSpacer).
+    /// For a share of free space, give a [`FlexSpacer`](crate::widgets::flex_spacer::FlexSpacer)
+    /// a positive grow weight. A spacer is a child, so this spacing also applies beside it.
     pub fn with_spacing(mut self, spacing: f32) -> Self {
         self.spacing = spacing;
         self

@@ -17,13 +17,28 @@ use crate::{
 /// requested dimension is clamped independently, so tight parent constraints can
 /// change the result. The spacer paints nothing and does not participate in hit-testing.
 ///
-/// # Examples
-/// ```ignore
-/// // Vertical spacer in a column
-/// tree.add_child(column, Box::new(FixedSpacer::vertical(100.0)), None, 0);
+/// For regular spacing between children, use [`Flex::with_spacing`](crate::widgets::flex::Flex::with_spacing).
+/// A [`FlexSpacer`](crate::widgets::flex_spacer::FlexSpacer) with a positive grow weight can share free space.
 ///
-/// // Horizontal spacer in a row
-/// tree.add_child(row, Box::new(FixedSpacer::horizontal(50.0)), None, 0);
+/// # Examples
+///
+/// This isolated tree places a vertical spacer in a column and a horizontal spacer in its nested row.
+///
+/// ```
+/// use halcyon::prelude::{FixedSpacer, Flex, Label, WidgetTree};
+///
+/// let mut tree = WidgetTree::new();
+/// let column = tree.create_root(Box::new(Flex::column()), None, 0);
+/// let heading = tree.add_child(column, Box::new(Label::new("Details")), None, 0);
+/// let vertical = tree.add_child(column, Box::new(FixedSpacer::vertical(12.0)), None, 0);
+/// let row = tree.add_child(column, Box::new(Flex::row()), None, 0);
+///
+/// let name = tree.add_child(row, Box::new(Label::new("Status")), None, 0);
+/// let horizontal = tree.add_child(row, Box::new(FixedSpacer::horizontal(8.0)), None, 0);
+/// let value = tree.add_child(row, Box::new(Label::new("Ready")), None, 0);
+///
+/// assert_eq!(tree.children(column), [heading, vertical, row]);
+/// assert_eq!(tree.children(row), [name, horizontal, value]);
 /// ```
 pub struct FixedSpacer {
     id:     WidgetInternalId,
