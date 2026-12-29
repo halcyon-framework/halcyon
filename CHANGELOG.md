@@ -11,6 +11,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.300.0-beta] - 2026-12-29
+
+- Declare editable drafts in `View::form` with borrowed text sources, owned edit handlers and optional submit handlers. Pending values settle before commands; checked field projection preserves equal editing state and retries refused presentation without repeating application work.
+- Add a runnable Message form with explicit blank-submit validation, plus public guidance for forms and the existing explicit editor path.
+
 ## [0.299.0-beta] - 2026-12-28
 
 - Start ordinary applications in graphite Dark with flat control faces, fine physical edges and steel-blue focus cues. Explicit Light, system theme following and Button material choices remain available.

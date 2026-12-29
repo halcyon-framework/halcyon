@@ -16,7 +16,14 @@ use crate::{
 };
 use std::{any::Any, borrow::Cow, fmt::Display, mem};
 
-type Recipe<M> = dyn Fn(&mut ViewBuilder<M>);
+mod form;
+pub use form::{ViewFieldError, ViewFormBuilder, ViewTextField};
+
+enum Recipe<M> {
+    Standard(Box<dyn Fn(&mut ViewBuilder<M>)>),
+    Form(Box<dyn Fn(&mut ViewFormBuilder<M>)>),
+}
+
 type Handler<M> = Box<dyn Fn(&mut M)>;
 type TextSource<M> = Box<dyn Fn(&M) -> Cow<'static, str>>;
 type ProgressSource<M> = Box<dyn Fn(&M) -> f32>;
@@ -25,10 +32,11 @@ type CommandFailure<M> = dyn Fn(&mut M, &LocalCommandReport);
 
 /// An ordinary Screen or explicitly mounted component with owned state (SPEC-HAL-427).
 ///
-/// The recipe describes a real Flex and its children once per mount. Button
-/// activations are settled by the enclosing Screen. Each delivery, explicit
-/// refresh or offered recovery projects the current state to this view's
-/// declared outputs. Output sources are repeatable reads and may run even when
+/// The recipe describes a real Flex and its children once per mount. The
+/// enclosing Screen settles button and form-submit activations. Forms transfer
+/// pending edits before those handlers. Delivered commands, value-only transfers,
+/// explicit refresh and offered recovery project the current state to the declared
+/// fields and outputs. Output sources are repeatable reads and may run even when
 /// their effective values are already current.
 ///
 /// ```no_run
@@ -86,7 +94,7 @@ type CommandFailure<M> = dyn Fn(&mut M, &LocalCommandReport);
 /// ```
 pub struct View<M> {
     model:              M,
-    describe:           Box<Recipe<M>>,
+    describe:           Recipe<M>,
     policy:             ProjectionPolicy,
     mounted:            Option<InstalledView<M>>,
     on_mount:           Option<Box<dyn Fn(ViewNotifier)>>,
@@ -100,7 +108,7 @@ impl<M: 'static> View<M> {
     /// An output refusal leaves the readout awaiting a genuine recovery
     /// opportunity while ordinary input and command delivery can continue.
     pub fn new(model: M, describe: impl Fn(&mut ViewBuilder<M>) + 'static) -> Self {
-        Self::with_policy(model, describe, ProjectionPolicy::Readout)
+        Self::with_policy(model, Recipe::Standard(Box::new(describe)), ProjectionPolicy::Readout)
     }
 
     /// Creates a view whose output is required for subsequent input.
@@ -108,13 +116,63 @@ impl<M: 'static> View<M> {
     /// Use this policy when any output in the view is an input dependency.
     /// A refusal retains the existing required checkpoint fence until recovery.
     pub fn required(model: M, describe: impl Fn(&mut ViewBuilder<M>) + 'static) -> Self {
-        Self::with_policy(model, describe, ProjectionPolicy::Required)
+        Self::with_policy(model, Recipe::Standard(Box::new(describe)), ProjectionPolicy::Required)
     }
 
-    fn with_policy(model: M, describe: impl Fn(&mut ViewBuilder<M>) + 'static, policy: ProjectionPolicy) -> Self {
+    /// Creates an editable form with Required projection (SPEC-HAL-427 §8).
+    ///
+    /// Declare borrowed field sources and owned edit handlers once. The View
+    /// transfers pending edits before delivered commands and projects current
+    /// fields and outputs through the existing checked owners. A refusal keeps
+    /// the required input fence; recovery does not repeat edits or submission.
+    /// The description runs once per construction, not on ordinary edits.
+    ///
+    /// ```no_run
+    /// use halcyon::prelude::*;
+    ///
+    /// #[derive(Default)]
+    /// struct Message {
+    ///     draft: String,
+    ///     sent:  String,
+    /// }
+    ///
+    /// impl Message {
+    ///     fn submit(&mut self) {
+    ///         self.sent.clone_from(&self.draft);
+    ///     }
+    /// }
+    ///
+    /// fn main() {
+    ///     let editor = View::form(Message::default(), |view| {
+    ///         view.layout(Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(8.0));
+    ///         view.text("Message");
+    ///         view.text_field(|m| &m.draft, |m, text| m.draft = text).on_submit(Message::submit);
+    ///         view.button("Submit").on_click(Message::submit);
+    ///         view.button("Clear").on_click(|m| m.draft.clear());
+    ///         view.label(|m| format!("Draft: {}", m.draft));
+    ///         view.label(|m| format!("Submitted: {}", m.sent));
+    ///     });
+    ///
+    ///     App::new(AppConfig::new("Message").with_size(440.0, 360.0)).run(editor);
+    /// }
+    /// ```
+    ///
+    /// An ordinary readout builder cannot acquire an editable field.
+    ///
+    /// ```compile_fail
+    /// use halcyon::prelude::*;
+    /// let _readout = View::<String>::new(String::new(), |view| {
+    ///     view.text_field(|model| model.as_str(), |model, text| *model = text);
+    /// });
+    /// ```
+    pub fn form(model: M, describe: impl Fn(&mut ViewFormBuilder<M>) + 'static) -> Self {
+        Self::with_policy(model, Recipe::Form(Box::new(describe)), ProjectionPolicy::Required)
+    }
+
+    fn with_policy(model: M, describe: Recipe<M>, policy: ProjectionPolicy) -> Self {
         Self {
             model,
-            describe: Box::new(describe),
+            describe,
             policy,
             mounted: None,
             on_mount: None,
@@ -134,11 +192,12 @@ impl<M: 'static> View<M> {
         self
     }
 
-    /// Observes structured command, settlement and projection failures.
+    /// Observes failures reported as [`ViewError`].
     ///
-    /// An installed observer receives each failure in place of the default
+    /// An installed observer receives each ViewError in place of the default
     /// diagnostic. Otherwise the View emits an enabled tracing warning, or
-    /// reports to native stderr or the browser console. The observer receives
+    /// reports to native stderr or the browser console. Checked field write
+    /// failures use [`ViewFormBuilder::on_field_error`]. The observer receives
     /// no model or widget mutation capability.
     pub fn on_error(mut self, observer: impl Fn(&ViewError) + 'static) -> Self {
         self.on_error = Some(Box::new(observer));
@@ -189,7 +248,19 @@ impl<M: 'static> View<M> {
             layout:   Flex::column(),
             children: Vec::new(),
         };
-        (self.describe)(&mut builder);
+        let mut form = match &self.describe {
+            Recipe::Standard(describe) => {
+                describe(&mut builder);
+                None
+            }
+            Recipe::Form(describe) => {
+                let mut form = ViewFormBuilder::new(builder);
+                describe(&mut form);
+                let (declarations, mounted_form) = form.finish();
+                builder = declarations;
+                Some(mounted_form)
+            }
+        };
 
         let app = &mut *cx.app;
         let model = &self.model;
@@ -222,10 +293,18 @@ impl<M: 'static> View<M> {
                         let handle = scope.mount(widget(ProgressBar::new().with_value(source(model))).capture())?;
                         outputs.push(Output::Progress(handle, source));
                     }
+                    Declaration::Field(declaration) => {
+                        let (field, source, index) = form
+                            .as_mut()
+                            .expect("only a form recipe can declare fields")
+                            .prepare(declaration, model, &emitter, &mut handlers);
+                        let handle = scope.mount(widget(field).capture())?;
+                        outputs.push(Output::Field(handle, source, index));
+                    }
                 }
             }
 
-            Ok::<_, ViewMountError>((root, InstalledView { commands, handlers, outputs }, emitter))
+            Ok::<_, ViewMountError>((root, InstalledView { commands, handlers, outputs, form }, emitter))
         })?;
 
         self.mounted = Some(mount);
@@ -248,12 +327,28 @@ impl<M: 'static> Screen for View<M> {
         };
 
         let on_error = self.on_error.as_deref();
+        let scope = mount.commands.scope();
+        // SPEC-HAL-427 INV-427-EDIT: an invalid, repeated, suspended or blocked
+        // settlement cannot drain values before their original scope is eligible.
+        let transferred = if let Some(form) = &mut mount.form {
+            if cx.app.local_commands.validate_settlement(&scope).is_ok() && !scope.visited.get() && !scope.is_retired() && !scope.projection_outstanding() {
+                form.take_edits(&mut self.model, cx)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let mut projected = false;
         let reduce = |model: &mut M, command| {
             if let ViewCommand::Click(index) = command {
                 mount.handlers[index](model);
             }
         };
-        let project = |model: &mut M, cx: &mut ScreenContext<'_>| project_outputs(model, &mount.outputs, on_error, cx);
+        let project = |model: &mut M, cx: &mut ScreenContext<'_>| {
+            projected = true;
+            project_outputs(model, &mount.outputs, mount.form.as_ref(), on_error, cx)
+        };
         let settled = match self.policy {
             ProjectionPolicy::Readout => mount.commands.settle_readout_with(cx, &mut self.model, reduce, project),
             ProjectionPolicy::Required => mount.commands.settle_with(cx, &mut self.model, reduce, project),
@@ -268,22 +363,23 @@ impl<M: 'static> Screen for View<M> {
                 return;
             }
         };
-        if !receipt.has_failures_other_than_ineligibility() {
-            return;
-        }
-
-        diagnose(on_error, ViewError::CommandReport(receipt));
         let scope = mount.commands.scope();
-        if let Some(feedback) = &self.on_command_failure
-            && !scope.is_retired()
-        {
-            feedback(&mut self.model, &receipt);
-            // SPEC-HAL-427 INV-427-ERROR lets an outstanding refusal reach
-            // ordinary recovery. This extra pass presents only new feedback.
-            if !scope.projection_outstanding() && scope.admission().is_ok() {
-                let outcome = project_outputs(&self.model, &mount.outputs, on_error, cx);
-                scope.record_projection(self.policy, outcome);
+        let mut feedback_pending = false;
+        if receipt.has_failures_other_than_ineligibility() {
+            diagnose(on_error, ViewError::CommandReport(receipt));
+            if let Some(feedback) = &self.on_command_failure
+                && !scope.is_retired()
+            {
+                feedback(&mut self.model, &receipt);
+                feedback_pending = true;
             }
+        }
+        // SPEC-HAL-427 INV-427-FORM-PROJECTION covers a value-only transfer once, coalescing new receipt feedback.
+        // SPEC-HAL-427 INV-427-ERROR leaves outstanding output for ordinary recovery; an eligible pass can present new receipt feedback.
+        // SPEC-HAL-427 INV-427-FORM-RECOVERY forbids retrying a refused pass here.
+        if ((transferred && !projected) || feedback_pending) && !scope.projection_outstanding() && scope.admission().is_ok() {
+            let outcome = project_outputs(&self.model, &mount.outputs, mount.form.as_ref(), on_error, cx);
+            scope.record_projection(self.policy, outcome);
         }
     }
 }
@@ -441,7 +537,8 @@ pub enum ViewError {
     /// One output's checked write was refused.
     #[error("view {kind:?} output {index}: {cause}")]
     Output {
-        /// Zero-based index among the dynamic outputs in declaration order.
+        /// Zero-based index among Label and Progress outputs in declaration order.
+        /// Editable fields have their own [`ViewFieldError::index`].
         index: usize,
 
         /// The property owner's output kind.
@@ -464,20 +561,29 @@ enum Declaration<M> {
     Button(String, Handler<M>),
     Label(TextSource<M>),
     Progress(ProgressSource<M>),
+    Field(form::Field<M>),
 }
 
 enum Output<M> {
     Label(WidgetHandle<Label>, TextSource<M>),
     Progress(WidgetHandle<ProgressBar>, ProgressSource<M>),
+    Field(WidgetHandle<crate::widgets::text_field::TextField>, form::FieldSource<M>, usize),
 }
 
 struct InstalledView<M> {
     commands: LocalCommands<ViewCommand>,
     handlers: Vec<Handler<M>>,
     outputs:  Vec<Output<M>>,
+    form:     Option<form::FormMount<M>>,
 }
 
-fn project_outputs<M>(model: &M, outputs: &[Output<M>], on_error: Option<&ErrorObserver>, cx: &mut ScreenContext<'_>) -> LocalCommandProjection {
+fn project_outputs<M>(
+    model: &M,
+    outputs: &[Output<M>],
+    form: Option<&form::FormMount<M>>,
+    on_error: Option<&ErrorObserver>,
+    cx: &mut ScreenContext<'_>,
+) -> LocalCommandProjection {
     let Some(tree) = cx.tree.as_deref_mut() else {
         diagnose(on_error, ViewError::TreeUnavailable);
 
@@ -485,10 +591,18 @@ fn project_outputs<M>(model: &M, outputs: &[Output<M>], on_error: Option<&ErrorO
     };
 
     let mut outcome = LocalCommandProjection::Complete;
-    for (index, output) in outputs.iter().enumerate() {
+    let mut index = 0;
+    for output in outputs {
         let (kind, result) = match output {
             Output::Label(handle, source) => (ViewOutputKind::Label, tree.set_label_text(handle, source(model))),
             Output::Progress(handle, source) => (ViewOutputKind::Progress, tree.set_progress_value(handle, source(model))),
+            Output::Field(handle, source, field_index) => {
+                if let Err(cause) = tree.set_text_field_text(handle, source(model)) {
+                    outcome = LocalCommandProjection::Refused;
+                    form.expect("a field output belongs to its form installation").diagnose(*field_index, cause);
+                }
+                continue;
+            }
         };
 
         // SPEC-HAL-427 INV-427-RECOVER preserves both successful effects and
@@ -497,6 +611,7 @@ fn project_outputs<M>(model: &M, outputs: &[Output<M>], on_error: Option<&ErrorO
             outcome = LocalCommandProjection::Refused;
             diagnose(on_error, ViewError::Output { index, kind, cause });
         }
+        index += 1;
     }
 
     outcome
@@ -505,7 +620,13 @@ fn project_outputs<M>(model: &M, outputs: &[Output<M>], on_error: Option<&ErrorO
 fn diagnose(observer: Option<&ErrorObserver>, error: ViewError) {
     if let Some(observer) = observer {
         observer(&error);
-    } else if tracing::enabled!(target: "halcyon::core::composition::view", tracing::Level::WARN) {
+    } else {
+        report_error(&error);
+    }
+}
+
+fn report_error(error: &dyn Display) {
+    if tracing::enabled!(target: "halcyon::core::composition::view", tracing::Level::WARN) {
         tracing::warn!(target: "halcyon::core::composition::view", %error, "View operation failed");
     } else {
         // SPEC-HAL-427 INV-427-ERROR keeps reports visible when an ordinary

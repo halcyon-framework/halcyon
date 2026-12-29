@@ -256,3 +256,167 @@ additional data capture or dependence on inspection for correctness.
    Keep current-source examples, rustdoc and the connected guides aligned
    under [HAL-309](SPEC-HAL-309-Documentation-System.md) §17. Qualify the
    public consumer separately from any native display or performance claim.
+
+## 8. Editable forms in a View (2026-12-29)
+
+**Status** Adopted, additive contract. Delivery requires §8.4. This extends
+the declaration set in §3 and the work and error rules in §§5–6 for forms.
+All existing View constructors and lower-level interfaces retain their
+contracts. The value transfer and command owners identified in §2 are
+unchanged.
+
+### 8.1 Developer expression
+
+An application author knows where a draft lives, how an edit changes it,
+what submitting means and which outputs should follow. Compare the explicit
+[local editor](../../examples/local_commands.rs). The following normative
+consumer fixture expresses that workflow without application-managed slots,
+command mappings, handles or retry state. It describes the adopted API
+independently of package availability.
+
+~~~rust
+use halcyon::prelude::*;
+
+#[derive(Default)]
+struct Message {
+    draft: String,
+    sent:  String,
+}
+
+impl Message {
+    fn submit(&mut self) {
+        self.sent.clone_from(&self.draft);
+    }
+}
+
+fn main() {
+    let editor = View::form(Message::default(), |view| {
+        view.layout(Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(8.0));
+        view.text("Message");
+        view.text_field(|m| &m.draft, |m, text| m.draft = text).on_submit(Message::submit);
+        view.button("Submit").on_click(Message::submit);
+        view.button("Clear").on_click(|m| m.draft.clear());
+        view.label(|m| format!("Draft: {}", m.draft));
+        view.label(|m| format!("Submitted: {}", m.sent));
+    });
+
+    App::new(AppConfig::new("Message").with_size(440.0, 360.0)).run(editor);
+}
+~~~
+
+**REQ-427-FORM.** `View::form(model, describe)` returns the same
+`View<M>` and always selects Required for the whole instance. It uses
+the existing Screen and component paths. The reusable description receives
+a mutable `ViewFormBuilder` for M with the same layout, text, button, label
+and progress operations. Only the form builder admits editable fields.
+An ordinary readout declaration cannot acquire one, even by moving builder
+contents. Preserve the existing signatures, model bounds and exhaustive
+matches on existing public enums.
+
+`text_field(source, edit)` declares one real ordinary single-line TextField
+immediately. A borrowed source has the shape `for<'a> Fn(&'a M) -> &'a str`.
+Read it once to initialize the document and borrow again for checked
+projection. The edit function takes `&mut M` and an owned String and returns
+unit. The returned `ViewTextField` permits an optional consuming
+`on_submit(handler)` with the same application handler shape as a button.
+Omitting it keeps ordinary TextField behavior. Callables follow §3.
+Use ordinary Rust functions, methods or closures. No accessor trait,
+mandatory Clone or borrowed mutable model during projection.
+
+### 8.2 Value and command order
+
+**INV-427-EDIT.** Each form installation has its own FormBinder and one
+typed String slot per field under HAL-207's typed owned value contract.
+Only the slot's emission capability crosses into the change callback.
+Copy its borrowed logical value once to the owned payload. Use the existing
+[TextField](../../src/widgets/text_field.rs) change and submit hooks.
+Preedit, cancellation and silent projection supply no synthetic change.
+Preserve [HAL-107](SPEC-HAL-107-TextField-Editing-Substrate-Wiring-Invariants.md)
+committed IME emission and [HAL-328](SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md)
+§11.4. A submit forwards only a weak local command with a mapping identity.
+The callback argument is not a second value channel. No application
+handler runs inside either widget callback.
+
+Before consuming values, require the same eligible, live, first forwarding
+of the original scope at the current settlement checkpoint as for commands.
+An invalid context cannot drain a slot. Suspension retains pending values.
+Retirement discards that installation's work. Fresh installation reads the
+surviving application state and gets fresh slots and mappings. No writer
+or pending value migrates. The application still owns editing-session
+changes within a surviving subject under HAL-409 §§3 and 7.
+
+At the ordinary checkpoint take each slot's last pending value, if present,
+through its owning bind context. An empty string is a value. End the
+binding borrow before calling application code. Apply each transferred
+value once in field declaration order, then settle the frozen commands.
+A slot paired with a foreign binder is an internal construction invariant
+violation. Keep both private and inseparable. Never treat WrongForm as
+an empty slot. Several changes to one field can coalesce. Distinct fields
+do not displace one another. Each admitted activation retains its own
+delivery and budget. The application chooses validation and the resulting
+draft, including whether to keep or reject an edit.
+
+**INV-427-FORM-PROJECTION.** On each §5 pass project all dynamic declarations
+in order, including fields through `WidgetTree::set_text_field_text`
+(HAL-407 §14). Preserve admission for equal values, caret and selection on
+equal document bytes and ordinary silent replacement on change. Never read
+a widget back as the application draft. A required pass reconciles the
+current model, including successful peers of a previous refusal. The model
+is the source even if outside code changed a field independently. Do not
+grant other owners mutable access to the private binding.
+
+A transfer without a command or recovery pass still projects the resulting
+state once in the same checkpoint through the same required outcome owner.
+If a normal pass already covers the transfer, avoid an extra pass.
+Preserve §6's separate feedback rule for a newly failing receipt. Never use
+an edit or feedback to bypass outstanding recovery or to repeat a refused
+attempt. A pass without a local command does not create one, charge a
+command permit or fabricate an Inspector work record.
+
+### 8.3 Failure and cost
+
+**INV-427-FORM-RECOVERY.** A refused field write or refused value-only
+pass is a required refusal. Preserve the actual error, all other attempted
+outputs, the input fence, qualified tail disposition and genuine recovery
+opportunities of HAL-425F §9.4. Retry the current outputs without repeating
+a transfer, validation handler, submit or clear. No idle retry. There is
+no rollback of application effects. Keep entered values, validation
+feedback and external effects under application control.
+
+A form description may set `on_field_error` to an observer receiving
+`&ViewFieldError` without model or UI authority. The last registration
+wins. This new error exposes the zero-based field index in declaration
+order and the original WidgetAccessError as its cause. Use the same
+default diagnostic policy as §6 when no observer is supplied. Export all
+new named public types in `core::composition`. Preserve `View::on_error`
+for the existing view failures, including absent tree, and preserve the
+indices of Label and Progress among those outputs. No payload in errors.
+
+Storage is bounded by the declarations and one pending owned value per
+field. At an eligible checkpoint the form may inspect its own slots.
+No per-checkpoint payload cloning, edit history in the binding, additional
+polling of widget values or tree search. Work for a pass is linear in
+the view's dynamic declarations plus the actual source, edit and setter
+costs. Empty checkpoints without work run no application sources, edits or
+writes. Existing non-form Views acquire no binder, slots or scan of inputs.
+
+### 8.4 Required qualification
+
+1. Compile the fixture and a public example. Route text, button Submit,
+   captured Enter and Clear through the actual owners. Verify a value-only
+   update, retained identity, same-batch `ab → Clear → x` ending at `x`,
+   checked equality and application validation. Preserve the explicit editor.
+2. Exercise two fields and two independently mounted forms including
+   coalescing, wrong-context protection, peer isolation, retirement and
+   remount. Empty checkpoints and unrelated work run no sources. Check
+   that existing exhaustive consumer matches still compile and a readout
+   cannot declare an editor.
+3. Refuse an actual checked field projection after delivery and a projection
+   after a value-only change. Verify peer effects, typed error, required
+   fence, no idle retry and recovery before further input without replay.
+   Check feature-enabled Inspector behavior for real properties, commands
+   and recovery. Preserve the existing IME and editor owner tests.
+4. Connect the executable public path and lower-level alternative through
+   the current-source guide and public item documentation under HAL-309.
+   Distinguish application rejection, input admission, projection and
+   physical presentation.

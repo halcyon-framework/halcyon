@@ -24,6 +24,7 @@ Run these examples from the checkout root.
 | [hello_world](../../examples/hello_world.rs) | A View with a checked click handler and a repeated Label source |
 | [command_order](../../examples/command_order.rs) | Add1, Double and Reset preserve observable per-scope order |
 | [independent_views](../../examples/independent_views.rs) | Two mounted views, explicit refresh, two readouts and determinate progress |
+| [view_form](../../examples/view_form.rs) | [Edit a draft, Submit or Clear through View](data-and-update-patterns.md#what-about-a-field-the-user-edits) |
 | [local_commands](../../examples/local_commands.rs) | Independent counters, values-before-command and recovery after an editor readout fails |
 | [form_field](../../examples/form_field.rs) | [Validate the title at Save and keep the result while typing](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) |
 | [shipment_review](../../examples/shipment_review.rs) | [Review and reserve an editable quantity](application-structure.md#review-and-reserve-a-shipment) |
@@ -33,6 +34,7 @@ Run these examples from the checkout root.
 cargo run --locked --example hello_world
 cargo run --locked --example command_order
 cargo run --locked --example independent_views
+cargo run --locked --example view_form
 cargo run --locked --example local_commands
 cargo run --locked --example form_field
 cargo run --locked --example shipment_review
@@ -44,6 +46,15 @@ and continue through [the progressive local-command recipe](local-commands.md).
 The [three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps)
 goes in `src/bin/review.rs` in the separate `halcyon-counter` project.
 Run `cargo test --locked --bin review` from that project.
+
+The new `view_form` target uses the `0.300.0-beta` source checkout on
+2026-12-29, native default features (`aarch64-apple-darwin`). It is a
+complete public-import application. Its two state tests and the registered
+mounted form tests check validation, edit/command order, retained fields and
+required recovery. Run `cargo test --locked --example view_form` for the
+application tests. The Inspector feature has a separate owner witness;
+no window, physical keyboard or browser result is claimed here. The older
+counter/review and example records keep their own revisions below.
 
 The earlier `0.293.0-beta` route used
 `e8628c41e27af72b94fb3bf746615ff47d9b3994` for the four local-command

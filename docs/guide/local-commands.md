@@ -18,21 +18,25 @@ A click changes the count from 7 to 8. The label still says 7 because
 the view could not accept an update. What should the next attempt do?
 It should write **8**. Adding one again would invent a click.
 
-This guide shows where to put those operations. Use the
-[native 0.298.0-beta source checkout](index.md#learn-by-building).
-Run the examples from the checkout root.
+This guide shows where to put those operations. The original counter and
+readout evidence below retains its `0.298.0-beta` scope. The editable
+`View::form` path uses the current `0.300.0-beta` source checkout with native
+default features, not a registry availability claim. Run the examples from
+the checkout root; start with [Learn by building](index.md#learn-by-building).
 
 | Step | Example | What it adds |
 | --- | --- | --- |
 | 1 | [Hello World](../../examples/hello_world.rs) | A View with a click handler and a label source |
 | 2 | [Command order](../../examples/command_order.rs) | Distinct activations whose order changes the result |
 | 3 | [Independent views](../../examples/independent_views.rs) | Two mounted views, explicit refresh and determinate progress |
-| 4 | [Local commands](../../examples/local_commands.rs) | Explicit scopes and an editor's values-before-command protocol |
+| 4 | [Message form](../../examples/view_form.rs) | Editable draft, Submit, Clear and application validation through View |
+| 5 | [Local commands](../../examples/local_commands.rs) | Explicit scopes and an editor's values-before-command protocol |
 
 ~~~sh
 cargo run --locked --example hello_world
 cargo run --locked --example command_order
 cargo run --locked --example independent_views
+cargo run --locked --example view_form
 cargo run --locked --example local_commands
 ~~~
 
@@ -147,8 +151,9 @@ tracing configuration. `on_error` replaces it with the configured observer.
 For a worker's result, [application ticket admission comes before View
 refresh](background-jobs.md#update-a-declarative-readout). The notifier
 stays on the UI thread, and its mount retirement ends that capability.
-Editable input follows the [FormBinder boundary](data-and-update-patterns.md#what-about-a-field-the-user-edits)
-before Save. These are separate application responsibilities.
+An ordinary editable View uses the [form path](#editable-drafts-with-viewform)
+to transfer pending values before Submit. An explicit editor can still own
+that FormBinder boundary itself. Application result admission remains separate.
 
 The two Counter instances in [local_commands](../../examples/local_commands.rs)
 each own their count, receiver and retained output. Each binds with
@@ -170,9 +175,51 @@ closure uses the same checked write pattern as Hello World with its own
 handle and title. `settle_readout_with` borrows the state only for this call and
 requires no framework trait, `'static`, `Clone`, `Debug` or `Default` bound.
 
+### Editable drafts with View::form
+
+In [Message](../../examples/view_form.rs), `View::form` connects an owned
+draft to a real TextField, Submit and Clear. Type a message and Submit;
+Clear empties the draft while the submitted label stays unchanged. A blank
+Submit reports an application refusal. Repair the text and use captured
+Enter or Submit to accept it. Escape keeps its existing framework behavior.
+The [source and edit walkthrough](data-and-update-patterns.md#what-about-a-field-the-user-edits)
+explains the declarations and links the complete runnable source.
+
+The form always uses Required projection. It transfers pending owned field
+values before delivered commands, then updates fields and readouts through
+the checked setters. If `ab`, Clear and `x` arrive in one routed batch, Clear
+is projected before the later input; the final draft is `x`. The ordinary
+application supplies no slots, mappings, widget handles or retry state.
+
+A checked field refusal is an infrastructure failure, distinct from the
+application's blank-message rule. The form attempts the other outputs and
+keeps the existing required fence. A later genuine recovery opportunity
+reconciles all current outputs before more dependent input. It never repeats
+the edit, Submit or Clear, rolls back application state or retries on idle.
+
+Use `on_field_error` in the description to observe the zero-based field
+index and original `WidgetAccessError`. It receives a shared error only.
+`View::on_error` covers the existing View failures; `on_command_failure`
+can update model feedback once for a new failing command receipt. A field
+projection error alone does not invoke that callback. The default diagnostic
+is visible even without a tracing subscriber. Accepted input, validation,
+checked projection and physical presentation are separate results.
+
+For this `0.300.0-beta` checkout, `cargo test --locked --example view_form`
+checks the application's validation. The registered
+[mounted form tests](../../src/tests/app/local_commands_tests/view_form_tests.rs)
+exercise routed edits, commands, actual checked refusals and recovery;
+`cargo test --locked --lib --features inspector view_form` observes property
+and work records. Native owner tests do not establish physical display or
+keyboard behavior. Earlier source pins below retain their original scope.
+
+For a custom `FormField`, another editable widget or an explicit transaction,
+continue with the existing lower-level editor below. It retains its own
+handles, binding and settlement choices.
+
 ## 4. Editor values and the full projection-only protocol
 
-The same example keeps Editor on the lower-level `settle` API to show
+The [Local Commands example](../../examples/local_commands.rs) keeps Editor on the lower-level `settle` API to show
 `Command` versus `ProjectOnly` explicitly. First it takes preceding FormBinder
 output, finishes that storage borrow and applies the owned draft. Then it
 settles Submit and Clear.
@@ -386,11 +433,13 @@ keystroke uses the cleared field.
 
 ## Source and qualification boundary
 
-The source-call, notifier and worker-handoff links above were reviewed on
+The earlier readout source-call, notifier and worker-handoff links were reviewed on
 2026-12-28 at `f8d64fbfb774ea5434137f65146556d3c946545f` (`0.298.0-beta`).
 The HAL-427 qualification at `4d81d69586ac587a6b1146673e68d9837a30dc71`
 supplies the existing View routing, recovery and notifier-lifetime results.
-This explanatory update verifies source excerpts and links. The earlier
+That explanatory update verified source excerpts and links. The editable
+form addition has its own `0.300.0-beta` source qualification on 2026-12-29,
+described above; it is not included in those earlier receipts. The earlier
 explicit-command results below keep their own revisions.
 
 The examples use the **binding**

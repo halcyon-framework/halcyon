@@ -41,8 +41,9 @@ previous one. Two increments need two deliveries. Two temperatures
 sampled before the next layout may need only the latest reading. A Save
 command needs the latest editor contents **and** the fact that Save ran.
 
-Use the native `0.298.0-beta` checkout with default features for the commands
-below. The earlier comparison at `b6945ecbf40837cd08723d8a7588f087657851c2`
+The following readout examples use the native `0.298.0-beta` checkout with
+default features. The editable-form section identifies its newer source scope.
+The earlier comparison at `b6945ecbf40837cd08723d8a7588f087657851c2`
 was checked with `0.292.0-beta`.
 
 Run each program from the checkout root and close its window before
@@ -204,20 +205,76 @@ readout refresh](background-jobs.md#update-a-declarative-readout).
 
 ### What about a field the user edits?
 
-The current ViewBuilder declares a Flex layout, literal text, local buttons,
-dynamic labels and determinate progress. For editable input, follow the
-complete [Form Field example](../../examples/form_field.rs) and its
+Use `View::form` for an ordinary editable draft. The complete
+[Message form](../../examples/view_form.rs) uses the source checkout's
+`0.300.0-beta` API. Its 2026-12-29 checks used native default features on
+macOS arm64 (`aarch64-apple-darwin`); the Inspector witness separately enabled
+`inspector`. Run
+`cargo run --locked --example view_form` from the checkout root.
+This is source guidance, not a claim that this version is on the registry.
+
+`Message` owns the draft, last submitted text and status. Inside its
+`message_view` description, the field source borrows the current draft;
+the edit handler receives an owned replacement. Submit and captured Enter
+use the same application method:
+
+~~~rust
+view.text_field(|m| &m.draft, |m, text| m.draft = text).on_submit(Message::submit);
+view.button("Submit").on_click(Message::submit);
+view.button("Clear").on_click(|m| m.draft.clear());
+~~~
+
+The field is declared immediately; omitting `on_submit` keeps ordinary
+TextField behavior. The form also supports layout, literal text, buttons,
+dynamic labels and determinate progress. Its borrowed field source has
+the shape `for<'a> Fn(&'a M) -> &'a str`; unlike a Label's fixed Display
+result, it can borrow text directly from that model call. No model clone
+or widget-held model reference is needed.
+
+At eligible settlement, the form takes the last pending owned value from
+each field, ends the binding borrow, then applies edits in field order
+before delivering commands. Several edits to one field can coalesce;
+different fields have separate slots. An empty string is a value. A
+value-only edit projects once without inventing a command. An empty
+checkpoint or unrelated view's work runs no sources. The model stays the
+source if other code independently changes the mounted field.
+
+Try typing `ab`, then Submit. Both readouts show `ab`. Clear empties only
+the draft. Submit now shows **Enter a message before submitting** and keeps
+the last accepted message. Type a repaired draft and press Enter while
+the field has keyboard capture: submission accepts it. This validation is
+`Message::submit`'s application policy, distinct from input admission or
+successful presentation.
+
+`View::form` always selects Required projection. Its checked field write
+preserves caret and selection when document bytes are equal; changed text
+uses the ordinary silent replacement. A refused write still attempts peer
+outputs, retains the required input fence and reports the original cause.
+Recovery projects the current model without repeating an edit, Submit or
+Clear. Idle frames do not retry. `on_field_error` on the form description
+observes a `ViewFieldError` with the field index and original access error;
+`View::on_error` retains other failures, including a missing tree. Without
+an observer, the ordinary diagnostic is visible without tracing setup.
+See [the form's failure path](local-commands.md#editable-drafts-with-viewform).
+
+For custom field chrome, feedback attached to a `FormField`, other widget
+types or explicit editor transactions, keep the complete
+[Form Field example](../../examples/form_field.rs) and its
 [validation walkthrough](#current-source-show-validation-beside-a-retained-field).
-Its Screen owns a `FormBinder`, an owned text slot and field feedback.
-It takes preceding field values, ends that borrow, then handles Save.
-The check therefore sees the title that preceded that action.
+Its Screen owns a `FormBinder`, takes preceding values, ends that borrow
+and then handles Save. The [explicit editor](../../examples/local_commands.rs)
+also remains available; this form API does not replace those owners.
 
-`View::required` selects input dependence for the supported outputs.
-Editable-value transport and feedback stay with the form's Screen and
-FormBinder. Display sources read application state after that owner has
-accepted it.
+The editable path is governed by [HAL-427 §8](../specs/SPEC-HAL-427-Declarative-View-Composition-and-State-Projection.md#8-editable-forms-in-a-view-2026-12-29).
+Its current-source checks are `cargo test --locked --example view_form`
+and the mounted `view_form` tests in
+[the existing application owner](../../src/tests/app/local_commands_tests/view_form_tests.rs).
+These native default-feature tests cover routed edits, ordering, retained
+identity, refusal and recovery. Feature-enabled Inspector checks separately
+observe actual properties and work. These are owner tests, not physical
+keyboard, window or browser qualification.
 
-This View walkthrough was source-reviewed on 2026-12-28 at
+The earlier readout walkthrough was source-reviewed on 2026-12-28 at
 `f8d64fbfb774ea5434137f65146556d3c946545f` (`0.298.0-beta`). The HAL-427
 qualification at `4d81d69586ac587a6b1146673e68d9837a30dc71` includes
 `view_effects_follow_checked_setters_with_no_idle_or_peer_work`,
@@ -307,9 +364,10 @@ Up branch in a separate consumer. The keyboard walkthrough is manual.
 | --- | --- | --- |
 | A View's state and repeatable display output | [`View::new` or `View::required` with sources](#where-does-a-label-source-get-its-value) | Sources can compute again even when the checked result is equal. |
 | Application data published at the UI owner | [A mounted View's explicit notifier](#refresh-a-reading-shared-by-two-views) | Publish first, then request bounded refresh. Keep admission distinct from completion. |
+| An ordinary text draft, Submit and derived output | [`View::form`](#what-about-a-field-the-user-edits) | Pending owned edits apply before commands; required recovery does not repeat either. |
 | A known label or fill fraction | [A typed handle and a checked setter](#follow-one-write) | Capture a new handle when its mount changes. |
 | Ordered user operations | [Local commands](local-commands.md) | Check delivery separately from the business outcome. |
-| Editable values and a button | [Form values](#current-source-receive-owned-form-values) | Consume the field values before the dependent action. |
+| Custom fields or explicit editor transactions | [Form values](#current-source-receive-owned-form-values) | Consume the field values before the dependent action. |
 | A custom widget measuring a shared value | [`LayoutContext::watch`](../../src/core/widget/mod.rs#L230-L247) | Keep a `SignalHandle` with its creating store. Its numeric ID and type alone cannot detect another store with the same slot. |
 | A worker's reply | [Owned results and a wake](background-jobs.md) | Scope, request identity and cancellation still belong to the application. |
 | A cross-window notification | [Window communication](multi-window-editors.md) | `Screen::handle_signal` receives a routed envelope. It is separate from watching a value. |

@@ -2950,3 +2950,10 @@ fn stale_readout_does_not_excuse_missing_forwarding_or_outlive_its_anchor() {
 
 #[path = "local_commands_tests/view_tests.rs"]
 mod view_tests;
+
+#[path = "local_commands_tests/view_form_tests.rs"]
+mod view_form_tests;
+
+#[path = "../../../examples/view_form.rs"]
+#[allow(dead_code)]
+mod view_form_example;
