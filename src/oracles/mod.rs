@@ -1,13 +1,12 @@
 //! SPEC-HAL-188 Data Oracles
 //!
-//! This module contains canonical oracle implementations for the SPEC-HAL-188
-//! data adapter contract. These oracles serve as behavior references for testing
-//! and as drop-in data sources for simple use cases.
+//! These fixtures provide predictable data for tests and examples. SPEC-HAL-188
+//! supplies their design context.
 //!
 //! ## Architectural Boundary
 //!
-//! Oracles are **reference implementations** of SPEC-HAL-188 contracts. They exist
-//! to provide ground-truth behavior for testing and to serve as examples.
+//! Keep concrete oracle use at the application edge. Preserve the adapter
+//! boundary and widget snapshot consumption described in SPEC-HAL-188A.
 //!
 //! **Allowed consumers:**
 //! - Tests (`src/tests/**`, `tests/**`)
@@ -25,8 +24,9 @@
 //!
 //! ## Available Oracles
 //!
-//! - `BaselineDataOracle`: SPEC-188 §15.1 baseline oracle — synchronous, in-memory,
-//!   no permissions barriers, no failures, `Exact` extent, `Live` mode.
+//! - [`BaselineDataOracle`] is the synchronous, in-memory reference for
+//!   SPEC-HAL-188 §15.1. It reports `Exact` extent and `Live` mode. Capabilities
+//!   are permissive. Checked operations still examine row membership or token activity.
 
 mod baseline_data_oracle;
 

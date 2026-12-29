@@ -1,18 +1,11 @@
 //! SPEC-HAL-188 §15.1 Baseline In-Memory Oracle
 //!
-//! A canonical in-memory implementation that:
-//! - Satisfies all contracts in SPEC-HAL-188.
-//! - Uses synchronous, in-memory data.
-//! - Has no permissions barriers (all capabilities true).
-//! - Has no failures (no `Error` or `Denied` states).
-//! - Provides `Exact` extent.
-//! - Operates in `Live` mode.
+//! This synchronous fixture follows the normal-input baseline design. It
+//! reports `Exact` extent and `Live` mode. Its capabilities are permissive.
+//! Operations check row membership or token activity as documented.
 //!
-//! This oracle is the behavior reference for all tests.
-//!
-//! **Note:** This type is a reference oracle, not a required production dependency.
-//! Production applications should implement their own data sources against the
-//! SPEC-HAL-188 contracts. UI widgets must never depend on this concrete type.
+//! Keep this concrete oracle in tests, examples and application glue. UI widgets
+//! consume adapter-derived snapshots at the boundary described in SPEC-HAL-188A.
 //!
 //! ## Design Constraints (from SPEC-HAL-188)
 //!
@@ -20,21 +13,6 @@
 //! - Read, write, capability, invalidation are separable.
 //! - No API requires full materialization.
 //! - Virtualization works without special cases.
-//!
-//! ## Usage
-//!
-//! ```ignore
-//! use crate::oracles::BaselineDataOracle;
-//!
-//! let mut oracle = BaselineDataOracle::new();
-//! let row_id = oracle.add_row();
-//! let col_id = ColumnId::new();
-//!
-//! oracle.set_cell(row_id, col_id, CellValue::String("hello".into()));
-//!
-//! let value = oracle.read_cell(row_id, col_id);
-//! assert!(matches!(value, ValueState::Ready(_)));
-//! ```
 
 use std::collections::{HashMap, VecDeque};
 
@@ -46,8 +24,9 @@ use crate::widgets::tabular_view::{ColumnId, RowId};
 
 /// Cell read result (SPEC-HAL-188 §4).
 ///
-/// All cell reads return a `ValueState`, not a raw value.
-/// The baseline oracle always returns `Ready(value)` for valid cells.
+/// [`BaselineDataOracle::read_cell`] returns [`Self::Ready`] for stored values,
+/// including [`CellValue::Null`]. [`Self::Missing`] means the row exists and the
+/// cell is absent. An unknown row returns [`Self::Error`] with `Some(DataError::NotFound)`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValueState<T> {
     /// Value is resolved and available.
@@ -147,7 +126,9 @@ pub enum UniverseMode {
 
 /// Mutation result (SPEC-HAL-188 §7.1).
 ///
-/// The baseline oracle always returns `Applied`.
+/// [`BaselineDataOracle::mutate_cell`] returns [`Self::Rejected`] for an unknown row.
+/// For an existing row, it writes the value and queues an invalidation before
+/// returning [`Self::Applied`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum MutationResult {
     /// Mutation was applied.
@@ -185,7 +166,8 @@ impl EditToken {
 
 /// Edit request result (SPEC-HAL-188 §7.2).
 ///
-/// The baseline oracle always grants edit requests.
+/// [`BaselineDataOracle::begin_edit`] returns [`Self::Granted`] for an existing row
+/// and [`Self::Denied`] for an unknown row.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditResult {
     /// Edit granted with token.
@@ -196,7 +178,8 @@ pub enum EditResult {
 
 /// Validation result (SPEC-HAL-188 §7.2).
 ///
-/// The baseline oracle always returns `Valid`.
+/// [`BaselineDataOracle::propose`] returns [`Self::Valid`] for an active token.
+/// An inactive token returns [`Self::Invalid`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValidationResult {
     /// Value is valid.
@@ -418,21 +401,54 @@ struct ActiveEditSession {
 
 /// SPEC-HAL-188 §15.1 Baseline In-Memory Oracle.
 ///
-/// A canonical test oracle implementing all SPEC-188 contracts:
-///
-/// - **RowUniverse**: what rows exist (mode: Live, extent: Exact)
-/// - **CellReader**: cell values (always Ready)
-/// - **CellMutator**: mutations (always Applied)
-/// - **CellCapabilities**: permissions (all permissive)
-/// - **DataInvalidation**: event emission (synchronous)
-/// - **EditSession**: edit lifecycle (always granted/valid/applied)
+/// A synchronous in-memory fixture for tests, examples and application glue.
+/// Its inherent methods expose the row universe, sparse cell reads, one-shot
+/// mutations, capabilities, staged edits and an explicit invalidation sink.
+/// [`Self::capabilities`] returns permissive flags. See the individual methods
+/// for their input checks.
 ///
 /// ## Key Properties
 ///
-/// - All data access is RowId-based (no index-based APIs).
-/// - replace_rows() is the only way to change base order (triggers BaseOrderReplaced).
-/// - Invalidation events are emitted synchronously and deterministically.
-/// - No async, no futures, no threading.
+/// - [`Self::row_ids`] borrows the base row order. The extent is [`Extent::Exact`]
+///   and the universe mode is [`UniverseMode::Live`].
+/// - [`Self::add_row`] and [`Self::add_row_new`] append rows. [`Self::remove_row`]
+///   and [`Self::clear_rows`] remove rows. [`Self::replace_rows`] supplies the
+///   entire base order.
+/// - Cells use row and column IDs. Use [`Self::read_cell`] to read the cell,
+///   [`Self::mutate_cell`] for a checked write and [`Self::begin_edit`] to stage an edit.
+/// - Changes to the base row sequence queue [`InvalidationEvent::BaseOrderReplaced`].
+///   Invalidations are queued synchronously. Take them with [`Self::drain_events`].
+///
+/// # Examples
+///
+/// ```
+/// use halcyon::model::tabular::column::ColumnId;
+/// use halcyon::oracles::{BaselineDataOracle, CellValue, DataError, MutationResult, ValueState};
+///
+/// let mut oracle = BaselineDataOracle::new();
+/// let row = oracle.add_row_new();
+/// let column = ColumnId::new();
+///
+/// assert_eq!(oracle.read_cell(row, column), ValueState::Missing);
+/// oracle.set_cell(row, column, CellValue::Null);
+/// assert_eq!(oracle.read_cell(row, column), ValueState::Ready(CellValue::Null));
+///
+/// let value = CellValue::from("hello");
+/// assert_eq!(oracle.mutate_cell(row, column, value.clone()), MutationResult::Applied);
+/// assert_eq!(oracle.read_cell(row, column), ValueState::Ready(value));
+///
+/// oracle.remove_row(row);
+/// oracle.drain_events();
+/// assert_eq!(
+///     oracle.read_cell(row, column),
+///     ValueState::Error { error: Some(DataError::NotFound) }
+/// );
+/// assert!(matches!(
+///     oracle.mutate_cell(row, column, CellValue::Int(1)),
+///     MutationResult::Rejected { .. }
+/// ));
+/// assert!(oracle.drain_events().is_empty());
+/// ```
 #[allow(dead_code)]
 pub struct BaselineDataOracle {
     /// Base row order (RowId sequence).
@@ -506,10 +522,12 @@ impl BaselineDataOracle {
     // SPEC-HAL-188 §6: CellReader Contract
     // =========================================================================
 
-    /// Read a cell value.
+    /// Reads a cell by row and column (SPEC-HAL-188 §6).
     ///
-    /// SPEC-HAL-188 §6: Return type is ValueState, not raw value.
-    /// Baseline oracle always returns Ready for valid cells, Missing for absent cells.
+    /// Checks row membership first. An unknown row returns [`ValueState::Error`]
+    /// with `Some(DataError::NotFound)`. For an existing row, a stored cell
+    /// returns an owned clone in [`ValueState::Ready`], including [`CellValue::Null`].
+    /// An absent cell yields [`ValueState::Missing`].
     pub fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         // Check if row exists
         if !self.rows.contains(&row) {
@@ -529,10 +547,11 @@ impl BaselineDataOracle {
     // SPEC-HAL-188 §7.1: CellMutator Contract (Single-Shot)
     // =========================================================================
 
-    /// Mutate a cell value (single-shot).
+    /// Writes a cell in one call (SPEC-HAL-188 §7.1).
     ///
-    /// SPEC-HAL-188 §7.1: Baseline oracle always applies mutations.
-    /// Emits CellsInvalidated event.
+    /// An absent row returns [`MutationResult::Rejected`] without enqueueing an
+    /// event. For an existing row, this stores the value and queues
+    /// [`InvalidationEvent::CellsInvalidated`] before returning [`MutationResult::Applied`].
     pub fn mutate_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> MutationResult {
         if !self.rows.contains(&row) {
             return MutationResult::Rejected {
@@ -555,9 +574,41 @@ impl BaselineDataOracle {
     // SPEC-HAL-188 §7.2: EditSession Contract
     // =========================================================================
 
-    /// Begin an edit session.
+    /// Begins a staged edit (SPEC-HAL-188 §7.2).
     ///
-    /// SPEC-HAL-188 §7.2: Baseline oracle always grants edit.
+    /// An absent row returns [`EditResult::Denied`]. For an existing row,
+    /// [`EditResult::Granted`] carries a token to use on this oracle.
+    /// [`Self::propose`] replaces any previous proposal. The value stays staged
+    /// until [`Self::commit`] writes it or [`Self::cancel`] discards it.
+    /// Proposing with an inactive token returns [`ValidationResult::Invalid`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use halcyon::model::tabular::column::ColumnId;
+    /// use halcyon::oracles::{
+    ///     BaselineDataOracle, CellValue, CommitResult, EditResult, ValidationResult, ValueState,
+    /// };
+    ///
+    /// let mut oracle = BaselineDataOracle::new();
+    /// let row = oracle.add_row_new();
+    /// let column = ColumnId::new();
+    /// let EditResult::Granted { token } = oracle.begin_edit(row, column) else {
+    ///     panic!("expected an edit token for the new row");
+    /// };
+    ///
+    /// assert_eq!(oracle.propose(token, CellValue::Int(7)), ValidationResult::Valid);
+    /// assert_eq!(oracle.read_cell(row, column), ValueState::Missing);
+    /// assert_eq!(oracle.commit(token), CommitResult::Applied);
+    /// assert_eq!(oracle.read_cell(row, column), ValueState::Ready(CellValue::Int(7)));
+    /// assert!(matches!(
+    ///     oracle.propose(token, CellValue::Int(8)),
+    ///     ValidationResult::Invalid { .. }
+    /// ));
+    ///
+    /// oracle.remove_row(row);
+    /// assert!(matches!(oracle.begin_edit(row, column), EditResult::Denied { .. }));
+    /// ```
     pub fn begin_edit(&mut self, row: RowId, column: ColumnId) -> EditResult {
         if !self.rows.contains(&row) {
             return EditResult::Denied {
@@ -580,9 +631,11 @@ impl BaselineDataOracle {
         EditResult::Granted { token }
     }
 
-    /// Propose a value for validation.
+    /// Stages a value for an edit token (SPEC-HAL-188 §7.2).
     ///
-    /// SPEC-HAL-188 §7.2: Baseline oracle always returns Valid.
+    /// For an active token, this replaces the previous proposal and returns
+    /// [`ValidationResult::Valid`]. The staged value waits for [`Self::commit`].
+    /// An inactive token returns [`ValidationResult::Invalid`].
     pub fn propose(&mut self, token: EditToken, value: CellValue) -> ValidationResult {
         if let Some(session) = self.active_edits.get_mut(&token) {
             session.proposed_value = Some(value);
@@ -597,10 +650,12 @@ impl BaselineDataOracle {
         }
     }
 
-    /// Commit an edit.
+    /// Consumes an active edit session (SPEC-HAL-188 §7.2).
     ///
-    /// SPEC-HAL-188 §7.2: Baseline oracle always applies.
-    /// commit without prior propose is allowed.
+    /// If the session has a proposal, this writes the latest value and queues
+    /// [`InvalidationEvent::CellsInvalidated`]. [`CommitResult::Applied`] also
+    /// covers a session without a proposal or an inactive token. Those cases
+    /// produce no cell write or invalidation.
     pub fn commit(&mut self, token: EditToken) -> CommitResult {
         if let Some(session) = self.active_edits.remove(&token) {
             if let Some(value) = session.proposed_value {
@@ -619,9 +674,10 @@ impl BaselineDataOracle {
         }
     }
 
-    /// Cancel an edit session.
+    /// Discards an active edit session and its proposal (SPEC-HAL-188 §7.2).
     ///
-    /// SPEC-HAL-188 §7.2: Idempotent.
+    /// This leaves the stored cell and invalidation queue alone. Repeating
+    /// cancellation with the same inactive token has no effect.
     pub fn cancel(&mut self, token: EditToken) {
         self.active_edits.remove(&token);
     }
@@ -662,9 +718,10 @@ impl BaselineDataOracle {
     // Test Helper APIs
     // =========================================================================
 
-    /// Set a cell value (test helper).
+    /// Inserts a fixture cell and queues [`InvalidationEvent::CellsInvalidated`].
     ///
-    /// Emits CellsInvalidated event for the affected cell.
+    /// This helper neither checks row membership nor creates the row.
+    /// Use [`Self::mutate_cell`] for a write that checks row membership.
     pub fn set_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) {
         self.cells.insert((row, column), value);
         self.invalidation_sink.push(InvalidationEvent::CellsInvalidated {
