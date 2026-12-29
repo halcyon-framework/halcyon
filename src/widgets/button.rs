@@ -21,7 +21,7 @@ use crate::{
         layout::{Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints},
         math::{RectF, Size},
         paint::{Color, LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex},
-        paragraph::{TextAlign, TextStyle},
+        paragraph::TextAlign,
         scene_identity::SceneNodeKey,
         text_engine::{compute_control_line_height, compute_control_text_baseline_y, draw_text_debug_overlay},
         theme::Theme,
@@ -821,14 +821,6 @@ impl Button {
         (projection.facts.mark, projection.icon, caption)
     }
 
-    fn desktop_caption_style(&self, theme: &Theme) -> Option<TextStyle> {
-        if self.typography.is_none() && self.requested_appearance.is_none() {
-            theme.desktop_button_caption_style()
-        } else {
-            None
-        }
-    }
-
     fn uses_square_icon(&self, theme: &Theme) -> bool {
         self.padding.is_none() && self.requested_appearance.is_none() && theme.desktop_square_icon_button()
     }
@@ -838,7 +830,7 @@ impl Button {
         cx: &mut PaintContext,
         rect: RectF,
         text: &str,
-        font_size: f32,
+        font: crate::core::text_engine::UiText,
         typography: Option<&crate::core::paragraph::TextStyle>,
         appearance: &ResolvedButtonAppearance,
         color: Color,
@@ -867,7 +859,8 @@ impl Button {
         }
         let registered = icon.and_then(|id| cx.icon_registry.get(id));
         let mut fitted_style = typography.cloned();
-        let mut fitted_size = typography.map_or(font_size, |style| style.font_size);
+        let mut fitted_font = font;
+        fitted_font.size = typography.map_or(font.size, |style| style.font_size);
         let mut fallback = None;
         let ink_width = if registered.is_some() {
             glyph.min(available_width).min(content.height)
@@ -878,13 +871,11 @@ impl Button {
             if available_height <= 0.0 {
                 return;
             }
-            let mut run = cx
-                .text_engine
-                .shape_styled(text, fitted_style.as_ref(), fitted_size)
+            let mut run = fitted_font
+                .shape_styled(cx.text_engine, text, fitted_style.as_ref())
                 .expect("Button descriptive content");
-            let metrics = cx
-                .text_engine
-                .metrics_styled(fitted_style.as_ref(), fitted_size)
+            let metrics = fitted_font
+                .run_metrics(cx.text_engine, &run, fitted_style.as_ref())
                 .expect("Button descriptive metrics");
             let glyph_height = metrics.ascent + metrics.descent;
             let height = if self.stock_icon_inset.is_some() { glyph_height } else { run.height.max(glyph_height) };
@@ -892,19 +883,18 @@ impl Button {
                 .min(available_height / height.max(f32::MIN_POSITIVE))
                 .min(1.0);
             if scale < 1.0 {
-                let original_size = fitted_size;
-                fitted_size = (fitted_size * scale).next_down();
-                if !fitted_size.is_finite() || fitted_size <= 0.0 {
+                let original_size = fitted_font.size;
+                fitted_font.size = (fitted_font.size * scale).next_down();
+                if !fitted_font.size.is_finite() || fitted_font.size <= 0.0 {
                     return;
                 }
                 if let Some(style) = &mut fitted_style {
-                    style.font_size = fitted_size;
-                    style.cluster_gap = crate::core::text_shaper::ClusterGap::new(style.cluster_gap.value() * (fitted_size / original_size))
+                    style.font_size = fitted_font.size;
+                    style.cluster_gap = crate::core::text_shaper::ClusterGap::new(style.cluster_gap.value() * (fitted_font.size / original_size))
                         .expect("proportional validated cluster gap");
                 }
-                run = cx
-                    .text_engine
-                    .shape_styled(text, fitted_style.as_ref(), fitted_size)
+                run = fitted_font
+                    .shape_styled(cx.text_engine, text, fitted_style.as_ref())
                     .expect("Button fitted descriptive content");
             }
             let width = run.width;
@@ -934,9 +924,8 @@ impl Button {
             cx.scene
                 .push_icon(icon, x + mark_slot, content.center().y - ink_width * 0.5, ink_width, color, BUTTON_CONTENT_Z_INDEX);
         } else if let Some(run) = fallback {
-            let metrics = cx
-                .text_engine
-                .metrics_styled(fitted_style.as_ref(), fitted_size)
+            let metrics = fitted_font
+                .run_metrics(cx.text_engine, &run, fitted_style.as_ref())
                 .expect("Button fitted descriptive metrics");
             let baseline = rect.y
                 + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset)
@@ -1494,7 +1483,6 @@ impl Widget for Button {
             self.padding.is_none()
                 && self.requested_appearance.is_none()
                 && self.typography.is_none()
-                && self.text_offset_y == 0.0
                 && (self.child.is_none() || standard_child_caption)
         });
         self.stock_icon_inset = None;
@@ -1507,7 +1495,16 @@ impl Widget for Button {
         // SPEC-HAL-010: Use canonical box model
         let child_constraints = shrink_constraints(constraints, Margins::zero(), Borders::none(), layout_padding);
         let mut child_layout = None;
+        let caption_font = cx.theme.ui_value(cx.theme.typography.font_size);
         let child_size = if let Some(child_id) = self.child {
+            let font_changed = cx
+                .tree
+                .node_mut(child_id)
+                .and_then(|node| node.widget.as_any_mut().downcast_mut::<crate::widgets::label::Label>())
+                .is_some_and(|label| label.set_caption_font(crate::platform::font_manager::DesktopFont::Medium));
+            if font_changed && cx.theme.is_dark() {
+                cx.tree.mark_layout_dirty(child_id);
+            }
             // SPEC-HAL-026 §8: descend via cx.layout_child. Engine handles
             // dirty-bit clear, pre_layout, deferred_wiring, current_node,
             // cached_size, last_constraints, layout_epoch. Missing-child
@@ -1522,7 +1519,7 @@ impl Widget for Button {
 
             child_layout = Some((child_id, size));
             if standard_child_caption {
-                let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+                let metrics = caption_font.metrics(cx.text_engine);
                 Size::new(
                     size.width,
                     size.height
@@ -1533,14 +1530,11 @@ impl Widget for Button {
             }
         } else {
             // SPEC-HAL-319: Standalone button (no child) — size from stored text.
-            let font_size = cx.theme.typography.font_size;
-            let stock = self.desktop_caption_style(cx.theme);
-            let metrics = cx.text_engine.metrics_styled(stock.as_ref(), font_size).expect("Button stock font metrics");
+            let metrics = caption_font.metrics(cx.text_engine);
             let line_height = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
             if let Some(text) = self.action_content().2.or(self.text.as_deref()) {
-                let run = cx
-                    .text_engine
-                    .shape_styled(text, self.typography.as_ref().or(stock.as_ref()), font_size)
+                let run = caption_font
+                    .shape_styled(cx.text_engine, text, self.typography.as_ref())
                     .expect("UI-TYPOGRAPHY-INPUT: Button measurement failed");
                 if self.typography.is_some() {
                     Size::new(run.width, run.height)
@@ -1572,7 +1566,12 @@ impl Widget for Button {
         }
         let slots = u8::from(mark != ActionMark::None) + u8::from(icon.is_some());
         let caption_width = if self.child.is_some() {
-            caption.map_or(child_size.width, |caption| cx.text_engine.shape(caption, cx.theme.typography.font_size).width)
+            caption.map_or(child_size.width, |caption| {
+                caption_font
+                    .shape_styled(cx.text_engine, caption, self.typography.as_ref())
+                    .expect("Button action caption")
+                    .width
+            })
         } else {
             child_size.width
         };
@@ -1761,26 +1760,31 @@ impl Widget for Button {
             // Existing content paths retain their text and typography owners.
             let (mark, icon, caption) = self.action_content();
             let icon = if self.presentation == ButtonPresentation::Text { None } else { icon };
-            let label_text: Option<(String, f32, Option<crate::core::paragraph::TextStyle>)> = if let Some(text) = caption.or(self.text.as_deref()) {
-                Some((text.to_owned(), cx.theme.typography.font_size, self.typography.clone().or_else(|| self.desktop_caption_style(cx.theme))))
+            let label_text = if let Some(text) = caption.or(self.text.as_deref()) {
+                Some((text.to_owned(), cx.theme.ui_value(cx.theme.typography.font_size), self.typography.clone()))
             } else if let Some(child_id) = self.child {
                 cx.tree.node(child_id).and_then(|node| {
                     node.widget
                         .text_presentation()
-                        .map(|presentation| (presentation.text.to_string(), presentation.font_size, presentation.typography.cloned()))
+                        .map(|presentation| {
+                            let font = node.widget.as_any().downcast_ref::<crate::widgets::label::Label>().map_or(
+                                crate::core::text_engine::UiText::new(presentation.font_size, None),
+                                |label| label.caption_font(cx.theme, presentation.font_size),
+                            );
+                            (presentation.text.to_owned(), font, presentation.typography.cloned())
+                        })
                 })
             } else {
                 None
             };
 
-            if let Some((text, font_size, typography)) = label_text {
+            if let Some((text, font, typography)) = label_text {
                 if self.child.is_none() && self.presentation == ButtonPresentation::Icon {
-                    self.paint_icon_content(cx, rect, &text, font_size, typography.as_ref(), appearance, content_color);
+                    self.paint_icon_content(cx, rect, &text, font, typography.as_ref(), appearance, content_color);
                     return;
                 }
-                let run = cx
-                    .text_engine
-                    .shape_styled(&text, typography.as_ref(), font_size)
+                let run = font
+                    .shape_styled(cx.text_engine, &text, typography.as_ref())
                     .expect("UI-TYPOGRAPHY-INPUT: Button paint input failed");
                 let glyph_size = IconSize::S.logical_px();
                 let glyph_width = glyph_size + cx.theme.spacing.s;
@@ -1792,14 +1796,11 @@ impl Widget for Button {
                         TextAlign::Left => appearance.metrics().padding.left,
                         TextAlign::Right => rect.width - appearance.metrics().padding.right - content_width,
                     };
-                let metrics = cx
-                    .text_engine
-                    .metrics_styled(typography.as_ref(), font_size)
+                let metrics = font
+                    .run_metrics(cx.text_engine, &run, typography.as_ref())
                     .expect("UI-TYPOGRAPHY-INPUT: Button metrics failed");
-                let baseline_y = rect.y
-                    + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset)
-                    + self.text_offset_y;
-                let label_y = baseline_y - metrics.ascent;
+                let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
+                let label_y = baseline_y - metrics.ascent + self.text_offset_y;
                 let mark_icon = match mark {
                     ActionMark::On => Some(IconId::CHECK),
                     ActionMark::Mixed => Some(IconId::MINUS),
@@ -1815,7 +1816,7 @@ impl Widget for Button {
                     }
                 }
                 cx.text_engine.draw(&run, label_x, label_y, content_color, BUTTON_CONTENT_Z_INDEX, cx.scene);
-                draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
+                draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y + self.text_offset_y, &metrics, 100);
             }
         });
     }

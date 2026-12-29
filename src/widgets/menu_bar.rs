@@ -508,7 +508,7 @@ impl Widget for MenuBar {
         self.title_rects.clear();
         let mut cursor_x = 0.0f32;
         for title in &self.titles {
-            let run = cx.text_engine.shape(&title.label, font_size);
+            let run = cx.theme.ui_body(font_size).shape(cx.text_engine, &title.label);
             let cell_width = run.width + padding_x * 2.0;
             self.title_rects.push(RectF::new(cursor_x, 0.0, cell_width, height));
             cursor_x += cell_width;
@@ -556,7 +556,7 @@ impl Widget for MenuBar {
                 cx.scene.push_rect(abs, controls.background_hover, LAYER_CONTENT + 1, None);
             }
 
-            let run = cx.text_engine.shape(&title.label, font_size);
+            let run = cx.theme.ui_body(font_size).shape(cx.text_engine, &title.label);
             let text_x = abs.x + (abs.width - run.width) * 0.5;
             let text_y = abs.y + (abs.height - run.height) * 0.5;
             cx.scene

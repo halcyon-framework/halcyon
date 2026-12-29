@@ -868,8 +868,9 @@ impl RangeSlider {
                 .aligned_parts
                 .map_or(rect.x + track_length + geom.label_gap, |p| rect.x - p.body.x + p.label.unwrap().x);
             let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let font = theme.ui_body(font_size);
+            let run = font.shape(cx.text_engine, label_text);
+            let metrics = font.run_metrics(cx.text_engine, &run, None).expect("RangeSlider caption metrics");
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = self.aligned_parts.map_or(baseline_y - metrics.ascent, |p| rect.y + p.label.unwrap().y);
             let text_color = theme.field_caption_color(self.disabled);
@@ -911,11 +912,13 @@ impl Widget for RangeSlider {
 
         let mut total_width = track_width;
 
-        if self.label.is_some() {
-            let font_size = cx.theme.typography.font_size;
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let label_height = metrics.ascent + metrics.descent;
-            height = height.max(label_height);
+        let caption = cx.theme.ui_body(cx.theme.typography.font_size);
+        let label_run = self.label.as_deref().map(|label| caption.shape(cx.text_engine, label));
+        let label_metrics = label_run
+            .as_ref()
+            .map(|run| caption.run_metrics(cx.text_engine, run, None).expect("RangeSlider caption metrics"));
+        if let Some(metrics) = label_metrics {
+            height = height.max(metrics.ascent + metrics.descent);
         }
 
         let hit_height = height;
@@ -926,14 +929,12 @@ impl Widget for RangeSlider {
         }
         let track_hit_inset = |allocated: f32| (allocated.min(height) - hit_height).max(0.0) * 0.5;
 
-        if let Some(label_text) = &self.label {
-            let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-            total_width += geom_slider.label_gap + text_width;
+        if let Some(run) = &label_run {
+            total_width += geom_slider.label_gap + run.width;
         }
 
-        let label_requirement = self.label.as_ref().map(|text| ControlPartRequirement {
-            width: cx.text_engine.measure(text, cx.theme.typography.font_size).0,
+        let label_requirement = label_run.as_ref().map(|run| ControlPartRequirement {
+            width: run.width,
             gap:   geom_slider.label_gap,
         });
         let requirements = ControlPartsRequirements {
@@ -953,8 +954,7 @@ impl Widget for RangeSlider {
                 let size = constraints.constrain(Size::new(total_width, height));
                 let mut parts = columns.resolve(requirements, size.height);
 
-                if let Some(label) = parts.label.as_mut() {
-                    let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+                if let (Some(label), Some(metrics)) = (parts.label.as_mut(), label_metrics) {
                     label.y =
                         compute_control_text_baseline_y(size.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset) - metrics.ascent;
                     label.height = metrics.ascent + metrics.descent;

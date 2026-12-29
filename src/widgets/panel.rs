@@ -13,6 +13,7 @@ use crate::{
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
+    platform::font_manager::DesktopFont,
     utils::id::WidgetInternalId,
 };
 
@@ -370,7 +371,7 @@ impl Widget for Panel {
             let title_height = font_size + 8.0;
             let title_x = panel_rect.x + border_width + self.padding.left;
             let title_y = panel_rect.y + border_width + 4.0;
-            let title_run = cx.text_engine.shape(title, font_size);
+            let title_run = cx.theme.ui_text(font_size, DesktopFont::SemiBold).shape(cx.text_engine, title);
             cx.text_engine
                 .draw(&title_run, title_x, title_y, cx.theme.colors.typography.primary, PANEL_TITLE_TEXT_LAYER, cx.scene);
 

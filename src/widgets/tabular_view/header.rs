@@ -21,13 +21,20 @@ use super::{
 use crate::core::{
     math::RectF,
     paragraph::TextStyle,
-    text_engine::{GlyphRun, TextEngine},
+    text_engine::{GlyphRun, TextEngine, UiText},
 };
 
-/// Prefer the admitted intermediate face for a stock data caption.
-/// Preserve the existing styled request if that face cannot shape the caption.
-pub(crate) fn shape_stock_data_caption(text_engine: &mut dyn TextEngine, title: &str, stock_style: Option<&TextStyle>) -> Option<GlyphRun> {
-    let style = stock_style?;
+/// Use the actual stock Dark caption face when available. The existing
+/// intermediate and Medium requests serve Light and catalogs without Plex.
+pub(crate) fn shape_stock_data_caption(text_engine: &mut dyn TextEngine, title: &str, stock_style: Option<&UiText>) -> Option<GlyphRun> {
+    let request = *stock_style?;
+    if let Some(run) = request.try_shape_desktop(text_engine, title) {
+        return Some(run);
+    }
+
+    let style = TextStyle::default()
+        .with_size(request.size)
+        .with_weight(crate::platform::font_manager::FontWeight::Medium);
     let binding = text_engine
         .font_face_catalog()
         .and_then(|catalog| catalog.ui_caption_binding(style.cluster_gap));
@@ -36,7 +43,7 @@ pub(crate) fn shape_stock_data_caption(text_engine: &mut dyn TextEngine, title: 
     {
         return Some(run);
     }
-    text_engine.shape_styled(title, Some(style), style.font_size).ok()
+    text_engine.shape_styled(title, Some(&style), style.font_size).ok()
 }
 
 /// Header cell projection.

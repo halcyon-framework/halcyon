@@ -23,7 +23,7 @@ use crate::{
         editing::ClusterBoundary,
         paint::Color,
         paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, Run, TextStyle},
-        text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError, TextMetrics},
+        text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError, TextMetrics, UiText},
     },
     platform::font_manager::FontFaceCatalog,
 };
@@ -44,6 +44,7 @@ pub struct TextLayoutCache {
 
     // Style inputs and cached measurements.
     font_size:       f32,
+    ui_font:         Option<crate::platform::font_manager::DesktopFont>,
     color:           Color,
     content_height:  f32,
     content_width:   f32,
@@ -97,6 +98,7 @@ impl TextLayoutCache {
             cached_version: u64::MAX,
             cached_width: -1.0,
             font_size,
+            ui_font: None,
             color,
             content_height: 0.0,
             content_width: 0.0,
@@ -128,8 +130,17 @@ impl TextLayoutCache {
 
         // Resolve the primary binding and match it against the registered catalog.
         let catalog = engine.font_face_catalog();
+        let desktop = catalog.as_ref().and_then(|catalog| self.ui_text().binding(catalog));
+        let metrics = if let Some(binding) = &desktop {
+            engine.metrics_bound_text(self.font_size, binding)?
+        } else {
+            engine.metrics("", self.font_size)
+        };
         let primary = if let Some(catalog) = &catalog {
-            let binding = engine.resolve_text_style(&TextStyle::default().with_size(self.font_size))?.binding;
+            let binding = match desktop {
+                Some(binding) => binding,
+                None => engine.resolve_text_style(&TextStyle::default().with_size(self.font_size))?.binding,
+            };
             if catalog.get(binding.face().font_id()).is_none_or(|face| face.binding != *binding.face()) {
                 return Err(TextInputError::FontUnavailable);
             }
@@ -140,7 +151,6 @@ impl TextLayoutCache {
         };
 
         // Registered layout requires finite metrics and a positive line height.
-        let metrics = engine.metrics("", self.font_size);
         if catalog.is_some()
             && (![metrics.ascent, metrics.descent, metrics.line_gap, metrics.line_height]
                 .into_iter()
@@ -281,12 +291,12 @@ impl TextLayoutCache {
         };
 
         let lines = if let Some(catalog) = &catalog {
-            ParagraphLayoutEngine::try_layout_with_catalog(
-                &paragraph,
-                catalog,
-                primary.as_ref().ok_or(TextInputError::FontUnavailable)?.face().font_id(),
-                &params,
-            )?
+            let id = primary.as_ref().ok_or(TextInputError::FontUnavailable)?.face().font_id();
+            if self.ui_font.is_some() && catalog.desktop_font(id).is_some() {
+                ParagraphLayoutEngine::try_layout_with_primary(&paragraph, catalog, id, &params)?
+            } else {
+                ParagraphLayoutEngine::try_layout_with_catalog(&paragraph, catalog, id, &params)?
+            }
         } else if let Some(shaper) = text_engine.shaper() {
             ParagraphLayoutEngine::layout(&paragraph, shaper, &params)
         } else {
@@ -445,6 +455,32 @@ impl TextLayoutCache {
             self.font_size = size;
             self.cached_version = u64::MAX;
         }
+    }
+
+    pub(crate) fn set_ui_text(&mut self, request: UiText) {
+        self.set_font_size(request.size);
+        self.ui_font = request.font;
+    }
+
+    pub(crate) fn ui_text(&self) -> UiText {
+        UiText::new(self.font_size, self.ui_font)
+    }
+
+    pub(crate) fn shape_primary(&self, engine: &mut dyn TextEngine, text: &str) -> GlyphRun {
+        self.ui_text().shape(engine, text)
+    }
+
+    /// Resolve motion's verifier against the same immutable bytes used by this run.
+    pub(crate) fn shaper_for_run<'a>(&'a self, engine: &'a dyn TextEngine, run: &GlyphRun) -> Option<&'a crate::core::text_shaper::TextShaper> {
+        let face = run.binding.as_ref().map(TextBinding::face);
+        if let Some(face) = face
+            && let Some(entry) = self.cached_catalog.as_ref().and_then(|catalog| catalog.get(face.font_id()))
+            && entry.binding == *face
+        {
+            return Some(&entry.shaper);
+        }
+
+        engine.shaper()
     }
 
     /// Store the color for future layout. Cached run styles come from the last rebuild.

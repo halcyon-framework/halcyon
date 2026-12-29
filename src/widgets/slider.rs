@@ -1017,7 +1017,7 @@ impl Slider {
         let theme = cx.theme;
 
         if let (Some(label_text), Some(label_rect)) = (&self.label, self.label_rect()) {
-            let run = cx.text_engine.shape(label_text, theme.typography.font_size);
+            let run = theme.ui_body(theme.typography.font_size).shape(cx.text_engine, label_text);
             let text_color = theme.field_caption_color(self.state.disabled);
             cx.text_engine
                 .draw(&run, rect.x + label_rect.x, rect.y + label_rect.y, text_color, LAYER_CONTENT, cx.scene);
@@ -1045,11 +1045,11 @@ impl Slider {
             }
 
             if !self.value_editing && !self.value_text.is_empty() {
-                let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
-                let centered_x = value_rect.x + (value_rect.width - text_w) / 2.0;
-                let metrics = cx.text_engine.font_metrics(font_size);
+                let font = theme.ui_value(font_size);
+                let run = font.shape(cx.text_engine, &self.value_text);
+                let centered_x = value_rect.x + (value_rect.width - run.width) / 2.0;
+                let metrics = font.run_metrics(cx.text_engine, &run, None).expect("Slider value metrics");
                 let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
-                let run = cx.text_engine.shape(&self.value_text, font_size);
                 let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
                 cx.text_engine
                     .draw(&run, centered_x, baseline_y - metrics.ascent, text_color, LAYER_CONTENT + 3 + u32::from(recipe.is_some()), cx.scene);
@@ -1486,12 +1486,13 @@ impl Widget for Slider {
         self.aligned_allocation = false;
         self.cached_label_rect = self.label.as_ref().map(|label_text| {
             let font_size = cx.theme.typography.font_size;
-            let (width, _) = cx.text_engine.measure(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let font = cx.theme.ui_body(font_size);
+            let run = font.shape(cx.text_engine, label_text);
+            let metrics = font.run_metrics(cx.text_engine, &run, None).expect("Slider caption metrics");
             RectF::new(
                 geom.label_gap,
                 compute_control_text_baseline_y(0.0, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset) - metrics.ascent,
-                width,
+                run.width,
                 metrics.ascent + metrics.descent,
             )
         });
@@ -1511,7 +1512,8 @@ impl Widget for Slider {
                 } else {
                     cx.theme.typography.font_size
                 };
-                let metrics = cx.text_engine.font_metrics(font_size);
+                let font = if self.show_value { cx.theme.ui_value(font_size) } else { cx.theme.ui_body(font_size) };
+                let metrics = font.metrics(cx.text_engine);
                 let label_height = metrics.ascent + metrics.descent;
                 height = height.max(label_height);
                 if let Some(fit) = cx.theme.field_control_fit().filter(|_| self.show_value) {
@@ -1530,7 +1532,7 @@ impl Widget for Slider {
                 let padding_x = cx.theme.geometry.text_field.padding_x;
                 self.cached_font_size = font_size;
                 self.cached_text_field_padding_x = padding_x;
-                let (text_w, _) = cx.text_engine.measure(&max_text, font_size);
+                let (text_w, _) = cx.theme.ui_value(font_size).measure(cx.text_engine, &max_text);
                 let value_field_width = text_w + padding_x * 2.0;
                 value_width = value_field_width;
                 self.cached_part_width += geom.label_gap + value_field_width;
@@ -1599,7 +1601,8 @@ impl Widget for Slider {
             } else {
                 cx.theme.typography.font_size
             };
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let font = if self.show_value { cx.theme.ui_value(font_size) } else { cx.theme.ui_body(font_size) };
+            let metrics = font.metrics(cx.text_engine);
             let label_height = metrics.ascent + metrics.descent;
             height = height.max(label_height);
             if let Some(fit) = cx.theme.field_control_fit().filter(|_| self.show_value) {
@@ -1618,7 +1621,7 @@ impl Widget for Slider {
             let padding_x = cx.theme.geometry.text_field.padding_x;
             self.cached_font_size = font_size;
             self.cached_text_field_padding_x = padding_x;
-            let (text_w, _) = cx.text_engine.measure(&max_text, font_size);
+            let (text_w, _) = cx.theme.ui_value(font_size).measure(cx.text_engine, &max_text);
             let value_field_width = text_w + padding_x * 2.0;
             self.cached_part_width += geom.label_gap + value_field_width;
             total_width += geom.label_gap + value_field_width;

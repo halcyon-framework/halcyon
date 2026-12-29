@@ -247,16 +247,16 @@ impl DropdownMenu {
             cx.scene
                 .push_icon(icon, rect.x + (rect.width - size) * 0.5, rect.y + (rect.height - size) * 0.5, size, color, z);
         } else {
-            let mut font_size = cx.theme.typography.font_size;
-            let mut run = cx.text_engine.shape(&self.label, font_size);
+            let mut font = cx.theme.ui_value(cx.theme.typography.font_size);
+            let mut run = font.shape(cx.text_engine, &self.label);
             let width = (rect.width - 4.0).max(0.0);
 
             if run.width > width && run.width > 0.0 {
-                font_size *= width / run.width;
-                run = cx.text_engine.shape(&self.label, font_size);
+                font.size *= width / run.width;
+                run = font.shape(cx.text_engine, &self.label);
             }
 
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let metrics = font.run_metrics(cx.text_engine, &run, None).expect("trigger icon fallback metrics");
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
 
             cx.text_engine
@@ -376,11 +376,9 @@ impl Widget for DropdownMenu {
     /// Popup measurement does not change this trigger allocation.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let font_size = cx.theme.typography.font_size;
-        let style = cx.theme.desktop_button_caption_style();
-        let metrics = cx
-            .text_engine
-            .metrics_styled(style.as_ref(), font_size)
-            .unwrap_or_else(|_| cx.text_engine.font_metrics(font_size));
+        let font = cx.theme.ui_value(font_size);
+        let run = font.shape(cx.text_engine, &self.label);
+        let metrics = font.run_metrics(cx.text_engine, &run, None).expect("dropdown trigger metrics");
         let content_height = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
         let natural_height = cx
             .theme
@@ -1223,7 +1221,7 @@ mod tests {
                 widget_tree::WidgetTree,
             },
             model::dropdown_menu::dropdown_menu_handle,
-            platform::font_manager_text_engine::FontManagerTextEngine,
+            platform::{font_manager::DesktopFont, font_manager_text_engine::FontManagerTextEngine},
             widgets::{button::Button, screen_host::ScreenHost},
         };
 
@@ -1307,7 +1305,13 @@ mod tests {
                     let (actual_y, fitted_size) = caption(&fallback).unwrap();
                     assert!(fitted_size < theme.typography.font_size, "the actual descriptive fallback must fit this narrow trigger");
                     let mut text = FontManagerTextEngine::new();
-                    let metrics = text.font_metrics(fitted_size);
+                    let metrics = if dark {
+                        let catalog = text.font_face_catalog().unwrap();
+                        let expected = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+                        text.metrics_bound_text(fitted_size, &expected).unwrap()
+                    } else {
+                        text.font_metrics(fitted_size)
+                    };
                     let expected_y =
                         crate::core::text_engine::compute_control_text_baseline_y(narrow.height, metrics.ascent, metrics.descent, offset) - metrics.ascent;
                     assert!((actual_y - expected_y).abs() < 0.001, "fallback uses its displayed font's metrics");

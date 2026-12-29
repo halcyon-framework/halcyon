@@ -6,7 +6,7 @@ use crate::{
         paint::Color,
         widget::{Widget, WidgetDowncast},
     },
-    platform::font_manager_text_engine::FontManagerTextEngine,
+    platform::{font_manager::DesktopFont, font_manager_text_engine::FontManagerTextEngine},
     utils::id::WidgetInternalId,
     widgets::{fixed_spacer::FixedSpacer, flex::Flex, label::Label},
 };
@@ -154,9 +154,11 @@ fn hal425e_desktop_density_remeasures_mounted_controls_and_keeps_draft() {
         assert_eq!(f.published, next);
         assert_eq!(next.geometry.button.height, nominal);
         assert_eq!(next.geometry.text_field.height, nominal);
-        let style = next.desktop_button_caption_style();
-        let button_metrics = f.text.metrics_styled(style.as_ref(), next.typography.font_size).unwrap();
-        let field_metrics = f.text.font_metrics(next.typography.input_font_size);
+        let catalog = f.text.font_face_catalog().unwrap();
+        let medium = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+        let regular = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
+        let button_metrics = f.text.metrics_bound_text(next.typography.font_size, &medium).unwrap();
+        let field_metrics = f.text.metrics_bound_text(next.typography.input_font_size, &regular).unwrap();
         for metrics in [button_metrics, field_metrics] {
             let content = compute_control_line_height(next.typography.line_height, &metrics, next.typography.baseline_offset);
             assert!(content <= nominal, "the native font fits inside the {density:?} stock height");
@@ -235,27 +237,29 @@ fn hal425e_desktop_face_color_does_not_change_mounted_control_metrics() {
             assert_eq!((viewport.x, viewport.y), (7.0, 5.0));
 
             let font_size = f.published.typography.font_size;
-            let style = f.published.desktop_button_caption_style().unwrap();
-            assert_eq!(style.weight, FontWeight::Medium);
-            let tab_text = f.text.shape("Details", font_size).width;
-            let tab_medium = f.text.shape_styled("Details", Some(&style), font_size).unwrap().width;
+            let catalog = f.text.font_face_catalog().unwrap();
+            let medium = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+            assert_eq!(medium.face().weight(), FontWeight::Medium);
+            let regular = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
+            let semibold = catalog.desktop_binding(DesktopFont::SemiBold, Default::default()).unwrap();
+            let tab_text = f.text.shape_bound_text("Details", font_size, &regular).unwrap().width;
+            let tab_active = f.text.shape_bound_text("Details", font_size, &semibold).unwrap().width;
             let [icon_tab, text_tab] = f
                 .tree
                 .read_widget(&tabs_handle, |bar| [bar.primary_rect(TabId(1)).unwrap(), bar.primary_rect(TabId(2)).unwrap()])
                 .unwrap();
             assert_eq!(icon_tab, RectF::new(0.0, 0.0, font_size + 28.0, tab_height));
-            assert_eq!(text_tab, RectF::new(icon_tab.right(), 0.0, tab_text.max(tab_medium) + 28.0, tab_height));
+            assert_eq!(text_tab, RectF::new(icon_tab.right(), 0.0, tab_text.max(tab_active) + 28.0, tab_height));
 
             assert_eq!(f.tree.get_rect(icon).unwrap().size(), Size::new(height, height));
             for node in [button, field, spin] {
                 assert_eq!(f.tree.get_rect(node).unwrap().height, height);
             }
-            let caption = f.text.shape_styled("Apply", Some(&style), font_size).unwrap();
             let fragment = f.retained.local_fragment(button_owner).unwrap();
             assert!(
                 fragment
                     .iter()
-                    .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Apply" && text.binding == caption.binding))
+                    .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Apply" && text.binding.as_ref() == Some(&medium)))
             );
         }
     }
@@ -269,7 +273,6 @@ fn hal425e_desktop_face_color_does_not_change_mounted_control_metrics() {
     assert_eq!(authored.tab_padding_x(), 19.0);
     assert_eq!(authored.tab_height(), 31.0);
     assert!(!authored.desktop_square_icon_button());
-    assert!(authored.desktop_button_caption_style().is_none());
     assert!(authored.button_control_fit().is_none());
 }
 
@@ -294,10 +297,10 @@ fn hal425e_desktop_authored_fonts_and_padding_keep_actual_control_fit() {
     assert!(f.frame().scene_built);
     assert_eq!(f.tree.get_rect(button).unwrap().height, 26.0);
     assert_eq!(f.tree.get_rect(field).unwrap().height, 26.0);
-    let metrics = f
-        .text
-        .metrics_styled(theme.desktop_button_caption_style().as_ref(), theme.typography.font_size)
-        .unwrap();
+    let catalog = f.text.font_face_catalog().unwrap();
+    let medium = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+    let regular = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
+    let metrics = f.text.metrics_bound_text(theme.typography.font_size, &medium).unwrap();
     let content = compute_control_line_height(theme.typography.line_height, &metrics, theme.typography.baseline_offset);
     assert_eq!(f.tree.get_rect(padded).unwrap().height, content + 16.0);
 
@@ -306,11 +309,11 @@ fn hal425e_desktop_authored_fonts_and_padding_keep_actual_control_fit() {
     f.app.set_theme(theme.clone());
     assert!(f.publish());
     assert!(f.frame().scene_built);
-    for (node, caption, size, padding) in [
-        (button, "Apply", 32.0, theme.geometry.button.padding_y),
-        (field, "Edited value", 34.0, theme.geometry.text_field.padding_y),
+    for (node, caption, size, padding, face) in [
+        (button, "Apply", 32.0, theme.geometry.button.padding_y, &medium),
+        (field, "Edited value", 34.0, theme.geometry.text_field.padding_y, &regular),
     ] {
-        let metrics = f.text.font_metrics(size);
+        let metrics = f.text.metrics_bound_text(size, face).unwrap();
         let content = compute_control_line_height(theme.typography.line_height, &metrics, theme.typography.baseline_offset);
         assert!(content > 26.0);
         let bounds = f.tree.get_absolute_paint_rect(node).unwrap();
@@ -330,6 +333,7 @@ fn hal425e_desktop_authored_fonts_and_padding_keep_actual_control_fit() {
         let expected =
             bounds.y + compute_control_text_baseline_y(bounds.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset) - metrics.ascent;
         assert_eq!(text.font_size, size);
+        assert_eq!(text.binding.as_ref().map(|binding| binding.face()), Some(face.face()));
         assert!((text.position.y - expected).abs() < 0.001);
         assert!(text.position.y >= clip.y);
         assert!(text.position.y + metrics.ascent + metrics.descent <= clip.bottom());
@@ -353,7 +357,11 @@ fn hal425e_label_foreground_follows_publication_without_relayout() {
             let owner = f.tree.widget_id_for_node(node).unwrap();
             let bounds = f.tree.get_rect(node);
             let epoch = f.tree.node(node).unwrap().layout_epoch;
-            for theme in [Theme::dark(), Theme::light()] {
+            let mut first = Theme::light();
+            first.colors.typography.primary = Color::from_hex(0x2d4561);
+            first.colors.typography.secondary = Color::from_hex(0x47535d);
+            first.colors.typography.muted = Color::from_hex(0x5d6371);
+            for theme in [first, Theme::light()] {
                 let ink = &theme.colors.typography;
                 let expected = match role {
                     _ if overridden => literal,
@@ -379,6 +387,92 @@ fn hal425e_label_foreground_follows_publication_without_relayout() {
             }
         }
     }
+}
+
+#[test]
+fn desktop_type_retained_label_and_tabs_distinguish_face_changes_from_ink() {
+    use crate::{
+        core::paragraph::TextStyle,
+        model::tab_bar::tab_bar_sink,
+        widgets::{
+            label::LabelColorRole,
+            tab_bar::{TabBar, TabId},
+        },
+    };
+
+    let caption = "Wide caption WMWM";
+    let literal = Color::from_hex(0x9358c3);
+    let label = Label::new(caption)
+        .with_size(13.0)
+        .with_color(literal)
+        .with_color_role(LabelColorRole::Secondary);
+    let mut f = Mounted::with_label(label);
+    let parent = f.tree.children(f.root)[0];
+    let explicit = Label::new("Explicit default").with_typography(TextStyle::default().with_size(13.0)).unwrap();
+    let explicit = f.tree.add_child(parent, Box::new(explicit), None, 0);
+    let mut tabs = TabBar::new(tab_bar_sink());
+    tabs.set_tabs(&[(TabId(1), "Active title", true), (TabId(2), "Other title", true)]);
+    tabs.set_active_tab(Some(TabId(1)));
+    let tabs = f.tree.add_child(parent, Box::new(tabs), None, 0);
+    f.frame();
+    let node = f.tree.resolve_widget(&f.label).unwrap();
+    let owner = f.tree.widget_id_for_node(node).unwrap();
+    let tab_owner = f.tree.widget_id_for_node(tabs).unwrap();
+    let explicit_owner = f.tree.widget_id_for_node(explicit).unwrap();
+    let catalog = f.text.font_face_catalog().unwrap();
+    let regular = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
+    let semibold = catalog.desktop_binding(DesktopFont::SemiBold, Default::default()).unwrap();
+    let default = f.text.font_id();
+    let light_width = f.text.shape(caption, 13.0).width;
+    let dark_width = f.text.shape_bound_text(caption, 13.0, &regular).unwrap().width;
+    assert_ne!(light_width, dark_width);
+    assert_eq!(f.tree.get_rect(node).unwrap().width, light_width);
+    let epoch = f.tree.node(node).unwrap().layout_epoch;
+
+    let mut theme = Theme::dark();
+    f.app.set_theme(theme.clone());
+    assert!(f.publish());
+    assert!(f.tree.node(node).unwrap().dirty_layout);
+    assert!(f.frame().scene_built);
+    assert_eq!(f.tree.resolve_widget(&f.label), Ok(node));
+    assert!(f.tree.node(node).unwrap().layout_epoch > epoch);
+    assert_eq!(f.tree.get_rect(node).unwrap().width, dark_width);
+    let fragment = f.retained.local_fragment(owner).unwrap();
+    assert!(fragment.iter().any(|part| matches!(part, SceneNode::Text(run)
+        if run.text == caption && run.font_size == 13.0 && run.color == literal.into()
+            && run.binding.as_ref().map(|binding| binding.face()) == Some(regular.face()))));
+    let fragment = f.retained.local_fragment(explicit_owner).unwrap();
+    assert!(fragment.iter().any(|part| matches!(part, SceneNode::Text(run)
+        if run.text == "Explicit default" && run.binding.as_ref().unwrap().face().font_id() == default)));
+    let tab_epoch = f.tree.node(tabs).unwrap().layout_epoch;
+    let tab_bounds = f.tree.get_rect(tabs);
+    let label_epoch = f.tree.node(node).unwrap().layout_epoch;
+    let ink = Color::from_hex(0xa6c8cf);
+    theme.colors.typography.primary = ink;
+    theme.colors.controls.text = ink;
+    theme.colors.controls.background = Color::from_hex(0x56362c);
+    f.app.set_theme(theme);
+    assert!(f.publish());
+    assert!(!f.tree.node(tabs).unwrap().dirty_layout);
+    assert!(!f.tree.node(node).unwrap().dirty_layout);
+    assert!(f.frame().scene_built);
+    assert_eq!(f.tree.node(node).unwrap().layout_epoch, label_epoch);
+    assert_eq!(f.tree.node(tabs).unwrap().layout_epoch, tab_epoch);
+    assert_eq!(f.tree.get_rect(tabs), tab_bounds);
+    fn contains_tab(nodes: &[SceneNode], face: &crate::core::text_engine::FontFaceBinding, ink: Color) -> bool {
+        nodes.iter().any(|node| match node {
+            SceneNode::Clip(clip) => contains_tab(&clip.children, face, ink),
+            SceneNode::Text(run) => run.text == "Active title" && run.color == ink.into() && run.binding.as_ref().map(|binding| binding.face()) == Some(face),
+            _ => false,
+        })
+    }
+    assert!(contains_tab(&f.retained.local_fragment(tab_owner).unwrap(), semibold.face(), ink));
+
+    f.app.set_theme(Theme::light());
+    assert!(f.publish());
+    assert!(f.frame().scene_built);
+    assert_eq!(f.tree.resolve_widget(&f.label), Ok(node));
+    assert_eq!(f.tree.get_rect(node).unwrap().width, light_width);
 }
 
 #[test]

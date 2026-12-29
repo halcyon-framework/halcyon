@@ -114,7 +114,7 @@ impl TooltipSurface {
         let border_color = cx.theme.colors.borders.default;
         let text_color = cx.theme.colors.typography.primary;
 
-        let run = cx.text_engine.shape(text, font_size);
+        let run = cx.theme.ui_body(font_size).shape(cx.text_engine, text);
         let tooltip_width = run.width + TOOLTIP_PADDING_X * 2.0;
         let tooltip_height = run.height + TOOLTIP_PADDING_Y * 2.0;
 

@@ -20,12 +20,14 @@ use crate::{
         layout::{Constraints, LayoutResult},
         math::{RectF, Size, snap_to_physical},
         paint::{Color, ZIndex},
-        text_engine::TextEngine,
+        text_engine::{TextEngine, UiText},
         text_selection::{ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans},
+        theme::Theme,
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
     model::tooltip::TooltipPayload,
+    platform::font_manager::DesktopFont,
     utils::id::WidgetInternalId,
 };
 
@@ -60,6 +62,8 @@ struct ReadoutTypography {
 
     /// Label clip height covering both the fallback and observed line metrics.
     label_line_height: f32,
+
+    desktop: bool,
 }
 
 impl ReadoutTypography {
@@ -71,14 +75,25 @@ impl ReadoutTypography {
             label_size,
             value_size,
             label_line_height: (label_size * 1.2).ceil().max(label_size.ceil() + 2.0),
+            desktop: false,
         }
     }
 
-    fn from_text_engine(text_engine: &mut dyn TextEngine, base_font_size: f32) -> Self {
-        let mut typography = Self::from_base_font_size(base_font_size);
-        let metrics = text_engine.font_metrics(typography.label_size);
+    fn for_theme(text_engine: &mut dyn TextEngine, theme: &Theme) -> Self {
+        let mut typography = Self::from_base_font_size(theme.typography.font_size);
+        typography.desktop = theme.is_dark();
+        let metrics = typography.label_font().metrics(text_engine);
         typography.label_line_height = metrics.line_height.ceil().max(typography.label_line_height);
         typography
+    }
+
+    fn label_font(self) -> UiText {
+        UiText::new(self.label_size, self.desktop.then_some(DesktopFont::Regular))
+    }
+
+    fn value_font(self, tone: Option<StatusGridTone>) -> UiText {
+        let role = if tone == Some(StatusGridTone::Error) { DesktopFont::Bold } else { DesktopFont::Medium };
+        UiText::new(self.value_size, self.desktop.then_some(role))
     }
 
     fn label_region_height(&self) -> f32 {
@@ -107,20 +122,20 @@ pub struct ReadoutTextRegion {
     /// Full owned source text, including bytes hidden by fitting or clipping.
     text: String,
 
-    /// Font size matching this region's paint projection.
-    font_size: f32,
+    /// Face and size matching this region's paint projection.
+    font: UiText,
 
     /// Fitting policy used for both paint and text-position hit testing.
     overflow: ReadoutTextOverflow,
 }
 
 impl ReadoutTextRegion {
-    fn new(key: u64, rect: RectF, text: impl Into<String>, font_size: f32, overflow: ReadoutTextOverflow) -> Self {
+    fn new(key: u64, rect: RectF, text: impl Into<String>, font: UiText, overflow: ReadoutTextOverflow) -> Self {
         Self {
             key,
             rect,
             text: text.into(),
-            font_size,
+            font,
             overflow,
         }
     }
@@ -182,13 +197,13 @@ fn readout_text_region(
     cx: &mut PaintContext,
     rect: RectF,
     text: &str,
-    size: f32,
+    font: UiText,
     color: Color,
     overflow: ReadoutTextOverflow,
     selection: Option<&ReadOnlyTextSelection>,
 ) {
-    let fitted = fit_readout_text(cx.text_engine, text, size, rect.width, overflow);
-    let run = cx.text_engine.shape(&fitted.display, size);
+    let fitted = fit_readout_text(cx.text_engine, text, font, rect.width, overflow);
+    let run = font.shape(cx.text_engine, &fitted.display);
 
     let highlight_spans = selection
         .and_then(|sel| {
@@ -223,7 +238,7 @@ fn readout_text_region(
 }
 
 // Keep visible source-byte coverage separate from the synthetic suffix.
-fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, width: f32, overflow: ReadoutTextOverflow) -> FittedText {
+fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, font: UiText, width: f32, overflow: ReadoutTextOverflow) -> FittedText {
     // No source text is visible without positive width and nonempty content.
     if width <= 0.0 || text.is_empty() {
         return FittedText {
@@ -240,7 +255,7 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, wid
         };
     }
 
-    let full = text_engine.shape(text, size);
+    let full = font.shape(text_engine, text);
 
     // A fitting full run needs no synthetic suffix.
     if full.width <= width {
@@ -253,7 +268,7 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, wid
     let suffix = "...";
 
     // Do not emit a suffix that already exceeds the available region.
-    if text_engine.shape(suffix, size).width > width {
+    if font.shape(text_engine, suffix).width > width {
         return FittedText {
             display:    String::new(),
             source_len: 0,
@@ -271,7 +286,7 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, wid
         let source_len = boundaries[mid];
         let candidate = format!("{}{}", &text[..source_len], suffix);
 
-        if text_engine.shape(&candidate, size).width <= width {
+        if font.shape(text_engine, &candidate).width <= width {
             lo = mid;
         } else {
             hi = mid - 1;
@@ -288,8 +303,8 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, wid
 
 fn text_offset_for_region(cx: &mut EventContext<'_>, region: &ReadoutTextRegion, x: f32) -> usize {
     let local_x = (x - region.rect.x).max(0.0);
-    let fitted = fit_readout_text(cx.text_engine(), &region.text, region.font_size, region.rect.width, region.overflow);
-    let run = cx.text_engine().shape(&fitted.display, region.font_size);
+    let fitted = fit_readout_text(cx.text_engine(), &region.text, region.font, region.rect.width, region.overflow);
+    let run = region.font.shape(cx.text_engine(), &fitted.display);
     let offset = hit_test_run(&run, local_x);
 
     if offset >= fitted.source_len { region.text.len() } else { offset }
@@ -487,6 +502,8 @@ pub struct ReadoutTable {
 
     /// Last Layout allocation used to reconstruct local selection regions.
     layout_size: Size,
+    header_font: UiText,
+    cell_font:   UiText,
 }
 
 impl ReadoutTable {
@@ -502,6 +519,8 @@ impl ReadoutTable {
             active_selection_key: None,
             text_selection: ReadOnlyTextSelection::disabled(),
             layout_size: Size::zero(),
+            header_font: UiText::new(10.5, None),
+            cell_font: UiText::new(12.0, None),
         }
     }
 
@@ -561,7 +580,7 @@ impl ReadoutTable {
                 cx,
                 RectF::new(x, rect.y + 3.0, width - 4.0, header_h - 6.0),
                 &column.title,
-                10.5,
+                self.header_font,
                 colors.typography.primary,
                 self.overflow,
                 self.selection_for_key(readout_table_key(0, 0, column_index)),
@@ -587,7 +606,7 @@ impl ReadoutTable {
                     cx,
                     RectF::new(x, y + 2.0, width - 4.0, row_h - 4.0),
                     &cell.text,
-                    12.0,
+                    self.cell_font,
                     color,
                     self.overflow,
                     self.selection_for_key(readout_table_key(1, row_index, column_index)),
@@ -640,7 +659,7 @@ impl ReadoutTable {
             let key = readout_table_key(0, 0, column_index);
 
             if matches(key, text_rect) {
-                return Some(ReadoutTextRegion::new(key, text_rect, column.title.clone(), 10.5, self.overflow));
+                return Some(ReadoutTextRegion::new(key, text_rect, column.title.clone(), self.header_font, self.overflow));
             }
 
             x += width;
@@ -656,7 +675,7 @@ impl ReadoutTable {
                 let key = readout_table_key(1, row_index, column_index);
 
                 if matches(key, text_rect) {
-                    return Some(ReadoutTextRegion::new(key, text_rect, cell.text.clone(), 12.0, self.overflow));
+                    return Some(ReadoutTextRegion::new(key, text_rect, cell.text.clone(), self.cell_font, self.overflow));
                 }
 
                 x += width;
@@ -689,7 +708,9 @@ impl WidgetDowncast for ReadoutTable {
 }
 
 impl Widget for ReadoutTable {
-    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        self.header_font = if cx.theme.is_dark() { cx.theme.ui_value(12.0) } else { UiText::new(10.5, None) };
+        self.cell_font = cx.theme.ui_body(12.0);
         let height = 24.0 + self.rows.len() as f32 * 22.0 + 2.0;
         self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), height);
 
@@ -922,7 +943,7 @@ fn paint_status_grid_value(
     item_rect: RectF,
     rect: RectF,
     value: &str,
-    size: f32,
+    font: UiText,
     overflow: ReadoutTextOverflow,
     tone: Option<StatusGridTone>,
     presentation: StatusGridTonePresentation,
@@ -933,7 +954,7 @@ fn paint_status_grid_value(
             .push_rect(status_grid_tone_rect(item_rect, rect, presentation), status_grid_tone_color(cx, tone), 5, None);
     }
 
-    readout_text_region(cx, status_grid_value_text_rect(rect, tone, presentation), value, size, cx.theme.colors.typography.primary, overflow, selection);
+    readout_text_region(cx, status_grid_value_text_rect(rect, tone, presentation), value, font, cx.theme.colors.typography.primary, overflow, selection);
 }
 
 fn status_grid_cell_label_rect(cell: RectF, typography: ReadoutTypography) -> RectF {
@@ -1160,7 +1181,7 @@ impl StatusGrid {
         selection: Option<&ReadOnlyTextSelection>,
     ) {
         let columns = columns.max(1);
-        let typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+        let typography = ReadoutTypography::for_theme(cx.text_engine, cx.theme);
         let colors = &cx.theme.colors;
 
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
@@ -1189,7 +1210,7 @@ impl StatusGrid {
                 cx,
                 status_grid_cell_label_rect(cell, typography),
                 &cell_data.label,
-                typography.label_size,
+                typography.label_font(),
                 colors.typography.muted,
                 overflow,
                 label_selection,
@@ -1203,7 +1224,7 @@ impl StatusGrid {
                 cell,
                 RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0),
                 &cell_data.value,
-                typography.value_size,
+                typography.value_font(cell_data.tone),
                 overflow,
                 cell_data.tone,
                 tone_presentation,
@@ -1229,7 +1250,7 @@ impl StatusGrid {
                 cx,
                 status_grid_wide_label_rect(row_rect, typography),
                 &row.label,
-                typography.label_size,
+                typography.label_font(),
                 colors.typography.muted,
                 overflow,
                 label_selection,
@@ -1243,7 +1264,7 @@ impl StatusGrid {
                 row_rect,
                 RectF::new(row_rect.x + 94.0, row_rect.y + 2.0, row_rect.width - 101.0, 22.0),
                 &row.value,
-                typography.value_size,
+                typography.value_font(row.tone),
                 overflow,
                 row.tone,
                 tone_presentation,
@@ -1273,7 +1294,7 @@ impl StatusGrid {
                     cx,
                     RectF::new(x, metric_rect.y + 3.0, metric_w * 0.58, 18.0),
                     &metric.label,
-                    typography.label_size,
+                    typography.label_font(),
                     colors.typography.muted,
                     overflow,
                     label_selection,
@@ -1287,7 +1308,7 @@ impl StatusGrid {
                     item_rect,
                     RectF::new(x + metric_w * 0.58, metric_rect.y + 3.0, metric_w * 0.38, 18.0),
                     &metric.value,
-                    typography.value_size,
+                    typography.value_font(metric.tone),
                     overflow,
                     metric.tone,
                     tone_presentation,
@@ -1357,7 +1378,7 @@ impl WidgetDowncast for StatusGrid {
 
 impl Widget for StatusGrid {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        self.typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+        self.typography = ReadoutTypography::for_theme(cx.text_engine, cx.theme);
         self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), self.natural_height());
 
         LayoutResult::fit(self.layout_size)
@@ -1430,14 +1451,14 @@ fn status_grid_region_matching(
         let label_key = status_grid_key(0, index);
 
         if matches(label_key, label_rect) {
-            return Some(ReadoutTextRegion::new(label_key, label_rect, cell_data.label.clone(), typography.label_size, overflow));
+            return Some(ReadoutTextRegion::new(label_key, label_rect, cell_data.label.clone(), typography.label_font(), overflow));
         }
 
         let value_rect = status_grid_value_text_rect(RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0), cell_data.tone, tone_presentation);
         let value_key = status_grid_key(1, index);
 
         if matches(value_key, value_rect) {
-            return Some(ReadoutTextRegion::new(value_key, value_rect, cell_data.value.clone(), typography.value_size, overflow));
+            return Some(ReadoutTextRegion::new(value_key, value_rect, cell_data.value.clone(), typography.value_font(cell_data.tone), overflow));
         }
     }
 
@@ -1451,7 +1472,7 @@ fn status_grid_region_matching(
         let label_key = status_grid_key(2, row_index);
 
         if matches(label_key, label_rect) {
-            return Some(ReadoutTextRegion::new(label_key, label_rect, row.label.clone(), typography.label_size, overflow));
+            return Some(ReadoutTextRegion::new(label_key, label_rect, row.label.clone(), typography.label_font(), overflow));
         }
 
         let value_rect =
@@ -1459,7 +1480,7 @@ fn status_grid_region_matching(
         let value_key = status_grid_key(3, row_index);
 
         if matches(value_key, value_rect) {
-            return Some(ReadoutTextRegion::new(value_key, value_rect, row.value.clone(), typography.value_size, overflow));
+            return Some(ReadoutTextRegion::new(value_key, value_rect, row.value.clone(), typography.value_font(row.tone), overflow));
         }
 
         y = row_rect.bottom();
@@ -1477,7 +1498,7 @@ fn status_grid_region_matching(
             let label_key = status_grid_key(4, index);
 
             if matches(label_key, label_rect) {
-                return Some(ReadoutTextRegion::new(label_key, label_rect, metric.label.clone(), typography.label_size, overflow));
+                return Some(ReadoutTextRegion::new(label_key, label_rect, metric.label.clone(), typography.label_font(), overflow));
             }
 
             let value_rect =
@@ -1485,7 +1506,7 @@ fn status_grid_region_matching(
             let value_key = status_grid_key(5, index);
 
             if matches(value_key, value_rect) {
-                return Some(ReadoutTextRegion::new(value_key, value_rect, metric.value.clone(), typography.value_size, overflow));
+                return Some(ReadoutTextRegion::new(value_key, value_rect, metric.value.clone(), typography.value_font(metric.tone), overflow));
             }
         }
     }
@@ -1624,7 +1645,7 @@ impl KeyValueStrip {
     /// This does not retarget the stored Layout-based selection hit geometry.
     pub fn paint_strip(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
-        let typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+        let typography = ReadoutTypography::for_theme(cx.text_engine, cx.theme);
 
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 3);
@@ -1645,7 +1666,7 @@ impl KeyValueStrip {
                 cx,
                 RectF::new(x, y, item_w * 0.34, 18.0),
                 &item.label,
-                typography.label_size,
+                typography.label_font(),
                 colors.typography.muted,
                 self.overflow,
                 label_selection,
@@ -1658,7 +1679,7 @@ impl KeyValueStrip {
                 cx,
                 RectF::new(x + item_w * 0.34, y, item_w * 0.62, 18.0),
                 &item.value,
-                typography.value_size,
+                typography.value_font(None),
                 colors.typography.primary,
                 self.overflow,
                 value_selection,
@@ -1713,14 +1734,14 @@ fn key_value_strip_region_matching(
         let label_key = key_value_strip_key(0, index);
 
         if matches(label_key, label_rect) {
-            return Some(ReadoutTextRegion::new(label_key, label_rect, item.label.clone(), typography.label_size, overflow));
+            return Some(ReadoutTextRegion::new(label_key, label_rect, item.label.clone(), typography.label_font(), overflow));
         }
 
         let value_rect = RectF::new(x + item_w * 0.34, y, item_w * 0.62, 18.0);
         let value_key = key_value_strip_key(1, index);
 
         if matches(value_key, value_rect) {
-            return Some(ReadoutTextRegion::new(value_key, value_rect, item.value.clone(), typography.value_size, overflow));
+            return Some(ReadoutTextRegion::new(value_key, value_rect, item.value.clone(), typography.value_font(None), overflow));
         }
     }
 
@@ -1739,7 +1760,7 @@ impl WidgetDowncast for KeyValueStrip {
 
 impl Widget for KeyValueStrip {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        self.typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+        self.typography = ReadoutTypography::for_theme(cx.text_engine, cx.theme);
         self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), self.natural_height());
 
         LayoutResult::fit(self.layout_size)

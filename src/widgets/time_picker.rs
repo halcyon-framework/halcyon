@@ -394,27 +394,27 @@ impl TimePicker {
     fn paint_text_content(&self, cx: &mut PaintContext, rect: RectF, text_z: u32) {
         let t = cx.theme;
         let geom = &t.geometry.time_picker;
-        let font_size = t.typography.font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
+        let font = t.ui_value(t.typography.font_size);
+        let metrics = font.metrics(cx.text_engine);
         let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, t.typography.baseline_offset);
         let label_y = baseline_y - metrics.ascent;
 
         // Hour column text
         let hour_text = self.display_hour();
-        let hour_run = cx.text_engine.shape(&hour_text, font_size);
+        let hour_run = font.shape(cx.text_engine, &hour_text);
         let hour_x = rect.x + (geom.column_width - hour_run.width) * 0.5;
         cx.scene
             .push_text_with_backgrounds(&hour_run, hour_x, label_y, t.colors.typography.primary, vec![], text_z, None);
 
         // Colon separator (hour:minute)
-        let colon_run = cx.text_engine.shape(":", font_size);
+        let colon_run = font.shape(cx.text_engine, ":");
         let colon_x = rect.x + geom.column_width + (geom.separator_width - colon_run.width) * 0.5;
         cx.scene
             .push_text_with_backgrounds(&colon_run, colon_x, label_y, t.colors.typography.secondary, vec![], text_z, None);
 
         // Minute column text
         let minute_text = self.display_minute();
-        let minute_run = cx.text_engine.shape(&minute_text, font_size);
+        let minute_run = font.shape(cx.text_engine, &minute_text);
         let minute_x = rect.x + geom.column_width + geom.separator_width + (geom.column_width - minute_run.width) * 0.5;
         cx.scene
             .push_text_with_backgrounds(&minute_run, minute_x, label_y, t.colors.typography.primary, vec![], text_z, None);
@@ -431,7 +431,7 @@ impl TimePicker {
 
             // Second column text
             let second_text = self.display_second();
-            let second_run = cx.text_engine.shape(&second_text, font_size);
+            let second_run = font.shape(cx.text_engine, &second_text);
             let second_x = after_minute_x + geom.separator_width + (geom.column_width - second_run.width) * 0.5;
             cx.scene
                 .push_text_with_backgrounds(&second_run, second_x, label_y, t.colors.typography.primary, vec![], text_z, None);
@@ -442,7 +442,7 @@ impl TimePicker {
         // AM/PM text (if H12)
         if self.display_mode == TimeDisplayMode::H12 {
             let ampm_text = self.display_ampm();
-            let ampm_run = cx.text_engine.shape(ampm_text, font_size);
+            let ampm_run = font.shape(cx.text_engine, ampm_text);
             let ampm_x = after_minute_x + (geom.ampm_width - ampm_run.width) * 0.5;
             let ampm_color = if (cx.has_focus_cue() || cx.has_capture()) && self.focused_column == TimeColumn::AmPm {
                 t.colors.typography.primary

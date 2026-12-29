@@ -1,13 +1,9 @@
 mod graphite;
 
-use crate::{
-    core::{
-        appearance::ButtonMaterialPolicy,
-        paint::{Color, ColorStop, GradientDef, GradientKind},
-        paragraph::TextStyle,
-        style::StyleSpec,
-    },
-    platform::font_manager::FontWeight,
+use crate::core::{
+    appearance::ButtonMaterialPolicy,
+    paint::{Color, ColorStop, GradientDef, GradientKind},
+    style::StyleSpec,
 };
 
 // Density recipes supply configured logical dimensions to the existing
@@ -2603,10 +2599,6 @@ impl Theme {
         self.is_dark && self.colors.controls == graphite::controls() && self.borders.b1 == BorderSpec::default().b1
     }
 
-    pub(crate) fn desktop_button_caption_style(&self) -> Option<TextStyle> {
-        self.desktop_text_style(FontWeight::Medium)
-    }
-
     pub(crate) fn desktop_square_icon_button(&self) -> bool {
         if !self.is_dark {
             return false;
@@ -2649,13 +2641,16 @@ impl Theme {
             .filter(|_| geometry.height == self.geometry.text_field.height && geometry.button_width == graphite::STEPPER_WIDTH)
     }
 
-    pub(crate) fn desktop_text_style(&self, weight: FontWeight) -> Option<TextStyle> {
-        let size = self.typography.font_size;
-        (self.is_dark && size == graphite::desktop_typography(self.density).font_size).then(|| TextStyle {
-            font_size: size,
-            weight,
-            ..TextStyle::default()
-        })
+    pub(crate) fn ui_text(&self, size: f32, font: crate::platform::font_manager::DesktopFont) -> crate::core::text_engine::UiText {
+        crate::core::text_engine::UiText::new(size, self.is_dark.then_some(font))
+    }
+
+    pub(crate) fn ui_body(&self, size: f32) -> crate::core::text_engine::UiText {
+        self.ui_text(size, crate::platform::font_manager::DesktopFont::Regular)
+    }
+
+    pub(crate) fn ui_value(&self, size: f32) -> crate::core::text_engine::UiText {
+        self.ui_text(size, crate::platform::font_manager::DesktopFont::Medium)
     }
 
     pub(crate) fn desktop_section_ink(&self) -> Color {
@@ -3342,15 +3337,13 @@ impl Theme {
             && self.colors.typography.secondary == defaults.typography.secondary
     }
 
-    pub(crate) fn data_view_title_style(&self) -> Option<TextStyle> {
+    pub(crate) fn data_view_title_style(&self) -> Option<crate::core::text_engine::UiText> {
         let defaults = if self.is_dark { graphite::desktop_typography(self.density) } else { TypographySpec::default() };
-        (self.has_data_view_bands() && self.typography.font_size == defaults.font_size && self.typography.baseline_offset == defaults.baseline_offset).then(
-            || TextStyle {
-                font_size: self.typography.font_size,
-                weight: FontWeight::Medium,
-                ..TextStyle::default()
-            },
-        )
+        let size = if self.is_dark && self.density == DensityMode::Regular { 12.0 } else { defaults.font_size };
+        ((self.is_dark || self.has_data_view_bands())
+            && self.typography.font_size == defaults.font_size
+            && self.typography.baseline_offset == defaults.baseline_offset)
+            .then(|| self.ui_value(size))
     }
 
     pub(crate) fn data_view_band_recipe(&self) -> Option<DataViewBandRecipe> {

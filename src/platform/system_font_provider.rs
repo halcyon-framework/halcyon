@@ -309,6 +309,19 @@ pub(crate) fn load_embedded_inter_medium_475() -> Arc<Vec<u8>> {
     Arc::new(include_bytes!("../../assets/fonts/Inter/Inter-Medium475.ttf").to_vec())
 }
 
+pub(crate) fn load_desktop_font(font: super::font_manager::DesktopFont) -> Arc<Vec<u8>> {
+    use super::font_manager::DesktopFont;
+    let data: &[u8] = match font {
+        DesktopFont::Regular => include_bytes!("../../assets/fonts/IBMPlex/IBMPlexSans-Regular.ttf"),
+        DesktopFont::Medium => include_bytes!("../../assets/fonts/IBMPlex/IBMPlexSans-Medium.ttf"),
+        DesktopFont::SemiBold => include_bytes!("../../assets/fonts/IBMPlex/IBMPlexSans-SemiBold.ttf"),
+        DesktopFont::Bold => include_bytes!("../../assets/fonts/IBMPlex/IBMPlexSans-Bold.ttf"),
+        DesktopFont::Mono => include_bytes!("../../assets/fonts/IBMPlex/IBMPlexMono-Regular.ttf"),
+    };
+
+    Arc::new(data.to_vec())
+}
+
 /// Real style companions for the embedded fallback, admitted only at bootstrap.
 /// Static faces carry their actual outlines/metrics; no synthetic weight or slant.
 pub(crate) fn load_legacy_embedded_inter_styles() -> [SystemFontDescriptor; 3] {

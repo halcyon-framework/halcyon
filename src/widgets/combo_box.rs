@@ -35,7 +35,7 @@ use crate::{
         paint::{Color, FrostedGlassAppearance, LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners, ZIndex},
         paragraph::TextAlign,
         popup::{PopupInteractionPolicy, PopupWidthPolicy},
-        text_engine::{GlyphRun, TextEngine, compute_control_text_baseline_y},
+        text_engine::{GlyphRun, TextEngine, UiText, compute_control_text_baseline_y},
         theme::{ControlChromeCategory, ControlChromeState, Theme},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::{ComboPopupInputGeometry, ComboPopupScrollbar, NodeId, OverlayHitRegion},
@@ -44,6 +44,7 @@ use crate::{
         search_projection_harness::{MatchMode, ProjectionOutput, SearchProjectionHarness},
         selection_resolver::{CommitSource, CommittedValue, LegacyPrefixPreview, OptionEntry, OptionId, ResolverDecision, ResolverHandle, ResolverInput},
     },
+    platform::font_manager::DesktopFont,
     renderer::path::{Path, StrokeParams},
     utils::id::{TreeWidgetId, WidgetInternalId},
     widgets::{
@@ -106,14 +107,14 @@ impl GroupedPopupColors {
 }
 
 /// Fit an authored heading by grapheme prefix and ellipsis within its viewport.
-fn shape_group_heading(engine: &mut dyn TextEngine, title: &str, size: f32, available: f32) -> Option<GlyphRun> {
-    let full = engine.shape(title, size);
+fn shape_group_heading(engine: &mut dyn TextEngine, title: &str, font: UiText, available: f32) -> Option<GlyphRun> {
+    let full = font.shape(engine, title);
     // Keep an already fitting title intact before considering an ellipsis.
     if full.width <= available {
         return Some(full);
     }
 
-    let mut fitted = engine.shape("…", size);
+    let mut fitted = font.shape(engine, "…");
     // Even the ellipsis must fit before any grapheme-prefix search.
     if fitted.width > available {
         return None;
@@ -123,7 +124,7 @@ fn shape_group_heading(engine: &mut dyn TextEngine, title: &str, size: f32, avai
     let (mut start, mut end) = (0, ends.len());
     while start < end {
         let mid = start + (end - start) / 2;
-        let run = engine.shape(&format!("{}…", &title[..ends[mid]]), size);
+        let run = font.shape(engine, &format!("{}…", &title[..ends[mid]]));
         if run.width <= available {
             fitted = run;
             start = mid + 1;
@@ -2838,13 +2839,14 @@ impl ComboBox {
         let size = cx.theme.typography.font_size * GROUP_HEADER_FONT_SCALE;
         let padding = (cx.theme.geometry.text_field.padding_x + GROUP_HEADER_INSET).max(edge);
         let left = footer.x + padding;
-        let count = cx.text_engine.shape(&count.to_string(), size);
+        let count = cx.theme.ui_value(size).shape(cx.text_engine, &count.to_string());
         let count_x = footer.right() - padding - count.width;
         if count_x >= left {
             let center_y = footer.y + footer.height * 0.5;
             cx.scene
                 .push_text_with_backgrounds(&count, count_x, center_y - count.height * 0.5, colors.text, vec![], POPUP_TEXT_LAYER, None);
-            if let Some(title) = shape_group_heading(cx.text_engine, label, size, count_x - padding - left) {
+            let heading = cx.theme.ui_text(size, DesktopFont::SemiBold);
+            if let Some(title) = shape_group_heading(cx.text_engine, label, heading, count_x - padding - left) {
                 cx.scene
                     .push_text_with_backgrounds(&title, left, center_y - title.height * 0.5, colors.text, vec![], POPUP_TEXT_LAYER, None);
             }
@@ -3198,11 +3200,9 @@ impl ComboBox {
             cx.scene.begin_clip(text_viewport, None);
             let value = self.text_field.text();
             if !value.is_empty() {
-                let font_size = t.typography.font_size;
-                let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, t.typography.baseline_offset);
-                let text_y = baseline_y - metrics.ascent;
-                let run = cx.text_engine.shape(value, font_size);
+                let run = t.ui_body(t.typography.font_size).shape(cx.text_engine, value);
+                let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, run.ascent, run.descent, t.typography.baseline_offset);
+                let text_y = baseline_y - run.ascent;
                 cx.text_engine
                     .draw(&run, text_viewport.x, text_y, chrome.content_color, content_layer, cx.scene);
             }
@@ -3214,8 +3214,9 @@ impl ComboBox {
             if let Some(ref ghost) = self.ghost_completion {
                 let font_size = if self.text_input_enabled { t.typography.input_font_size } else { t.typography.font_size };
                 let text_padding = t.geometry.text_field.padding_x;
-                let input_run = cx.text_engine.shape(self.text_field.text(), font_size);
-                let ghost_run = cx.text_engine.shape(ghost, font_size);
+                let font = t.ui_body(font_size);
+                let input_run = font.shape(cx.text_engine, self.text_field.text());
+                let ghost_run = font.shape(cx.text_engine, ghost);
                 let ghost_x = text_rect.x + text_padding + input_run.width;
                 let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
                 if marks.is_some() {
@@ -3324,7 +3325,7 @@ impl Widget for ComboBox {
             .theme
             .field_control_fit()
             .filter(|_| cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone);
-        let metrics = cx.text_engine.font_metrics(cx.theme.typography.input_font_size);
+        let metrics = cx.theme.ui_body(cx.theme.typography.input_font_size).metrics(cx.text_engine);
         let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
         let height = stock_fit.map_or(line_height + 2.0 * geom.padding_y, |fit| fit.natural_height(line_height));
         let inset = |height| stock_fit.map_or(geom.padding_y, |fit| fit.inset(height, line_height));
@@ -3360,6 +3361,8 @@ impl Widget for ComboBox {
         // for Flex measurement — Flex grow can expand it further.
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let font_size = cx.theme.typography.font_size;
+        let font = cx.theme.ui_body(font_size);
+        let heading = cx.theme.ui_text(font_size * GROUP_HEADER_FONT_SCALE, DesktopFont::SemiBold);
 
         let rich = self
             .snapshot
@@ -3370,7 +3373,7 @@ impl Widget for ComboBox {
             let mut widest = 0.0_f32;
             let mut measurements = Vec::with_capacity(self.snapshot.items.len());
             for (index, (_, label)) in self.snapshot.items.iter().enumerate() {
-                let label_width = cx.text_engine.measure(label, font_size).0;
+                let label_width = font.measure(cx.text_engine, label).0;
                 let measurement = presentations
                     .get(index)
                     .map(|presentation| MeasuredChoiceItem::measure(presentation, label_width, cx.text_engine, cx.theme));
@@ -3384,14 +3387,14 @@ impl Widget for ComboBox {
             self.snapshot
                 .items
                 .iter()
-                .map(|(_, label)| cx.text_engine.measure(label, font_size).0)
+                .map(|(_, label)| font.measure(cx.text_engine, label).0)
                 .fold(0.0_f32, f32::max)
         };
         let widest_option_width = self.snapshot.groups.as_ref().map_or(widest_item, |groups| {
             groups
                 .boundaries()
                 .iter()
-                .map(|(_, title)| cx.text_engine.measure(title, font_size * GROUP_HEADER_FONT_SCALE).0 + GROUP_HEADER_INSET)
+                .map(|(_, title)| heading.measure(cx.text_engine, title).0 + GROUP_HEADER_INSET)
                 .fold(widest_item + GROUP_ITEM_INSET, f32::max)
         });
 
@@ -3399,7 +3402,7 @@ impl Widget for ComboBox {
         let input_text = self.text_field.text();
         let input_width = if !input_text.is_empty() {
             let input_font_size = if self.text_input_enabled { self.input_font_size } else { font_size };
-            let (w, _) = cx.text_engine.measure(input_text, input_font_size);
+            let (w, _) = cx.theme.ui_body(input_font_size).measure(cx.text_engine, input_text);
             w
         } else {
             0.0
@@ -3684,11 +3687,13 @@ impl Widget for ComboBox {
                 (presentation, measured, content, slots)
             });
 
+            let font = cx.theme.ui_body(font_size);
             let run = if heading.is_some() {
                 let available = text_viewport.map_or(0.0, |viewport| viewport.right() - text_x);
-                shape_group_heading(cx.text_engine, label, font_size * GROUP_HEADER_FONT_SCALE, available)
+                let heading_font = cx.theme.ui_text(font_size * GROUP_HEADER_FONT_SCALE, DesktopFont::SemiBold);
+                shape_group_heading(cx.text_engine, label, heading_font, available)
             } else {
-                Some(cx.text_engine.shape(label, font_size))
+                Some(font.shape(cx.text_engine, label))
             };
 
             // Text-background quads currently carry only rectangular scissors.
@@ -3747,8 +3752,8 @@ impl Widget for ComboBox {
             // Match highlight: background span on the matched substring
             if let Some(&(m_off, m_len)) = item_index.and_then(|item| self.snapshot.match_ranges.get(item)) {
                 if m_len > 0 && m_off + m_len <= label.len() && label.is_char_boundary(m_off) && label.is_char_boundary(m_off + m_len) {
-                    let prefix_run = cx.text_engine.shape(&label[..m_off], font_size);
-                    let match_run = cx.text_engine.shape(&label[m_off..m_off + m_len], font_size);
+                    let prefix_run = font.shape(cx.text_engine, &label[..m_off]);
+                    let match_run = font.shape(cx.text_engine, &label[m_off..m_off + m_len]);
                     let match_x = text_x + prefix_run.width;
                     let match_width = row_text_viewport.map_or(match_run.width, |viewport| match_run.width.min((viewport.right() - match_x).max(0.0)));
                     cx.scene

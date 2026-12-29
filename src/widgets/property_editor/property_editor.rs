@@ -611,7 +611,7 @@ impl Widget for PropertyEditor {
                 // SPEC-HAL-092 §8A: canonical baseline placement. Header
                 // height differs from row height but the rule is the same
                 // — use ascent+descent, not run.height.
-                let metrics = cx.text_engine.font_metrics(font_size);
+                let metrics = if theme.is_dark() { run.metrics() } else { cx.text_engine.font_metrics(font_size) };
                 let baseline_y = rect.y + compute_control_text_baseline_y(header_h, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                 let text_y = baseline_y - if title_style.is_some() { run.ascent } else { metrics.ascent };
                 let text_x = visual_x + text_padding;

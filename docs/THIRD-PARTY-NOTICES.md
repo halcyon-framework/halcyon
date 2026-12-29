@@ -21,6 +21,7 @@ and notices. The project license does not replace those terms.
 The font collections use the SIL Open Font License 1.1. Their copyright
 and license notices are included with the original assets:
 
+- [IBM Plex](../assets/fonts/IBMPlex/LICENSE.txt)
 - [Inter](../assets/fonts/Inter/Inter-LICENSE.txt)
 - [Noto](../assets/fonts/Noto/Noto-LICENSE.txt)
 - [Onest](../assets/fonts/Onest/OFL.txt)

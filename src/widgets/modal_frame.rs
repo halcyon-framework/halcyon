@@ -13,10 +13,11 @@ use crate::{
         layout::{Constraints, LayoutResult},
         math::{RectF, Size},
         paint::{Color, ColorStop, GradientDef, GradientKind, RoundedCorners, ShadowMode},
-        text_engine::TextEngine,
+        text_engine::{TextEngine, UiText},
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
+    platform::font_manager::DesktopFont,
     utils::id::WidgetInternalId,
 };
 
@@ -99,7 +100,7 @@ pub(crate) struct HeadingLayout {
 /// Whitespace-delimited words are packed with one space; oversized tokens split at
 /// grapheme boundaries. A single oversized grapheme can still exceed the width.
 /// Empty input yields no lines; nonempty input preserves its paragraph boundaries.
-pub(crate) fn wrap_text(engine: &mut dyn TextEngine, text: &str, size: f32, width: f32) -> Vec<String> {
+pub(crate) fn wrap_text(engine: &mut dyn TextEngine, text: &str, font: UiText, width: f32) -> Vec<String> {
     let mut lines = Vec::new();
 
     if text.is_empty() {
@@ -110,7 +111,7 @@ pub(crate) fn wrap_text(engine: &mut dyn TextEngine, text: &str, size: f32, widt
         let mut line = String::new();
         for word in paragraph.split_whitespace() {
             let candidate = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if engine.measure(&candidate, size).0 <= width {
+            if font.measure(engine, &candidate).0 <= width {
                 line = candidate;
                 continue;
             }
@@ -122,7 +123,7 @@ pub(crate) fn wrap_text(engine: &mut dyn TextEngine, text: &str, size: f32, widt
 
             for grapheme in word.graphemes(true) {
                 let candidate = format!("{line}{grapheme}");
-                if !line.is_empty() && engine.measure(&candidate, size).0 > width {
+                if !line.is_empty() && font.measure(engine, &candidate).0 > width {
                     lines.push(std::mem::take(&mut line));
                 }
 
@@ -137,10 +138,10 @@ pub(crate) fn wrap_text(engine: &mut dyn TextEngine, text: &str, size: f32, widt
 
 /// Wraps the heading beside any configured icon reservation and measures its height.
 /// Icon presence is configuration, not a registry lookup; missing definitions do not remove that reservation.
-pub(crate) fn measure_heading(engine: &mut dyn TextEngine, title: &str, font_size: f32, width: f32, has_icon: bool) -> HeadingLayout {
+pub(crate) fn measure_heading(engine: &mut dyn TextEngine, title: &str, font: UiText, width: f32, has_icon: bool) -> HeadingLayout {
     let text_offset = if has_icon { (ICON_SIZE + ICON_GAP).min(width) } else { 0.0 };
-    let lines = wrap_text(engine, title, font_size, (width - text_offset).max(0.0));
-    let line_height = engine.measure("Ag", font_size).1;
+    let lines = wrap_text(engine, title, font, (width - text_offset).max(0.0));
+    let line_height = font.measure(engine, "Ag").1;
     let height = (lines.len() as f32 * line_height).max(if has_icon { HEADING_HEIGHT } else { 0.0 });
 
     HeadingLayout {
@@ -205,11 +206,11 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
             .push_icon(definition, card.x + metrics.padding, card.y + metrics.padding + (heading.height - ICON_SIZE) * 0.5, ICON_SIZE, color, base + 5);
     }
 
-    let font_size = cx.theme.typography.font_size + 3.0;
+    let font = cx.theme.ui_text(cx.theme.typography.font_size + 3.0, DesktopFont::SemiBold);
     let title_height = heading.lines.len() as f32 * heading.line_height;
 
     for (i, line) in heading.lines.iter().enumerate() {
-        let run = cx.text_engine.shape(line, font_size);
+        let run = font.shape(cx.text_engine, line);
         cx.text_engine.draw(
             &run,
             card.x + metrics.padding + heading.text_offset,
@@ -282,7 +283,8 @@ impl Widget for ModalFrame {
             CARD_WIDTH + 2.0 * VIEWPORT_MARGIN
         };
         let metrics = CardMetrics::for_viewport(width);
-        let heading = measure_heading(cx.text_engine, &self.title, cx.theme.typography.font_size + 3.0, metrics.content_width, self.icon.is_some());
+        let font = cx.theme.ui_text(cx.theme.typography.font_size + 3.0, DesktopFont::SemiBold);
+        let heading = measure_heading(cx.text_engine, &self.title, font, metrics.content_width, self.icon.is_some());
         let remaining = (constraints.max_height - 2.0 * VIEWPORT_MARGIN - 2.0 * metrics.padding - heading.height - CONTENT_GAP).max(0.0);
 
         let body_size = cx.layout_child(*body, Constraints::new(metrics.content_width, metrics.content_width, 0.0, remaining));
@@ -403,7 +405,7 @@ mod tests {
     fn shared_wrapping_keeps_graphemes_and_bounds_overlong_tokens() {
         let mut text = FontManagerTextEngine::new();
         let value = "e\u{301}".repeat(40);
-        let lines = wrap_text(&mut text, &value, 14.0, 70.0);
+        let lines = wrap_text(&mut text, &value, UiText::new(14.0, None), 70.0);
         assert!(lines.len() > 1);
         assert_eq!(lines.concat(), value);
         for line in &lines {

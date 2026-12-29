@@ -2118,7 +2118,10 @@ fn composite_editor_numeric_router_commits_preserve_callbacks_and_capture_policy
 
 #[test]
 fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
-    use crate::core::{event::TouchPhase, scene::SceneNode, text_engine::TextEngine};
+    use crate::{
+        core::{event::TouchPhase, scene::SceneNode, text_engine::TextEngine},
+        platform::font_manager::DesktopFont,
+    };
 
     fn value_x(nodes: &[SceneNode], value: &str) -> Option<f32> {
         nodes.iter().find_map(|node| match node {
@@ -2181,7 +2184,13 @@ fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
     f.frame();
     let idle = f.retained.local_fragment(host).unwrap();
     let idle_x = value_x(&idle, "7").unwrap();
-    let width = f.text.measure("7", f.app.context.theme.typography.input_font_size).0;
+    let catalog = f.text.font_face_catalog().unwrap();
+    let medium = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+    let width = f
+        .text
+        .shape_bound_text("7", f.app.context.theme.typography.input_font_size, &medium)
+        .unwrap()
+        .width;
     assert!((idle_x + width - (field.right() - 7.0)).abs() < 0.001);
     assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
     f.batch(
@@ -2237,7 +2246,12 @@ fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
         assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
 
         let field = f.tree.get_absolute_paint_rect(editor).unwrap();
-        let width = f.text.measure("42", published.typography.input_font_size).0;
+        let size = published.typography.input_font_size;
+        let width = if published.is_dark() {
+            f.text.shape_bound_text("42", size, &medium).unwrap().width
+        } else {
+            f.text.measure("42", size).0
+        };
         let expected = if trailing {
             assert_eq!(field.x, f.rect().x);
             field.right() - 7.0 - width

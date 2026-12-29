@@ -23,12 +23,14 @@ use crate::{
         math::{RectF, Size},
         paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan, ZIndex},
         sliding_window::SlidingWindow,
+        text_engine::UiText,
         text_selection::{find_word_boundaries, hit_test_run, x_for_offset},
         widget::{EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, UpdateContext, Widget, WidgetDowncast},
         widget_tree::{NodeId, OverlayHitRegion},
     },
     engines::virtualization::VirtualizationEngine,
     model::tabular::row_heights::RowHeights,
+    platform::font_manager::DesktopFont,
     utils::id::{TreeWidgetId, WidgetInternalId},
     widgets::scroll_area::ScrollArea,
 };
@@ -492,6 +494,7 @@ pub(crate) struct ConsoleState {
     // Live entry count is ring-bounded; config values remain raw.
     pub lines:  SlidingWindow<ConsoleLine>,
     pub config: ConsoleConfig,
+    text_font:  UiText,
 
     // The container stores viewport geometry; ScrollArea supplies settled vertical offset.
     pub scroll_y:   f32,
@@ -535,6 +538,7 @@ impl ConsoleState {
 
         Self {
             lines: SlidingWindow::new(capacity),
+            text_font: UiText::new(config.font_size, None),
             config,
             scroll_y: 0.0,
             viewport_h: 0.0,
@@ -835,16 +839,16 @@ impl Console {
     }
 
     /// Exact hit-test for wrap mode: collect visible lines, compute exact Y walk.
-    /// Returns (content_x, content_y, font_size, is_wrap, entry_index, entry_top_y, line).
+    /// Returns the content coordinates, settled font, wrap state and hit entry.
     fn hit_test_at(
         &self,
         local_pos: (f32, f32),
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
-    ) -> (f32, f32, f32, bool, usize, f32, Option<ConsoleLine>) {
+    ) -> (f32, f32, UiText, bool, usize, f32, Option<ConsoleLine>) {
         let state = self.state.borrow();
         let content_x = local_pos.0 + state.scroll_x - state.config.padding_left;
         let content_y = local_pos.1 + state.scroll_y;
-        let font_size = state.config.font_size;
+        let font = state.text_font;
         let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
         let row_h = state.config.row_height;
         let line_count = state.effective_line_count();
@@ -860,7 +864,7 @@ impl Console {
                 Some(snap) => snap.get(ei).cloned(),
                 None => state.lines.get(ei).cloned(),
             };
-            return (content_x, content_y, font_size, is_wrap, ei, entry_top_y, line);
+            return (content_x, content_y, font, is_wrap, ei, entry_top_y, line);
         }
 
         // Wrap mode: collect visible lines, drop state, walk with exact heights.
@@ -882,12 +886,11 @@ impl Console {
 
         drop(state);
 
-        let (ei, entry_top_y) =
-            entry_index_from_y_exact(content_y, line_count, true, row_h, visible_range, &visible_lines, available_width, font_size, text_engine);
+        let (ei, entry_top_y) = entry_index_from_y_exact(content_y, line_count, true, row_h, visible_range, &visible_lines, available_width, font, text_engine);
 
         let line = visible_lines.iter().find(|(idx, _)| *idx == ei).map(|(_, l)| l.clone());
 
-        (content_x, content_y, font_size, is_wrap, ei, entry_top_y, line)
+        (content_x, content_y, font, is_wrap, ei, entry_top_y, line)
     }
 
     /// Stores raw `size`, sets row height to `ceil(size + 4)` and resets width/height geometry.
@@ -898,6 +901,7 @@ impl Console {
     pub fn set_font_size(&self, size: f32) {
         let mut state = self.state.borrow_mut();
         state.config.font_size = size;
+        state.text_font.size = size;
         state.config.row_height = (size + 4.0).ceil();
         state.topology_stamp += 1;
         state.max_content_width = 0.0;
@@ -929,7 +933,7 @@ fn entry_index_from_y_exact(
     visible_range: (usize, usize, f32),
     visible_lines: &[(usize, ConsoleLine)],
     available_width: f32,
-    font_size: f32,
+    font: UiText,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> (usize, f32) {
     if line_count == 0 {
@@ -947,7 +951,7 @@ fn entry_index_from_y_exact(
     let mut y = first_y_offset;
 
     for (idx, line) in visible_lines {
-        let wrapped = compute_wrapped_lines(line, available_width, font_size, text_engine);
+        let wrapped = compute_wrapped_lines(line, available_width, font, text_engine);
         let exact_h = wrapped.len().max(1) as f32 * fixed_row_height;
 
         if content_y < y + exact_h {
@@ -1041,14 +1045,14 @@ fn cached_shape_width(
     r#gen: u64,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
     text: &str,
-    font_size: f32,
+    font: UiText,
 ) -> f32 {
     if let Some(entry) = cache.get_mut(text) {
         entry.r#gen = r#gen;
         return entry.run.width;
     }
 
-    let run = text_engine.shape(text, font_size);
+    let run = font.shape(text_engine, text);
     let width = run.width;
     cache.insert(text.to_string(), CachedConsoleRun { run, r#gen });
     width
@@ -1060,14 +1064,14 @@ fn cached_shape(
     r#gen: u64,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
     text: &str,
-    font_size: f32,
+    font: UiText,
 ) -> crate::core::text_engine::GlyphRun {
     if let Some(entry) = cache.get_mut(text) {
         entry.r#gen = r#gen;
         return entry.run.clone();
     }
 
-    let run = text_engine.shape(text, font_size);
+    let run = font.shape(text_engine, text);
     cache.insert(text.to_string(), CachedConsoleRun { run: run.clone(), r#gen });
     run
 }
@@ -1076,18 +1080,18 @@ fn cached_shape(
 fn compute_wrapped_lines(
     line: &ConsoleLine,
     available_width: f32,
-    font_size: f32,
+    font: UiText,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> Vec<WrappedLine> {
     let mut throwaway = std::collections::HashMap::new();
-    compute_wrapped_lines_cached(line, available_width, font_size, text_engine, &mut throwaway, 0)
+    compute_wrapped_lines_cached(line, available_width, font, text_engine, &mut throwaway, 0)
 }
 
 // Shared wrap algorithm: measure words/whitespace through the exact-text shape cache.
 fn compute_wrapped_lines_cached(
     line: &ConsoleLine,
     available_width: f32,
-    font_size: f32,
+    font: UiText,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
     cache: &mut std::collections::HashMap<String, CachedConsoleRun>,
     r#gen: u64,
@@ -1106,7 +1110,7 @@ fn compute_wrapped_lines_cached(
 
             if word_end > 0 {
                 let word = &remaining[..word_end];
-                let word_width = cached_shape_width(cache, r#gen, text_engine, word, font_size);
+                let word_width = cached_shape_width(cache, r#gen, text_engine, word, font);
 
                 if x > 0.0 && x + word_width > available_width {
                     lines.push(std::mem::replace(&mut current_line, WrappedLine { segments: Vec::new() }));
@@ -1133,7 +1137,7 @@ fn compute_wrapped_lines_cached(
 
             if ws_end > 0 {
                 let ws = &remaining[..ws_end];
-                let ws_width = cached_shape_width(cache, r#gen, text_engine, ws, font_size);
+                let ws_width = cached_shape_width(cache, r#gen, text_engine, ws, font);
 
                 current_line.segments.push(WrappedSegment {
                     span_index: span_idx,
@@ -1173,20 +1177,20 @@ fn console_scene_run(text: &str, width: f32, font_size: f32, metrics: crate::cor
 fn cached_wrapped_lines(
     line: &ConsoleLine,
     available_width: f32,
-    font_size: f32,
+    font: UiText,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
     shape_cache: &mut std::collections::HashMap<String, CachedConsoleRun>,
     wrap_cache: &mut std::collections::HashMap<ConsoleWrapCacheKey, CachedWrappedConsoleLine>,
     r#gen: u64,
 ) -> Vec<WrappedLine> {
-    let key = console_wrap_cache_key(line, available_width, font_size);
+    let key = console_wrap_cache_key(line, available_width, font.size);
 
     if let Some(entry) = wrap_cache.get_mut(&key) {
         entry.r#gen = r#gen;
         return entry.lines.clone();
     }
 
-    let lines = compute_wrapped_lines_cached(line, available_width, font_size, text_engine, shape_cache, r#gen);
+    let lines = compute_wrapped_lines_cached(line, available_width, font, text_engine, shape_cache, r#gen);
     wrap_cache.insert(key, CachedWrappedConsoleLine { lines: lines.clone(), r#gen });
     lines
 }
@@ -1198,10 +1202,10 @@ fn byte_offset_in_wrapped_entry(
     within_entry_y: f32,
     available_width: f32,
     base_line_height: f32,
-    font_size: f32,
+    font: UiText,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> usize {
-    let wrapped = compute_wrapped_lines(line, available_width, font_size, text_engine);
+    let wrapped = compute_wrapped_lines(line, available_width, font, text_engine);
     let target_line = (within_entry_y / base_line_height).floor().max(0.0) as usize;
     let target_line = target_line.min(wrapped.len().saturating_sub(1));
 
@@ -1226,7 +1230,7 @@ fn byte_offset_in_wrapped_entry(
         if content_x < seg.x_offset + seg.width {
             let local_x = content_x - seg.x_offset;
             let seg_text = &line.spans[seg.span_index].text[seg.byte_start..seg.byte_end];
-            let run = text_engine.shape(seg_text, font_size);
+            let run = font.shape(text_engine, seg_text);
             let off = hit_test_run(&run, local_x);
             return span_byte_starts[seg.span_index] + seg.byte_start + off;
         }
@@ -1270,7 +1274,7 @@ impl Widget for Console {
     /// content geometry before child Layout, then detects manual scroll before changing
     /// tail targets. Manual review clones the live window; push observation and pending
     /// tail/horizontal-reset requests retain their existing one-shot ordering.
-    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let w = constraints.max_width;
 
         // Store viewport height for ConsoleBody's visible range computation.
@@ -1286,7 +1290,13 @@ impl Widget for Console {
         // collapse the scroll target to 0).
         let wrap_width_changed = {
             let mut state = self.state.borrow_mut();
-            let width_changed = state.config.overflow == ConsoleOverflowMode::Wrap && (state.viewport_w - w).abs() > 0.5;
+            let font = cx.theme.ui_text(state.config.font_size, DesktopFont::Mono);
+            let font_changed = state.text_font != font;
+            if font_changed {
+                state.text_font = font;
+                state.max_content_width = 0.0;
+            }
+            let width_changed = state.config.overflow == ConsoleOverflowMode::Wrap && (font_changed || (state.viewport_w - w).abs() > 0.5);
 
             if constraints.max_height.is_finite() && constraints.max_height > 0.0 {
                 state.viewport_h = constraints.max_height;
@@ -1316,9 +1326,9 @@ impl Widget for Console {
 
         if self.pending_scroll_to_bottom || (content_changed && !self.manual_scroll) || wrap_geometry_changed {
             if let Some(sa_id) = self.scroll_area_id {
-                _cx.tree.mark_layout_dirty(sa_id);
-                for child_id in _cx.tree.children(sa_id) {
-                    _cx.tree.mark_layout_dirty(child_id);
+                cx.tree.mark_layout_dirty(sa_id);
+                for child_id in cx.tree.children(sa_id) {
+                    cx.tree.mark_layout_dirty(child_id);
                 }
             }
         }
@@ -1326,8 +1336,8 @@ impl Widget for Console {
         // Layout ScrollArea child.
         if !children.is_empty() {
             let body_constraints = Constraints::new(w, w, h, h);
-            _cx.layout_child(children[0], body_constraints);
-            _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
+            cx.layout_child(children[0], body_constraints);
+            cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
         }
 
         // Auto-scroll needs a viewport height. `h` is the CACHED viewport (kept
@@ -1347,7 +1357,7 @@ impl Widget for Console {
         // Skip manual detection while a pending tail request will replace stale targets.
         if !self.pending_scroll_to_bottom {
             if let Some(sa_id) = self.scroll_area_id {
-                if let Some(node) = _cx.tree.node(sa_id) {
+                if let Some(node) = cx.tree.node(sa_id) {
                     if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                         let target_y = sa.target_scroll_y();
                         self.state.borrow_mut().scroll_x = sa.target_scroll_x();
@@ -1436,7 +1446,7 @@ impl Widget for Console {
 
             // Execute scroll.
             if let Some(sa_id) = self.scroll_area_id {
-                if let Some(node) = _cx.tree.node_mut(sa_id) {
+                if let Some(node) = cx.tree.node_mut(sa_id) {
                     if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
                         if do_horizontal_reset {
                             sa.scroll_to(0.0, target);
@@ -1591,7 +1601,7 @@ impl Widget for Console {
 
                 // 2. Selection start (Selectable, primary button).
                 if is_selectable && pe.button == Some(PointerButton::Primary) {
-                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
+                    let (content_x, cy_val, font, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                     let byte_offset = if let Some(ref line) = line {
                         if is_wrap {
@@ -1601,13 +1611,13 @@ impl Widget for Console {
                             let base_lh = state.config.row_height;
                             drop(state);
 
-                            byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
+                            byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font, _cx.text_engine())
                         } else {
                             let mut cum_x = 0.0_f32;
                             let mut cum_bytes = 0_usize;
                             let mut found = None;
                             for span in &line.spans {
-                                let run = _cx.text_engine().shape(&span.text, font_size);
+                                let run = font.shape(_cx.text_engine(), &span.text);
 
                                 if content_x < cum_x + run.width {
                                     let off = hit_test_run(&run, content_x - cum_x);
@@ -1675,7 +1685,7 @@ impl Widget for Console {
                     return false;
                 }
 
-                let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
+                let (content_x, cy_val, font, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                 if let Some(ref line) = line {
                     let full_text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
@@ -1687,13 +1697,13 @@ impl Widget for Console {
                         let base_lh = state.config.row_height;
                         drop(state);
 
-                        byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
+                        byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font, _cx.text_engine())
                     } else {
                         let mut cum_x = 0.0_f32;
                         let mut cum_bytes = 0_usize;
                         let mut found = full_text.len();
                         for span in &line.spans {
-                            let run = _cx.text_engine().shape(&span.text, font_size);
+                            let run = font.shape(_cx.text_engine(), &span.text);
 
                             if content_x < cum_x + run.width {
                                 found = cum_bytes + hit_test_run(&run, content_x - cum_x);
@@ -1772,7 +1782,7 @@ impl Widget for Console {
 
                 // Selection drag.
                 if self.selection_dragging && is_selectable {
-                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
+                    let (content_x, cy_val, font, is_wrap, entry_index, entry_top_y, line) = self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                     let byte_offset = if let Some(ref line) = line {
                         if is_wrap {
@@ -1782,13 +1792,13 @@ impl Widget for Console {
                             let base_lh = state.config.row_height;
                             drop(state);
 
-                            byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
+                            byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font, _cx.text_engine())
                         } else {
                             let mut cum_x = 0.0_f32;
                             let mut cum_bytes = 0_usize;
                             let mut found = None;
                             for span in &line.spans {
-                                let run = _cx.text_engine().shape(&span.text, font_size);
+                                let run = font.shape(_cx.text_engine(), &span.text);
 
                                 if content_x < cum_x + run.width {
                                     let off = hit_test_run(&run, content_x - cum_x);
@@ -2123,9 +2133,9 @@ pub struct ConsoleBody {
     // Wrap geometry keys include exact text/span boundaries, width and font bits.
     wrap_cache: RefCell<std::collections::HashMap<ConsoleWrapCacheKey, CachedWrappedConsoleLine>>,
 
-    // Each Paint advances the use generation; font-size changes clear both caches.
-    shape_gen:        Cell<u64>,
-    shaped_font_size: Cell<f32>,
+    // Each Paint advances the use generation; a face or size change clears both caches.
+    shape_gen:   Cell<u64>,
+    shaped_font: Cell<Option<UiText>>,
 
     // Paint-time height corrections request one following Layout from body Update.
     height_layout_pending: Cell<bool>,
@@ -2139,7 +2149,7 @@ impl ConsoleBody {
             shape_cache: RefCell::new(std::collections::HashMap::new()),
             wrap_cache: RefCell::new(std::collections::HashMap::new()),
             shape_gen: Cell::new(0),
-            shaped_font_size: Cell::new(0.0),
+            shaped_font: Cell::new(None),
             height_layout_pending: Cell::new(false),
         }
     }
@@ -2179,28 +2189,27 @@ impl Widget for ConsoleBody {
     ///
     /// Resolves current theme/level colors and stored bold/dim effects through the
     /// existing text engine. HorizontalScroll draws span backgrounds; Wrap does not.
-    /// Font-size changes clear caches, shape entries are trimmed before painting and
+    /// Effective font changes clear caches, shape entries are trimmed before painting and
     /// wrap entries retain visible-generation use. Paint may add cache entries, update
     /// measured wrap heights/pending Layout, or increase measured horizontal width;
     /// it is not a pure/no-mutation pass.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let state = self.state.borrow();
         let row_h = state.config.row_height;
-        let font_size = state.config.font_size;
+        let font = state.text_font;
         let pad_left = state.config.padding_left;
         let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
 
-        // Advance the Paint generation and apply current font-size invalidation.
+        // Advance the Paint generation and apply current font invalidation.
         // Shapes are trimmed before drawing; wrap segmentation retains recent use.
         let shape_gen = self.shape_gen.get().wrapping_add(1);
         self.shape_gen.set(shape_gen);
-        let font_size_changed = (self.shaped_font_size.get() - font_size).abs() > f32::EPSILON;
+        let font_changed = self.shaped_font.replace(Some(font)) != Some(font);
 
         {
             let mut sc = self.shape_cache.borrow_mut();
-            if font_size_changed {
+            if font_changed {
                 sc.clear();
-                self.shaped_font_size.set(font_size);
             }
 
             trim_console_shape_cache(&mut sc);
@@ -2208,7 +2217,7 @@ impl Widget for ConsoleBody {
 
         {
             let mut wc = self.wrap_cache.borrow_mut();
-            if font_size_changed {
+            if font_changed {
                 wc.clear();
             } else {
                 wc.retain(|_, entry| entry.r#gen + 1 >= shape_gen);
@@ -2226,7 +2235,7 @@ impl Widget for ConsoleBody {
 
         if is_wrap {
             let sel_color = cx.theme.text_selection_color();
-            let font_metrics = cx.text_engine.font_metrics(font_size);
+            let font_metrics = font.metrics(cx.text_engine);
             let text_y_offset = (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
             let available_width = (rect.width - pad_left).max(1.0);
 
@@ -2278,7 +2287,7 @@ impl Widget for ConsoleBody {
                 let wrapped = {
                     let mut sc = self.shape_cache.borrow_mut();
                     let mut wc = self.wrap_cache.borrow_mut();
-                    cached_wrapped_lines(&vis.line, available_width, font_size, cx.text_engine, &mut sc, &mut wc, shape_gen)
+                    cached_wrapped_lines(&vis.line, available_width, font, cx.text_engine, &mut sc, &mut wc, shape_gen)
                 };
 
                 let exact_height = wrapped.len().max(1) as f32 * row_h;
@@ -2335,7 +2344,7 @@ impl Widget for ConsoleBody {
                             if sel_end > global_byte_start && sel_start < global_byte_end {
                                 let run = {
                                     let mut sc = self.shape_cache.borrow_mut();
-                                    cached_shape(&mut sc, shape_gen, cx.text_engine, seg_text, font_size)
+                                    cached_shape(&mut sc, shape_gen, cx.text_engine, seg_text, font)
                                 };
 
                                 let os = sel_start.max(global_byte_start) - global_byte_start;
@@ -2357,7 +2366,13 @@ impl Widget for ConsoleBody {
                             }
                         }
 
-                        let run = shaped_run.unwrap_or_else(|| console_scene_run(seg_text, seg.width, font_size, font_metrics));
+                        let run = shaped_run.unwrap_or_else(|| {
+                            if font.font.is_some() {
+                                cached_shape(&mut self.shape_cache.borrow_mut(), shape_gen, cx.text_engine, seg_text, font)
+                            } else {
+                                console_scene_run(seg_text, seg.width, font.size, font_metrics)
+                            }
+                        });
 
                         if backgrounds.is_empty() {
                             cx.text_engine.draw(&run, x, y + text_y_offset, color, CONSOLE_TEXT_LAYER, cx.scene);
@@ -2390,7 +2405,7 @@ impl Widget for ConsoleBody {
         }
 
         // ── HorizontalScroll mode ──
-        let font_metrics = cx.text_engine.font_metrics(font_size);
+        let font_metrics = font.metrics(cx.text_engine);
         let text_y_offset = (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
         let mut tracked_max_w: f32 = 0.0;
 
@@ -2451,7 +2466,7 @@ impl Widget for ConsoleBody {
 
                     let run = {
                         let mut sc = self.shape_cache.borrow_mut();
-                        cached_shape(&mut sc, shape_gen, cx.text_engine, &span.text, font_size)
+                        cached_shape(&mut sc, shape_gen, cx.text_engine, &span.text, font)
                     };
                     let span_width = run.width;
                     let span_byte_start = cumulative_bytes;

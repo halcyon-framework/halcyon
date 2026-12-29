@@ -24,6 +24,7 @@ use crate::{
         widget_tree::{ControlSubtreePlacement, NodeId},
     },
     model::dialog::DialogHandle,
+    platform::font_manager::DesktopFont,
     utils::id::WidgetInternalId,
     widgets::{
         button::Button,
@@ -232,24 +233,25 @@ impl Widget for DialogWidget {
         };
 
         let font_size = cx.theme.typography.font_size;
+        let body_font = cx.theme.ui_body(font_size);
+        let heading_font = cx.theme.ui_text(font_size + 3.0, DesktopFont::SemiBold);
         let body_width = self
             .body
             .borrow()
             .text
             .split('\n')
-            .map(|line| cx.text_engine.measure(line, font_size).0)
+            .map(|line| body_font.measure(cx.text_engine, line).0)
             .fold(0.0, f32::max);
-        let heading_width = cx.text_engine.measure(&self.config.title, font_size + 3.0).0 + if self.presentation.icon.is_some() { 30.0 } else { 0.0 };
+        let heading_width = heading_font.measure(cx.text_engine, &self.config.title).0 + if self.presentation.icon.is_some() { 30.0 } else { 0.0 };
 
         let natural_sizes: Vec<_> = children.iter().map(|&child| cx.layout_child(child, Constraints::unbounded())).collect();
         let footer_width = natural_sizes.iter().map(|size| size.width).sum::<f32>() + BUTTON_GAP * children.len().saturating_sub(1) as f32;
         let desired_width = (body_width.max(heading_width).max(footer_width) + 2.0 * modal_frame::CARD_PADDING).clamp(280.0, modal_frame::CARD_WIDTH);
         let metrics = CardMetrics::for_width(desired_width.min((screen_width - 2.0 * modal_frame::VIEWPORT_MARGIN).max(0.0)));
 
-        let heading =
-            modal_frame::measure_heading(cx.text_engine, &self.config.title, font_size + 3.0, metrics.content_width, self.presentation.icon.is_some());
-        let body_lines = modal_frame::wrap_text(cx.text_engine, &self.body.borrow().text, font_size, metrics.content_width);
-        let (_, line_height) = cx.text_engine.measure("Ag", font_size);
+        let heading = modal_frame::measure_heading(cx.text_engine, &self.config.title, heading_font, metrics.content_width, self.presentation.icon.is_some());
+        let body_lines = modal_frame::wrap_text(cx.text_engine, &self.body.borrow().text, body_font, metrics.content_width);
+        let (_, line_height) = body_font.measure(cx.text_engine, "Ag");
         let body_height = body_lines.len() as f32 * line_height;
         let button_sizes: Vec<_> = children
             .iter()
@@ -322,9 +324,9 @@ impl Widget for DialogWidget {
 
         modal_frame::paint_chrome(cx, rect, panel_abs_rect, &self.heading.borrow(), self.presentation.icon, !self.presentation.destructive.is_empty(), 0);
 
-        let font_size = cx.theme.typography.font_size;
+        let font = cx.theme.ui_body(cx.theme.typography.font_size);
         let metrics = CardMetrics::for_width(panel_rect.width);
-        let (_, line_height) = cx.text_engine.measure("Ag", font_size);
+        let (_, line_height) = font.measure(cx.text_engine, "Ag");
         let body_y_start = panel_abs_rect.y + self.body_offset.get();
 
         for (i, line) in self.body_lines.borrow().iter().enumerate() {
@@ -332,7 +334,7 @@ impl Widget for DialogWidget {
                 continue;
             }
 
-            let run = cx.text_engine.shape(line, font_size);
+            let run = font.shape(cx.text_engine, line);
             cx.text_engine.draw(
                 &run,
                 panel_abs_rect.x + metrics.padding,

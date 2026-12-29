@@ -2503,12 +2503,25 @@ fn button_appearance_paint_replacement_retains_siblings_layout_and_input_authori
 
 #[test]
 fn button_appearance_padding_replacement_and_instance_precedence_use_same_frame_layout() {
-    use crate::core::{appearance::*, layout::Padding};
+    use crate::{
+        core::{
+            appearance::*,
+            layout::Padding,
+            text_engine::{TextEngine, compute_control_line_height},
+        },
+        platform::font_manager::DesktopFont,
+    };
     let mut f = ButtonAppearanceFixture::new();
     f.frame();
     let owner = f.owner(1);
     let initial = f.button().layout_bounds;
     let initial_padding = f.button().resolved_appearance().unwrap().metrics().padding;
+    let catalog = f.text.font_face_catalog().unwrap();
+    let face = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+    let metrics = f.text.metrics_bound_text(f.theme.typography.font_size, &face).unwrap();
+    let content_height = compute_control_line_height(f.theme.typography.line_height, &metrics, f.theme.typography.baseline_offset);
+    assert_eq!(initial.height, 26.0);
+    assert!(content_height <= initial.height);
     let contract = ButtonAppearanceContract::standard();
     let padding = Padding::symmetric(23.0, 17.0);
     let values = button_product_values(&contract, padding);
@@ -2521,7 +2534,7 @@ fn button_appearance_padding_replacement_and_instance_precedence_use_same_frame_
     assert_eq!(f.owner(1), owner);
     assert_eq!(
         f.button().layout_bounds,
-        Size::new(initial.width - initial_padding.horizontal() + padding.horizontal(), initial.height - initial_padding.vertical() + padding.vertical(),)
+        Size::new(initial.width - initial_padding.horizontal() + padding.horizontal(), content_height + padding.vertical())
     );
     assert_eq!(f.button().resolved_appearance().unwrap().metrics().padding, padding);
     assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap().size(), f.button().layout_bounds);
@@ -2531,6 +2544,7 @@ fn button_appearance_padding_replacement_and_instance_precedence_use_same_frame_
     assert_eq!(f.layouts.get(), 3);
     assert_eq!(f.button().resolved_appearance().unwrap().metrics().padding, Padding::all(9.0));
     let bounds = f.button().layout_bounds;
+    assert_eq!(bounds.height, content_height + 18.0);
     let mut changed = values;
     changed.metrics = Some(ButtonAppearanceMetrics { padding: Padding::all(30.0) });
     f.button_mut()
@@ -3187,7 +3201,11 @@ fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
 // than its configured line. Minimum proof: equal natural heights and unclipped text in real Layout.
 #[test]
 fn button_default_row_matches_fields_and_contains_theme_font() {
-    use crate::widgets::{button::Button, combo_box::ComboBox, label::Label, spin_box::SpinBox, text_field::TextField};
+    use crate::{
+        core::text_engine::{TextEngine, compute_control_line_height, compute_control_text_baseline_y},
+        platform::font_manager::DesktopFont,
+        widgets::{button::Button, combo_box::ComboBox, label::Label, spin_box::SpinBox, text_field::TextField},
+    };
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(TypographyLayout { id: WidgetInternalId::new() }), None, 0);
     let standalone = tree.add_child(root, Box::new(Button::with_text("Run")), None, 0);
@@ -3204,6 +3222,9 @@ fn button_default_row_matches_fields_and_contains_theme_font() {
     let controls = [standalone, child_button, field, combo, spin];
     let mut theme = Theme::default();
     let mut text = FontManagerTextEngine::new();
+    let catalog = text.font_face_catalog().unwrap();
+    let regular = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
+    let medium = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
     let mut harness = RetainedSceneTestHarness::new();
     let domains = crate::core::event::InteractionDomains::new();
     for font in [theme.typography.font_size, theme.typography.font_size * 2.0] {
@@ -3223,12 +3244,26 @@ fn button_default_row_matches_fields_and_contains_theme_font() {
         let heights = controls.map(|node| tree.get_rect(node).unwrap().height);
         assert!(heights.iter().all(|height| (height - heights[0]).abs() < 0.001));
         let texts = ui_typography_texts(&frame.scene_root);
-        for (node, caption) in controls.iter().zip(["Run", "Apply", "Field", "Choice", "75"]) {
+        for (node, (caption, face)) in controls.iter().zip([
+            ("Run", &medium), ("Apply", &medium), ("Field", &regular), ("Choice", &regular), ("75", &medium),
+        ]) {
             let rect = tree.get_rect(*node).unwrap();
             let output = texts.iter().find(|value| value.text == caption).unwrap();
-            let metrics = crate::core::text_engine::TextEngine::font_metrics(&mut text, font);
-            assert!(output.position.y >= rect.y + theme.geometry.text_field.padding_y - 0.001);
-            assert!(output.position.y + metrics.ascent + metrics.descent <= rect.bottom() - theme.geometry.text_field.padding_y + 0.001);
+            assert_eq!(output.font_size, font);
+            assert_eq!(output.binding.as_ref().unwrap().face().font_id(), face.face().font_id());
+            let metrics = text.metrics_bound_text(font, face).unwrap();
+            let content = compute_control_line_height(theme.typography.line_height, &metrics, theme.typography.baseline_offset);
+            let inset = if font == 13.0 {
+                assert_eq!(rect.height, 26.0);
+                (26.0 - content) * 0.5
+            } else {
+                assert!(content > 26.0);
+                theme.geometry.text_field.padding_y
+            };
+            let y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset) - metrics.ascent;
+            assert!((output.position.y - y).abs() < 0.001);
+            assert!(output.position.y >= rect.y + inset - 0.001);
+            assert!(output.position.y + metrics.ascent + metrics.descent <= rect.bottom() - inset + 0.001);
         }
         println!("ROW CONTRACT font={font}: natural heights={heights:?}");
     }

@@ -23,6 +23,139 @@ use crate::{
 use std::io::Write;
 
 #[test]
+fn desktop_type_real_metal_keeps_bound_faces_and_visible_ink() {
+    use crate::{
+        core::composition::{console, mount},
+        platform::font_manager::DesktopFont,
+        renderer::TextRealizationOutcome,
+        widgets::{
+            button::Button,
+            console::Console,
+            label::Label,
+            readout::{ReadoutCell, ReadoutColumn, ReadoutTable, StatusGrid, StatusGridCell, StatusGridTone},
+            segmented_control::{Segment, SegmentedControl},
+        },
+    };
+
+    fn find<'a>(nodes: &'a [SceneNode], text: &str) -> Option<&'a TextNode> {
+        nodes.iter().find_map(|node| match node {
+            SceneNode::Text(run) if run.text == text => Some(run),
+            SceneNode::RetainedFragment(fragment) => find(&fragment.children, text),
+            SceneNode::Clip(clip) => find(&clip.children, text),
+            SceneNode::Scroll(scroll) => find(&scroll.children, text),
+            SceneNode::Layer(layer) => find(&layer.children, text),
+            _ => None,
+        })
+    }
+
+    fn remove_text(nodes: &mut Vec<SceneNode>) {
+        nodes.retain(|node| !matches!(node, SceneNode::Text(_)));
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(fragment) => {
+                    let mut children = fragment.children.to_vec();
+                    remove_text(&mut children);
+                    fragment.children = children.into();
+                }
+                SceneNode::Clip(clip) => remove_text(&mut clip.children),
+                SceneNode::Scroll(scroll) => remove_text(&mut scroll.children),
+                SceneNode::Layer(layer) => remove_text(&mut layer.children),
+                _ => {}
+            }
+        }
+    }
+
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/evidence/desktop-type-metal/{}", std::process::id()));
+    std::fs::create_dir_all(&output).unwrap();
+    let (width, height) = (320_u32, 300_u32);
+    for scale in [1.0, 2.0] {
+        let theme = Theme::default();
+        assert!(theme.is_dark());
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("native renderer");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        let engine = renderer.text_engine_mut();
+        let catalog = engine.font_face_catalog().unwrap();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column().with_spacing(6.0).with_padding(EdgeInsets::all(12.0))), None, 0);
+        let label = tree.add_child(root, Box::new(Label::new("Station status")), None, 0);
+        let field = tree.add_child(root, Box::new(TextField::new().with_text("Live entry")), None, 0);
+        let button = tree.add_child(root, Box::new(Button::with_text("Apply changes")), None, 0);
+        let control = SegmentedControl::new(vec![Segment::new("Active segment"), Segment::new("Other")], 0);
+        let segment = tree.add_child(root, Box::new(control), None, 0);
+        let table = ReadoutTable::new(vec![ReadoutColumn::new("Pressure", 160.0)], vec![vec![ReadoutCell::new("Normal", true)]]);
+        let table = tree.add_child(root, Box::new(table), None, 0);
+        let alarms = StatusGrid::new(vec![StatusGridCell::new("Alarms", "079").with_tone(StatusGridTone::Error)]).with_columns(1);
+        let alarm = tree.add_child(root, Box::new(alarms), None, 0);
+        let log = Console::new();
+        log.push_text("LOG 1234567890", None);
+        let console = mount(&mut tree, root, console(log).with_flex(FlexParams::fixed(30.0)).capture()).unwrap();
+        let console = tree.resolve_widget(&console).unwrap();
+        let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+        let frame = frames.frame_with_appearance(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(width as f32, height as f32)),
+            &theme,
+            engine,
+            &builtin_registry(),
+            &InteractionDomains::new(),
+            WindowId::PRIMARY,
+        );
+        assert!(frame.scene_built);
+        let mut regions = Vec::new();
+        for (node, text, role, size) in [
+            (label, "Station status", DesktopFont::Regular, 13.0),
+            (field, "Live entry", DesktopFont::Regular, 13.0),
+            (button, "Apply changes", DesktopFont::Medium, 13.0),
+            (segment, "Active segment", DesktopFont::SemiBold, 13.0),
+            (table, "Pressure", DesktopFont::Medium, 12.0),
+            (alarm, "079", DesktopFont::Bold, 12.0),
+            (console, "LOG 1234567890", DesktopFont::Mono, 12.0),
+        ] {
+            let run = find(&frame.scene_root, text).unwrap_or_else(|| panic!("missing mounted caption {text}"));
+            let face = catalog.desktop_binding(role, Default::default()).unwrap();
+            assert_eq!(run.binding.as_ref().map(|binding| binding.face()), Some(face.face()));
+            assert_eq!(run.font_size, size);
+            assert!(run.position.x.is_finite() && run.position.y.is_finite());
+            regions.push((text, tree.get_absolute_paint_rect(node).unwrap()));
+        }
+        let mut scene = SceneGraph::new();
+        scene.clear_color = theme.colors.surfaces.base0.into();
+        scene.root = frame.scene_root;
+        let mut no_text = SceneGraph::new();
+        no_text.clear_color = scene.clear_color;
+        no_text.root = scene.root.clone();
+        remove_text(&mut no_text.root);
+        let scenes = HashMap::from([(surface, scene)]);
+        let plan = DrawPlanBuilder::new()
+            .build_multi(&scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
+            .unwrap();
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("Metal frame");
+        assert!(matches!(compiled.text_realization(surface).unwrap().outcome(), TextRealizationOutcome::Complete { .. }));
+        let pixels = read_compiled_surface(&renderer, &compiled, surface).unwrap();
+        let background = render_scene_at_scale(&mut renderer, &compositor, surface, no_text, scale);
+        let pixel_width = (width as f32 * scale) as usize;
+        let pixel_height = (height as f32 * scale) as usize;
+        for (caption, rect) in regions {
+            let mut ink = 0;
+            for y in (rect.y * scale).ceil() as usize..((rect.bottom() * scale).floor() as usize).min(pixel_height) {
+                for x in (rect.x * scale).ceil() as usize..((rect.right() * scale).floor() as usize).min(pixel_width) {
+                    let offset = (y * pixel_width + x) * 4;
+                    ink += usize::from(pixels[offset..offset + 3] != background[offset..offset + 3]);
+                }
+            }
+            assert!(ink >= 16, "{caption}: {ink} painted pixels at {scale}x");
+            eprintln!("{caption} painted {ink} pixels at {scale}x");
+        }
+        let mut ppm = format!("P6\n{pixel_width} {pixel_height}\n255\n").into_bytes();
+        for rgba in pixels.chunks_exact(4) {
+            ppm.extend_from_slice(&rgba[..3]);
+        }
+        std::fs::write(output.join(format!("stock-dark-{scale}x.ppm")), ppm).unwrap();
+    }
+}
+
+#[test]
 fn color_picker_material_shell_markers_and_operations_real_metal() {
     use crate::{
         core::paint::Color,
@@ -1040,21 +1173,15 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         for (caption, weight, color) in [
             (
                 "First",
-                if dark {
-                    let requested = theme.desktop_text_style(FontWeight::SemiBold).unwrap();
-                    let face = text.resolve_text_style(&requested).unwrap();
-                    if face.binding.face().weight() == FontWeight::Regular { FontWeight::Medium } else { face.binding.face().weight() }
-                } else {
-                    FontWeight::Regular
-                },
+                if dark { FontWeight::SemiBold } else { FontWeight::Regular },
                 if dark { theme.colors.typography.inverse } else { theme.colors.controls.text },
             ),
             ("Last", FontWeight::Regular, theme.colors.typography.primary),
             ("Disabled", FontWeight::Regular, theme.disabled_control_ink()),
-            ("Active tab", FontWeight::Regular, theme.colors.typography.primary),
+            ("Active tab", if dark { FontWeight::SemiBold } else { FontWeight::Regular }, theme.colors.typography.primary),
             ("Other tab", FontWeight::Regular, theme.colors.typography.primary),
             ("Disabled tab", FontWeight::Regular, theme.colors.typography.muted),
-            ("Current location", FontWeight::Medium, theme.colors.typography.primary),
+            ("Current location", if dark { FontWeight::SemiBold } else { FontWeight::Medium }, theme.colors.typography.primary),
             ("Project", FontWeight::Regular, theme.colors.typography.primary),
         ] {
             assert!(labels.contains(&(caption.into(), weight, color.into())), "{caption}: {labels:?}");
@@ -1880,7 +2007,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             assert!(matches!(after.as_ref(), [SceneNode::Clip(clip)] if clip.rect == viewport));
             let mut labels = Vec::new();
             captions(&after, &mut labels);
-            assert!(labels.contains(&("Active tab".into(), FontWeight::Regular, theme.colors.typography.primary.into())));
+            let weight = if dark { FontWeight::SemiBold } else { FontWeight::Regular };
+            assert!(labels.contains(&("Active tab".into(), weight, theme.colors.typography.primary.into())));
         }
     }
     println!("Mechanical selector Metal evidence {}", output.display());

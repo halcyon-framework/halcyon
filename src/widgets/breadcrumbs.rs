@@ -349,11 +349,14 @@ impl Widget for Breadcrumbs {
             ..TextStyle::default()
         };
         let mechanical = cx.theme.ordinary_breadcrumbs();
+        let body = cx.theme.ui_body(font_size);
+        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
+        let light_style = (!cx.theme.is_dark() && mechanical).then_some(medium);
 
         self.crumb_rects.clear();
         let mut cursor_x = 0.0f32;
 
-        let separator_run = cx.text_engine.shape(SEPARATOR, font_size);
+        let separator_run = body.shape(cx.text_engine, SEPARATOR);
         let separator_gap = separator_run.width + padding_x;
 
         for (i, (_, label, _)) in self.crumbs.iter().enumerate() {
@@ -362,11 +365,11 @@ impl Widget for Breadcrumbs {
                 cursor_x += separator_gap;
             }
 
-            let run = cx.text_engine.shape(label, font_size);
-            let width = if mechanical {
-                cx.text_engine
-                    .shape_styled(label, Some(&medium), font_size)
-                    .map_or(run.width, |medium_run| run.width.max(medium_run.width))
+            let run = body.shape(cx.text_engine, label);
+            let width = if active.font.is_some() || light_style.is_some() {
+                active
+                    .shape_styled(cx.text_engine, label, light_style.as_ref())
+                    .map_or(run.width, |active_run| run.width.max(active_run.width))
             } else {
                 run.width
             };
@@ -404,7 +407,9 @@ impl Widget for Breadcrumbs {
         // INV-E3: Clip to widget bounds (overflow = clip).
         cx.scene.begin_clip(rect, None);
 
-        let separator_run = cx.text_engine.shape(SEPARATOR, font_size);
+        let body = cx.theme.ui_body(font_size);
+        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
+        let separator_run = body.shape(cx.text_engine, SEPARATOR);
 
         for (i, ((id, label, enabled), crumb_rect)) in self.crumbs.iter().zip(self.crumb_rects.iter()).enumerate() {
             let abs_rect = RectF::new(rect.x + crumb_rect.x, rect.y + crumb_rect.y, crumb_rect.width, crumb_rect.height);
@@ -443,9 +448,13 @@ impl Widget for Breadcrumbs {
                 controls.text
             };
 
-            let mut run = cx.text_engine.shape(label, font_size);
+            let mut run = if is_current && active.font.is_some() {
+                active.shape(cx.text_engine, label)
+            } else {
+                body.shape(cx.text_engine, label)
+            };
             let mut text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
-            if mechanical && is_current {
+            if mechanical && is_current && active.font.is_none() {
                 if let Ok(styled) = cx.text_engine.shape_styled(label, Some(&medium), font_size) {
                     text_y += run.ascent - styled.ascent;
                     run = styled;

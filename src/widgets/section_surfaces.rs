@@ -25,9 +25,13 @@ use crate::{
         layout::{Constraints, LayoutResult},
         math::{RectF, Size, snap_to_physical},
         paint::{Color, LAYER_CONTENT, RoundedCorners},
+        text_engine::UiText,
+        text_shaper::ClusterGap,
+        theme::Theme,
         widget::{EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
+    platform::font_manager::DesktopFont,
     utils::id::WidgetInternalId,
     widgets::disclosure_indicator::paint_disclosure_indicator,
 };
@@ -115,19 +119,25 @@ enum DisclosureHeaderState {
 /// Compact font sizes settled during Layout and reused by Paint.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SectionSurfaceTypography {
-    /// Logical size used to shape the ASCII-uppercased header label.
-    label_size: f32,
+    /// Binding and size for the ASCII-uppercased header label.
+    label: UiText,
 
-    /// Logical size used to shape caller-supplied metadata verbatim.
-    meta_size: f32,
+    /// Binding and size for caller-supplied metadata, shaped verbatim.
+    meta: UiText,
 }
 
 impl SectionSurfaceTypography {
-    /// Subtracts two from the base, clamps to at least ten, then rounds both sizes.
-    fn from_base_font_size(base: f32) -> Self {
+    fn for_theme(theme: &Theme) -> Self {
+        let size = (theme.typography.font_size - 2.0).max(10.0).round();
+        let mut label = theme.ui_text(size, DesktopFont::SemiBold);
+        if label.font.is_some()
+            && let Ok(gap) = ClusterGap::new(size * 0.06)
+        {
+            label = label.with_gap(gap);
+        }
         Self {
-            label_size: (base - 2.0).max(10.0).round(),
-            meta_size:  (base - 2.0).max(10.0).round(),
+            label,
+            meta: theme.ui_body(size),
         }
     }
 }
@@ -135,7 +145,11 @@ impl SectionSurfaceTypography {
 impl Default for SectionSurfaceTypography {
     fn default() -> Self {
         // Constructors use a base of thirteen until Layout reads the active theme.
-        Self::from_base_font_size(13.0)
+        let unbound = UiText::new(11.0, None);
+        Self {
+            label: unbound,
+            meta:  unbound,
+        }
     }
 }
 
@@ -524,11 +538,9 @@ fn constrained_size(constraints: Constraints, natural_width: f32, natural_height
 
 /// Measures this header's display text, then constrains its own allocation only.
 fn layout_band(cx: &mut LayoutContext, constraints: Constraints, label: &str, meta: Option<&str>) -> (Size, SectionSurfaceTypography) {
-    let typography = SectionSurfaceTypography::from_base_font_size(cx.theme.typography.font_size);
-    let label_run = cx.text_engine.shape(&label_text(label), typography.label_size);
-    let meta_width = meta
-        .map(|text| cx.text_engine.shape(text, typography.meta_size).width + META_GAP)
-        .unwrap_or(0.0);
+    let typography = SectionSurfaceTypography::for_theme(cx.theme);
+    let label_run = typography.label.shape(cx.text_engine, &label_text(label));
+    let meta_width = meta.map(|text| typography.meta.shape(cx.text_engine, text).width + META_GAP).unwrap_or(0.0);
 
     let natural_width = H_PADDING * 2.0 + label_run.width + meta_width;
     let size = constrained_size(constraints, natural_width, BAND_HEIGHT);
@@ -586,14 +598,14 @@ fn paint_hairline(cx: &mut PaintContext, rect: RectF) {
 
 /// Shapes the display label at its settled size and existing fixed text origin.
 fn paint_label(cx: &mut PaintContext, rect: RectF, label: &str, typography: SectionSurfaceTypography) {
-    let run = cx.text_engine.shape(&label_text(label), typography.label_size);
+    let run = typography.label.shape(cx.text_engine, &label_text(label));
     cx.scene
         .push_text_with_backgrounds(&run, rect.x + H_PADDING, rect.y + TEXT_TOP, cx.theme.desktop_section_ink(), vec![], LAYER_CONTENT + 2, None);
 }
 
 /// Right-aligns verbatim metadata subject to the left inset, without overlap checks.
 fn paint_meta(cx: &mut PaintContext, rect: RectF, meta: &str, typography: SectionSurfaceTypography) {
-    let run = cx.text_engine.shape(meta, typography.meta_size);
+    let run = typography.meta.shape(cx.text_engine, meta);
     let x = (rect.x + rect.width - H_PADDING - run.width).max(rect.x + H_PADDING);
     cx.scene
         .push_text_with_backgrounds(&run, x, rect.y + TEXT_TOP, cx.theme.colors.typography.secondary, vec![], LAYER_CONTENT + 2, None);
@@ -770,8 +782,8 @@ impl WidgetDowncast for DisclosureSectionHeader {
 
 impl Widget for DisclosureSectionHeader {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        self.typography = SectionSurfaceTypography::from_base_font_size(cx.theme.typography.font_size);
-        let run = cx.text_engine.shape(&label_text(&self.label), self.typography.label_size);
+        self.typography = SectionSurfaceTypography::for_theme(cx.theme);
+        let run = self.typography.label.shape(cx.text_engine, &label_text(&self.label));
         let natural_width = H_PADDING * 2.0 + DISCLOSURE_CONTROL_WIDTH + DISCLOSURE_CONTROL_GAP + run.width;
 
         let size = constrained_size(constraints, natural_width, DISCLOSURE_HEIGHT);
@@ -960,7 +972,7 @@ impl Widget for DisclosureSectionHeader {
 
 /// Paints the disclosure label at its allocated origin, with no second left inset.
 fn paint_label_at(cx: &mut PaintContext, rect: RectF, label: &str, typography: SectionSurfaceTypography) {
-    let run = cx.text_engine.shape(&label_text(label), typography.label_size);
+    let run = typography.label.shape(cx.text_engine, &label_text(label));
     cx.scene
         .push_text_with_backgrounds(&run, rect.x, rect.y + TEXT_TOP, cx.theme.colors.typography.primary, vec![], LAYER_CONTENT + 2, None);
 }

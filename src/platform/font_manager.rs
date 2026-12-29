@@ -15,6 +15,36 @@ use std::{
     sync::{Arc, Weak},
 };
 
+/// The five admitted upright faces for the stock desktop roles (HAL-048).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DesktopFont {
+    Regular,
+    Medium,
+    SemiBold,
+    Bold,
+    Mono,
+}
+
+impl DesktopFont {
+    pub(crate) const ALL: [Self; 5] = [Self::Regular, Self::Medium, Self::SemiBold, Self::Bold, Self::Mono];
+
+    pub(crate) fn family(self) -> &'static str {
+        match self {
+            Self::Mono => "IBM Plex Mono",
+            _ => "IBM Plex Sans",
+        }
+    }
+
+    fn weight(self) -> FontWeight {
+        match self {
+            Self::Regular | Self::Mono => FontWeight::Regular,
+            Self::Medium => FontWeight::Medium,
+            Self::SemiBold => FontWeight::SemiBold,
+            Self::Bold => FontWeight::Bold,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct CatalogFace {
     pub binding:  FontFaceBinding,
@@ -33,6 +63,7 @@ pub struct FontFaceCatalog {
     families:          Arc<HashMap<String, Vec<u64>>>,
     default_ui_medium: Option<u64>,
     ui_caption:        Option<u64>,
+    desktop_fonts:     [Option<u64>; DesktopFont::ALL.len()],
 }
 
 impl FontFaceCatalog {
@@ -52,6 +83,7 @@ impl FontFaceCatalog {
             families:          Arc::new(HashMap::from([(family, vec![id])])),
             default_ui_medium: None,
             ui_caption:        None,
+            desktop_fonts:     Default::default(),
         }
     }
 
@@ -101,6 +133,15 @@ impl FontFaceCatalog {
         self.ui_caption == Some(id)
     }
 
+    pub(crate) fn desktop_font(&self, id: u64) -> Option<DesktopFont> {
+        DesktopFont::ALL.into_iter().find(|font| self.desktop_fonts[*font as usize] == Some(id))
+    }
+
+    pub(crate) fn desktop_binding(&self, font: DesktopFont, gap: crate::core::text_shaper::ClusterGap) -> Option<crate::core::text_engine::TextBinding> {
+        let face = self.get(self.desktop_fonts[font as usize]?)?;
+        Some(crate::core::text_engine::TextBinding::new(face.binding.clone(), gap))
+    }
+
     pub(crate) fn ui_caption_binding(&self, gap: crate::core::text_shaper::ClusterGap) -> Option<crate::core::text_engine::TextBinding> {
         let face = self.get(self.ui_caption?)?;
         Some(crate::core::text_engine::TextBinding::new(face.binding.clone(), gap))
@@ -121,7 +162,9 @@ impl FontFaceCatalog {
             .filter(|&&id| !self.is_default_ui_medium(id) && !self.is_ui_caption(id))
             .filter_map(|id| self.faces.get(id))
             .filter(|face| face.resolved.italic == italic)
-            .min_by_key(|face| ((face.resolved.weight.to_value() as i32 - weight.to_value() as i32).abs(), face.resolved.font_id))
+            .min_by_key(|face| {
+                (self.desktop_font(face.resolved.font_id).is_some(), face.resolved.weight.to_value().abs_diff(weight.to_value()), face.resolved.font_id)
+            })
             .map(|face| face.resolved.clone())
     }
 }
@@ -605,9 +648,10 @@ impl LoadedFontFace {
 pub struct FontManager {
     loaded:            HashMap<u64, Arc<LoadedFontFace>>,
     families:          HashMap<String, Vec<u64>>,
-    // Both dedicated UI faces stay out of ordinary family matching.
+    // Dedicated faces are indexed separately from generic and fallback candidates.
     default_ui_medium: Option<u64>,
     ui_caption:        Option<u64>,
+    desktop_fonts:     [Option<u64>; DesktopFont::ALL.len()],
 }
 
 impl FontManager {
@@ -650,6 +694,7 @@ impl FontManager {
             families:          Arc::new(self.families.clone()),
             default_ui_medium: self.default_ui_medium,
             ui_caption:        self.ui_caption,
+            desktop_fonts:     self.desktop_fonts,
         }
     }
 
@@ -684,6 +729,27 @@ impl FontManager {
 
     pub(crate) fn is_ui_caption(&self, id: u64) -> bool {
         self.ui_caption == Some(id)
+    }
+
+    pub(crate) fn is_desktop_font(&self, id: u64) -> bool {
+        self.desktop_fonts.contains(&Some(id))
+    }
+
+    pub(crate) fn register_desktop_font(&mut self, font: DesktopFont, data: Arc<Vec<u8>>) -> Result<u64, FontLoadError> {
+        let face = ttf_parser::Face::parse(&data, 0).map_err(|_| FontLoadError::InvalidFont)?;
+        if face.weight().to_number() != font.weight().to_value() || face.is_italic() || face.is_variable() {
+            return Err(FontLoadError::InvalidFont);
+        }
+
+        let id = self.register_font_asset(FontAsset {
+            family_name: font.family().to_owned(),
+            weight: font.weight(),
+            italic: false,
+            data,
+        })?;
+        self.desktop_fonts[font as usize] = Some(id);
+
+        Ok(id)
     }
 
     /// Register face index `0` and return its ID.
@@ -830,10 +896,10 @@ impl FontManager {
 
     /// Find a registered face by case-sensitive family name and exact italic flag.
     ///
-    /// Excludes the dedicated default UI Medium and UI caption faces. Among
-    /// the remaining matches, the smallest absolute difference in numeric
-    /// weight wins. Ties go to the lower font ID. Returns a cloned `Arc`
-    /// or `None` if no face qualifies.
+    /// Excludes the dedicated default UI Medium and UI caption faces. A named
+    /// desktop family prefers application registrations. Within the eligible
+    /// set, the smallest numeric weight difference wins, then the lower ID.
+    /// Returns a cloned `Arc` or `None` if no face qualifies.
     pub fn find(&self, family_name: &str, weight: FontWeight, italic: bool) -> Option<Arc<LoadedFontFace>> {
         let font_ids = self.families.get(family_name)?;
 
@@ -842,7 +908,7 @@ impl FontManager {
             .filter(|&&id| !self.is_default_ui_medium(id) && !self.is_ui_caption(id))
             .filter_map(|id| self.loaded.get(id))
             .filter(|face| face.italic == italic)
-            .min_by_key(|face| ((face.weight.to_value() as i32 - weight.to_value() as i32).abs(), face.font_id))
+            .min_by_key(|face| (self.is_desktop_font(face.font_id), face.weight.to_value().abs_diff(weight.to_value()), face.font_id))
             .cloned()
     }
 

@@ -675,7 +675,7 @@ impl Widget for Checkbox {
         // SPEC-HAL-208 INV-B1: Width accounts for indicator + gap + label
         let content_width = if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            let (text_width, _) = cx.theme.ui_body(font_size).measure(cx.text_engine, label_text);
             indicator_size + geom.label_gap + text_width
         } else {
             indicator_size
@@ -870,13 +870,14 @@ impl Widget for Checkbox {
         // SPEC-HAL-208 INV-C1: Paint label text after indicator
         if let Some(label_text) = &self.label {
             let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(label_text, font_size);
+            let font = theme.ui_body(font_size);
+            let run = font.shape(cx.text_engine, label_text);
 
             // Label X = indicator right edge + gap
             let label_x = rect.x + box_size + geom.label_gap;
 
             // SPEC-HAL-092/208 INV-B3: Baseline-aligned label text
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let metrics = font.run_metrics(cx.text_engine, &run, None).expect("checkbox caption metrics");
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
 

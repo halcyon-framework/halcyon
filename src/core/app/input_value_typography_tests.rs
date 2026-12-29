@@ -4,8 +4,9 @@ use crate::{
         layout::EdgeInsets,
         paint::LAYER_CONTENT,
         scene::{SceneNode, TextNode},
-        text_engine::compute_control_text_baseline_y,
+        text_engine::{TextBinding, compute_control_text_baseline_y},
     },
+    platform::font_manager::DesktopFont,
     runtime::actions::ActionId,
     widgets::{
         button::Button, combo_box::ComboBox, flex::Flex, label::Label, slider::Slider, spin_box::SpinBox, text_area::TextArea, text_edit::TextEdit,
@@ -62,6 +63,10 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         assert_eq!(theme.typography.line_height, line_height);
         assert_eq!(theme.geometry.text_field.height, field_height);
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("real text engine");
+        let catalog = renderer.text_engine_mut().font_face_catalog().unwrap();
+        let regular = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
+        let medium = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+        let face_id = |binding: &TextBinding| binding.face().font_id();
         let bounds = RectF::new(0.0, 0.0, 640.0, 720.0);
         let mut compositor = crate::compositor::Compositor::new(bounds);
         let surface = compositor.create_surface(0, bounds, crate::compositor::SceneKey::BASE);
@@ -206,7 +211,14 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
                 .unwrap_or_else(|| panic!("missing value {value:?} in {output:?}"));
             assert_eq!(value.font_size, input_font_size);
             let rect = tree.get_absolute_paint_rect(node).unwrap();
-            let metrics = renderer.text_engine_mut().font_metrics(input_font_size);
+            let engine = renderer.text_engine_mut();
+            let metrics = if dark {
+                let expected_face = if node == spin || node == slider { &medium } else { &regular };
+                assert_eq!(value.binding.as_ref().map(face_id), Some(face_id(expected_face)), "actual value face for {}", value.text);
+                engine.metrics_bound_text(input_font_size, expected_face).unwrap()
+            } else {
+                engine.font_metrics(input_font_size)
+            };
             let expected =
                 rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset) - metrics.ascent;
             assert!((value.position.y - expected).abs() < 0.001);
@@ -226,15 +238,28 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             (label, "Field label"),
             (button, "Apply"),
         ] {
-            assert_eq!(local(&harness, &tree, node).iter().find(|text| text.text == caption).unwrap().font_size, 13.0);
+            let output = local(&harness, &tree, node);
+            let text = output.iter().find(|text| text.text == caption).unwrap();
+            assert_eq!(text.font_size, 13.0);
+            if dark {
+                let face = if node == button { &medium } else { &regular };
+                assert_eq!(text.binding.as_ref().map(face_id), Some(face_id(face)), "{caption}");
+            }
         }
         for node in [area, edit] {
-            assert!(local(&harness, &tree, node).iter().all(|text| text.font_size == input_font_size));
-            assert!(!local(&harness, &tree, node).is_empty());
+            let output = local(&harness, &tree, node);
+            assert!(output.iter().all(|text| text.font_size == input_font_size));
+            assert!(!output.is_empty());
+            if dark {
+                assert!(output.iter().all(|text| text.binding.as_ref().map(face_id) == Some(face_id(&regular))));
+            }
         }
         let masks = local(&harness, &tree, password);
         assert_eq!(masks.len(), 6);
         assert!(masks.iter().all(|mask| mask.font_size == input_font_size && mask.text != "secret"));
+        if dark {
+            assert!(masks.iter().all(|mask| mask.binding.as_ref().map(face_id) == Some(face_id(&regular))));
+        }
         for pair in masks.windows(2) {
             let advance = (pair[1].position.x - pair[0].position.x) * scale;
             assert!((advance - advance.round()).abs() < 0.001, "password slots retain physical phase");
@@ -255,7 +280,12 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             TooltipSceneInput::Explicit(None),
         );
         let selected = local(&harness, &tree, host);
-        let metrics = renderer.text_engine_mut().font_metrics(input_font_size);
+        let engine = renderer.text_engine_mut();
+        let metrics = if dark {
+            engine.metrics_bound_text(input_font_size, &regular).unwrap()
+        } else {
+            engine.font_metrics(input_font_size)
+        };
         let background_height = if dark { 15.0 } else { metrics.ascent + metrics.descent };
         let caret_width = if dark { 1.0 } else { theme.typography.caret_thickness };
         assert!(
@@ -295,7 +325,13 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         let focused_output = local(&harness, &tree, combo_editor);
         let focused_value = focused_output.iter().find(|text| text.text == "Choice").unwrap();
         assert_eq!(focused_value.font_size, input_font_size);
-        let metrics = renderer.text_engine_mut().font_metrics(input_font_size);
+        let engine = renderer.text_engine_mut();
+        let metrics = if dark {
+            assert_eq!(focused_value.binding.as_ref().map(face_id), Some(face_id(&regular)));
+            engine.metrics_bound_text(input_font_size, &regular).unwrap()
+        } else {
+            engine.font_metrics(input_font_size)
+        };
         let expected = combo_rect.y + compute_control_text_baseline_y(combo_rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset)
             - metrics.ascent;
         assert!((focused_value.position.y - expected).abs() < 0.001);

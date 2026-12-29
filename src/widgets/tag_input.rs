@@ -1500,7 +1500,7 @@ impl Widget for TagInput {
         let tf = &cx.theme.geometry.text_field;
         let height = cx.theme.field_control_fit().map_or(tf.height, |fit| {
             let typography = &cx.theme.typography;
-            let metrics = cx.text_engine.font_metrics(typography.input_font_size);
+            let metrics = cx.theme.ui_body(typography.input_font_size).metrics(cx.text_engine);
             let line = crate::core::text_engine::compute_control_line_height(typography.line_height, &metrics, typography.baseline_offset);
             fit.natural_height(line)
         });
@@ -1535,10 +1535,12 @@ impl Widget for TagInput {
             // actual allocation; neither chips nor the child may overrun it.
             let typing_width = if show_inline { 60.0_f32.min(available) } else { 0.0 };
             let max_x = (right - padding - typing_width).max(padding);
+            let font = cx.theme.ui_body(cx.theme.typography.font_size);
+            let number = cx.theme.ui_value(font.size);
             let badge_width = if selection.is_empty() {
                 0.0
             } else {
-                cx.text_engine.shape(&format!("+{}", selection.len()), cx.theme.typography.font_size).width
+                number.shape(cx.text_engine, &format!("+{}", selection.len())).width
             };
             let mut chip_x = padding;
             let mut chip_end = 0.0;
@@ -1546,7 +1548,7 @@ impl Widget for TagInput {
 
             for entry in selection {
                 let label = self.label_for_entry(entry);
-                let width = cx.text_engine.shape(&label, cx.theme.typography.font_size).width + ms.chip_padding_x * 2.0 + ms.chip_close_size;
+                let width = font.shape(cx.text_engine, &label).width + ms.chip_padding_x * 2.0 + ms.chip_close_size;
                 let remaining = selection.len() - count - 1;
                 let reserve = if remaining > 0 { ms.chip_gap + badge_width } else { 0.0 };
                 if chip_x + width + reserve > max_x {
@@ -1560,10 +1562,7 @@ impl Widget for TagInput {
 
             self.visible_chip_count = count;
             if count < selection.len() {
-                let width = cx
-                    .text_engine
-                    .shape(&format!("+{}", selection.len() - count), cx.theme.typography.font_size)
-                    .width;
+                let width = number.shape(cx.text_engine, &format!("+{}", selection.len() - count)).width;
                 let width = width.min((max_x - chip_x).max(0.0));
                 self.overflow_badge_span = Some((chip_x, width));
                 chip_end = chip_x + width;
@@ -1602,6 +1601,7 @@ impl Widget for TagInput {
         let ms = &t.geometry.tag_input;
         let aw = self.affordance_width;
         let font_size = t.typography.font_size;
+        let font = t.ui_body(font_size);
         let text_padding = t.geometry.text_field.padding_x;
 
         let state = if !self.enabled {
@@ -1752,7 +1752,7 @@ impl Widget for TagInput {
 
         if self.shows_placeholder(selection_ref.is_empty()) {
             if !self.placeholder.is_empty() {
-                let run = cx.text_engine.shape(&self.placeholder, font_size);
+                let run = font.shape(cx.text_engine, &self.placeholder);
                 let baseline_y =
                     rect.y + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, t.typography.baseline_offset);
                 let text_y = baseline_y - run.ascent;
@@ -1770,7 +1770,7 @@ impl Widget for TagInput {
 
                     for entry in selection_ref.iter().take(self.visible_chip_count) {
                         let label = self.label_for_entry(entry);
-                        let label_run = cx.text_engine.shape(&label, font_size);
+                        let label_run = font.shape(cx.text_engine, &label);
                         let close_w = ms.chip_close_size;
                         let chip_w = ms.chip_padding_x + label_run.width + ms.chip_padding_x + close_w;
 
@@ -1880,7 +1880,7 @@ impl Widget for TagInput {
                             }
 
                             let x_color = if close_hovered { t.colors.typography.primary } else { t.colors.typography.muted };
-                            let x_run = cx.text_engine.shape("\u{00D7}", font_size.min(close_w) * 0.8);
+                            let x_run = t.ui_body(font_size.min(close_w) * 0.8).shape(cx.text_engine, "\u{00D7}");
                             let baseline_y = chip_y
                                 + crate::core::text_engine::compute_control_text_baseline_y(chip_h, x_run.ascent, x_run.descent, t.typography.baseline_offset);
 
@@ -1909,7 +1909,7 @@ impl Widget for TagInput {
                         cx.scene.begin_clip(RectF::new(rect.x + badge_x, body.y, badge_width, body.height), None);
 
                         let badge_text = format!("+{}", overflow_count);
-                        let badge_run = cx.text_engine.shape(&badge_text, font_size);
+                        let badge_run = t.ui_value(font_size).shape(cx.text_engine, &badge_text);
                         let baseline_y = chip_y
                             + crate::core::text_engine::compute_control_text_baseline_y(
                                 chip_h,
@@ -1935,8 +1935,9 @@ impl Widget for TagInput {
 
                         // Ghost completion (muted suffix after typed text)
                         if let Some(ref ghost) = self.ghost_completion {
-                            let input_width = if input_text.is_empty() { 0.0 } else { cx.text_engine.shape(input_text, font_size).width };
-                            let ghost_run = cx.text_engine.shape(ghost, font_size);
+                            let input_font = if t.is_dark() { t.ui_body(t.typography.input_font_size) } else { font };
+                            let input_width = if input_text.is_empty() { 0.0 } else { input_font.shape(cx.text_engine, input_text).width };
+                            let ghost_run = input_font.shape(cx.text_engine, ghost);
                             let ghost_x = tf_start + text_padding + input_width;
                             // Baseline-anchored to match the embedded TextField's text
                             // (text_field.rs paint): same control-text baseline math over
@@ -1958,7 +1959,7 @@ impl Widget for TagInput {
                 }
                 TagDisplayMode::CountBadge => {
                     let text = format!("{} selected", selection_ref.len());
-                    let run = cx.text_engine.shape(&text, font_size);
+                    let run = t.ui_value(font_size).shape(cx.text_engine, &text);
                     let baseline_y =
                         rect.y + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, t.typography.baseline_offset);
                     let text_y = baseline_y - run.ascent;
@@ -1974,7 +1975,7 @@ impl Widget for TagInput {
                     } else {
                         labels.join(", ")
                     };
-                    let run = cx.text_engine.shape(&text, font_size);
+                    let run = font.shape(cx.text_engine, &text);
                     let baseline_y =
                         rect.y + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, t.typography.baseline_offset);
                     let text_y = baseline_y - run.ascent;
@@ -2124,7 +2125,7 @@ impl Widget for TagInput {
         let visible_rows = self.visible_rows().max(1);
 
         let t = cx.theme;
-        let font_size = t.typography.font_size;
+        let font = t.ui_body(t.typography.font_size);
         let text_padding = t.geometry.text_field.padding_x;
         let ms = &t.geometry.tag_input;
         let list_colors = &t.colors.list;
@@ -2172,7 +2173,7 @@ impl Widget for TagInput {
         let row_base_y = popup_rect.y;
         if self.popup_rows.is_empty() {
             let label = "No matches";
-            let run = cx.text_engine.shape(label, font_size);
+            let run = font.shape(cx.text_engine, label);
             let text_x = popup_rect.x + text_padding;
             let text_y = row_base_y
                 + crate::core::text_engine::compute_control_text_baseline_y(ROW_HEIGHT, run.ascent, run.descent, t.typography.baseline_offset)
@@ -2197,7 +2198,7 @@ impl Widget for TagInput {
 
                 match &self.popup_rows[display_idx] {
                     PopupRow::GroupHeader(group_name) => {
-                        let run = cx.text_engine.shape(group_name, font_size);
+                        let run = t.ui_text(font.size, crate::platform::font_manager::DesktopFont::SemiBold).shape(cx.text_engine, group_name);
                         let text_x = popup_rect.x + text_padding;
                         let text_y = row_y
                             + crate::core::text_engine::compute_control_text_baseline_y(ROW_HEIGHT, run.ascent, run.descent, t.typography.baseline_offset)
@@ -2230,7 +2231,7 @@ impl Widget for TagInput {
 
                         let at_limit = self.max_selections.map(|m| self.working_set.len() >= m).unwrap_or(false);
 
-                        let label_run = cx.text_engine.shape(label, font_size);
+                        let label_run = font.shape(cx.text_engine, label);
                         let text_x = popup_rect.x + text_padding;
                         let text_y = row_y
                             + crate::core::text_engine::compute_control_text_baseline_y(

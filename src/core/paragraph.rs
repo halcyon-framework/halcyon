@@ -489,6 +489,12 @@ impl Default for LayoutParams {
 /// 6. Line assembly (baseline alignment)
 pub struct ParagraphLayoutEngine;
 
+#[derive(Clone, Copy)]
+enum CatalogPrimary {
+    Default(Option<u64>),
+    Bound(u64),
+}
+
 impl ParagraphLayoutEngine {
     /// Layout a paragraph into lines using FontManager for font resolution.
     ///
@@ -595,6 +601,26 @@ impl ParagraphLayoutEngine {
         default_font_id: Option<u64>,
         params: &LayoutParams,
     ) -> Result<Vec<LineWithSource>, crate::core::text_engine::TextInputError> {
+        Self::layout_catalog(paragraph, catalog, CatalogPrimary::Default(default_font_id), params)
+    }
+
+    // The editor already resolved the effective primary. Keep that identity
+    // through wrapping and fallback without resolving its plain spans again.
+    pub(crate) fn try_layout_with_primary(
+        paragraph: &Paragraph,
+        catalog: &crate::platform::font_manager::FontFaceCatalog,
+        primary: u64,
+        params: &LayoutParams,
+    ) -> Result<Vec<Line>, TextInputError> {
+        Self::layout_catalog(paragraph, catalog, CatalogPrimary::Bound(primary), params).map(LineWithSource::into_lines)
+    }
+
+    fn layout_catalog(
+        paragraph: &Paragraph,
+        catalog: &crate::platform::font_manager::FontFaceCatalog,
+        selection: CatalogPrimary,
+        params: &LayoutParams,
+    ) -> Result<Vec<LineWithSource>, TextInputError> {
         use crate::core::text_engine::TextInputError;
         if !params.scale.is_finite() || params.scale <= 0.0 {
             return Err(TextInputError::InvalidScale);
@@ -616,10 +642,10 @@ impl ParagraphLayoutEngine {
         if paragraph.text.is_empty() {
             return Ok(vec![LineWithSource::empty(params.canonical_metrics, 0)]);
         }
-        if let Some(id) = default_font_id {
+        if let CatalogPrimary::Default(Some(id)) | CatalogPrimary::Bound(id) = selection {
             catalog.get(id).ok_or(TextInputError::FontUnavailable)?;
         }
-        let runs = Self::catalog_runs(&paragraph.text, &spans, &spans, catalog, default_font_id, params, false)?;
+        let runs = Self::catalog_runs(&paragraph.text, &spans, &spans, catalog, selection, params, false)?;
         let mut lines = Self::break_and_assemble(&paragraph.text, runs, params);
         // A line boundary changes shaping context. Reproduce each final complete
         // face run before committing its width/geometry; a newly required wrap
@@ -643,7 +669,7 @@ impl ParagraphLayoutEngine {
                         (a < b).then(|| Span::new(a..b, span.style.clone()))
                     })
                     .collect();
-                let runs = Self::catalog_runs(&paragraph.text, &pieces, &spans, catalog, default_font_id, params, true)?;
+                let runs = Self::catalog_runs(&paragraph.text, &pieces, &spans, catalog, selection, params, true)?;
                 let final_line = if runs.is_empty() {
                     LineWithSource::empty(params.canonical_metrics, start)
                 } else {
@@ -862,7 +888,7 @@ impl ParagraphLayoutEngine {
         spans: &[Span],
         origins: &[Span],
         catalog: &crate::platform::font_manager::FontFaceCatalog,
-        default_id: Option<u64>,
+        selection: CatalogPrimary,
         params: &LayoutParams,
         visual: bool,
     ) -> Result<Vec<Run>, crate::core::text_engine::TextInputError> {
@@ -877,13 +903,15 @@ impl ParagraphLayoutEngine {
             }
             let original = Self::originating_span(origins, &span.range).ok_or(TextInputError::PositionOverflow)?;
             let direction = crate::core::text_shaper::TextDirection::detect(&text[original.range.clone()]);
-            let primary = if let Some(id) = default_id {
-                catalog.resolve(id, &span.style)?.binding.face().font_id()
-            } else {
-                resolver
-                    .resolve(&span.style.font_family.to_font_stack(), span.style.weight, span.style.italic)
-                    .ok_or(TextInputError::FontUnavailable)?
-                    .font_id
+            let primary = match selection {
+                CatalogPrimary::Bound(id) => id,
+                CatalogPrimary::Default(Some(id)) => catalog.resolve(id, &span.style)?.binding.face().font_id(),
+                CatalogPrimary::Default(None) => {
+                    resolver
+                        .resolve(&span.style.font_family.to_font_stack(), span.style.weight, span.style.italic)
+                        .ok_or(TextInputError::FontUnavailable)?
+                        .font_id
+                }
             };
             let face = catalog.get(primary).ok_or(TextInputError::FontUnavailable)?;
             let shape = face

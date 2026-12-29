@@ -471,6 +471,7 @@ pub struct TextField {
 
     /// Selects the input palette for a composite child text region.
     composite_input_palette: bool,
+    editor_font:             crate::platform::font_manager::DesktopFont,
 
     /// Current engine-qualified host/session facts; no peer widget is retained.
     composite_delegation: Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
@@ -893,6 +894,7 @@ impl TextField {
             leading_width:            0.0,
             composite_role:           false,
             composite_input_palette:  false,
+            editor_font:              crate::platform::font_manager::DesktopFont::Regular,
             composite_delegation:     None,
             on_submit:                None,
             on_cancel:                None,
@@ -1016,6 +1018,7 @@ impl TextField {
 
     /// Qualifies exact saved offsets against complete shaping with the target engine and theme.
     fn validate_edit_handoff_shaping(
+        &self,
         handoff: &TextFieldEditHandoff,
         text_engine: &mut dyn TextEngine,
         theme: &crate::core::theme::Theme,
@@ -1028,6 +1031,7 @@ impl TextField {
         }
 
         let mut cache = TextLayoutCache::new(font_size, theme.colors.typography.primary);
+        cache.set_ui_text(theme.ui_text(font_size, self.editor_font));
         cache
             .try_rebuild(text, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, text_engine)
             .map_err(|_| Error::ShapingUnavailable)?;
@@ -1101,7 +1105,7 @@ impl TextField {
 
         let validation = self
             .validate_edit_handoff(handoff)
-            .and_then(|()| Self::validate_edit_handoff_shaping(handoff, text_engine, theme));
+            .and_then(|()| self.validate_edit_handoff_shaping(handoff, text_engine, theme));
         if let Err(error) = validation {
             self.pending_edit_handoff = None;
             self.edit_handoff_status = TextFieldHandoffStatus::Rejected(error);
@@ -1725,9 +1729,10 @@ impl TextField {
 
         // Match the existing mask painter's physical-pixel advance before its
         // consuming gate. No password source is shaped or stored by this path.
-        let advance = Self::password_mask_advance_for_scale(cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0, cx.scale_factor);
+        let request = cx.theme.ui_text(font_size, self.editor_font);
+        let run = request.shape(cx.text_engine, PASSWORD_MASK_TEXT);
+        let advance = Self::password_mask_advance_for_scale(run.width, cx.scale_factor);
         self.password_mask_advance.set(advance);
-        let run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
         let font_id = run.binding.as_ref().map(|binding| binding.face().font_id());
         if font_id.is_none() || font_id != projection.space.mask_font_id {
             return false;
@@ -1894,8 +1899,9 @@ impl TextField {
             return;
         };
 
-        let old_run = text_engine.shape(&before.text, self.state.layout_cache.font_size());
-        let new_run = text_engine.shape(self.state.document.text(), self.state.layout_cache.font_size());
+        let cache = &self.state.layout_cache;
+        let old_run = cache.shape_primary(text_engine, &before.text);
+        let new_run = cache.shape_primary(text_engine, self.state.document.text());
 
         let (short, long) = match kind {
             CaretBoundaryKind::Reveal => (&old_run, &new_run),
@@ -1924,7 +1930,7 @@ impl TextField {
                 }
             };
 
-            let original_run = text_engine.shape(source, self.state.layout_cache.font_size());
+            let original_run = self.state.layout_cache.shape_primary(text_engine, source);
             self.record_general_boundary(before, origin, destination, kind, None, removed, inserted, &original_run, &new_run, text_engine);
             return;
         }
@@ -2259,10 +2265,12 @@ impl TextField {
             return;
         }
 
-        let old_run = text_engine.shape(source, self.state.layout_cache.font_size());
-        let new_run = text_engine.shape(self.state.document.text(), self.state.layout_cache.font_size());
+        let cache = &self.state.layout_cache;
+        let old_run = cache.shape_primary(text_engine, source);
+        let new_run = cache.shape_primary(text_engine, self.state.document.text());
         let viewport_width = static_origin.space.geometry.rect.width - 2.0 * self.padding_x - static_origin.space.leading_width;
-        let joins = Self::range_runs_match(&old_run, &new_run, &range, text_engine.shaper(), static_origin.space.geometry.scale_factor, viewport_width);
+        let shaper = cache.shaper_for_run(text_engine, &new_run);
+        let joins = Self::range_runs_match(&old_run, &new_run, &range, shaper, static_origin.space.geometry.scale_factor, viewport_width);
         let Some((old_join, new_join)) = joins else {
             self.record_general_boundary(before, origin, destination, direction, Some(range.clone()), range.old, range.new, &old_run, &new_run, text_engine);
             return;
@@ -2348,7 +2356,7 @@ impl TextField {
             new_run,
             removed.clone(),
             inserted.clone(),
-            text_engine.shaper(),
+            self.state.layout_cache.shaper_for_run(text_engine, new_run),
             presentation.space.geometry.scale_factor,
         );
         let plan = match plan {
@@ -2369,7 +2377,7 @@ impl TextField {
 
         // A retarget must preserve the prior displayed intervals, not just total advance.
         if let Some(previous) = self.smooth_caret.boundary.as_ref().filter(|_| self.smooth_caret.handle.is_some()) {
-            let before_run = text_engine.shape(&before.text, self.state.layout_cache.font_size());
+            let before_run = self.state.layout_cache.shape_primary(text_engine, &before.text);
             let (removed_before, inserted_before) = previous.range.as_ref().map_or_else(
                 || match previous.kind {
                     CaretBoundaryKind::Reveal => (old_run.text.len()..old_run.text.len(), old_run.text.len()..before.text.len()),
@@ -2377,17 +2385,12 @@ impl TextField {
                 },
                 |range| (range.old.clone(), range.new.clone()),
             );
-            let prior = edit_projection::Projection::build(
-                old_run,
-                &before_run,
-                removed_before,
-                inserted_before,
-                text_engine.shaper(),
-                presentation.space.geometry.scale_factor,
-            );
+            let shaper = self.state.layout_cache.shaper_for_run(text_engine, new_run);
+            let prior =
+                edit_projection::Projection::build(old_run, &before_run, removed_before, inserted_before, shaper, presentation.space.geometry.scale_factor);
             let ratio = (before_run.width - old_run.width) / (new_run.width - old_run.width);
             let proven = prior.is_ok_and(|prior| plan.retarget_geometry_matches(&prior, ratio))
-                && edit_projection::Projection::current_prefix_matches(&before_run, new_run, text_engine.shaper(), presentation.space.geometry.scale_factor);
+                && edit_projection::Projection::current_prefix_matches(&before_run, new_run, shaper, presentation.space.geometry.scale_factor);
             if !proven {
                 self.snap_smooth_caret();
                 self.smooth_caret.projection_refusal = Some(edit_projection::Refusal::RetargetGeometry);
@@ -2670,7 +2673,8 @@ impl TextField {
         }
 
         // Complete current shaping must still agree with the canonical cache and bound metrics.
-        let current = cx.text_engine.shape(self.state.document.text(), font_size);
+        let request = cx.theme.ui_text(font_size, self.editor_font);
+        let current = request.shape(cx.text_engine, self.state.document.text());
         if !self.state.layout_cache.matches_single_run(&current)
             || current.binding.as_ref() != Some(&boundary.binding)
             || [current.font_size, current.height, current.ascent, current.descent] != boundary.metrics
@@ -2679,14 +2683,13 @@ impl TextField {
             return false;
         }
 
-        let old = boundary.old_source.as_deref().map(|source| cx.text_engine.shape(source, font_size));
+        let old = boundary.old_source.as_deref().map(|source| request.shape(cx.text_engine, source));
         if let Some(general) = boundary.general.as_ref() {
             let Some(old) = old.as_ref() else {
                 return false;
             };
-            let Ok(plan) =
-                edit_projection::Projection::build(old, &current, general.old.clone(), general.new.clone(), cx.text_engine.shaper(), cx.scale_factor)
-            else {
+            let shaper = self.state.layout_cache.shaper_for_run(cx.text_engine, &current);
+            let Ok(plan) = edit_projection::Projection::build(old, &current, general.old.clone(), general.new.clone(), shaper, cx.scale_factor) else {
                 return false;
             };
 
@@ -2740,7 +2743,8 @@ impl TextField {
                 return false;
             };
 
-            if Self::range_runs_match(old, &current, range, cx.text_engine.shaper(), cx.scale_factor, viewport.width).map(|(_, new_join)| new_join)
+            let shaper = self.state.layout_cache.shaper_for_run(cx.text_engine, &current);
+            if Self::range_runs_match(old, &current, range, shaper, cx.scale_factor, viewport.width).map(|(_, new_join)| new_join)
                 != Some(boundary.destination.x)
             {
                 return false;
@@ -2947,6 +2951,7 @@ impl TextField {
 
         let baseline_offset = t.typography.baseline_offset;
         let font_size = t.typography.input_font_size;
+        let font = t.ui_text(font_size, self.editor_font);
         let ascent = self.ascent;
         let descent = self.descent;
 
@@ -3023,19 +3028,19 @@ impl TextField {
                 // still 0). Recompute metrics + text position from the text
                 // engine directly. No boundary reads. Selection/caret skip
                 // one frame (layout rebuilds cache next frame).
-                let metrics = cx.text_engine.font_metrics(font_size);
+                let metrics = font.metrics(cx.text_engine);
                 let fresh_ascent = metrics.ascent;
                 let fresh_descent = metrics.descent;
                 let fresh_baseline_y = rect.y + compute_control_text_baseline_y(rect.height, fresh_ascent, fresh_descent, baseline_offset);
                 let fresh_text_top_y = fresh_baseline_y - fresh_ascent;
                 if self.config.is_password {
-                    let natural_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
+                    let mask_run = font.shape(cx.text_engine, PASSWORD_MASK_TEXT);
+                    let natural_advance = mask_run.width;
                     let mask_advance = Self::password_mask_advance_for_scale(natural_advance, cx.scale_factor);
                     self.password_mask_advance.set(mask_advance);
                     let mask_count = text.chars().count();
                     let fresh_text_width = mask_count as f32 * mask_advance;
                     let fresh_text_x = snap_to_physical(align_x_for(fresh_text_width), cx.scale_factor);
-                    let mask_run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
                     for index in 0..mask_count {
                         cx.text_engine
                             .draw(&mask_run, fresh_text_x + index as f32 * mask_advance, fresh_text_top_y, content_color, text_layer, cx.scene);
@@ -3045,6 +3050,7 @@ impl TextField {
                     // stale-cache presentation registered without publishing
                     // geometry or canonical editor state from Paint.
                     let mut fresh = TextLayoutCache::new(font_size, content_color);
+                    fresh.set_ui_text(font);
                     fresh.rebuild(text, self.state.document.version(), Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
                     let text_x = align_x_for(fresh.content_width() - fresh.caret_thickness());
                     let mut line_y = 0.0;
@@ -3065,7 +3071,8 @@ impl TextField {
                 // Normal path — cache is fresh, full rendering with
                 // selection highlights and caret.
                 if self.config.is_password {
-                    let natural_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
+                    let mask_run = font.shape(cx.text_engine, PASSWORD_MASK_TEXT);
+                    let natural_advance = mask_run.width;
                     let mask_advance = Self::password_mask_advance_for_scale(natural_advance, cx.scale_factor);
                     self.password_mask_advance.set(mask_advance);
                     let text_width = self.text_width_from_boundaries();
@@ -3102,7 +3109,6 @@ impl TextField {
                         );
                     }
 
-                    let mask_run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
                     for index in 0..self.password_cluster_count() {
                         cx.text_engine
                             .draw(&mask_run, text_x + index as f32 * mask_advance, text_top_y, content_color, text_layer, cx.scene);
@@ -3200,6 +3206,7 @@ impl TextField {
                     t.text_editor_placeholder_color(stock_editor)
                 };
                 let mut placeholder_cache = TextLayoutCache::new(font_size, color);
+                placeholder_cache.set_ui_text(font);
                 placeholder_cache.rebuild(placeholder, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
                 let placeholder_x = align_x_for(placeholder_cache.content_width() - placeholder_cache.caret_thickness());
                 let mut line_y = 0.0;
@@ -3269,6 +3276,9 @@ impl TextField {
         field.composite_input_palette = seed.palette == crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
         field.embedded = true;
         field.composite_role = true;
+        if matches!(seed.filter, CompositeEditorFilter::Integer | CompositeEditorFilter::Decimal) {
+            field.editor_font = crate::platform::font_manager::DesktopFont::Medium;
+        }
         if let Some(placeholder) = seed.placeholder {
             field.set_placeholder(placeholder);
         }
@@ -4144,7 +4154,7 @@ impl TextField {
         let doc = &self.state.document;
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
-        cache.set_font_size(font_size);
+        cache.set_ui_text(crate::core::text_engine::UiText::new(font_size, None));
         cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
         self.layout_dirty.set(false);
     }
@@ -4514,7 +4524,8 @@ impl Widget for TextField {
         });
         let geom = cx.theme.geometry.text_field;
         let font_size = cx.theme.typography.input_font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
+        let font = cx.theme.ui_text(font_size, self.editor_font);
+        let metrics = font.metrics(cx.text_engine);
         let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
         let natural_height = stock_fit.map_or(line_height + 2.0 * geom.padding_y, |fit| fit.natural_height(line_height));
 
@@ -4580,7 +4591,8 @@ impl Widget for TextField {
 
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
-        self.password_mask_advance.set(cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0);
+        let mask = font.shape(cx.text_engine, PASSWORD_MASK_TEXT);
+        self.password_mask_advance.set(mask.width);
         self.password_mask_font_id = if self.config.is_password
             && !self.embedded
             && self.smooth_caret_enabled
@@ -4588,11 +4600,7 @@ impl Widget for TextField {
             && !self.state.is_composing()
             && self.caret_animation_demand == Some(true)
         {
-            cx.text_engine
-                .shape(PASSWORD_MASK_TEXT, font_size)
-                .binding
-                .as_ref()
-                .map(|binding| binding.face().font_id())
+            mask.binding.as_ref().map(|binding| binding.face().font_id())
         } else {
             None
         };
@@ -4613,7 +4621,7 @@ impl Widget for TextField {
 
         // Configure cache
         let cache = &mut self.state.layout_cache;
-        cache.set_font_size(font_size);
+        cache.set_ui_text(font);
         cache.set_color(cx.theme.colors.typography.primary); // use the main text color
         cache.set_caret_thickness(cx.theme.typography.caret_thickness);
 
@@ -6108,6 +6116,70 @@ mod smooth_caret_tests {
     }
 
     #[test]
+    fn desktop_type_mounted_editor_uses_plex_and_covering_fallback() {
+        use crate::platform::font_manager::{DesktopFont, FontAsset, FontWeight};
+
+        let bootstrap = FontManagerTextEngine::new();
+        let mut manager = bootstrap.bootstrap_font_manager().unwrap();
+        let arabic = manager
+            .register_font_asset(FontAsset {
+                family_name: "Noto Sans Arabic".into(),
+                weight:      FontWeight::Regular,
+                italic:      false,
+                data:        std::sync::Arc::new(include_bytes!("../../assets/fonts/Noto/NotoSansArabic-Regular.ttf").to_vec()),
+            })
+            .unwrap();
+        let catalog = manager.face_catalog();
+        let plex = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap().face().font_id();
+        let editor = FontManagerTextEngine::with_face_catalog(catalog, bootstrap.font_id()).unwrap();
+        let value = "12 العربية Z";
+        let mut f = Fixture::with_widget_and_text(Box::new(TextField::new().with_text(value)), editor);
+        let mount = f.tree.concrete_mount(f.owner).unwrap();
+        let check_cache = |fixture: &Fixture, body_face| {
+            let cache = &fixture.field().state.layout_cache;
+            let line = &cache.lines()[0];
+            let faces = line.runs.iter().map(|run| run.font_id).collect::<Vec<_>>();
+            assert!(faces.contains(&body_face));
+            assert!(faces.contains(&arabic));
+            assert!(line.runs.iter().flat_map(|run| &run.glyphs).all(|glyph| glyph.glyph_id != 0));
+            let boundaries = cache.boundaries();
+            assert!(boundaries.iter().any(|entry| entry.byte_start == 0));
+            assert_eq!(boundaries.last().unwrap().byte_start, fixture.field().text().len());
+        };
+        check_cache(&f, plex);
+        let revision = f.field().state.layout_cache.typography_revision();
+        f.key(KeyCode::Home, Modifiers::default());
+        f.key(
+            KeyCode::Right,
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        let selected = f.field().state.selection.clone();
+        let saved = f.field().capture_edit_handoff().unwrap();
+        assert!(
+            f.field()
+                .validate_edit_handoff_shaping(
+                    &saved,
+                    &mut FontManagerTextEngine::with_face_catalog(manager.face_catalog(), bootstrap.font_id(),).unwrap(),
+                    &f.theme
+                )
+                .is_ok()
+        );
+
+        let light = Theme::light();
+        f.tree.invalidate_theme(f.root, &f.theme, &light);
+        f.theme = light;
+        f.tick(0.002);
+        check_cache(&f, bootstrap.font_id());
+        assert!(f.field().state.layout_cache.typography_revision() > revision);
+        assert_eq!(f.tree.concrete_mount(f.owner), Some(mount));
+        assert_eq!(f.field().state.selection, selected);
+        assert_eq!(f.field().text(), value);
+    }
+
+    #[test]
     fn text_selection_palette_text_field_paints_selected_characters() {
         use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
 
@@ -6431,7 +6503,7 @@ mod smooth_caret_tests {
         }
         for (id, ink, gaps) in [
             (IconId::GLOBE, &[[2.75, 12.0], [12.0, 2.75], [7.5, 12.0], [12.0, 8.25]][..], &[[12.0, 12.0], [5.0, 12.0], [12.0, 6.0]][..]),
-            (IconId::BRIEFCASE, &[[12.0, 4.75], [3.75, 14.0], [12.0, 14.25], [12.0, 19.25]][..], &[[12.0, 6.75], [6.0, 11.0], [8.0, 16.0]][..]),
+            (IconId::BRIEFCASE, &[[12.0, 4.75], [3.75, 14.0], [12.0, 14.25], [12.0, 19.25]][..], &[[12.0, 6.75], [6.0, 10.5], [8.0, 16.0]][..]),
         ] {
             let icon = icons.get(id).unwrap();
             validate_icon(icon).unwrap();
@@ -6847,27 +6919,28 @@ mod smooth_caret_tests {
             let old_shell = old
                 .iter()
                 .find_map(|node| match node {
-                    SceneNode::RoundedRect(r) if r.z_index == LAYER_CONTENT + 1 => Some(r),
+                    SceneNode::RoundedRect(r) if r.z_index == LAYER_CONTENT + 3 => Some(r),
                     _ => None,
                 })
                 .unwrap();
             assert_eq!(g.rect, old_shell.rect);
             assert_eq!(old_shell.radius, 2.0);
             let stock_style = plain.theme.ordinary_input_chrome(ControlChromeState::Captured);
-            let stock_recipe = plain.theme.text_editor_surface_recipe(&stock_style, ControlChromeState::Captured).unwrap();
-            assert_eq!(old.iter().filter(|node| matches!(node, SceneNode::GradientRect(_))).count(), 2);
-            for (layer, definition) in [(LAYER_CONTENT + 2, &stock_recipe.inner_edge), (LAYER_CONTENT + 3, &stock_recipe.face)] {
-                let stock_gradient = old
+            assert_eq!(old_shell.color, Color::from_hex(0x161718).into());
+            assert_eq!(old.iter().filter(|node| matches!(node, SceneNode::GradientRect(_))).count(), 0);
+            let focus_layer = crate::core::paint::LAYER_FOCUS + 1;
+            for (layer, rect, color, radius) in [
+                (focus_layer, old_shell.rect, stock_style.chrome.border_color, 2.0),
+                (focus_layer + 1, old_shell.rect.expand(-1.0), stock_style.chrome.focus_color, 1.0),
+            ] {
+                let edge = old
                     .iter()
                     .find_map(|node| match node {
-                        SceneNode::GradientRect(g) if g.z_index == layer => Some(g),
+                        SceneNode::BorderRect(edge) if edge.z_index == layer => Some(edge),
                         _ => None,
                     })
                     .unwrap();
-                assert_eq!(&stock_gradient.gradient, definition);
-                assert!(stock_gradient.rect.width > 0.0 && stock_gradient.rect.height > 0.0);
-                assert!(stock_gradient.rect.x > old_shell.rect.x && stock_gradient.rect.y > old_shell.rect.y);
-                assert!(stock_gradient.rect.right() < old_shell.rect.right() && stock_gradient.rect.bottom() < old_shell.rect.bottom());
+                assert_eq!((edge.rect, edge.border_color, edge.radius, edge.border_width), (rect, color.into(), radius, 1.0));
             }
             assert_eq!(g.radius, 64.0_f32.min(g.rect.width * 0.5).min(g.rect.height * 0.5));
             assert!(g.radius > 2.0);
@@ -6897,7 +6970,7 @@ mod smooth_caret_tests {
                 nodes
                     .iter()
                     .find_map(|node| match node {
-                        SceneNode::Text(t) if t.text == "abc" => Some((t.text.clone(), t.position, t.font_size)),
+                        SceneNode::Text(t) if t.text == "abc" => Some((t.text.clone(), t.position, t.font_size, t.binding.as_ref().map(|b| b.face().font_id()))),
                         _ => None,
                     })
                     .unwrap()
@@ -7200,6 +7273,8 @@ mod smooth_caret_tests {
                 Sample { pixels, caret, draws }
             };
             let mut f = Fixture::with_field(TextField::new().with_text("dev@y"));
+            // These exact terminal pairs qualify the established default face's kerning.
+            f.theme = Theme::light();
             f.text.set_scale(scale);
             f.theme.typography.input_font_size = 16.0;
             f.tree.mark_layout_dirty(f.field);
@@ -7340,7 +7415,7 @@ mod smooth_caret_tests {
             // subsequent motion-only frames must reuse its clean fragment.
             let peer = f.harness.local_fragment(f.peer).unwrap();
             let font_size = f.field().state.layout_cache.font_size();
-            let run = f.text.shape(&expected, font_size);
+            let run = f.theme.ui_body(font_size).shape(&mut f.text, &expected);
             let covered = run.glyphs.iter().all(|g| g.id != 0);
             assert_eq!(f.field().smooth_caret.handle.is_some(), covered);
             if !covered {
@@ -7381,7 +7456,7 @@ mod smooth_caret_tests {
         ] {
             let mut f = Fixture::with_field(TextField::new().with_text(&source));
             let font_size = f.field().state.layout_cache.font_size();
-            let run = f.text.shape(&source, font_size);
+            let run = f.theme.ui_body(font_size).shape(&mut f.text, &source);
             let covered = run.glyphs.iter().all(|g| g.id != 0);
             let width = run.width;
             f.width = width * 1.25 + f.field().padding_x * 2.0;
@@ -8005,15 +8080,16 @@ mod smooth_caret_tests {
             (source, edge, caret.expect("separate text-native caret"))
         }
 
-        let mut f = Fixture::new(true);
+        // Equal-advance digits exercise the simple clip/caret boundary on stock Dark.
+        let mut f = Fixture::with_field(TextField::new().with_text("123").with_smooth_caret_prototype(true));
         let origin = f.canonical_x();
-        f.insert("d");
-        assert_eq!(f.field().text(), "abcd", "logical insertion is immediate");
+        f.insert("4");
+        assert_eq!(f.field().text(), "1234", "logical insertion is immediate");
         f.tick(0.010);
         let first = f.field().smooth_caret.handle.expect("40 ms Timeline leg");
         assert_eq!(f.field().smooth_caret.projection.unwrap().x, origin);
         let (source, edge, caret) = presentation(&f);
-        assert_eq!(source, "abcd");
+        assert_eq!(source, "1234");
         assert_eq!(edge, caret, "one physical clip/caret boundary");
         f.tick(0.030);
         let projection = f.field().smooth_caret.projection.unwrap();
@@ -8033,18 +8109,18 @@ mod smooth_caret_tests {
         assert_eq!(f.field().smooth_caret.projection.unwrap().x, f.canonical_x());
 
         f.key(KeyCode::Backspace, Modifiers::default());
-        assert_eq!(f.field().text(), "abc", "logical deletion is immediate");
+        assert_eq!(f.field().text(), "123", "logical deletion is immediate");
         f.tick(0.070);
-        assert_eq!(presentation(&f).0, "abcd", "only owned old visual source persists");
+        assert_eq!(presentation(&f).0, "1234", "only owned old visual source persists");
         f.tick(0.080);
         let before_repeat = f.field().smooth_caret.projection.unwrap().x;
         f.key_with_repeat(KeyCode::Backspace, Modifiers::default(), true);
-        assert_eq!(f.field().text(), "ab");
+        assert_eq!(f.field().text(), "12");
         f.tick(0.080);
         assert_eq!(f.field().smooth_caret.projection.unwrap().x, before_repeat);
-        assert_eq!(f.field().smooth_caret.boundary.as_ref().unwrap().old_source.as_deref(), Some("abcd"));
+        assert_eq!(f.field().smooth_caret.boundary.as_ref().unwrap().old_source.as_deref(), Some("1234"));
         let (source, edge, caret) = presentation(&f);
-        assert_eq!(source, "abcd");
+        assert_eq!(source, "1234");
         assert_eq!(edge, caret);
         let deadline = (0.080 + f64::from(0.040_f32)).next_up();
         let retargeted = f.field().smooth_caret.handle;
@@ -8060,7 +8136,7 @@ mod smooth_caret_tests {
 
         f.insert("é");
         f.tick(0.140);
-        assert_eq!(f.field().text(), "abé");
+        assert_eq!(f.field().text(), "12é");
         assert!(f.field().smooth_caret.boundary.is_some(), "HAL101 §13: supported Unicode is not an ambiguous prototype source");
         f.tick((0.140 + f64::from(0.040_f32)).next_up());
         assert!(f.field().smooth_caret.boundary.is_none());

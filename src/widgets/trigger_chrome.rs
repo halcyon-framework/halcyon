@@ -39,15 +39,11 @@ pub struct TriggerChromeAdornments {
 
 pub(super) fn shape_trigger_caption(cx: &mut PaintContext, label: &str) -> (GlyphRun, TextMetrics) {
     let size = cx.theme.typography.font_size;
-    let engine = &mut *cx.text_engine;
-    if let Some(style) = cx.theme.desktop_button_caption_style()
-        && let Ok(metrics) = engine.metrics_styled(Some(&style), size)
-        && let Ok(run) = engine.shape_styled(label, Some(&style), size)
-    {
-        return (run, metrics);
-    }
+    let font = cx.theme.ui_value(size);
+    let run = font.shape(cx.text_engine, label);
+    let metrics = font.run_metrics(cx.text_engine, &run, None).expect("trigger caption metrics");
 
-    (engine.shape(label, size), engine.font_metrics(size))
+    (run, metrics)
 }
 
 /// Paint a trigger chrome control surface.

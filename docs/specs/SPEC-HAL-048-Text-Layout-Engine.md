@@ -782,3 +782,51 @@ resolution, shaping, fallback, missing-cluster containment or any later
 Layout/Paint/Compile failure. No rejected font may be silently dropped or
 replaced to make startup appear successful. Implementation and platform
 qualification remain separate from this contract's adoption.
+
+## Stock Dark desktop typography (2026-12-29)
+
+**Status: Adopted / Binding, scoped to the HAL-012 desktop roles.** The Dark
+stock bindings below supersede the earlier stock Dark 475 caption and
+default-family appearance rules only for the corresponding stock UI text.
+The underlying SystemUI bootstrap, Light, explicit application typography
+and the actual-face contract remain in force.
+
+**INV-048-DESKTOP-FACES.** Use the unmodified upright TrueType faces from
+[IBM Plex](https://github.com/IBM/plex/tree/63f350c122ddcf6d36be39d1a363bb623e45533a)
+with their original SIL OFL notice. Admit Sans 400, 500, 600 and 700
+and Mono 400 through the existing font bootstrap in both the SystemUI and
+embedded branches. Keep exact identities in the immutable catalog and
+the existing renderer handoff, including application asset admission.
+No synthetic weights, runtime download, OS font installation, registration
+during layout or paint, global font override or second text engine.
+
+**INV-048-DESKTOP-REQUEST.** Choose the stock face through the existing
+Theme and registered typography owners where stock Dark text is requested.
+Use Sans Regular for ordinary UI copy, Medium for numeric values, buttons
+and column titles, SemiBold for title and active emphasis, Bold for alarm
+digits and Mono Regular for code or a monospaced readout. Use the actual
+sizes, weights and tabular digits of INV-012-DESKTOP-TYPE. Honor explicit
+sizes, font requests and application styles. A family switch must not clear
+an explicit size. Preserve unrelated generic-family resolution and asset
+precedence. A custom engine lacking these faces keeps its supported path.
+Do not infer intent from a string, a font size, a selected RGB color or
+the caller's window. Keep source text, direction, shaping and cluster
+integrity, including when positive tracking is used. Do not pass negative
+values through the public nonnegative cluster gap contract.
+
+**INV-048-DESKTOP-LIFETIME.** The same actual binding and size govern
+intrinsic and final measurement, ellipsis, baseline, hit testing, selection,
+caret placement, motion qualification, retained paint and Compile. Preserve
+HAL-092 §8A and HAL-092A. Keep the requested face stable through hover and
+press. Where selection changes weight, reserve the required width for both
+states. Exclude incompatible retained measurements on a real role or palette
+change, even at equal nominal size. A change to color alone with unchanged
+metric inputs still permits the existing HAL-425E reuse. Keep the mounted
+identity, selection, editing and application state. No global cache flush.
+
+**REQ-048-DESKTOP-PROOF.** Check actual face metadata, tabular advances,
+resolved identities, renderer admission, visible ink at 1× and 2× and
+application overrides. Exercise both bootstrap routes, live Dark and Light,
+a mounted editable mixed-script line, a numeric value, a selected segment,
+a header, a label and a button. Confirm native and web builds. Distinguish
+a successful build from a native or browser observation.

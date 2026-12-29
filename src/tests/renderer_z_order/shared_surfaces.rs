@@ -1367,7 +1367,10 @@ fn shared_surfaces_custom_theme_and_fractional_origin_use_the_painted_face_gpu()
 
 #[test]
 fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocation_gpu() {
-    use crate::core::{event::InteractionDomains, text_engine::TextEngine};
+    use crate::{
+        core::{event::InteractionDomains, text_engine::TextEngine},
+        platform::font_manager::DesktopFont,
+    };
 
     fn observed(nodes: &[SceneNode], text: &mut Vec<TextNode>, contours: &mut Vec<crate::core::scene::RectNode>, cues: &mut Vec<(RectF, f32)>) {
         for node in nodes {
@@ -1405,6 +1408,24 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
         );
         let glyphs = |run: &crate::core::text_engine::GlyphRun| run.glyphs.iter().map(|glyph| (glyph.id, glyph.x, glyph.y, glyph.advance)).collect::<Vec<_>>();
         assert_eq!(glyphs(&after_run), glyphs(&before_run), "selection preserves glyph identities, offsets and advances");
+    }
+
+    fn check_caption(renderer: &mut WgpuRenderer, caption: &TextNode, cell: RectF, theme: &Theme, active: bool) {
+        let size = theme.typography.font_size;
+        let engine = renderer.text_engine_mut();
+        let shaped = if theme.is_dark() {
+            let role = if active { DesktopFont::SemiBold } else { DesktopFont::Regular };
+            let catalog = engine.font_face_catalog().unwrap();
+            let binding = catalog.desktop_binding(role, Default::default()).unwrap();
+            engine.shape_bound_text(&caption.text, size, &binding).unwrap()
+        } else {
+            engine.shape(&caption.text, size)
+        };
+        assert_eq!(caption.font_size, size);
+        assert!(caption.binding == shaped.binding, "resolved tab face for {:?}, active={active}", caption.text);
+        assert!((caption.position.x - (cell.x + (cell.width - shaped.width) * 0.5)).abs() < 0.001);
+        assert!((caption.position.y - (cell.y + (cell.height - shaped.height) * 0.5)).abs() < 0.001);
+        assert!(shaped.width <= cell.width && shaped.height <= cell.height);
     }
 
     for scale in [1.0, 2.0] {
@@ -1447,14 +1468,16 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             observed(&retained.local_fragment(bar_owner).unwrap(), &mut captions, &mut contours, &mut cues);
             let selected = captions.iter().find(|value| value.text == "Gauges").unwrap();
             let binding = selected.binding.as_ref().unwrap();
+            let tab_cells = [TabId(1), TabId(2), TabId(3)].map(|id| {
+                tree.read_widget(&bar, |bar| bar.primary_rect(id).unwrap()).unwrap().translate(geometry[0].x, geometry[0].y)
+            });
+            let cell_for = |name: &str| match name {
+                "Property Editor" => tab_cells[0],
+                "Gauges" => tab_cells[1],
+                _ => tab_cells[2],
+            };
             for caption in &captions {
-                let ordinary = renderer.text_engine_mut().shape(&caption.text, theme.typography.font_size);
-                assert_eq!(caption.font_size, ordinary.font_size, "actual ordinary caption size");
-                assert_eq!(
-                    caption.binding.as_ref().unwrap().face(),
-                    ordinary.binding.as_ref().unwrap().face(),
-                    "every caption uses the actual ordinary shaping face"
-                );
+                check_caption(&mut renderer, caption, cell_for(&caption.text), &theme, caption.text == "Gauges");
             }
             eprintln!(
                 "scale={scale} dark={} actual selected font weight={} family={}",
@@ -1591,8 +1614,16 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             assert_eq!(changed_captions.len(), captions.len());
             for before in &captions {
                 let after = changed_captions.iter().find(|value| value.text == before.text).unwrap();
-                same_caption(&mut renderer, before, after);
+                check_caption(&mut renderer, after, cell_for(&after.text), &theme, after.text == "Property Editor");
+                if theme.is_dark() && matches!(after.text.as_str(), "Property Editor" | "Gauges") {
+                    assert!(before.binding != after.binding, "selection switches the face inside the settled cell");
+                } else {
+                    same_caption(&mut renderer, before, after);
+                }
             }
+            assert_eq!(tab_cells, [TabId(1), TabId(2), TabId(3)].map(|id| {
+                tree.read_widget(&bar, |bar| bar.primary_rect(id).unwrap()).unwrap().translate(geometry[0].x, geometry[0].y)
+            }));
             let editor_x = captions.iter().find(|value| value.text == "Property Editor").unwrap().position.x;
             let y = stripe.center().y;
             assert!(distance(at(&pixels, 360, scale, editor_x, y), accent) > 3);
@@ -1699,9 +1730,12 @@ fn shared_surfaces_fractional_t_gives_only_actual_overlap_to_through_separator_g
             .read_widget(&tabs, |bar| bar.selected_contact_span(rect(&tree, &tabs), scale, theme.ordinary_tab_bar()))
             .unwrap()
             .unwrap();
-        assert_eq!(top[0].right(), selected.x);
-        assert_eq!(top[1].right(), footprint.x);
-        assert_eq!(top[2].x, footprint.right());
+        // Adjacent logical coordinates can differ by one f32 rounding unit
+        // after new caption widths change the order of the width arithmetic.
+        let pixel = |x: f32| (x * scale).round();
+        assert_eq!(pixel(top[0].right()), pixel(selected.x));
+        assert_eq!(pixel(top[1].right()), pixel(footprint.x));
+        assert_eq!(pixel(top[2].x), pixel(footprint.right()));
         let pixels = render(&mut renderer, &compositor, target, scale, &ready);
         let y = panel_rect.y + 0.5 / scale;
         let through_x = footprint.x + footprint.width * 0.5;
@@ -1711,13 +1745,8 @@ fn shared_surfaces_fractional_t_gives_only_actual_overlap_to_through_separator_g
             "same true divider/through stroke owns junction and outside span"
         );
         assert_eq!(
-            top.iter().map(|r| r.width).sum::<f32>() + footprint.width,
-            panel_rect.width
-                - tree
-                    .read_widget(&tabs, |bar| bar.selected_contact_span(rect(&tree, &tabs), scale, theme.ordinary_tab_bar()))
-                    .unwrap()
-                    .unwrap()
-                    .width,
+            pixel(top.iter().map(|r| r.width).sum::<f32>() + footprint.width),
+            pixel(panel_rect.width - selected.width),
             "only selected interior and exact divider footprint are removed"
         );
     }

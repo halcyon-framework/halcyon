@@ -56,7 +56,7 @@ struct ProjectionKey {
     viewport: RectF,
 
     /// Font size used for current measurement and content.
-    font_size: f32,
+    font: crate::core::text_engine::UiText,
 
     /// Current effective row-height minimum.
     row_height: f32,
@@ -202,6 +202,7 @@ impl MenuSurfaceOverlay {
         mark: impl Fn(MenuItemId) -> ActionMark,
     ) -> (f32, f32, f32, f32) {
         let font = theme.typography.font_size;
+        let request = theme.ui_body(font);
         let height = theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN);
         let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
 
@@ -232,8 +233,8 @@ impl MenuSurfaceOverlay {
         for item in items {
             match item {
                 MenuItem::ActionRow { label, shortcut, .. } => {
-                    let hint = shortcut.as_ref().map_or(0.0, |s| text.measure(s, font).0 + 16.0);
-                    width = width.max(text.measure(label, font).0 + leading_mark_width + leading_icon_width + hint + gutters + padding * 2.0);
+                    let hint = shortcut.as_ref().map_or(0.0, |s| request.measure(text, s).0 + 16.0);
+                    width = width.max(request.measure(text, label).0 + leading_mark_width + leading_icon_width + hint + gutters + padding * 2.0);
                     total += height;
                 }
                 MenuItem::Separator => total += SEPARATOR_HEIGHT,
@@ -329,7 +330,7 @@ impl MenuSurfaceOverlay {
             min_width,
             owner,
             viewport,
-            font_size: theme.typography.font_size,
+            font: theme.ui_body(theme.typography.font_size),
             row_height: theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN),
             padding_x: theme.list_geom.padding_x.max(MENU_PADDING_X_MIN),
             padding_y: if theme.desktop_menu() { 3.0 } else { 0.0 },
@@ -565,22 +566,23 @@ impl MenuSurfaceOverlay {
                         let mark_x = row.x + p.key.padding_x + gutter;
                         if let Some(def) = mark_icon.and_then(|id| cx.icon_registry.get(id)) {
                             cx.scene
-                                .push_icon(def, mark_x, row.y + (row.height - p.key.font_size) * 0.5, p.key.font_size, color, z + 5);
+                                .push_icon(def, mark_x, row.y + (row.height - p.key.font.size) * 0.5, p.key.font.size, color, z + 5);
                         }
 
                         let icon_x = mark_x + geometry.leading_mark_width;
                         if let Some(def) = icon.and_then(|icon| cx.icon_registry.get(icon)) {
                             cx.scene
-                                .push_icon(def, icon_x, row.y + (row.height - p.key.font_size) * 0.5, p.key.font_size, color, z + 5);
+                                .push_icon(def, icon_x, row.y + (row.height - p.key.font.size) * 0.5, p.key.font.size, color, z + 5);
                         }
 
                         let x = icon_x + geometry.leading_icon_width;
-                        let hint = shortcut.as_ref().map(|hint| cx.text_engine.shape(hint, p.key.font_size));
+                        let font = p.key.font;
+                        let hint = shortcut.as_ref().map(|hint| font.shape(cx.text_engine, hint));
                         let hint_width = hint.as_ref().map_or(0.0, |run| run.width + 16.0);
                         let right = row.right() - p.key.padding_x - gutter;
 
                         cx.scene.begin_clip(RectF::new(x, row.y, (right - hint_width - x).max(0.0), row.height), None);
-                        let run = cx.text_engine.shape(label, p.key.font_size);
+                        let run = font.shape(cx.text_engine, label);
                         cx.scene
                             .push_text_with_backgrounds(&run, x, row.y + (row.height - run.height) * 0.5, color, vec![], z + 4, None);
                         cx.scene.end_clip();

@@ -770,10 +770,8 @@ impl Widget for SpinBox {
         let geom = &cx.theme.geometry.spin_box;
         let integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let stepper_width = cx.theme.desktop_spin_stepper_width().filter(|_| !integrated);
-        let label_extent = self
-            .label
-            .as_ref()
-            .map_or(0.0, |text| cx.text_engine.measure(text, cx.theme.typography.font_size).0 + geom.label_gap);
+        let caption = cx.theme.ui_body(cx.theme.typography.font_size);
+        let label_extent = self.label.as_ref().map_or(0.0, |text| caption.measure(cx.text_engine, text).0 + geom.label_gap);
         let control_budget = (integrated && constraints.max_width.is_finite()).then(|| (constraints.max_width - label_extent).max(0.0));
 
         let height_font_size = if self.label.is_some() {
@@ -781,7 +779,7 @@ impl Widget for SpinBox {
         } else {
             cx.theme.typography.input_font_size
         };
-        let metrics = cx.text_engine.font_metrics(height_font_size);
+        let metrics = cx.theme.ui_value(height_font_size).metrics(cx.text_engine);
         let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
         let stock_fit = cx
             .theme
@@ -796,6 +794,7 @@ impl Widget for SpinBox {
         // the measured "999" floor and theme width; this is not a widest-glyph
         // or every-intermediate-value guarantee.
         let font_size = cx.theme.typography.input_font_size;
+        let font = cx.theme.ui_value(font_size);
         let padding_x = cx.theme.geometry.text_field.padding_x;
         let widest_value_text = match (self.domain.min, self.domain.max) {
             (Some(lo), Some(hi)) => {
@@ -807,12 +806,8 @@ impl Widget for SpinBox {
             (None, None) => self.value_text.clone(),
         };
 
-        let widest_text_w = if widest_value_text.is_empty() {
-            0.0
-        } else {
-            cx.text_engine.measure(&widest_value_text, font_size).0
-        };
-        let floor_w = cx.text_engine.measure("999", font_size).0;
+        let widest_text_w = if widest_value_text.is_empty() { 0.0 } else { font.measure(cx.text_engine, &widest_value_text).0 };
+        let floor_w = font.measure(cx.text_engine, "999").0;
         let natural_value_width = (widest_text_w + padding_x * 2.0).max(floor_w + padding_x * 2.0).max(geom.value_width);
         let (control_width, value, increment, decrement) = if let Some(stepper_width) = stepper_width {
             let width = (natural_value_width + stepper_width).min(constraints.max_width);
@@ -1114,11 +1109,12 @@ impl Widget for SpinBox {
 
         // While the editor is inactive the host paints its cached value.
         let font_size = theme.typography.input_font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
+        let font = theme.ui_value(font_size);
+        let metrics = font.metrics(cx.text_engine);
         let baseline_y = field_rect.y + compute_control_text_baseline_y(field_rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
 
         if !self.editing {
-            let run = cx.text_engine.shape(&self.value_text, font_size);
+            let run = font.shape(cx.text_engine, &self.value_text);
             let text_y = baseline_y - metrics.ascent;
             let value_color = if disabled { theme.disabled_control_ink() } else { theme.colors.typography.primary };
             if self.regions.trailing_stepper {
@@ -1130,7 +1126,7 @@ impl Widget for SpinBox {
                     cx.scene.end_clip();
                 }
             } else {
-                let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
+                let text_w = run.width;
                 let text_x = if perimeter {
                     field_rect.x + (field_rect.width - text_w - theme.geometry.text_field.padding_x).max(0.0)
                 } else {
@@ -1153,9 +1149,10 @@ impl Widget for SpinBox {
 
             if cell_integrated || label_clip.is_some() {
                 let font_size = theme.typography.font_size;
-                let metrics = cx.text_engine.font_metrics(font_size);
+                let font = theme.ui_body(font_size);
+                let run = font.shape(cx.text_engine, label_text);
+                let metrics = font.run_metrics(cx.text_engine, &run, None).expect("SpinBox caption metrics");
                 let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
-                let run = cx.text_engine.shape(label_text, font_size);
                 let label_y = baseline_y - metrics.ascent;
                 let label_color = theme.field_caption_color(self.state.disabled);
 

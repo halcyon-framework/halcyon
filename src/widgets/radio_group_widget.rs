@@ -465,6 +465,7 @@ impl Widget for RadioGroup {
         let indicator_size = cx.theme.geometry.checkbox.size;
         let label_gap = cx.theme.geometry.checkbox.label_gap;
         let font_size = cx.theme.typography.font_size;
+        let font = cx.theme.ui_body(font_size);
 
         self.rows.clear();
         let mut max_content_w: f32 = 0.0;
@@ -472,9 +473,9 @@ impl Widget for RadioGroup {
 
         for label in &self.labels {
             let (content_width, row_height) = if let Some(label) = label {
-                let (text_width, text_height) = cx.text_engine.measure(label, font_size);
-                let line_height = cx.text_engine.font_metrics(font_size).line_height;
-                (indicator_size + label_gap + text_width, indicator_size.max(text_height).max(line_height))
+                let run = font.shape(cx.text_engine, label);
+                let line_height = font.run_metrics(cx.text_engine, &run, None).expect("radio group caption metrics").line_height;
+                (indicator_size + label_gap + run.width, indicator_size.max(run.height).max(line_height))
             } else {
                 (indicator_size, indicator_size)
             };

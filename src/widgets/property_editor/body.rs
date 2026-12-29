@@ -392,8 +392,8 @@ impl Widget for PropertyEditorBody {
                         let max_w = label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
                         if max_w > 0.0 && !vr.label.is_empty() {
                             let run = shape_stock_data_caption(cx.text_engine, &vr.label, band_title_style.as_ref())
-                                .unwrap_or_else(|| cx.text_engine.shape(&vr.label, font_size));
-                            let metrics = cx.text_engine.font_metrics(font_size);
+                                .unwrap_or_else(|| theme.ui_body(font_size).shape(cx.text_engine, &vr.label));
+                            let metrics = if theme.is_dark() { run.metrics() } else { cx.text_engine.font_metrics(font_size) };
                             let baseline_y =
                                 row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                             let ascent = if band_title_style.is_some() { run.ascent } else { metrics.ascent };
@@ -477,8 +477,8 @@ impl Widget for PropertyEditorBody {
                         let text_x = cell_x + indent + TREE_CONTROL_WIDTH + tree_text_padding;
                         let max_w = cell_clip_w - indent - TREE_CONTROL_WIDTH - tree_text_padding;
                         if max_w > 0.0 && !vr.label.is_empty() {
-                            let run = cx.text_engine.shape(&vr.label, font_size);
-                            let metrics = cx.text_engine.font_metrics(font_size);
+                            let run = theme.ui_body(font_size).shape(cx.text_engine, &vr.label);
+                            let metrics = if theme.is_dark() { run.metrics() } else { cx.text_engine.font_metrics(font_size) };
                             let baseline_y =
                                 row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                             let text_y = baseline_y - metrics.ascent;

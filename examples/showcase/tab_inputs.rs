@@ -167,11 +167,13 @@ mod command_button_tests {
             layout_transition::ActiveLayoutTransitions,
             math::{Point, RectF, Size},
             paint::LAYER_FOCUS,
+            paragraph::{FontFamily, TextStyle},
             scene::SceneNode,
             text_engine::TextEngine,
             transition::TransitionLayer,
             widget_tree::WidgetTree,
         },
+        platform::font_manager::FontWeight,
         renderer::wgpu_renderer::WgpuRenderer,
         runtime::binding_registry::BindingRegistry,
     };
@@ -304,15 +306,22 @@ mod command_button_tests {
                     let apply_face = peers[0].unwrap();
                     let rollback_face = peers[1].unwrap();
                     assert!(face.right() < apply_face.x && apply_face.right() < rollback_face.x);
+                    let style = dark.then(|| TextStyle {
+                        font_family: FontFamily::new("IBM Plex Sans"),
+                        font_size: theme.typography.font_size,
+                        weight: FontWeight::Medium,
+                        ..TextStyle::default()
+                    });
                     for (name, rect) in [("Stage", face), ("Apply", apply_face), ("Rollback", rollback_face)] {
-                        let run = renderer.text_engine_mut().shape_styled(name, None, theme.typography.font_size).unwrap();
+                        let run = renderer.text_engine_mut().shape_styled(name, style.as_ref(), theme.typography.font_size).unwrap();
                         assert!((rect.width - run.width - 2.0 * theme.geometry.button.padding_x).abs() < 0.001);
                         assert_eq!(rect.height, theme.geometry.button.height);
                         assert!(before.iter().any(|node| matches!(node, SceneNode::Text(text)
                             if text.text == name
+                                && text.binding == run.binding
                                 && (text.position.x - (rect.x + (rect.width - run.width) * 0.5)).abs() < 0.001)));
                     }
-                    let run = renderer.text_engine_mut().shape_styled("Stage", None, 13.0).unwrap();
+                    let run = renderer.text_engine_mut().shape_styled("Stage", style.as_ref(), 13.0).unwrap();
                     assert!((face.width - run.width - 2.0 * theme.geometry.button.padding_x).abs() < 0.001);
                     let caption = before
                         .iter()
@@ -386,6 +395,7 @@ mod command_button_tests {
                             })
                             .unwrap();
                         assert_eq!(current_caption.position, caption.position);
+                        assert!(current_caption.binding == caption.binding, "press keeps the measured face");
                         assert_eq!(tree.get_absolute_paint_rect(stage), Some(face));
                         assert_eq!([tree.get_absolute_paint_rect(apply), tree.get_absolute_paint_rect(rollback)], peers);
                         for (button, caption, handle) in &caption_mounts {

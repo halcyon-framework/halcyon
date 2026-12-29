@@ -24,7 +24,8 @@ use crate::{
         layout::Constraints,
         math::{RectF, Size},
         paint::LAYER_CONTENT,
-        text_engine::compute_control_text_baseline_y,
+        text_engine::{UiText, compute_control_text_baseline_y},
+        theme::Theme,
         widget::{LayoutContext, PaintContext, Widget},
         widget_tree::{NodeId, WidgetKey, WidgetTree},
     },
@@ -36,9 +37,19 @@ use crate::{
         hierarchical::{HierarchicalTabularSubstrate, SharedHts, VisibleRow},
     },
     model::tabular::column::ColumnId,
+    platform::font_manager::DesktopFont,
     utils::id::TreeWidgetId,
     widgets::tabular_view::data_adapter::OrderRevision,
 };
+
+fn cell_font(theme: &Theme, value: &PropertyValue) -> UiText {
+    let role = match value {
+        PropertyValue::Integer(_) | PropertyValue::Float(_) => DesktopFont::Medium,
+        PropertyValue::Badge(_, Severity::Error) => DesktopFont::Bold,
+        _ => DesktopFont::Regular,
+    };
+    theme.ui_text(theme.typography.font_size, role)
+}
 
 /// One explicitly requested cell choice role, independent of recyclable node slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -375,9 +386,10 @@ pub struct CellMechanicsSubstrate {
     hts:         SharedHts,
     cell_source: Option<Rc<RefCell<dyn CellSource>>>,
 
-    // Measurement keys are only source revision and raw scale; initial sentinels force a pass.
+    // Initial sentinels force measurement. Colors do not qualify the retained widths.
     content_width_cache_revision: u64,
     content_width_cache_scale:    f32,
+    content_width_cache_font:     Option<UiText>,
 
     // Explicit row/column projection; a missing entry and a stored None remain distinct internally.
     realized_cell_values: HashMap<(u64, ColumnId), Option<Cell>>,
@@ -418,6 +430,7 @@ impl CellMechanicsSubstrate {
             cell_source: None,
             content_width_cache_revision: u64::MAX,
             content_width_cache_scale: f32::NAN,
+            content_width_cache_font: None,
             realized_cell_values: HashMap::new(),
             always_mounted_editors: HashMap::new(),
             always_mounted_combo_box_editors: HashMap::new(),
@@ -492,13 +505,11 @@ impl CellMechanicsSubstrate {
 
     /// Prepares content-width measurement and resolves HTS column geometry for layout.
     ///
-    /// Measurement is gated only by the source revision (or zero) and raw scale-factor
-    /// inequality. It visits all topology nodes for configured visible elastic columns.
-    /// Font, theme, source identity and column configuration are not additional cache
-    /// keys. When a measurement pass finds no visible elastic columns, it resets
-    /// the markers to `u64::MAX` and `f32::NAN`. If elastic columns exist but the
-    /// source is absent, that pass clears their content floors without updating
-    /// either marker.
+    /// Measurement visits all topology nodes in configured visible elastic columns
+    /// when the source revision, scale or UI font request changes. When a pass
+    /// finds no visible elastic columns, it resets the measurement markers. If
+    /// elastic columns exist without a source, it clears their content floors
+    /// without updating the markers.
     ///
     /// After measurement, HTS retains its existing resolution preconditions, including
     /// rejection of pinned elastic columns and multiple visible scrollable elastics.
@@ -511,7 +522,9 @@ impl CellMechanicsSubstrate {
     pub fn prepare_layout(&mut self, cx: &mut LayoutContext<'_>, available_width: f32, scale_factor: f32) {
         let needs_measurement = {
             let current_rev = self.cell_source.as_ref().map(|cs| cs.borrow().revision()).unwrap_or(0);
-            current_rev != self.content_width_cache_revision || scale_factor != self.content_width_cache_scale
+            current_rev != self.content_width_cache_revision
+                || scale_factor != self.content_width_cache_scale
+                || self.content_width_cache_font != Some(cx.theme.ui_body(cx.theme.typography.font_size))
         };
         if needs_measurement {
             self.measure_elastic_content_widths(cx, scale_factor);
@@ -521,10 +534,9 @@ impl CellMechanicsSubstrate {
     }
 
     // Measure all topology nodes across configured visible elastic columns.
-    // Only source revision and scale gate this work; font/theme/source identity are
-    // not additional cache keys. HTS resolution retains elastic-configuration checks.
+    // HTS retains its elastic-configuration checks.
     fn measure_elastic_content_widths(&mut self, cx: &mut LayoutContext<'_>, scale_factor: f32) {
-        let font_size = cx.theme.typography.font_size;
+        let body_font = cx.theme.ui_body(cx.theme.typography.font_size);
         let data_text_padding = cx.theme.geometry.text_field.padding_x;
 
         let elastic_columns: Vec<ColumnId> = self
@@ -545,6 +557,7 @@ impl CellMechanicsSubstrate {
             // first frame after registration.
             self.content_width_cache_revision = u64::MAX;
             self.content_width_cache_scale = f32::NAN;
+            self.content_width_cache_font = None;
             return;
         }
 
@@ -579,7 +592,7 @@ impl CellMechanicsSubstrate {
                             continue;
                         }
 
-                        let run = cx.text_engine.shape(&display, font_size);
+                        let run = cell_font(cx.theme, &cell.value).shape(cx.text_engine, &display);
                         let text_overhead = 2.0 * data_text_padding;
                         let cell_swatch = if matches!(cell.value, PropertyValue::Color(_)) { swatch_overhead } else { 0.0 };
                         let total = run.width + text_overhead + cell_swatch;
@@ -602,6 +615,7 @@ impl CellMechanicsSubstrate {
 
         self.content_width_cache_revision = current_revision;
         self.content_width_cache_scale = scale_factor;
+        self.content_width_cache_font = Some(body_font);
     }
 
     /// Replaces the realized cache from the supplied rows and current body-slot IDs.
@@ -678,7 +692,7 @@ impl CellMechanicsSubstrate {
     /// editor child owns the cell; this method does not query the source or route input.
     pub fn paint_one_cell(&self, cx: &mut PaintContext<'_>, cell: &Cell, cell_rect: RectF, is_selected: bool) {
         let theme = cx.theme;
-        let font_size = theme.typography.font_size;
+        let font = cell_font(theme, &cell.value);
         let data_text_padding = theme.geometry.text_field.padding_x;
         let row_height = cell_rect.height;
         let cell_x = cell_rect.x;
@@ -735,10 +749,9 @@ impl CellMechanicsSubstrate {
                     Severity::Error => theme.colors.semantic.error,
                     Severity::Info => theme.colors.semantic.info,
                 };
-                let run = cx.text_engine.shape(label, font_size);
-                let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
-                let text_y = baseline_y - metrics.ascent;
+                let run = font.shape(cx.text_engine, label);
+                let baseline_y = row_y + compute_control_text_baseline_y(row_height, run.ascent, run.descent, theme.typography.baseline_offset);
+                let text_y = baseline_y - run.ascent;
                 cx.text_engine.draw(&run, cell_inner_x, text_y, badge_color, LAYER_CONTENT + 2, cx.scene);
                 render_text = false;
             }
@@ -755,10 +768,9 @@ impl CellMechanicsSubstrate {
         if render_text {
             let display = cell.value.display_text();
             if !display.is_empty() {
-                let run = cx.text_engine.shape(&display, font_size);
-                let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
-                let text_y = baseline_y - metrics.ascent;
+                let run = font.shape(cx.text_engine, &display);
+                let baseline_y = row_y + compute_control_text_baseline_y(row_height, run.ascent, run.descent, theme.typography.baseline_offset);
+                let text_y = baseline_y - run.ascent;
                 cx.text_engine.draw(&run, content_x, text_y, value_color, LAYER_CONTENT + 2, cx.scene);
             }
         }

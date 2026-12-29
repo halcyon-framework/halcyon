@@ -21,7 +21,7 @@ use crate::{
         text_shaper::TextShaper,
     },
     platform::{
-        font_manager::{FontAsset, FontFaceCatalog, FontLoadError, FontManager, FontWeight},
+        font_manager::{DesktopFont, FontAsset, FontFaceCatalog, FontLoadError, FontManager, FontWeight},
         system_font_provider,
     },
     renderer::glyph_atlas::GlyphKey,
@@ -265,12 +265,18 @@ impl FontManagerTextEngine {
         manager
             .register_ui_caption(system_font_provider::load_embedded_inter_medium_475())
             .expect("embedded Inter 475 must be admitted");
+        for font in DesktopFont::ALL {
+            manager
+                .register_desktop_font(font, system_font_provider::load_desktop_font(font))
+                .expect("embedded desktop face must be admitted");
+        }
+
         manager
     }
 
     /// Uses the bundled regular Inter face as the default. The catalog also
-    /// includes the UI medium and caption faces and the additional bundled
-    /// Inter styles. The default ID comes from [`compute_font_id`].
+    /// includes the UI medium and caption faces, the additional bundled Inter
+    /// styles and the stock desktop faces. The default ID comes from [`compute_font_id`].
     ///
     /// Panics if the default shaper cannot be created, a required face cannot
     /// be admitted or registration changes the default ID.
@@ -308,8 +314,8 @@ impl FontManagerTextEngine {
     /// [`Self::new`] only when the provider returns `None`.
     ///
     /// A supplied face becomes the default. Its bytes and metadata determine
-    /// the ID. This branch adds the bundled UI medium and caption faces
-    /// without loading the additional Inter styles.
+    /// the ID. This branch adds the bundled UI medium, caption and stock
+    /// desktop faces without loading the additional Inter styles.
     ///
     /// Panics if the shaper for a supplied face cannot be created, a required
     /// face cannot be admitted or registration changes the default ID.
@@ -347,6 +353,8 @@ impl FontManagerTextEngine {
                 manager.register_default_ui_medium(face.binding.data().clone())?
             } else if self.catalog.is_ui_caption(face.binding.font_id()) {
                 manager.register_ui_caption(face.binding.data().clone())?
+            } else if let Some(font) = self.catalog.desktop_font(face.binding.font_id()) {
+                manager.register_desktop_font(font, face.binding.data().clone())?
             } else {
                 manager.register_font_asset(FontAsset {
                     family_name: face.binding.family_name().to_string(),
@@ -700,6 +708,92 @@ mod tests {
         platform::font_manager::FontManager,
     };
 
+    #[test]
+    fn desktop_type_bootstraps_real_faces_and_tabular_digits() {
+        let mut ids = Vec::new();
+        for mut engine in [FontManagerTextEngine::new(), FontManagerTextEngine::new_with_system_ui()] {
+            let manager = engine.bootstrap_font_manager().unwrap();
+            let renderer_catalog = manager.face_catalog();
+            let engine_catalog = engine.font_face_catalog().unwrap();
+            assert_eq!(engine.resolve_text_style(&TextStyle::default()).unwrap().binding.face().font_id(), engine.font_id());
+
+            let mut catalog_ids = Vec::new();
+            for (role, weight) in DesktopFont::ALL.into_iter().zip([400, 500, 600, 700, 400]) {
+                let binding = engine_catalog.desktop_binding(role, Default::default()).unwrap();
+                let face = binding.face();
+                assert_eq!(renderer_catalog.desktop_binding(role, Default::default()).unwrap().face(), face);
+                assert_eq!(face.family_name(), role.family());
+                assert_ne!(face.font_id(), engine.font_id());
+                let parsed = ttf_parser::Face::parse(face.data(), 0).unwrap();
+                assert_eq!(parsed.weight().to_number(), weight);
+                assert_eq!(face.weight().to_value(), weight);
+                assert!(!parsed.is_variable() && !parsed.is_italic());
+                assert_eq!(parsed.is_monospaced(), role == DesktopFont::Mono);
+
+                let digit_advance = parsed.glyph_hor_advance(parsed.glyph_index('0').unwrap()).unwrap();
+                let digit_width = engine.shape_bound_text("0", 13.0, &binding).unwrap().width;
+                for digit in '0'..='9' {
+                    assert_eq!(parsed.glyph_hor_advance(parsed.glyph_index(digit).unwrap()), Some(digit_advance));
+                    let run = engine.shape_bound_text(digit.encode_utf8(&mut [0; 4]), 13.0, &binding).unwrap();
+                    assert_eq!(run.binding.as_ref().unwrap().face(), face);
+                    assert_eq!(run.width, digit_width);
+                    assert!(run.glyphs.iter().all(|glyph| glyph.id != 0));
+                }
+                assert!(digit_advance > 0 && digit_width > 0.0);
+                assert!(!catalog_ids.contains(&face.font_id()));
+                catalog_ids.push(face.font_id());
+            }
+            ids.push(catalog_ids);
+        }
+        assert_eq!(ids[0], ids[1]);
+    }
+
+    #[test]
+    fn desktop_type_keeps_explicit_application_family_and_generic_resolution() {
+        use crate::platform::{
+            font_manager::{FontFamily, FontStack},
+            font_resolver::FontResolver,
+        };
+
+        let bootstrap = FontManagerTextEngine::new();
+        let mut manager = bootstrap.bootstrap_font_manager().unwrap();
+        let catalog = manager.face_catalog();
+        let desktop = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
+        for family in [FontFamily::SansSerif, FontFamily::Monospace] {
+            let generic = FontResolver::with_catalog(&catalog)
+                .resolve(&FontStack::single(family), FontWeight::Regular, false)
+                .unwrap();
+            assert!(catalog.desktop_font(generic.font_id).is_none());
+        }
+
+        let family_name = "IBM Plex Sans".to_owned();
+        let explicit = TextStyle {
+            font_family: crate::core::paragraph::FontFamily::new(family_name.clone()),
+            ..TextStyle::default()
+        };
+        assert_eq!(catalog.resolve(bootstrap.font_id(), &explicit).unwrap().binding.face(), desktop.face());
+        let app_id = manager
+            .register_font_asset(FontAsset {
+                family_name,
+                weight: FontWeight::Regular,
+                italic: false,
+                data: bootstrap.font_data().clone(),
+            })
+            .unwrap();
+        let mut admitted = FontManagerTextEngine::with_face_catalog(manager.face_catalog(), bootstrap.font_id()).unwrap();
+        let requested = admitted.shape_styled("Authored family", Some(&explicit), 13.0).unwrap();
+        assert_eq!(requested.binding.unwrap().face().font_id(), app_id);
+        assert_ne!(app_id, desktop.face().font_id());
+
+        let stock = crate::core::theme::Theme::dark().ui_body(13.0).shape(&mut admitted, "Stock");
+        assert_eq!(stock.binding.unwrap().face(), desktop.face());
+        let mut single = FontManagerTextEngine::with_font_id(bootstrap.font_data().clone(), bootstrap.font_id()).unwrap();
+        let default = crate::core::text_engine::UiText::new(13.0, None).shape(&mut single, "Fallback");
+        let missing_desktop = crate::core::theme::Theme::dark().ui_body(13.0).shape(&mut single, "Fallback");
+        assert_eq!(missing_desktop.width, default.width);
+        assert_eq!(missing_desktop.binding, default.binding);
+    }
+
     #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
     #[test]
     fn wasm_font_bootstrap_resolves_real_weight_and_slant() {
@@ -722,7 +816,7 @@ mod tests {
         // This is the exact manager handoff used by WgpuRenderer bootstrap.
         let manager = bootstrap.bootstrap_font_manager().unwrap();
         let catalog = manager.face_catalog();
-        assert_eq!(catalog.faces().count(), 6);
+        assert_eq!(catalog.faces().count(), 6 + DesktopFont::ALL.len());
         let caption_binding = catalog.ui_caption_binding(Default::default()).unwrap();
         let caption_face = caption_binding.face();
         let parsed = ttf_parser::Face::parse(caption_face.data(), 0).unwrap();

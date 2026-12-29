@@ -1093,7 +1093,12 @@ impl TabBar {
         } else {
             controls.text
         };
-        let run = cx.text_engine.shape(label, font_size);
+        let font = if is_active && *enabled {
+            cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold)
+        } else {
+            cx.theme.ui_body(font_size)
+        };
+        let run = font.shape(cx.text_engine, label);
         let gap = cx.theme.tab_padding_x() * 0.5;
         let text_width = if entry.display == TabDisplay::Icon { 0.0 } else { run.width };
         let icon_width = if entry.display == TabDisplay::Text {
@@ -1187,6 +1192,19 @@ impl TabBar {
 }
 
 impl Widget for TabBar {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        let metrics = |theme: &crate::core::theme::Theme| {
+            (
+                theme.ui_body(theme.typography.font_size),
+                theme.tab_padding_x(),
+                theme.tab_height(),
+                theme.spacing.xxs,
+                !theme.is_dark() && theme.ordinary_tab_bar(),
+            )
+        };
+        metrics(previous) != metrics(next)
+    }
+
     /// Releases retired handles and settles/retargets current neighbor slides with the existing Timeline.
     /// Preview motion uses the existing 0.22-second EaseOut; it never reorders entries.
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
@@ -1269,7 +1287,9 @@ impl Widget for TabBar {
             weight: FontWeight::Medium,
             ..TextStyle::default()
         };
-        let measure_medium = cx.theme.desktop_text_style(FontWeight::Medium).is_some() || cx.theme.ordinary_tab_bar();
+        let body = cx.theme.ui_body(font_size);
+        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
+        let light_style = (!cx.theme.is_dark() && cx.theme.ordinary_tab_bar()).then_some(medium);
 
         self.tab_rects.clear();
         self.primary_rects.clear();
@@ -1277,12 +1297,12 @@ impl Widget for TabBar {
         let mut cross_width = 0.0f32;
 
         for entry in &self.tabs {
-            let run = cx.text_engine.shape(&entry.label, font_size);
-            // Preserve the established tab widths with the common caption style.
-            let width = if measure_medium {
-                cx.text_engine
-                    .shape_styled(&entry.label, Some(&medium), font_size)
-                    .map_or(run.width, |medium_run| run.width.max(medium_run.width))
+            let run = body.shape(cx.text_engine, &entry.label);
+            // Reserve both genuine weights before selection changes.
+            let width = if active.font.is_some() || light_style.is_some() {
+                active
+                    .shape_styled(cx.text_engine, &entry.label, light_style.as_ref())
+                    .map_or(run.width, |selected| run.width.max(selected.width))
             } else {
                 run.width
             };
@@ -1919,10 +1939,11 @@ mod tests {
             assert_eq!(bar.content_width, natural.height);
             let mut nodes = Vec::new();
             walk(&frame.scene_root, &mut nodes);
+            let radius = if theme.is_dark() { 2.0 } else { 3.0 };
             if let Some(recipe) = theme.tab_bar_recipe() {
                 assert_eq!(
                     outer_corners(&nodes),
-                    vec![[3.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0, 0.0, 3.0, 0.0]],
+                    vec![[radius, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0, 0.0, radius, 0.0]],
                     "TL/TR/BL/BR: only the outer left corners round"
                 );
                 for gradient in [&recipe.selected.face, &recipe.hovered.face, &recipe.inactive.face] {
@@ -1948,7 +1969,8 @@ mod tests {
                 .filter_map(|n| if let SceneNode::Text(t) = n { Some((t.text.clone(), t.position, t.font_size)) } else { None })
                 .collect();
             assert_eq!(captions.len(), 3);
-            assert!(captions.iter().all(|(_, p, _)| p.x == theme.geometry.button.padding_x));
+            let padding = if theme.is_dark() { 14.0 } else { theme.geometry.button.padding_x };
+            assert!(captions.iter().all(|(_, p, _)| p.x == padding));
             assert!(
                 nodes
                     .iter()
@@ -1956,11 +1978,20 @@ mod tests {
             );
             let marks: Vec<_> = nodes
                 .iter()
-                .filter_map(|n| if let SceneNode::RoundedRect(r) = n { (r.z_index == LAYER_CONTENT + 7).then_some(r) } else { None })
+                .filter_map(|n| match n {
+                    SceneNode::RoundedRect(r) if r.z_index == LAYER_CONTENT + 7 => Some((r.rect, 0.0, r.color)),
+                    SceneNode::BorderRect(r) if r.z_index == LAYER_CONTENT + 7 => Some((r.rect, r.border_width, r.border_color)),
+                    _ => None,
+                })
                 .collect();
-            assert_eq!(marks.len(), 1);
-            assert!(geometry[3].contains(marks[0].rect.center()));
-            assert!(marks[0].rect.width <= 6.0);
+            let [(mark, border, ink)] = marks.as_slice() else { panic!("one bounded focus cue") };
+            assert_eq!(mark.intersection(&geometry[3]), Some(*mark));
+            if theme.is_dark() && *border > 0.0 {
+                assert_eq!((*border, *ink), (2.0, crate::core::paint::Color::from_hex(0x86c1dc).into()));
+            } else {
+                assert_eq!(*border, 0.0);
+                assert!(mark.width <= 6.0);
+            }
             {
                 let bar = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<TabBar>().unwrap();
                 bar.set_active_tab(Some(TabId(2)));
@@ -1986,7 +2017,7 @@ mod tests {
                 let single = frames.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
                 let mut nodes = Vec::new();
                 walk(&single.scene_root, &mut nodes);
-                assert_eq!(outer_corners(&nodes), vec![[3.0, 0.0, 3.0, 0.0]], "single row rounds both outer left corners and neither rail corner");
+                assert_eq!(outer_corners(&nodes), vec![[radius, 0.0, radius, 0.0]], "single row rounds both outer left corners and neither rail corner");
             }
         }
     }

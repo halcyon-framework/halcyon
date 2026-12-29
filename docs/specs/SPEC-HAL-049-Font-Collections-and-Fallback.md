@@ -840,3 +840,20 @@ unchanged and recorded. The dependent application build and native run belong
 to the consumer acceptance boundary; this source/Metal review requires no
 additional framework writer or parallel verification. Any new framework defect
 requires its own exact observed evidence before source repair.
+
+## 19. Stock Dark desktop bindings (2026-12-29)
+
+**Status: Adopted / Binding.** HAL-048 INV-048-DESKTOP-FACES extends the
+existing registered font set for the stock desktop roles. The faces have
+exact identities and real backing. Keep the existing primary and fallback
+rules for unrelated requests. Dedicated stock resources must not displace
+the application or silently enter unrelated generic family matching.
+
+For stock Dark editing, the effective primary is the resolved UI binding
+under INV-048-DESKTOP-REQUEST. This qualifies §18's original caller and
+asset scope only for those faces, their admission and their real consumers.
+Keep one layout and one cluster map. Check the same effective binding under
+normal editing and candidate validation. Preserve covering-face fallback,
+unresolved-cluster containment, immutable cache identity, password masking,
+IME, navigation, geometry, motion and the original source bytes. No change
+to the public unstyled engine default or to the no-catalog capability.

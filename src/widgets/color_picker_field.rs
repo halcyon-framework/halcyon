@@ -514,7 +514,7 @@ impl Widget for ColorPickerField {
                 if apply { Color::WHITE } else { cx.theme.colors.typography.primary }
             };
 
-            let run = cx.text_engine.shape(label, cx.theme.typography.font_size);
+            let run = cx.theme.ui_body(cx.theme.typography.font_size).shape(cx.text_engine, label);
             cx.scene.push_text_with_backgrounds(
                 &run,
                 cell.x + (cell.width - run.width) * 0.5,

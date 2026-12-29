@@ -111,8 +111,9 @@ pub(crate) fn paint_date_time_presentation(
         }
     };
 
-    let run = cx.text_engine.shape(&presentation.caption, font_size);
-    let metrics = cx.text_engine.font_metrics(font_size);
+    let font = cx.theme.ui_value(font_size);
+    let run = font.shape(cx.text_engine, &presentation.caption);
+    let metrics = font.run_metrics(cx.text_engine, &run, None).expect("date value metrics");
     let text_y = rect.y
         + crate::core::text_engine::compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset)
         - metrics.ascent;
@@ -153,7 +154,11 @@ impl CellPainter for DefaultCellPainter {
                 .push_text_with_backgrounds(run, rect.x + text_padding, text_y, text_color, Vec::new(), 3, None);
         } else {
             let text = cell_value_text(&value);
-            let run = cx.text_engine.shape(&text, font_size);
+            let font = match value {
+                ValueState::Ready(CellValue::Int(_) | CellValue::Float(_)) => cx.theme.ui_value(font_size),
+                _ => cx.theme.ui_body(font_size),
+            };
+            let run = font.shape(cx.text_engine, &text);
             let text_y = rect.y
                 + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset)
                 - run.ascent;

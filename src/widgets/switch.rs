@@ -569,7 +569,7 @@ impl Widget for Switch {
         // SPEC-HAL-209 INV-C1: Layout accounts for track + label gap + label text
         let content_width = if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            let (text_width, _) = cx.theme.ui_body(font_size).measure(cx.text_engine, label_text);
             track_width + geom.label_gap + text_width
         } else {
             track_width
@@ -599,7 +599,8 @@ impl Widget for Switch {
         // reported width stays side-symmetric and layout is unchanged. label_x is
         // meaningful only when a label exists.
         let label_font_size = theme.typography.font_size;
-        let label_run = self.label.as_ref().map(|t| cx.text_engine.shape(t, label_font_size));
+        let font = theme.ui_body(label_font_size);
+        let label_run = self.label.as_ref().map(|t| font.shape(cx.text_engine, t));
         let (track_x, label_x) = match (&label_run, self.label_side) {
             (Some(run), LabelSide::Leading) => (rect.x + run.width + geom.label_gap, rect.x),
             (Some(_), LabelSide::Trailing) => (rect.x, rect.x + track_width + geom.label_gap),
@@ -673,10 +674,8 @@ impl Widget for Switch {
         // SPEC-HAL-208/208A INV-C1/H4: paint label after track (paint order is
         // side-independent). Position (label_x) is computed above per side.
         if let Some(run) = &label_run {
-            let font_size = label_font_size;
-
             // SPEC-HAL-092/208: Baseline-aligned label text
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let metrics = font.run_metrics(cx.text_engine, &run, None).expect("switch caption metrics");
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
 

@@ -112,13 +112,14 @@ impl Widget for ControlCaption {
 
         // Natural requirements use this caption's theme metrics and the real body.
         let font_size = cx.theme.typography.font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
-        let (caption_width, _) = cx.text_engine.measure(&self.caption, font_size);
+        let font = cx.theme.ui_body(font_size);
+        let caption = font.shape(cx.text_engine, &self.caption);
+        let metrics = font.run_metrics(cx.text_engine, &caption, None).expect("control caption metrics");
         let req = ControlPartsRequirements {
             leading:    ControlSideRequirements::default(),
             trailing:   ControlSideRequirements {
                 label: Some(ControlPartRequirement {
-                    width: caption_width,
+                    width: caption.width,
                     gap:   cx.theme.geometry.slider.label_gap,
                 }),
                 value: None,
@@ -166,7 +167,7 @@ impl Widget for ControlCaption {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let run = cx.text_engine.shape(&self.caption, cx.theme.typography.font_size);
+        let run = cx.theme.ui_body(cx.theme.typography.font_size).shape(cx.text_engine, &self.caption);
         cx.text_engine
             .draw(&run, rect.x + self.text_origin.0, rect.y + self.text_origin.1, cx.theme.field_caption_color(false), LAYER_CONTENT, cx.scene);
     }

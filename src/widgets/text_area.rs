@@ -2070,7 +2070,8 @@ impl Widget for TextArea {
         self.empty_line_selection_width = Self::finite_nonnegative(cx.theme.typography.empty_line_selection_width, 0.0);
 
         let font_size = Self::finite_positive(cx.theme.typography.input_font_size, 14.0);
-        let metrics = cx.text_engine.font_metrics(font_size);
+        let font = cx.theme.ui_body(font_size);
+        let metrics = font.metrics(cx.text_engine);
         self.ascent = Self::finite_nonnegative(metrics.ascent, font_size * 0.8);
         self.descent = Self::finite_nonnegative(metrics.descent, font_size * 0.2);
         // Scroll margin: 2 lines of context above/below caret
@@ -2107,7 +2108,7 @@ impl Widget for TextArea {
 
         // Configure cache
         let cache = &mut self.state.layout_cache;
-        cache.set_font_size(font_size);
+        cache.set_ui_text(font);
         cache.set_color(cx.theme.colors.typography.primary);
         cache.set_caret_thickness(self.caret_thickness);
 
@@ -2471,6 +2472,7 @@ impl Widget for TextArea {
                     t.text_editor_placeholder_color(stock_editor)
                 };
                 let mut placeholder_cache = TextLayoutCache::new(font_size, color);
+                placeholder_cache.set_ui_text(t.ui_body(font_size));
                 placeholder_cache.rebuild(placeholder, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
                 let mut line_y = 0.0;
                 for line in placeholder_cache.lines() {

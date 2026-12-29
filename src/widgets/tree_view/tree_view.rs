@@ -16,7 +16,6 @@ use crate::{
         math::{RectF, Size, snap_to_physical},
         ordered_selection::{OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode, reduce_ordered_selection},
         paint::LAYER_CONTENT,
-        paragraph::TextStyle,
         scroll_container::HorizontalScrollLink,
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget},
     },
@@ -216,8 +215,8 @@ pub struct TreeView {
     footer_taken:       bool,
     resize_state:       ResizeState,
     // Layout caches for header paint, auto-size and page navigation.
-    font_size:          f32,
-    header_title_style: Option<TextStyle>,
+    body_font:          crate::core::text_engine::UiText,
+    header_title_style: Option<crate::core::text_engine::UiText>,
     tree_title_padding: f32,
     data_title_padding: f32,
     body_height:        f32,
@@ -284,7 +283,7 @@ impl TreeView {
             footer_height: 0.0,
             footer_taken: false,
             resize_state: ResizeState::Idle,
-            font_size: 14.0,
+            body_font: crate::core::text_engine::UiText::new(14.0, None),
             header_title_style: None,
             tree_title_padding: 6.0,
             data_title_padding: 6.0,
@@ -738,7 +737,7 @@ impl TreeView {
 
         if let Some(title) = core.column_titles.get(&column_id) {
             let run =
-                shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref()).unwrap_or_else(|| text_engine.shape(title, self.font_size));
+                shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref()).unwrap_or_else(|| self.body_font.shape(text_engine, title));
             max_width = padding + run.width;
         }
 
@@ -754,7 +753,7 @@ impl TreeView {
 
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
                 let prefix = indent + tree_label_inset(row_height);
-                let run = text_engine.shape(&vr.label, self.font_size);
+                let run = self.body_font.shape(text_engine, &vr.label);
                 max_width = max_width.max(prefix + run.width);
             }
         }
@@ -1273,7 +1272,7 @@ impl Widget for TreeView {
         self.body_height = body_h;
 
         // Cache theme values for event-path use (auto-size measurement).
-        self.font_size = cx.theme.typography.font_size;
+        self.body_font = cx.theme.ui_body(cx.theme.typography.font_size);
         self.header_title_style = cx.theme.data_view_title_style();
         self.tree_title_padding = tree_label_inset(self.core.borrow().cms.hts().row_height());
         // CellMechanicsSubstrate uses this same inset for data values and editors.
@@ -1339,7 +1338,6 @@ impl Widget for TreeView {
         let tree_col_id = core.tree_column_id;
         drop(core);
 
-        let font_size = theme.typography.font_size;
         let title_style = theme.data_view_title_style();
         let header_text_color = if title_style.is_some() {
             theme.colors.typography.primary
@@ -1376,13 +1374,24 @@ impl Widget for TreeView {
 
             // Column title text.
             if let Some(title) = title {
-                let run = cx.text_engine.shape(title, font_size);
-                let mut text_y = rect.y + (header_h - run.height) / 2.0;
-                let run = if let Some(styled) = shape_stock_data_caption(cx.text_engine, title, title_style.as_ref()) {
-                    text_y += run.ascent - styled.ascent;
-                    styled
-                } else {
-                    run
+                let styled = shape_stock_data_caption(cx.text_engine, title, title_style.as_ref());
+                let (run, text_y) = match styled {
+                    Some(run) if theme.is_dark() => {
+                        let y = rect.y
+                            + crate::core::text_engine::compute_control_text_baseline_y(header_h, run.ascent, run.descent, theme.typography.baseline_offset)
+                            - run.ascent;
+                        (run, y)
+                    }
+                    styled => {
+                        let regular = self.body_font.shape(cx.text_engine, title);
+                        let y = rect.y + (header_h - regular.height) / 2.0;
+                        if let Some(run) = styled {
+                            let baseline_offset = regular.ascent - run.ascent;
+                            (run, y + baseline_offset)
+                        } else {
+                            (regular, y)
+                        }
+                    }
                 };
 
                 let padding = if tree_col_id == Some(slot.column_id) { self.tree_title_padding } else { self.data_title_padding };

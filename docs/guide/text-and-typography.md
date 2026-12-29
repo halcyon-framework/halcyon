@@ -155,8 +155,17 @@ operation is `TextEngine::resolve_text_style`. Ordinary Label layout and
 paint currently expect that resolution to succeed, so the constructor
 alone does not provide a recoverable path for an unavailable family.
 
-The default family is the empty `TextStyle` family. An upright Medium
-request through that default may use an admitted genuine weight-500
+Stock Dark UI roles use bundled IBM Plex. Ordinary copy uses Sans Regular.
+Buttons, numeric values and column captions use Medium. Active emphasis
+uses SemiBold, status-grid error values use Bold, and Console uses Mono
+Regular. Native and web startup admit the same faces. The bindings govern
+measurement and paint. Text editors keep the resolved face and cluster map for
+selection and caret placement. The existing font paths cover text the stock
+face cannot render. Light and explicit application styles retain their own
+font selection, including an explicit empty `TextStyle` family.
+
+The unstyled text engine still uses its existing default family. An upright
+Medium request through the empty `TextStyle` family may use a genuine weight-500
 Inter face when the primary family has no exact Medium face. Explicit
 family requests retain their own resolution rules. Closest-weight
 selection reports the actual resolved face; it does not synthesize weight

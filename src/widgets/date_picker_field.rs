@@ -303,7 +303,8 @@ impl Widget for DatePickerField {
         };
         let font_size = t.typography.font_size;
         let padding_x = t.list_geom.padding_x;
-        let label_run = cx.text_engine.shape(&label, font_size);
+        let font = if self.picker.state().selected().is_some() { t.ui_value(font_size) } else { t.ui_body(font_size) };
+        let label_run = font.shape(cx.text_engine, &label);
         let label_x = rect.x + padding_x;
         let label_y = rect.y + (rect.height - label_run.height) / 2.0;
         let label_color = if self.picker.state().selected().is_some() && !self.popup_open {
@@ -418,8 +419,9 @@ impl Widget for DatePickerField {
             cx.scene
                 .push_rounded_rect(ok_rect, cx.theme.colors.accents.primary, RoundedCorners::uniform(3.0), LAYER_OVERLAY + 2, None);
 
-            let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
-            let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
+            let font = cx.theme.ui_value(cx.theme.typography.font_size);
+            let ok_run = font.shape(cx.text_engine, "OK");
+            let ok_tw = ok_run.width;
             cx.scene
                 .push_text_with_backgrounds(&ok_run, ok_x + (btn_w - ok_tw) / 2.0, bar_y + 3.0, Color::WHITE, vec![], LAYER_OVERLAY + 3, None);
 
@@ -429,8 +431,8 @@ impl Widget for DatePickerField {
             cx.scene
                 .push_rounded_rect(cancel_rect, cx.theme.colors.surfaces.level1, RoundedCorners::uniform(3.0), LAYER_OVERLAY + 2, None);
 
-            let cancel_run = cx.text_engine.shape("Cancel", cx.theme.typography.font_size);
-            let (cancel_tw, _) = cx.text_engine.measure("Cancel", cx.theme.typography.font_size);
+            let cancel_run = font.shape(cx.text_engine, "Cancel");
+            let cancel_tw = cancel_run.width;
             cx.scene.push_text_with_backgrounds(
                 &cancel_run,
                 cancel_x + (btn_w - cancel_tw) / 2.0,

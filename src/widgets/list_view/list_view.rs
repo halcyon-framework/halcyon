@@ -19,14 +19,14 @@ use crate::{
         layout::{Constraints, LayoutResult},
         math::{RectF, Size, snap_to_physical},
         paint::{LAYER_OVERLAY, LAYER_SCROLLBAR, RoundedCorners, ZIndex},
-        paragraph::TextStyle,
         scroll_container::HorizontalScrollLink,
-        text_engine::{GlyphRun, TextEngine, compute_control_text_baseline_y},
+        text_engine::{GlyphRun, TextEngine, UiText, compute_control_text_baseline_y},
         theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
     model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy},
+    platform::font_manager::DesktopFont,
     utils::id::WidgetInternalId,
     widgets::{
         scroll_area::ScrollArea,
@@ -195,9 +195,10 @@ pub struct ListView<S: DataSource> {
     footer_taken:  bool,
 
     // Layout-cached metrics for header shaping and event-time auto-size.
-    font_size:          f32,
-    header_title_style: Option<TextStyle>,
-    text_padding:       f32,
+    body_font:              UiText,
+    header_title_style:     Option<UiText>,
+    header_baseline_offset: f32,
+    text_padding:           f32,
 
     // Resize and reorder have separate capture lifetimes.
     // INV-RESIZE-OWNERSHIP: The facade drives resize state and width requests.
@@ -249,8 +250,9 @@ impl<S: DataSource> ListView<S> {
             body_rect: RectF::zero(),
             body_taken: false,
             footer_taken: false,
-            font_size: 14.0, // Default; updated from theme in layout
+            body_font: UiText::new(14.0, None), // Default; updated from theme in layout
             header_title_style: None,
+            header_baseline_offset: 0.0,
             text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
             drag_state: ColumnDragState::Idle,
@@ -1366,6 +1368,11 @@ impl<S: DataSource> ListView<S> {
         let visible_rows = core.visible_row_projections();
         for row_projection in visible_rows {
             let cell_value = core.adapter.read_cell(row_projection.row_id, column_id);
+            let font = if matches!(cell_value, ValueState::Ready(CellValue::Int(_) | CellValue::Float(_))) {
+                UiText::new(self.body_font.size, self.body_font.font.map(|_| DesktopFont::Medium))
+            } else {
+                self.body_font
+            };
             let text = match cell_value {
                 crate::widgets::tabular_view::data_adapter::ValueState::Ready(crate::widgets::tabular_view::data_adapter::CellValue::String(s)) => s,
                 crate::widgets::tabular_view::data_adapter::ValueState::Ready(crate::widgets::tabular_view::data_adapter::CellValue::Int(n)) => {
@@ -1381,7 +1388,7 @@ impl<S: DataSource> ListView<S> {
             };
 
             if !text.is_empty() {
-                let run = text_engine.shape(&text, self.font_size);
+                let run = font.shape(text_engine, &text);
                 max_width = max_width.max(run.width);
             }
         }
@@ -1391,10 +1398,17 @@ impl<S: DataSource> ListView<S> {
     }
 
     fn shape_header_title(&self, text_engine: &mut dyn TextEngine, title: &str) -> (GlyphRun, f32) {
-        let regular = text_engine.shape(title, self.font_size);
+        let styled = shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref());
+        if self.body_font.font.is_some()
+            && let Some(run) = styled
+        {
+            let y = compute_control_text_baseline_y(self.header_height, run.ascent, run.descent, self.header_baseline_offset) - run.ascent;
+            return (run, y);
+        }
+        let regular = self.body_font.shape(text_engine, title);
         let text_y = (self.header_height - regular.height) * 0.5;
 
-        if let Some(run) = shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref()) {
+        if let Some(run) = styled {
             let baseline_offset = regular.ascent - run.ascent;
             return (run, text_y + baseline_offset);
         }
@@ -1735,11 +1749,11 @@ impl<S: DataSource> ListView<S> {
         let text_viewport = RectF::new(snapped.x + padding_x, snapped.y, (text_width - padding_x * 2.0).max(0.0), snapped.height);
         cx.scene.begin_clip(text_viewport, None);
         if !text.is_empty() {
-            let font_size = t.typography.font_size;
-            let metrics = cx.text_engine.font_metrics(font_size);
+            let font = t.ui_body(t.typography.font_size);
+            let run = font.shape(cx.text_engine, text);
+            let metrics = font.run_metrics(cx.text_engine, &run, None).expect("ComboBox drag caption metrics");
             let baseline_y = snapped.y + compute_control_text_baseline_y(snapped.height, metrics.ascent, metrics.descent, t.typography.baseline_offset);
             let text_y = baseline_y - metrics.ascent;
-            let run = cx.text_engine.shape(text, font_size);
             cx.text_engine
                 .draw(&run, text_viewport.x, text_y, t.colors.typography.primary, DRAG_GHOST_TEXT_LAYER, cx.scene);
         }
@@ -2285,8 +2299,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let available_height = constraints.max_height;
 
         // Cache theme values for event handling (auto-size uses these).
-        self.font_size = cx.theme.typography.font_size;
+        self.body_font = cx.theme.ui_body(cx.theme.typography.font_size);
         self.header_title_style = cx.theme.data_view_title_style();
+        self.header_baseline_offset = cx.theme.typography.baseline_offset;
         self.text_padding = cx.theme.geometry.text_field.padding_x;
 
         // Geometry uses the engine's current allocation scale before body
@@ -2570,7 +2585,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     } else if !text.is_empty() {
                         let cell_clip = RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);
                         cx.scene.begin_clip(cell_clip, None);
-                        let run = cx.text_engine.shape(&text, font_size);
+                        let font = if matches!(cell_value, ValueState::Ready(CellValue::Int(_) | CellValue::Float(_))) {
+                            cx.theme.ui_value(font_size)
+                        } else {
+                            cx.theme.ui_body(font_size)
+                        };
+                        let run = font.shape(cx.text_engine, &text);
                         let text_y = row_viewport_y + (row_height - run.height) / 2.0;
                         cx.text_engine
                             .draw(&run, ghost_x + text_padding, text_y, text_color, DRAG_GHOST_TEXT_LAYER, cx.scene);

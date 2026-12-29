@@ -118,16 +118,18 @@ impl Projection {
             return Err(Refusal::SourceAssociation);
         }
 
+        // A missing cluster can also change the selected fallback face. Report
+        // the missing glyph before comparing compatible complete-run metrics.
+        if old.glyphs.iter().chain(&new.glyphs).any(|glyph| glyph.id == 0) {
+            return Err(Refusal::MissingGlyph);
+        }
+
         // Complete-run face and metric evidence must agree before glyph attribution.
         if old.binding.is_none()
             || old.binding != new.binding
             || [old.font_size, old.height, old.ascent, old.descent] != [new.font_size, new.height, new.ascent, new.descent]
         {
             return Err(Refusal::GlyphEvidence);
-        }
-
-        if old.glyphs.iter().chain(&new.glyphs).any(|glyph| glyph.id == 0) {
-            return Err(Refusal::MissingGlyph);
         }
 
         // The text owner's helper reproduces both complete shapes and actual

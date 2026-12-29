@@ -11,7 +11,7 @@ use crate::{
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
-    platform::font_manager::FontWeight,
+    platform::font_manager::{DesktopFont, FontWeight},
     renderer::path::{Path, StrokeParams},
     utils::id::WidgetInternalId,
 };
@@ -317,10 +317,12 @@ impl GroupBox {
         }
         cx.scene
             .begin_clip(RectF::new(gap_start, bounds.y, clip_right - gap_start, bounds.height), None);
-        let run = cx
-            .text_engine
-            .shape_styled(&self.label, self.legend.style.as_ref(), self.legend.font_size)
-            .unwrap_or_else(|_| cx.text_engine.shape(&self.label, self.legend.font_size));
+        let font = cx.theme.ui_text(self.legend.font_size, DesktopFont::SemiBold);
+        let run = font.try_shape_desktop(cx.text_engine, &self.label).unwrap_or_else(|| {
+            cx.text_engine
+                .shape_styled(&self.label, self.legend.style.as_ref(), self.legend.font_size)
+                .unwrap_or_else(|_| cx.text_engine.shape(&self.label, self.legend.font_size))
+        });
         cx.text_engine
             .draw(&run, text_x, text_y, self.label_color.unwrap_or_else(|| cx.theme.desktop_section_ink()), GROUPBOX_LABEL_TEXT_LAYER, cx.scene);
         cx.scene.end_clip();
@@ -352,15 +354,20 @@ impl Widget for GroupBox {
             weight: FontWeight::Medium,
             ..TextStyle::default()
         });
-        let styled_width = style
+        let font = cx.theme.ui_text(label_font_size, DesktopFont::SemiBold);
+        let (width, metrics) = if let Some(run) = font.try_shape_desktop(cx.text_engine, &self.label) {
+            (run.width, run.metrics())
+        } else if let Some(run) = style
             .as_ref()
-            .and_then(|style| cx.text_engine.shape_styled(&self.label, Some(style), label_font_size).ok().map(|run| run.width));
-        let metrics = if styled_width.is_some() {
-            cx.text_engine
+            .and_then(|style| font.shape_styled(cx.text_engine, &self.label, Some(style)).ok())
+        {
+            let metrics = cx
+                .text_engine
                 .metrics_styled(style.as_ref(), label_font_size)
-                .unwrap_or_else(|_| cx.text_engine.font_metrics(label_font_size))
+                .unwrap_or_else(|_| cx.text_engine.font_metrics(label_font_size));
+            (run.width, metrics)
         } else {
-            cx.text_engine.font_metrics(label_font_size)
+            (cx.text_engine.measure(&self.label, label_font_size).0, cx.text_engine.font_metrics(label_font_size))
         };
         let glyph_height = metrics.ascent + metrics.descent;
         let label_height = metrics.line_height.max(glyph_height + 2.0 * cx.theme.typography.baseline_offset.abs());
@@ -370,7 +377,7 @@ impl Widget for GroupBox {
         self.legend = LegendLayout {
             font_size: label_font_size,
             style,
-            width: styled_width.unwrap_or_else(|| cx.text_engine.measure(&self.label, label_font_size).0),
+            width,
             height: glyph_height,
             frame_center_y,
             text_top_y: text_top,

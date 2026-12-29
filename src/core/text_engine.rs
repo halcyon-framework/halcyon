@@ -170,6 +170,93 @@ pub struct ResolvedTextStyle {
     pub font_size: f32,
 }
 
+/// A theme-owned run request. Explicit application styles use the public
+/// typography path instead (HAL-048 INV-048-DESKTOP-REQUEST).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct UiText {
+    pub size: f32,
+    pub font: Option<crate::platform::font_manager::DesktopFont>,
+    gap:      ClusterGap,
+}
+
+impl UiText {
+    pub(crate) fn new(size: f32, font: Option<crate::platform::font_manager::DesktopFont>) -> Self {
+        Self {
+            size,
+            font,
+            gap: ClusterGap::default(),
+        }
+    }
+
+    pub(crate) fn with_gap(mut self, gap: ClusterGap) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    pub(crate) fn binding(self, catalog: &crate::platform::font_manager::FontFaceCatalog) -> Option<TextBinding> {
+        catalog.desktop_binding(self.font?, self.gap)
+    }
+
+    pub(crate) fn metrics(self, engine: &mut dyn TextEngine) -> TextMetrics {
+        if self.font.is_some()
+            && let Some(binding) = engine.font_face_catalog().and_then(|catalog| self.binding(&catalog))
+            && let Ok(metrics) = engine.metrics_bound_text(self.size, &binding)
+        {
+            return metrics;
+        }
+
+        engine.font_metrics(self.size)
+    }
+
+    pub(crate) fn try_shape_desktop(self, engine: &mut dyn TextEngine, text: &str) -> Option<GlyphRun> {
+        self.font?;
+        let binding = self.binding(&engine.font_face_catalog()?)?;
+        let run = engine.shape_bound_text(text, self.size, &binding).ok()?;
+        run.glyphs.iter().all(|glyph| glyph.id != 0).then_some(run)
+    }
+
+    pub(crate) fn shape(self, engine: &mut dyn TextEngine, text: &str) -> GlyphRun {
+        // A single display run has one binding. Retain the former full-run
+        // coverage where the desktop face cannot cover it. Registered editors
+        // use the paragraph owner's covering-face trials for each cluster.
+        self.try_shape_desktop(engine, text).unwrap_or_else(|| engine.shape(text, self.size))
+    }
+
+    pub(crate) fn shape_styled(
+        self,
+        engine: &mut dyn TextEngine,
+        text: &str,
+        style: Option<&crate::core::paragraph::TextStyle>,
+    ) -> Result<GlyphRun, TextInputError> {
+        match style {
+            Some(style) => engine.shape_styled(text, Some(style), self.size),
+            None => Ok(self.shape(engine, text)),
+        }
+    }
+
+    pub(crate) fn run_metrics(
+        self,
+        engine: &mut dyn TextEngine,
+        run: &GlyphRun,
+        style: Option<&crate::core::paragraph::TextStyle>,
+    ) -> Result<TextMetrics, TextInputError> {
+        if style.is_none() && self.font.is_some() && run.binding.is_some() {
+            return Ok(run.metrics());
+        }
+
+        engine.metrics_styled(style, self.size)
+    }
+
+    pub(crate) fn measure(self, engine: &mut dyn TextEngine, text: &str) -> (f32, f32) {
+        if self.font.is_none() {
+            return engine.measure(text, self.size);
+        }
+
+        let run = self.shape(engine, text);
+        (run.width, run.height)
+    }
+}
+
 pub(crate) fn bound_glyph_run(
     text: &str,
     style: &ResolvedTextStyle,
@@ -381,6 +468,17 @@ pub struct GlyphRun {
 
     /// Descent in logical pixels, measured positively downward from the baseline.
     pub descent: f32,
+}
+
+impl GlyphRun {
+    pub(crate) fn metrics(&self) -> TextMetrics {
+        TextMetrics {
+            ascent:      self.ascent,
+            descent:     self.descent,
+            line_gap:    self.height - self.ascent - self.descent,
+            line_height: self.height,
+        }
+    }
 }
 
 // =============================================================================

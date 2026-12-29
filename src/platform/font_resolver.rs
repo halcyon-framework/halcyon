@@ -14,7 +14,8 @@ enum RegistryView<'a> {
 
 /// Selects faces from a borrowed [`FontManager`] or [`FontFaceCatalog`].
 ///
-/// Both views exclude the dedicated default UI Medium and UI caption faces.
+/// Both views exclude dedicated UI faces from generic matching and fallback.
+/// An exact desktop family request prefers application faces of that family.
 ///
 /// Generic name heuristics, last-resort selection and character fallback use
 /// the same score. Start with `900` minus the absolute numeric weight difference.
@@ -49,14 +50,14 @@ impl<'a> FontResolver<'a> {
         let mut faces: Vec<ResolvedFontFace> = match self.view {
             RegistryView::Manager(manager) => manager
                 .faces()
-                .filter(|face| !manager.is_default_ui_medium(face.font_id) && !manager.is_ui_caption(face.font_id))
+                .filter(|face| !manager.is_default_ui_medium(face.font_id) && !manager.is_ui_caption(face.font_id) && !manager.is_desktop_font(face.font_id))
                 .map(|face| ResolvedFontFace::from_loaded(face))
                 .collect(),
             RegistryView::Catalog(catalog) => catalog
                 .faces()
                 .filter(|face| {
                     let id = face.binding.font_id();
-                    !catalog.is_default_ui_medium(id) && !catalog.is_ui_caption(id)
+                    !catalog.is_default_ui_medium(id) && !catalog.is_ui_caption(id) && catalog.desktop_font(id).is_none()
                 })
                 .map(|face| face.resolved.clone())
                 .collect(),

@@ -11,7 +11,7 @@ use crate::{
         math::{RectF, Size, snap_to_physical},
         paint::{Color, GradientDef, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners},
         popup::compute_popup_rect,
-        text_engine::compute_control_text_baseline_y,
+        text_engine::{UiText, compute_control_text_baseline_y},
         theme::{ControlChromeCategory, ControlChromeState},
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::{NodeId, OverlayHitRegion, OwnedWidgetPresentationGeometry},
@@ -999,8 +999,8 @@ impl DateTimePicker {
         }
     }
 
-    fn paint_label(cx: &mut PaintContext, label: &str, rect: RectF, color: Color, centered: bool, z: u32) {
-        let run = cx.text_engine.shape(label, cx.theme.typography.font_size);
+    fn paint_label(cx: &mut PaintContext, label: &str, rect: RectF, color: Color, centered: bool, z: u32, font: UiText) {
+        let run = font.shape(cx.text_engine, label);
         let y = rect.y + compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset) - run.ascent;
         let x = if centered { rect.x + (rect.width - run.width) * 0.5 } else { rect.x };
         cx.scene.push_text_with_backgrounds(&run, x, y, color, vec![], z, None);
@@ -1123,16 +1123,12 @@ impl Widget for DateTimePicker {
         let range_height = if self.mode().is_range() { control_height + padding } else { 0.0 };
         let body_y = padding + range_height + caption_height;
         let scrollbar_width = self.scroll[0].bar.config.thickness;
-        let number_width = cx.text_engine.measure("0000", theme.typography.font_size).0 + padding * 2.0 + scrollbar_width;
-        let month_width = cx.text_engine.measure("September", theme.typography.font_size).0 + padding * 2.0 + scrollbar_width;
-        let time_width = cx
-            .text_engine
-            .measure("Hour", theme.typography.font_size)
-            .0
-            .max(cx.text_engine.measure("00", theme.typography.font_size).0)
-            + padding * 2.0
-            + scrollbar_width;
-        let period_width = cx.text_engine.measure("AM/PM", theme.typography.font_size).0 + padding * 2.0;
+        let font = theme.ui_body(theme.typography.font_size);
+        let value = theme.ui_value(font.size);
+        let number_width = value.measure(cx.text_engine, "0000").0 + padding * 2.0 + scrollbar_width;
+        let month_width = font.measure(cx.text_engine, "September").0 + padding * 2.0 + scrollbar_width;
+        let time_width = font.measure(cx.text_engine, "Hour").0.max(value.measure(cx.text_engine, "00").0) + padding * 2.0 + scrollbar_width;
+        let period_width = font.measure(cx.text_engine, "AM/PM").0 + padding * 2.0;
         let calendar_width = control_height * 7.0;
         let mut geometry = PickerGeometry {
             row_height,
@@ -1209,13 +1205,8 @@ impl Widget for DateTimePicker {
             });
             x += width + padding;
         }
-        let button_width = cx
-            .text_engine
-            .measure("Cancel", theme.typography.font_size)
-            .0
-            .max(cx.text_engine.measure("Apply", theme.typography.font_size).0)
-            + padding * 2.0;
-        let status_width = cx.text_engine.measure("Selection is unavailable", theme.typography.font_size).0 + padding * 2.0;
+        let button_width = value.measure(cx.text_engine, "Cancel").0.max(value.measure(cx.text_engine, "Apply").0) + padding * 2.0;
+        let status_width = font.measure(cx.text_engine, "Selection is unavailable").0 + padding * 2.0;
         let width = x.max(button_width * 2.0 + padding * 3.0).max(status_width);
         let shift = (width - x) * 0.5;
         for column in &mut geometry.columns {
@@ -1249,7 +1240,7 @@ impl Widget for DateTimePicker {
         geometry.size = Size::new(width, button_y + control_height + padding);
         self.geometry = geometry;
         let summary = self.trigger_label(self.availability.selection(self.value()).is_err());
-        let measured = cx.text_engine.measure(&summary, theme.typography.input_font_size).0
+        let measured = theme.ui_value(theme.typography.input_font_size).measure(cx.text_engine, &summary).0
             + theme.geometry.text_field.padding_x * 2.0
             + theme.geometry.combo_box.affordance_width;
         let desired = self
@@ -1381,6 +1372,7 @@ impl Widget for DateTimePicker {
             },
             false,
             content_layer,
+            theme.ui_value(if theme.is_dark() { theme.typography.input_font_size } else { theme.typography.font_size }),
         );
         cx.scene.end_clip();
         if let Some(icon) = cx
@@ -1495,7 +1487,7 @@ impl Widget for DateTimePicker {
                 let prefix = if endpoint == DateTimeEndpoint::Start { "Start" } else { "End" };
                 let label = format!("{prefix}  {}", self.format_endpoint(self.working(), endpoint));
                 cx.scene.begin_clip(cell, None);
-                Self::paint_label(cx, &label, cell, theme.colors.typography.primary, true, text_z);
+                Self::paint_label(cx, &label, cell, theme.colors.typography.primary, true, text_z, theme.ui_value(theme.typography.font_size));
                 cx.scene.end_clip();
             }
         }
@@ -1532,6 +1524,7 @@ impl Widget for DateTimePicker {
                 },
                 true,
                 text_z,
+                theme.ui_body(theme.typography.font_size),
             );
             if active {
                 cx.scene.push_rect(
@@ -1548,7 +1541,10 @@ impl Widget for DateTimePicker {
                 let first_dow = self.calendar.map_or(0, |calendar| calendar.first_dow);
                 for index in 0..7 {
                     let day_rect = RectF::new(body.x + index as f32 * body.width / 7.0, body.y, body.width / 7.0, column.header.height);
-                    Self::paint_label(cx, WEEKDAYS[(index + first_dow as usize) % 7], day_rect, theme.colors.typography.muted, true, text_z);
+                    Self::paint_label(
+                        cx, WEEKDAYS[(index + first_dow as usize) % 7], day_rect, theme.colors.typography.muted, true, text_z,
+                        theme.ui_body(theme.typography.font_size),
+                    );
                 }
                 for (date, local) in &self.geometry.cells {
                     let cell = Self::translated(*local, popup);
@@ -1608,6 +1604,7 @@ impl Widget for DateTimePicker {
                         if available { theme.colors.typography.primary } else { theme.colors.typography.muted },
                         true,
                         text_z,
+                        theme.ui_value(theme.typography.font_size),
                     );
                     if !available {
                         cx.scene.push_rect(
@@ -1651,6 +1648,7 @@ impl Widget for DateTimePicker {
                         if available { theme.colors.typography.primary } else { theme.colors.typography.muted },
                         column.kind != Column::Month,
                         text_z,
+                        if column.kind == Column::Month { theme.ui_body(theme.typography.font_size) } else { theme.ui_value(theme.typography.font_size) },
                     );
                 }
                 cx.scene.end_clip();
@@ -1690,7 +1688,7 @@ impl Widget for DateTimePicker {
         };
         let status_rect = Self::translated(self.geometry.status, popup);
         cx.scene.begin_clip(status_rect, None);
-        Self::paint_label(cx, &status, status_rect, theme.colors.typography.secondary, false, text_z);
+        Self::paint_label(cx, &status, status_rect, theme.colors.typography.secondary, false, text_z, theme.ui_body(theme.typography.font_size));
         cx.scene.end_clip();
         for (label, target, local) in [("Cancel", Target::Cancel, self.geometry.cancel), ("Apply", Target::Apply, self.geometry.apply)] {
             let cell = Self::translated(local, popup);
@@ -1719,7 +1717,10 @@ impl Widget for DateTimePicker {
                 cx.scene
                     .push_border_rounded_rect(cell, theme.colors.borders.subtle, cx.one_px(), RoundedCorners::uniform(radius), fill_z + 1, None);
             }
-            Self::paint_label(cx, label, cell, if available { theme.colors.typography.primary } else { theme.colors.typography.muted }, true, text_z);
+            Self::paint_label(
+                cx, label, cell, if available { theme.colors.typography.primary } else { theme.colors.typography.muted }, true, text_z,
+                theme.ui_value(theme.typography.font_size),
+            );
         }
         cx.scene.end_clip();
         cx.scene.begin_clip(geometry.popup, None);

@@ -17,8 +17,8 @@ use crate::{
         math::{RectF, Size},
         paint::{Color, LAYER_CONTENT, RoundedCorners},
         paragraph::TextStyle,
-        text_engine::{TextEngine, compute_control_text_baseline_y},
-        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState, Theme},
+        text_engine::compute_control_text_baseline_y,
+        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
@@ -311,18 +311,6 @@ impl WidgetDowncast for SegmentedControl {
     }
 }
 
-fn desktop_selection_style(theme: &Theme, text: &dyn TextEngine) -> Option<TextStyle> {
-    let mut style = theme.desktop_text_style(FontWeight::SemiBold)?;
-    // The native system catalog can supply a Medium alias even when a
-    // SemiBold request resolves to the regular face.
-    if let Ok(resolved) = text.resolve_text_style(&style)
-        && resolved.binding.face().weight() == FontWeight::Regular
-    {
-        style.weight = FontWeight::Medium;
-    }
-    Some(style)
-}
-
 impl Widget for SegmentedControl {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.segmented_control;
@@ -332,21 +320,19 @@ impl Widget for SegmentedControl {
             weight: FontWeight::Medium,
             ..TextStyle::default()
         };
-        let selected_style = if cx.theme.ordinary_segmented_control() {
-            if cx.theme.is_dark() { desktop_selection_style(cx.theme, cx.text_engine) } else { Some(medium) }
-        } else {
-            None
-        };
+        let body = cx.theme.ui_body(font_size);
+        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
+        let light_style = (!cx.theme.is_dark() && cx.theme.ordinary_segmented_control()).then_some(medium);
 
         // Reserve the selected caption's width before it becomes active.
         let mut widths: Vec<f32> = Vec::with_capacity(self.segments.len());
 
         for seg in &self.segments {
-            let run = cx.text_engine.shape(&seg.label, font_size);
-            let width = if selected_style.is_some() && seg.enabled {
-                cx.text_engine
-                    .shape_styled(&seg.label, selected_style.as_ref(), font_size)
-                    .map_or(run.width, |medium_run| run.width.max(medium_run.width))
+            let run = body.shape(cx.text_engine, &seg.label);
+            let width = if seg.enabled && (active.font.is_some() || light_style.is_some()) {
+                active
+                    .shape_styled(cx.text_engine, &seg.label, light_style.as_ref())
+                    .map_or(run.width, |selected| run.width.max(selected.width))
             } else {
                 run.width
             };
@@ -564,11 +550,8 @@ impl Widget for SegmentedControl {
         }
 
         // Labels
-        let metrics = cx.text_engine.font_metrics(font_size);
-        let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
-        let label_y = baseline_y - metrics.ascent;
-
-        let selected_style = if graphite { desktop_selection_style(cx.theme, cx.text_engine) } else { None };
+        let body = cx.theme.ui_body(font_size);
+        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
         for (i, seg) in self.segments.iter().enumerate() {
             let text_color = if mechanical && !seg.enabled {
                 cx.theme.disabled_control_ink()
@@ -584,8 +567,11 @@ impl Widget for SegmentedControl {
                 cx.theme.colors.typography.muted
             };
 
-            let style = if i == self.selected && seg.enabled { selected_style.as_ref() } else { None };
-            let run = cx.text_engine.shape_styled(&seg.label, style, font_size).expect("segment caption typography");
+            let font = if i == self.selected && seg.enabled { active } else { body };
+            let run = font.shape(cx.text_engine, &seg.label);
+            let metrics = font.run_metrics(cx.text_engine, &run, None).expect("segment caption metrics");
+            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
+            let label_y = baseline_y - metrics.ascent;
             let seg_x = rect.x + self.segment_x_offsets[i];
             let seg_w = self.segment_widths[i];
             let text_x = seg_x + (seg_w - run.width) * 0.5;
@@ -1121,7 +1107,21 @@ mod tests {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
-                assert!(perimeters.contains(&(target, corners, LAYER_CONTENT + 4)), "selected edge retains all four corners");
+                if theme.is_dark() {
+                    let frame = RectF::new(
+                        bounds.x.round(), bounds.y.round(),
+                        bounds.right().round() - bounds.x.round(),
+                        bounds.bottom().round() - bounds.y.round(),
+                    );
+                    let inner = frame.expand(-1.0);
+                    let marker = RectF::new(target.x, inner.bottom() - 2.0, target.width, 2.0).intersection(&inner).unwrap();
+                    assert!(nodes.iter().any(|node| matches!(node, SceneNode::Rect(rect)
+                        if rect.rect == marker && rect.z_index == LAYER_CONTENT + 4
+                            && rect.color == crate::core::paint::Color::from_hex(0xd5d8da).into())));
+                    assert!(perimeters.iter().all(|(_, _, z)| *z != LAYER_CONTENT + 4));
+                } else {
+                    assert!(perimeters.contains(&(target, corners, LAYER_CONTENT + 4)), "selected edge retains all four corners");
+                }
                 assert!(perimeters.contains(&(target.expand(-inset), ring_corners, LAYER_CONTENT + 7)), "framework focus retains all four corners");
                 let clip = nodes
                     .iter()
