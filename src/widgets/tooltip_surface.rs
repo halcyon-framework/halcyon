@@ -279,14 +279,14 @@ mod tests {
                 }
                 assert!(hits.is_empty());
                 let scene = scene.build();
-                assert_eq!(scene.root.iter().any(|node| matches!(node, SceneNode::Shadow(_))), !theme.is_dark());
+                assert!(!scene.root.iter().any(|node| matches!(node, SceneNode::Shadow(_))));
                 assert!(
                     scene
                         .root
                         .iter()
                         .any(|node| matches!(node, SceneNode::Text(label) if label.text == "Connection status"))
                 );
-                if theme.is_dark() {
+                {
                     assert_eq!(
                         scene
                             .root

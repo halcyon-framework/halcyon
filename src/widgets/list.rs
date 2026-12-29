@@ -936,7 +936,7 @@ impl Widget for List {
             // metrics, not run.height. run.height is the content-tight glyph
             // extent; centering it while the renderer anchors the baseline at
             // top + ascent drifts the text downward in the row.
-            let metrics = if cx.theme.is_dark() { run.metrics() } else { cx.text_engine.font_metrics(font_size) };
+            let metrics = run.metrics();
             let baseline_y = row_y + compute_control_text_baseline_y(row_proj.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
             let text_y = baseline_y - metrics.ascent;
             cx.text_engine.draw(&run, text_x, text_y, text_color, 2, cx.scene);

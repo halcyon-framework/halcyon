@@ -238,3 +238,9 @@ with a stable rectangular thumb and neutral track extent. This is a visual
 change only. Retain endpoint centers, hit geometry, mapping, active order,
 center slide, keyboard and drag behavior, cursor restoration, Bar, Pill,
 Light and explicit alternatives. No other Draft clause is adopted.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+The adopted desktop Track and rectangular handle rules extend to stock
+Light. Keep exact travel, hit and endpoint semantics.

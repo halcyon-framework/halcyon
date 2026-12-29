@@ -3180,8 +3180,7 @@ impl ScrollArea {
         let interactive = self.auto_hides_scrollbars() || self.scrollbar_fade_alpha > 0.01;
         // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Preserve the existing custom
         // thumb recipe and fade. A stock ridge pair occupies two physical pixels.
-        let graphite = cx.theme.is_dark()
-            && cx.theme.colors.scrollbars.thumb == cx.theme.stock_material_colors().scrollbars.thumb
+        let graphite = cx.theme.colors.scrollbars.thumb == cx.theme.stock_material_colors().scrollbars.thumb
             && cx.theme.colors.scrollbars.thumb_hover == cx.theme.stock_material_colors().scrollbars.thumb_hover;
         let ridge = if graphite { cx.one_px() } else { 1.0 };
         let ridge_colors = |thumb_color: Color| {

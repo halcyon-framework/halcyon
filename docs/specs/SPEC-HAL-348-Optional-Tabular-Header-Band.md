@@ -91,3 +91,9 @@ use that same height for scroll viewport, resize and sort hits, header
 actions, footer, accessibility and overlay placement. Preserve existing
 unmeasured default and explicit inputs. The stock title uses the existing
 data-title owner at size 12, Medium, with the HAL-012 secondary role.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+The desktop measurements in §7 apply equally in Light. Preserve
+application, model, and explicit geometry authority as there.

@@ -200,23 +200,30 @@ Passing `Theme::dark()` selects the same stock regular recipe. To start in Light
 `Theme::light()` to `AppConfig::with_theme`. An explicit product theme or
 system-following choice still controls the application's appearance.
 
-The `0.303.0-beta` stock Dark desktop recipe uses neutral workspace,
+The `0.307.0-beta` stock desktop recipe uses neutral workspace,
 panel and field surfaces. Standard Buttons have a fine upper highlight at
-rest and an inset shade when pressed. A selected segment has a light bottom
+rest and an inset shade when pressed. A selected segment has a neutral bottom
 bar. Slider tracks have a neutral extent and rectangular thumbs within the
 existing hit targets. Eligible keyboard focus uses a cyan outline, while
-Capture uses a separate neutral cue. A standalone stock Dark SpinBox
+Capture uses a separate neutral cue. A standalone stock SpinBox
 keeps its value and editor right-aligned beside one trailing stepper.
 The upper half increments and the lower half decrements.
 Field captions use secondary ink.
 Selecting `SdfV3` explicitly still requests the existing optical profiles.
 See the [Halcyon Dark amendment](../specs/SPEC-HAL-012-Theming.md#halcyon-dark--stock-desktop-presentation-2026-12-29).
 
-A regular Dark toolbar uses 8 logical pixels of main-axis inset and 5
+Light and Dark share this geometry, IBM Plex typography and paint structure;
+the palette changes ink alone. Light selected through System has the same
+design. A same-density palette change preserves the mounted controls, text
+geometry, editor draft, caret, selection and scroll. Authored styles and
+explicit material requests keep their precedence. See the
+[shared desktop contract](../specs/SPEC-HAL-012-Theming.md#halcyon-light--the-shared-desktop-design-2026-12-29).
+
+A regular stock toolbar uses 8 logical pixels of main-axis inset and 5
 on the cross axis. A row of ordinary 26-pixel controls measures 36 pixels
 before parent constraints. The tab strip reserves 28 pixels at Regular,
 24 at Compact and 32 at Comfortable, growing to fit larger content.
-An ordinary Dark `form_field` uses a 4-pixel gap and 12-pixel caption
+An ordinary stock `form_field` uses a 4-pixel gap and 12-pixel caption
 and message roles. Explicit spacing and message sizes still apply.
 
 For a separate caption, import `LabelColorRole` from
@@ -238,7 +245,7 @@ for captions alongside actual values.
 | `Theme::dark_with_density(density)` | Dark theme with the supplied density. |
 | `DensityMode::default()` | `Regular`. |
 
-In stock Dark these nominal sizes are in logical pixels. Content and
+In both stock palettes these nominal sizes are in logical pixels. Content and
 explicit metrics can require a larger allocation.
 
 | Density | Control height | Data row height | Text size | Row gap | Pane padding |
@@ -252,13 +259,13 @@ vertical padding reserve. Controls grow when their measured content needs
 more room. Explicit padding and typography retain their additive sizing.
 See the [stock Dark control fit rule](../specs/SPEC-HAL-012-Theming.md#stock-dark-control-height-and-font-fit-2026-12-29).
 
-`Intermediate30` remains a separate recipe, and Light keeps its own
-measurements. `Theme::set_density` rebuilds geometry and spacing. For stock
-Dark it also updates each typography metric that still matches the previous
+`Intermediate30` remains a separate recipe in both palettes.
+`Theme::set_density` rebuilds geometry and spacing. It also updates each
+stock typography metric that still matches the previous
 stock recipe. Divergent typography values and the selected Button material
 remain in effect. Publish the changed theme through the application context
 to apply it to a running application. See [the Theme owner](../../src/core/theme.rs)
-and [its stock Dark inputs](../../src/core/theme/graphite.rs).
+and [its shared desktop inputs](../../src/core/theme/graphite.rs).
 
 ## What the Theme contains
 
@@ -382,9 +389,10 @@ retain their independent requirements. Mounted widgets stay installed.
 A color change alone cannot establish that layout is unaffected.
 
 `Theme::toggle` changes a local value to the opposite stock Light/Dark
-configuration. It preserves **density and Button material policy only**.
-For custom palettes or typography, select the intended complete authored
-theme, then submit it through the context setter.
+palette. It preserves geometry, typography, density, material and authored
+cue metrics. Only colors that still match the old stock palette follow the
+new palette; divergent authored colors remain. Submit the changed value
+through the context setter, or select a complete authored theme.
 
 The following links locate the implementation owners at this section's revision.
 
@@ -397,7 +405,7 @@ The following links locate the implementation owners at this section's revision.
 - [WidgetTree::invalidate_theme](../../src/core/widget_tree.rs#L4287-L4315)
   applies subtree paint/composition and qualified local layout requirements.
   The [Widget default](../../src/core/widget/mod.rs#L3700) requires layout.
-  [Theme::toggle](../../src/core/theme.rs#L3946) reconstructs the stock value.
+  [Theme::toggle](../../src/core/theme.rs) changes stock ink while retaining metric inputs.
 
 The governing boundaries are [HAL-012](../specs/SPEC-HAL-012-Theming.md)
 §§5, 8 and 13, [HAL-018 §20](../specs/SPEC-HAL-018-App-Framework.md#20-app-local-system-color-scheme-following-2026-12-02)

@@ -281,7 +281,7 @@ impl Widget for DatePickerField {
             crate::widgets::text_field::paint_input_surface_impl(cx, rect, &style, emphasized, Some(radius), true, Some(recipe));
         } else {
             let (border, width) = t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
-            let border = if standalone && !t.is_dark() && emphasized { style.chrome.focus_color } else { border };
+            let border = if standalone && emphasized { style.chrome.focus_color } else { border };
             cx.scene
                 .push_rounded_rect(rect, t.colors.surfaces.content, RoundedCorners::uniform(radius), LAYER_CONTENT, cx.scene_key);
             cx.scene

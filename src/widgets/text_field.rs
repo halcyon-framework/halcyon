@@ -1706,6 +1706,7 @@ impl TextField {
         rect: RectF,
         viewport: RectF,
         text_top_y: f32,
+        mark_top_y: f32,
         font_size: f32,
         caret_height: f32,
         caret_color: Color,
@@ -1781,7 +1782,7 @@ impl TextField {
                 caret_color,
                 vec![TextBackgroundSpan {
                     x_offset: 0.0,
-                    y_offset: 0.0,
+                    y_offset: mark_top_y - text_top_y,
                     width:    cx.theme.typography.caret_thickness,
                     height:   caret_height,
                     color:    caret_color,
@@ -2630,6 +2631,7 @@ impl TextField {
         rect: RectF,
         viewport: RectF,
         text_top_y: f32,
+        mark_top_y: f32,
         font_size: f32,
         caret_height: f32,
         caret_color: Color,
@@ -2725,7 +2727,7 @@ impl TextField {
                     cx.theme.colors.typography.primary,
                     vec![TextBackgroundSpan {
                         x_offset: edge - text_x,
-                        y_offset: 0.0,
+                        y_offset: mark_top_y - text_top_y,
                         width:    cx.theme.typography.caret_thickness,
                         height:   caret_height,
                         color:    caret_color,
@@ -2787,7 +2789,7 @@ impl TextField {
                 cx.theme.colors.typography.primary,
                 vec![TextBackgroundSpan {
                     x_offset: boundary_x - text_x,
-                    y_offset: 0.0,
+                    y_offset: mark_top_y - text_top_y,
                     width:    cx.theme.typography.caret_thickness,
                     height:   caret_height,
                     color:    caret_color,
@@ -2934,7 +2936,7 @@ impl TextField {
         let stock_editor = editor_recipe.is_some();
         let surface_recipe = editor_recipe.or_else(|| ordinary_shell.then(|| t.input_surface_recipe(&style)).flatten());
         // A stock host can contribute a face at CONTENT+3.
-        let above_host_face = self.composite_role && standalone && (!t.is_dark() || t.has_input_surface_recipe(&style));
+        let above_host_face = self.composite_role && standalone && t.has_input_surface_recipe(&style);
         let text_layer = TEXT_FIELD_TEXT_LAYER + u32::from(surface_recipe.is_some() || above_host_face);
 
         // Paint background + border (skip when embedded in host control like ComboBox)
@@ -3007,16 +3009,25 @@ impl TextField {
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
-        let caret_height = if stock_editor && !self.composite_role {
-            t.desktop_caret_height(ascent + descent)
-        } else {
-            ascent + descent
-        };
+        let stock_marks = stock_editor && !self.composite_role;
+        let caret_height = if stock_marks { t.desktop_caret_height(ascent + descent) } else { ascent + descent };
+
+        // INV-012-EDITOR-ALIGNMENT: the stock optical correction belongs only
+        // to glyph origins. Marks retain any additional authored displacement.
+        let glyph_correction = if stock_marks { crate::core::theme::TypographySpec::default().baseline_offset } else { 0.0 };
+        let axis_y = baseline_y + (descent - ascent) * 0.5 - glyph_correction;
+        let mark_top_y = snap_to_physical(axis_y - caret_height * 0.5, cx.scale_factor);
+        let mark_bottom_y = snap_to_physical(axis_y + caret_height * 0.5, cx.scale_factor);
+        let caret_height = mark_bottom_y - mark_top_y;
+        // Stock selection and caret share one centered band across all runs.
+        // Non-stock and cell editors retain their complete metric extent.
+        let selection_top_y = mark_top_y;
+        let selection_height = caret_height;
 
         // Draw text or placeholder with integrated selection/caret backgrounds
         let text = self.state.document.text();
-        if self.paint_password_mask_boundary(cx, rect, text_viewport, text_top_y, font_size, caret_height, caret_color, text_layer)
-            || self.paint_caret_boundary(cx, rect, text_viewport, text_top_y, font_size, caret_height, caret_color, text_layer)
+        if self.paint_password_mask_boundary(cx, rect, text_viewport, text_top_y, mark_top_y, font_size, caret_height, caret_color, text_layer)
+            || self.paint_caret_boundary(cx, rect, text_viewport, text_top_y, mark_top_y, font_size, caret_height, caret_color, text_layer)
         {
             cx.scene.end_clip();
             return;
@@ -3088,9 +3099,9 @@ impl TextField {
                         if sel_width > 0.01 {
                             backgrounds.push(TextBackgroundSpan {
                                 x_offset: x0_logical,
-                                y_offset: 0.0,
+                                y_offset: selection_top_y - text_top_y,
                                 width:    sel_width,
-                                height:   caret_height,
+                                height:   selection_height,
                                 color:    selection_color,
                             });
                         }
@@ -3131,7 +3142,7 @@ impl TextField {
                             caret_color,
                             vec![TextBackgroundSpan {
                                 x_offset: 0.0,
-                                y_offset: 0.0,
+                                y_offset: mark_top_y - text_top_y,
                                 width:    t.typography.caret_thickness,
                                 height:   caret_height,
                                 color:    caret_color,
@@ -3154,9 +3165,9 @@ impl TextField {
                         if sel_width > 0.01 {
                             backgrounds.push(TextBackgroundSpan {
                                 x_offset: x0_logical,
-                                y_offset: 0.0,
+                                y_offset: selection_top_y - text_top_y,
                                 width:    sel_width,
-                                height:   caret_height,
+                                height:   selection_height,
                                 color:    selection_color,
                             });
                         }
@@ -3166,7 +3177,7 @@ impl TextField {
                         let caret_x_logical = self.painted_caret_x(cx, rect, self.caret_x_from_boundaries(caret_idx));
                         backgrounds.push(TextBackgroundSpan {
                             x_offset: caret_x_logical,
-                            y_offset: 0.0,
+                            y_offset: mark_top_y - text_top_y,
                             width:    t.typography.caret_thickness,
                             height:   caret_height,
                             color:    caret_color,
@@ -3228,7 +3239,7 @@ impl TextField {
                 let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
                     x_offset: self.painted_caret_x(cx, rect, 0.0),
-                    y_offset: 0.0,
+                    y_offset: mark_top_y - text_top_y,
                     width:    t.typography.caret_thickness,
                     height:   caret_height,
                     color:    caret_color,
@@ -3243,7 +3254,7 @@ impl TextField {
                 let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
                     x_offset: self.painted_caret_x(cx, rect, 0.0),
-                    y_offset: 0.0,
+                    y_offset: mark_top_y - text_top_y,
                     width:    t.typography.caret_thickness,
                     height:   caret_height,
                     color:    caret_color,
@@ -4366,19 +4377,17 @@ pub(super) fn paint_input_surface_impl(
     let bh = bb - by;
 
     if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
-        let fill = cx.theme.integrated_editor_face(emphasized, chrome.fill.unwrap_or(cx.theme.colors.surfaces.content));
+        let fill = cx
+            .theme
+            .integrated_editor_face(emphasized, chrome.fill.unwrap_or(cx.theme.colors.surfaces.content));
         cx.scene.push_rect(RectF::new(bx, by, bw, bh), fill, LAYER_CONTENT + 2, None);
         return (RectF::new(bx, by, bw, bh), 0.0);
     }
-    if recipe.is_some() && cx.theme.is_dark() && cx.theme.ordinary_control_focus() {
+    if recipe.is_some() && cx.theme.ordinary_control_focus() {
         let radius = radius.unwrap_or(cx.theme.geometry.text_field.radius);
         return paint_desktop_input_shell(cx, RectF::new(bx, by, bw, bh), radius, chrome, emphasized, 0);
     }
-    let edge_thick = if emphasized {
-        (chrome.border_width * scale).round().max(1.0) / scale
-    } else {
-        one_px
-    };
+    let edge_thick = if emphasized { (chrome.border_width * scale).round().max(1.0) / scale } else { one_px };
     let radius = radius.unwrap_or_else(|| {
         cx.theme
             .chrome_radius(ControlChromeCategory::RecessedEditable, cx.theme.geometry.text_field.radius, false)
@@ -4502,6 +4511,10 @@ impl WidgetDowncast for TextField {
 }
 
 impl Widget for TextField {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     /// Measures or arranges the field and refreshes its own text geometry.
     ///
     /// Measure-only traversal returns the constrained default size. Arrangement consumes
@@ -4539,14 +4552,7 @@ impl Widget for TextField {
                 body_width: geom.min_hit_size.max(
                     geom.padding_x * 2.0
                         + cx.theme.typography.caret_thickness
-                        + self.leading_width_for(
-                            f32::INFINITY,
-                            natural_height,
-                            geom.padding_x,
-                            inset,
-                            font_size,
-                            cx.theme.typography.caret_thickness,
-                        ),
+                        + self.leading_width_for(f32::INFINITY, natural_height, geom.padding_x, inset, font_size, cx.theme.typography.caret_thickness),
                 ),
                 height:     natural_height,
             };
@@ -6174,7 +6180,15 @@ mod smooth_caret_tests {
         f.tree.invalidate_theme(f.root, &f.theme, &light);
         f.theme = light;
         f.tick(0.002);
-        check_cache(&f, bootstrap.font_id());
+        check_cache(&f, plex);
+        assert_eq!(f.field().state.layout_cache.typography_revision(), revision);
+        // A genuine metric change still rebuilds the same retained editor.
+        let mut larger = f.theme.clone();
+        larger.typography.input_font_size += 1.0;
+        f.tree.invalidate_theme(f.root, &f.theme, &larger);
+        f.theme = larger;
+        f.tick(0.003);
+        check_cache(&f, plex);
         assert!(f.field().state.layout_cache.typography_revision() > revision);
         assert_eq!(f.tree.concrete_mount(f.owner), Some(mount));
         assert_eq!(f.field().state.selection, selected);

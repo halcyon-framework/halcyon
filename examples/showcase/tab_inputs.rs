@@ -52,8 +52,13 @@ use web_time::{Duration, Instant};
 
 use super::{tip::Tip, *};
 
+#[path = "input_form.rs"]
+mod form;
+use form::{InputRow, InputSection, SectionStyle};
+
 struct InputColumns {
-    id: WidgetInternalId,
+    id:   WidgetInternalId,
+    seam: Option<RectF>,
 }
 
 impl WidgetDowncast for InputColumns {
@@ -70,22 +75,28 @@ impl Widget for InputColumns {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let width = constraints.max_width;
         let side_by_side = width >= 640.0;
-        let child_width = if side_by_side { (width - 10.0) / 2.0 } else { width };
+        let child_width = if side_by_side { (width - 1.0) / 2.0 } else { width };
         let mut height: f32 = 0.0;
         let mut content_width = width;
         for (index, &child) in children.iter().enumerate() {
             let result = cx.layout_child_full(child, Constraints::new(child_width, child_width, 0.0, f32::INFINITY));
-            let x = if side_by_side { index as f32 * (child_width + 10.0) } else { 0.0 };
-            let y = if side_by_side || index == 0 { 0.0 } else { height + 10.0 };
+            let x = if side_by_side { index as f32 * (child_width + 1.0) } else { 0.0 };
+            let y = if side_by_side || index == 0 { 0.0 } else { height };
             cx.set_child_rect(child, RectF::new(x, y, child_width, result.size.height));
             height = height.max(y + result.size.height);
             content_width = content_width.max(x + result.content_size.width);
         }
         let content = Size::new(content_width, height);
+        self.seam = side_by_side.then_some(RectF::new(child_width, 0.0, 1.0, height));
         LayoutResult::new(constraints.constrain(Size::new(width, height)), content)
     }
 
-    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        cx.scene.push_rect(rect, cx.theme.colors.surfaces.level1, 0, None);
+        if let Some(seam) = self.seam {
+            cx.scene.push_rect(seam.translate(rect.x, rect.y), cx.theme.colors.borders.default, 1, None);
+        }
+    }
 
     fn id(&self) -> WidgetInternalId {
         self.id
@@ -306,14 +317,17 @@ mod command_button_tests {
                     let apply_face = peers[0].unwrap();
                     let rollback_face = peers[1].unwrap();
                     assert!(face.right() < apply_face.x && apply_face.right() < rollback_face.x);
-                    let style = dark.then(|| TextStyle {
+                    let style = Some(TextStyle {
                         font_family: FontFamily::new("IBM Plex Sans"),
                         font_size: theme.typography.font_size,
                         weight: FontWeight::Medium,
                         ..TextStyle::default()
                     });
                     for (name, rect) in [("Stage", face), ("Apply", apply_face), ("Rollback", rollback_face)] {
-                        let run = renderer.text_engine_mut().shape_styled(name, style.as_ref(), theme.typography.font_size).unwrap();
+                        let run = renderer
+                            .text_engine_mut()
+                            .shape_styled(name, style.as_ref(), theme.typography.font_size)
+                            .unwrap();
                         assert!((rect.width - run.width - 2.0 * theme.geometry.button.padding_x).abs() < 0.001);
                         assert_eq!(rect.height, theme.geometry.button.height);
                         assert!(before.iter().any(|node| matches!(node, SceneNode::Text(text)
@@ -372,9 +386,11 @@ mod command_button_tests {
                             .collect();
                         assert_eq!(cue.len(), usize::from(policy == UiInteractionPolicy::NavigationAndCapture));
                         let button_key = tree.node(stage).unwrap().widget().id().0;
-                        let optical_face = after.iter().any(|node| matches!(node, SceneNode::Image(image) if image.key == Some(button_key.into())));
+                        let optical_face = after
+                            .iter()
+                            .any(|node| matches!(node, SceneNode::Image(image) if image.key == Some(button_key.into())));
                         for cue in cue {
-                            if dark && !optical_face {
+                            if !optical_face {
                                 let snap = |edge: f32| halcyon::core::math::snap_to_physical(edge, scale);
                                 let (left, top) = (snap(face.x), snap(face.y));
                                 let expected = RectF::new(left, top, snap(face.right()) - left, snap(face.bottom()) - top).expand(-1.0);
@@ -448,18 +464,54 @@ impl ShowcaseScreen {
         .expect("Showcase Rollback command");
     }
 
-    fn mount_input_group(tree: &mut WidgetTree, parent: NodeId, z_order: i16, label: &str, content: Flex) -> NodeId {
-        let (body, ()) = mount(
-            tree,
-            parent,
-            group_box(label, flex(content, ()).capture())
-                .with_padding(6.0)
-                .with_label_size(13.0)
-                .with_z_order(z_order),
-        )
-        .expect("mount Showcase input group");
+    fn mount_input_section(tree: &mut WidgetTree, parent: NodeId, z_order: i16, label: &'static str, style: SectionStyle) -> NodeId {
+        let padding = EdgeInsets::new(10.0, 12.0, 10.0, 12.0);
+        let band = matches!(style, SectionStyle::Band);
+        let layout = if band { Flex::column() } else { Flex::column().with_padding(padding).with_spacing(6.0) }.with_align_items(Alignment::Stretch);
+        let section = tree.add_child(parent, Box::new(InputSection::new(label, layout)), None, z_order);
+        if matches!(style, SectionStyle::Frame) {
+            let (body, ()) = mount(tree, section, group_box(label, flex(Flex::column().with_spacing(6.0), ()).capture())).expect("Showcase Calibration frame");
+            return tree.resolve_widget(&body).expect("Showcase Calibration content");
+        }
+        let header: Box<dyn Widget> = if band {
+            Box::new(halcyon::widgets::section_surfaces::SectionBandHeader::new(label))
+        } else {
+            Box::new(halcyon::widgets::section_header::SectionHeader::new(label))
+        };
+        tree.add_child(section, header, None, 0);
+        let body = Flex::column().with_spacing(6.0).with_align_items(Alignment::Stretch);
+        let body = if band { body.with_padding(padding) } else { body };
+        tree.add_child(section, Box::new(body), None, 1)
+    }
 
-        tree.resolve_widget(&body).expect("newly mounted input group content")
+    fn add_input_row(cx: &mut ScreenFrameContext<'_>, parent: NodeId, index: usize, caption: &str, tip: &str, control: Box<dyn Widget>) -> NodeId {
+        Self::add_input_row_layout(cx, parent, index, caption, tip, control, InputRow::new())
+    }
+
+    fn add_input_row_layout(
+        cx: &mut ScreenFrameContext<'_>,
+        parent: NodeId,
+        index: usize,
+        caption: &str,
+        tip: &str,
+        control: Box<dyn Widget>,
+        layout: InputRow,
+    ) -> NodeId {
+        let row = cx.tree.add_child(parent, Box::new(layout), None, index as i16);
+        let label = cx
+            .tree
+            .add_child(row, Box::new(Label::new(caption).with_size(12.0).with_color_role(LabelColorRole::Secondary)), None, 0);
+        let control = Self::add_tipped(cx, row, 1, tip, control);
+        let id = cx.tree.widget_id_for_node(control).expect("mounted form control");
+        cx.tree
+            .node_mut(label)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Label>()
+            .unwrap()
+            .set_for_widget(id.0);
+        control
     }
 
     /// SPEC-HAL-226A: wrap `widget` in a `Tip` carrying `tip`, add it under
@@ -472,15 +524,25 @@ impl ShowcaseScreen {
     }
 
     pub(super) fn build_inputs_and_controls(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        let body = Flex::column().with_spacing(6.0).with_padding(EdgeInsets::new(10.0, 10.0, 10.0, 10.0));
+        let surface = cx.tree.add_child(parent, Box::new(form::InputViewport::new()), None, 0);
+        cx.tree.set_flex(surface, FlexParams::flexible(1.0));
+        let body = Flex::column();
         let recipe = scroll_area(flex(body, ()).capture()).with_flex(FlexParams::flexible(1.0));
-        let (body, ()) = mount(cx.tree, parent, recipe).expect("Inputs and Controls scroll area");
+        let (body, ()) = mount(cx.tree, surface, recipe).expect("Inputs and Controls scroll area");
         let col = cx.tree.resolve_widget(&body).expect("newly mounted Inputs and Controls scroll content");
 
-        let columns_row = cx.tree.add_child(col, Box::new(InputColumns { id: WidgetInternalId::new() }), None, 0);
+        let columns_row = cx.tree.add_child(
+            col,
+            Box::new(InputColumns {
+                id:   WidgetInternalId::new(),
+                seam: None,
+            }),
+            None,
+            0,
+        );
         let col_left = cx
             .tree
-            .add_child(columns_row, Box::new(Flex::column().with_spacing(6.0).with_align_items(Alignment::Stretch)), None, 0);
+            .add_child(columns_row, Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
         cx.tree.set_flex(
             col_left,
             FlexParams {
@@ -491,7 +553,7 @@ impl ShowcaseScreen {
         );
         let col_right = cx
             .tree
-            .add_child(columns_row, Box::new(Flex::column().with_spacing(6.0).with_align_items(Alignment::Stretch)), None, 1);
+            .add_child(columns_row, Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 1);
         cx.tree.set_flex(
             col_right,
             FlexParams {
@@ -502,27 +564,23 @@ impl ShowcaseScreen {
         );
 
         // ─── GroupBox: Runtime Endpoint ───
-        let num_col = Self::mount_input_group(cx.tree, col_left, 0, "Runtime Endpoint", Flex::column().with_spacing(5.0));
+        let num_col = Self::mount_input_section(cx.tree, col_left, 0, "Runtime Endpoint", SectionStyle::Band);
 
         // SpinBox
         let sb = halcyon::widgets::spin_box::SpinBox::new()
-            .with_label("Control port")
             .with_value(9443)
             .with_min(1)
             .with_max(65535)
             .with_step(1);
-        Self::add_tipped(cx, num_col, 0, "TCP port the control plane listens on", Box::new(sb));
+        Self::add_input_row(cx, num_col, 0, "Control port", "TCP port the control plane listens on", Box::new(sb));
 
-        let node_col = Self::add_tipped(cx, num_col, 1, "Compute node that receives the control session", Box::new(Flex::column().with_spacing(1.0)));
-        cx.tree
-            .add_child(node_col, Box::new(Label::new("Target node").with_color_role(LabelColorRole::Secondary)), None, 0);
         let mut node_cb =
             halcyon::widgets::combo_box::ComboBox::simple(vec!["ops-gpu-17".into(), "ops-gpu-18".into(), "staging-gpu-03".into(), "local-sim".into()]);
         node_cb.set_text_input_enabled(false);
-        cx.tree.add_child(node_col, Box::new(node_cb), None, 1);
+        Self::add_input_row(cx, num_col, 1, "Target node", "Compute node that receives the control session", Box::new(node_cb));
 
         // ─── GroupBox: Execution Flags ───
-        let sel_col = Self::mount_input_group(cx.tree, col_left, 1, "Execution Flags", Flex::column().with_spacing(5.0));
+        let sel_col = Self::mount_input_section(cx.tree, col_left, 1, "Execution Flags", SectionStyle::Band);
 
         // Checkbox row
         let check_row = cx.tree.add_child(sel_col, Box::new(Flex::row().with_spacing(12.0).with_wrap()), None, 0);
@@ -554,10 +612,10 @@ impl ShowcaseScreen {
         Self::add_tipped(cx, sel_col, 2, "Execution mode for the session", Box::new(sc));
 
         // ─── GroupBox: Envelope ───
-        let range_host = Self::mount_input_group(cx.tree, col_left, 2, "Envelope", Flex::column().with_align_items(Alignment::Stretch));
+        let range_host = Self::mount_input_section(cx.tree, col_left, 2, "Envelope", SectionStyle::Band);
         let range_col = cx
             .tree
-            .add_child(range_host, Box::new(ControlAlignmentGroup::column().with_spacing(5.0)), None, 0);
+            .add_child(range_host, Box::new(ControlAlignmentGroup::column().with_spacing(6.0)), None, 0);
 
         // Slider
         let sl = halcyon::widgets::slider::Slider::new(0.0, 1.0).with_label("Throttle").with_value(0.7);
@@ -608,7 +666,7 @@ impl ShowcaseScreen {
         cx.tree.set_control_alignment_member(host, true);
 
         // ─── GroupBox: Commands ───
-        let btn_col = Self::mount_input_group(cx.tree, col_left, 3, "Commands", Flex::column().with_spacing(5.0));
+        let btn_col = Self::mount_input_section(cx.tree, col_left, 3, "Commands", SectionStyle::Band);
 
         // Button row
         let btn_row = cx.tree.add_child(btn_col, Box::new(Flex::row().with_spacing(6.0).with_wrap()), None, 0);
@@ -616,12 +674,9 @@ impl ShowcaseScreen {
         Self::add_command_buttons(cx, btn_row);
 
         // ─── GroupBox: Routing ───
-        let dp_col = Self::mount_input_group(cx.tree, col_left, 4, "Routing", Flex::column().with_spacing(5.0));
+        let dp_col = Self::mount_input_section(cx.tree, col_left, 4, "Routing", SectionStyle::Band);
 
         // Environment (Label + ComboBox in a column)
-        let env_col = Self::add_tipped(cx, dp_col, 0, "Fleet the job is dispatched to", Box::new(Flex::column().with_spacing(1.0)));
-        cx.tree
-            .add_child(env_col, Box::new(Label::new("Target fleet").with_color_role(LabelColorRole::Secondary)), None, 0);
         let cb = halcyon::widgets::combo_box::ComboBox::simple(vec![
             "prod-eu-west-gpu".into(),
             "prod-us-east-gpu".into(),
@@ -629,10 +684,10 @@ impl ShowcaseScreen {
             "bench-lab".into(),
             "local-sim".into(),
         ]);
-        cx.tree.add_child(env_col, Box::new(cb), None, 1);
+        Self::add_input_row(cx, dp_col, 0, "Target fleet", "Fleet the job is dispatched to", Box::new(cb));
 
         // ─── GroupBox: Priority ───
-        let rt_col = Self::mount_input_group(cx.tree, col_right, 2, "Priority", Flex::column().with_spacing(5.0));
+        let rt_col = Self::mount_input_section(cx.tree, col_right, 2, "Priority", SectionStyle::Rule);
 
         // RadioGroup — Size selection
         let rg_options = [
@@ -645,15 +700,16 @@ impl ShowcaseScreen {
         Self::add_tipped(cx, rt_col, 0, "Execution priority", Box::new(rg));
 
         // ─── GroupBox: Calibration ───
-        let sla_host = Self::mount_input_group(cx.tree, col_right, 0, "Calibration", Flex::column().with_align_items(Alignment::Stretch).with_spacing(5.0));
+        let sla_host = Self::mount_input_section(cx.tree, col_right, 0, "Calibration", SectionStyle::Frame);
         for (title, order, side) in [
             ("Slider · value · label", ControlTrailingOrder::ValueThenLabel, SliderLabelSide::Right),
             ("Label · slider · value", ControlTrailingOrder::LabelThenValue, SliderLabelSide::Left),
         ] {
-            cx.tree.add_child(sla_host, Box::new(Label::new(title)), None, 0);
+            cx.tree
+                .add_child(sla_host, Box::new(Label::new(title).with_size(12.0).with_color_role(LabelColorRole::Secondary)), None, 0);
             let group = cx
                 .tree
-                .add_child(sla_host, Box::new(ControlAlignmentGroup::column().with_spacing(5.0).with_trailing_order(order)), None, 0);
+                .add_child(sla_host, Box::new(ControlAlignmentGroup::column().with_spacing(6.0).with_trailing_order(order)), None, 0);
             for (row, (label, value, tip)) in [
                 ("Overlay alpha", 42.0, "Opacity of the diagnostic overlay"),
                 ("Thermal cap", 75.0, "Maximum sustained thermal load"),
@@ -674,67 +730,56 @@ impl ShowcaseScreen {
         }
 
         // ─── GroupBox: Connection Profile ───
-        let text_col = Self::mount_input_group(cx.tree, col_right, 1, "Connection Profile", Flex::column().with_spacing(5.0));
+        let text_col = Self::mount_input_section(cx.tree, col_right, 1, "Connection Profile", SectionStyle::Rule);
 
         let tf = halcyon::widgets::text_field::TextField::new()
             .with_text("edge-router-07.ops.local")
             .with_placeholder("host or service alias");
-        Self::add_tipped(cx, text_col, 0, "Host or service alias for the control endpoint", Box::new(tf));
+        Self::add_input_row(cx, text_col, 0, "Host", "Host or service alias for the control endpoint", Box::new(tf));
 
         let tf2 = halcyon::widgets::text_field::TextField::new()
             .with_text("10.42.18.77:9443")
             .with_placeholder("control endpoint");
-        Self::add_tipped(cx, text_col, 1, "Control endpoint address and port", Box::new(tf2));
+        Self::add_input_row(cx, text_col, 1, "Endpoint", "Control endpoint address and port", Box::new(tf2));
 
-        cx.tree
-            .add_child(text_col, Box::new(Label::new("Operator secret").with_color_role(LabelColorRole::Secondary)), None, 3);
         let password = halcyon::widgets::text_field::TextField::new()
             .with_text("rotate-this-secret")
             .with_placeholder("password or access token")
             .with_password(true)
             .with_max_len(Some(20));
-        Self::add_tipped(cx, text_col, 4, "SecureEntry masks painted text; copy/cut return an empty clipboard payload", Box::new(password));
+        Self::add_input_row(
+            cx,
+            text_col,
+            4,
+            "Operator secret",
+            "SecureEntry masks painted text; copy/cut return an empty clipboard payload",
+            Box::new(password),
+        );
 
         let ta = halcyon::widgets::text_area::TextArea::new()
             .with_smooth_caret_prototype(true)
             .with_text("[session]\nprofile = \"canary\"\nmax_inflight = 128\ntimeout_ms = 2500\ntrace_sample = 0.10\nrollback_on_error = true")
             .with_min_height(88.0)
             .with_max_height(220.0);
-        Self::add_tipped(cx, text_col, 5, "Session profile (TOML)", Box::new(ta));
+        Self::add_input_row(cx, text_col, 5, "Session profile", "Session profile (TOML)", Box::new(ta));
 
         // ─── GroupBox: Schedule & Identity ───
-        let pickers_col = Self::mount_input_group(cx.tree, col_left, 5, "Schedule & Identity", Flex::column().with_spacing(5.0));
+        let pickers_col = Self::mount_input_section(cx.tree, col_left, 5, "Schedule & Identity", SectionStyle::Band);
 
         // Single row: Start Date | Schedule Time | Theme Color
         // (Environment ComboBox column dropped — ComboBox stays in Inputs.)
-        let pickers_row = cx.tree.add_child(pickers_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
 
         // Start Date — copy of tab_inputs.rs:324-331
-        let sd_col = Self::add_tipped(cx, pickers_row, 0, "Date the deployment is scheduled", Box::new(Flex::column().with_spacing(1.0)));
-        cx.tree
-            .add_child(sd_col, Box::new(Label::new("Deploy date").with_color_role(LabelColorRole::Secondary)), None, 0);
         let dpf = schedule_picker(DateTimeSelection::Date(DateValue::new(2026, 10, 30).expect("valid Showcase deployment date")));
-        cx.tree.add_child(sd_col, Box::new(dpf), None, 1);
+        Self::add_input_row(cx, pickers_col, 0, "Deploy date", "Date the deployment is scheduled", Box::new(dpf));
 
         // Schedule Time — copy of tab_inputs.rs:333-349
-        let st_col =
-            cx.tree
-                .add_child(pickers_row, Box::new(Flex::column().with_spacing(1.0).with_align_items(halcyon::core::layout::Alignment::Start)), None, 1);
-        let cutover_tip = cx.tree.add_child(st_col, Box::new(Tip::new("Scheduled cutover time")), None, 0);
-        cx.tree
-            .add_child(cutover_tip, Box::new(Label::new("Cutover").with_color_role(LabelColorRole::Secondary)), None, 0);
         let tp = schedule_picker(DateTimeSelection::Time(TimeValue::new(14, 30, None)));
-        Self::add_tipped(cx, st_col, 1, "Scheduled cutover time", Box::new(tp));
+        Self::add_input_row(cx, pickers_col, 1, "Cutover", "Scheduled cutover time", Box::new(tp));
 
         // Theme Color — copy of tab_inputs.rs:351-366
-        let tc_col =
-            cx.tree
-                .add_child(pickers_row, Box::new(Flex::column().with_spacing(1.0).with_align_items(halcyon::core::layout::Alignment::Start)), None, 2);
-        let severity_tip = cx.tree.add_child(tc_col, Box::new(Tip::new("Severity indicator color")), None, 0);
-        cx.tree
-            .add_child(severity_tip, Box::new(Label::new("Severity").with_color_role(LabelColorRole::Secondary)), None, 0);
         let cpf = halcyon::widgets::color_picker_field::ColorPickerField::new().with_color(Color::from_hex(0xE3A322));
-        Self::add_tipped(cx, tc_col, 1, "Severity indicator color", Box::new(cpf));
+        Self::add_input_row_layout(cx, pickers_col, 2, "Severity", "Severity indicator color", Box::new(cpf), InputRow::new().with_compact_control());
 
         let start = DateValue::new(2026, 11, 2).expect("valid Showcase range start");
         let end = DateValue::new(2026, 11, 6).expect("valid Showcase range end");
@@ -762,14 +807,16 @@ impl ShowcaseScreen {
         .into_iter()
         .enumerate()
         {
-            let column = Self::add_tipped(cx, pickers_col, index + 1, tip, Box::new(Flex::column().with_spacing(1.0)));
-            cx.tree
-                .add_child(column, Box::new(Label::new(label).with_color_role(LabelColorRole::Secondary)), None, 0);
-            cx.tree.add_child(column, Box::new(schedule_picker(value)), None, 1);
+            let layout = if matches!(&value, DateTimeSelection::DateTimeRange { .. }) {
+                InputRow::new().with_intrinsic_width()
+            } else {
+                InputRow::new()
+            };
+            Self::add_input_row_layout(cx, pickers_col, index + 3, label, tip, Box::new(schedule_picker(value)), layout);
         }
 
         // ─── GroupBox: Classification ───
-        let tags_col = Self::mount_input_group(cx.tree, col_right, 3, "Classification", Flex::column().with_spacing(5.0));
+        let tags_col = Self::mount_input_section(cx.tree, col_right, 3, "Classification", SectionStyle::Rule);
 
         // TagInput — copy of tab_inputs.rs:399-434
         let tag_items = vec![
@@ -808,14 +855,11 @@ impl ShowcaseScreen {
         Self::add_tipped(cx, tags_col, 0, "Classification tags applied to the run", Box::new(ti));
 
         // ─── GroupBox: Validation ───
-        let hs_col = Self::mount_input_group(cx.tree, col_right, 4, "Validation", Flex::column().with_spacing(5.0));
+        let hs_col = Self::mount_input_section(cx.tree, col_right, 4, "Validation", SectionStyle::Rule);
 
         // SectionHeader — copy of tab_inputs.rs:483-485
         let sh = halcyon::widgets::section_header::SectionHeader::new("Ready for dry run").with_secondary("3 checks passed, 1 warning acknowledged");
         cx.tree.add_child(hs_col, Box::new(sh), None, 0);
-
-        // Bottom padding
-        cx.tree.add_child(col, Box::new(FixedSpacer::vertical(2.0)), None, 1);
     }
 }
 
@@ -1051,7 +1095,14 @@ mod bounded_text_area_tests {
     #[test]
     fn narrow_inputs_breakpoint_is_the_allocated_content_width() {
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(Box::new(InputColumns { id: WidgetInternalId::new() }), None, 0);
+        let root = tree.create_root(
+            Box::new(InputColumns {
+                id:   WidgetInternalId::new(),
+                seam: None,
+            }),
+            None,
+            0,
+        );
         let left = tree.add_child(root, Box::new(FixedSpacer::vertical(40.0)), None, 0);
         let right = tree.add_child(root, Box::new(FixedSpacer::vertical(60.0)), None, 1);
         let theme = Theme::default();
@@ -1065,11 +1116,11 @@ mod bounded_text_area_tests {
             let right = tree.get_rect(right).unwrap();
             if width < 640.0 {
                 assert_eq!(left, RectF::new(0.0, 0.0, width, 40.0));
-                assert_eq!(right, RectF::new(0.0, 50.0, width, 60.0));
+                assert_eq!(right, RectF::new(0.0, 40.0, width, 60.0));
             } else {
-                let column_width = (width - 10.0) / 2.0;
+                let column_width = (width - 1.0) / 2.0;
                 assert_eq!(left, RectF::new(0.0, 0.0, column_width, 40.0));
-                assert_eq!(right, RectF::new(column_width + 10.0, 0.0, column_width, 60.0));
+                assert_eq!(right, RectF::new(column_width + 1.0, 0.0, column_width, 60.0));
             }
         }
     }
@@ -1106,6 +1157,20 @@ mod bounded_text_area_tests {
                     .is_some_and(|field| field.text() == "10.42.18.77:9443")
             })
             .unwrap();
+        let breadcrumb = *nodes
+            .iter()
+            .find(|&&node| {
+                form.tree
+                    .node(node)
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .is::<halcyon::widgets::breadcrumbs::Breadcrumbs>()
+            })
+            .unwrap();
+        let header_row = form.tree.parent(breadcrumb).unwrap();
+        let header_band = form.tree.parent(header_row).unwrap();
+        let theme_control = *form.tree.children(header_row).last().unwrap();
         let owners: Vec<_> = nodes.iter().map(|&node| form.tree.widget_id_for_node(node)).collect();
         let click = |form: &mut MountedForm, position| {
             for state in [RawButtonState::Pressed, RawButtonState::Released] {
@@ -1161,6 +1226,20 @@ mod bounded_text_area_tests {
             form.size = size;
             form.tree.mark_layout_dirty(form.root);
             form.frame();
+            let band = form.rect(header_band);
+            let row = form.rect(header_row);
+            let theme_control = form.rect(theme_control);
+            assert_eq!(row.width, band.width, "the real row measures its complete allocated width");
+            assert!(
+                theme_control.x >= row.x + 12.0 - 0.01 && theme_control.right() <= row.right() - 12.0 + 0.01,
+                "wrapped controls remain inside the row's real padding at {size:?}: {theme_control:?}, {row:?}"
+            );
+            if size.width >= 640.0 {
+                assert!((theme_control.right() - (row.right() - 12.0)).abs() < 0.01, "the trailing control keeps the desktop inset");
+                assert_eq!(band.height, 40.0);
+                assert!((theme_control.center().y - band.center().y).abs() < 0.01);
+                assert!((form.rect(breadcrumb).center().y - band.center().y).abs() < 0.01);
+            }
             let children = form.tree.children(columns);
             assert_eq!(children.len(), 2);
             let left = form.tree.get_rect(children[0]).unwrap();
@@ -1168,32 +1247,52 @@ mod bounded_text_area_tests {
             let width = form.rect(columns).width;
             if width >= 640.0 {
                 assert!((left.width - right.width).abs() < 0.01);
-                assert!((right.x - left.right() - 10.0).abs() < 0.01);
+                assert!((right.x - left.right() - 1.0).abs() < 0.01);
                 assert_eq!(left.y, right.y);
             } else {
                 assert_eq!(left.x, right.x);
                 assert!((left.width - width).abs() < 0.01);
                 assert!((right.width - width).abs() < 0.01);
-                assert!((right.y - left.bottom() - 10.0).abs() < 0.01);
+                assert!((right.y - left.bottom()).abs() < 0.01);
             }
             for (&column, expected) in children.iter().zip(group_order) {
                 let groups = form.tree.children(column);
                 assert_eq!(groups.len(), expected.len());
                 for (&node, &(label, z_order)) in groups.iter().zip(expected) {
-                    let group = form.widget::<GroupBox>(node);
-                    assert_eq!(group.label, label);
-                    assert_eq!(group.label_size, 13.0);
+                    let section = form.widget::<InputSection>(node);
+                    assert_eq!(section.title, label);
                     assert_eq!(form.tree.node(node).unwrap().z_order, z_order);
                     assert_eq!(form.tree.parent(node), Some(column));
-
-                    let content = group.content.expect("explicit group content");
-                    assert_eq!(form.tree.children(node), [content]);
-                    assert_eq!(form.tree.parent(content), Some(node));
-                    form.widget::<Flex>(content);
-
-                    let rect = form.tree.get_rect(content).unwrap();
-                    assert_eq!(rect.x, 6.0);
-                    assert!((rect.width - (form.rect(node).width - 12.0)).abs() < 0.01);
+                    let children = form.tree.children(node);
+                    if label == "Calibration" {
+                        let [frame] = children.as_slice() else {
+                            panic!("Calibration has one frame");
+                        };
+                        let group = form.widget::<GroupBox>(*frame);
+                        assert_eq!(group.label, label);
+                        let content = group.content.expect("direct, captured calibration content");
+                        assert_eq!(form.tree.children(*frame), [content]);
+                        assert_eq!(form.tree.parent(content), Some(*frame));
+                        form.widget::<Flex>(content);
+                    } else {
+                        let [header, body] = children.as_slice() else {
+                            panic!("a section has a heading and body");
+                        };
+                        form.widget::<Flex>(*body);
+                        if column == form.tree.children(columns)[0] {
+                            form.widget::<halcyon::widgets::section_surfaces::SectionBandHeader>(*header);
+                            assert_eq!(form.rect(*header).height, 24.0);
+                            assert_eq!(form.tree.get_rect(*header).unwrap().x, 0.0);
+                            assert_eq!(form.rect(*header).width, form.rect(node).width);
+                            for child in form.tree.children(*body) {
+                                assert_eq!(form.tree.get_rect(child).unwrap().x, 12.0);
+                            }
+                        } else {
+                            form.widget::<halcyon::widgets::section_header::SectionHeader>(*header);
+                            assert_eq!(form.tree.get_rect(*header).unwrap().x, 12.0);
+                            assert_eq!(form.tree.get_rect(*body).unwrap().x, 12.0);
+                        }
+                    }
                 }
                 for pair in groups.windows(2) {
                     let first = form.rect(pair[0]);
@@ -1218,9 +1317,9 @@ mod bounded_text_area_tests {
             if widget.is::<TextArea>() {
                 editors.push(node);
             }
-            if let Some(group) = widget.downcast_ref::<GroupBox>() {
-                if matches!(group.label.as_str(), "Classification" | "Validation") {
-                    groups.push((group.label.as_str(), node));
+            if let Some(group) = widget.downcast_ref::<InputSection>() {
+                if matches!(group.title, "Classification" | "Validation") {
+                    groups.push((group.title, node));
                 }
             }
             pending.extend(form.tree.children(node));
@@ -1414,7 +1513,14 @@ mod bounded_text_area_tests {
                 assert!(rect.bottom() <= form.rect(scroll).y + form.widget::<ScrollArea>(scroll).content_extent_height());
             }
             assert_eq!(form.rect(editor).height, 88.0);
-            assert_eq!(form.rect(editor).width < regular_width, width < 780.0);
+            let tip = form.tree.parent(editor).unwrap();
+            let row = form.tree.parent(tip).unwrap();
+            let row_width = form.rect(row).width;
+            let expected = if row_width < 320.0 { row_width } else { row_width - 140.0 };
+            assert_eq!(form.rect(editor).width, expected, "the actual caption column and control share the available row");
+            if width == 780.0 {
+                assert_eq!(form.rect(editor).width, regular_width);
+            }
         }
     }
 }

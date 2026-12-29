@@ -254,3 +254,9 @@ existing background-free, noninteractive header and distinct HAL-351
 surfaces. Use section role and caps at the separate bands and stock frame
 legends, preserving supplied metadata and custom presentation. Never
 rewrite an authored value, key, accessible name or source string.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+Apply the desktop section rules to Light, including actual metrics,
+common label and rule geometry and disclosure behavior.

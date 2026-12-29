@@ -35,15 +35,15 @@ pub(crate) fn text_selection_palette_cases() -> [(Theme, Color); 9] {
     muted_alpha_only.colors.accents.muted.a = 0.13;
 
     [
-        (Theme::light(), Color::from_hex(0x1D7DFC).with_alpha(0.35)),
+        (Theme::light(), Color::from_hex(0xc5dfe9)),
         (Theme::dark(), Color::from_hex(0x3F6A80)),
-        (muted, Color::from_hex(0xA03974).with_alpha(0.35)),
+        (muted, Color::from_hex(0xA03974)),
         (capture, Color::from_hex(0x13A67F)),
         (dark_muted, Color::from_hex(0xA03974)),
         (dark_alpha, Color::from_hex(0x3F6A80).with_alpha(0.62)),
         (capture_alpha, Color::from_hex(0x13A67F).with_alpha(0.42)),
-        (alpha, Color::from_hex(0x1D7DFC).with_alpha(0.62)),
-        (muted_alpha_only, Color::from_hex(0x647781).with_alpha(0.35)),
+        (alpha, Color::from_hex(0xc5dfe9).with_alpha(0.62)),
+        (muted_alpha_only, Color::from_hex(0xc5dfe9)),
     ]
 }
 

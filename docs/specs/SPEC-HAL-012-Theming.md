@@ -2894,3 +2894,104 @@ selection, a live editor, new data, expansion and retained no-change
 operation. Verify the guide pixels and their clearance around disclosure
 on actual Metal at 1× and 2× and a fractional scale. Include a real
 TreeView capture and data grid from the ordinary working application.
+
+## Halcyon Light — the shared desktop design (2026-12-29)
+
+**Status: Adopted / Binding.** For the existing Light theme use the same
+desktop design as Dark with the Light palette below. This includes Light
+selected via System. Keep all existing selection, persistence, platform and
+default behavior. No additional theme, public version identifier, density,
+appearance flag or global selector.
+
+**INV-012-DESKTOP-PARITY.** Extend the adopted stock desktop measurements,
+type, controls, actions, groups, chrome, data, specialist, text and state
+rules to ordinary Light. For stock Light this supersedes incompatible earlier
+Light preservation clauses, palette defaults and relief recipes, including
+the default light gradient, rounded track thumbs, historical application
+of the default UI face and additive padding. Apply the same effective
+stock inputs for the corresponding geometry and typography in both
+palettes. Retain the distinct Intermediate30 geometry. All explicitly
+configured styles, colors, weights, font requests, padding, materials,
+behaviors and custom engines keep their established precedence. Keep
+the existing stock desktop activation, popup and command semantics.
+Preserve existing analytic and material rendering where explicitly chosen.
+Do not promote other drafts or historical experiments.
+
+The three shared presets have control / row / text / gap / padding of
+22 / 20 / 12 / 4 / 8, 26 / 24 / 13 / 6 / 12 and 30 / 28 / 14 / 8 / 16.
+HAL-012 INV-012-DESKTOP-METRICS is the measurement authority for both
+palettes. The declared height reserves its regular padding when stock
+content fits, with the same oversize and explicit-input exceptions.
+Preserve layout, line fit, widths, tabular advances, tracking, hit testing,
+scrolling geometry, ink containment, indicator dimensions and seams. Use
+the same actual IBM Plex Sans and Mono bindings, size, weight, tracking
+and fallback for the same stock role. Keep the original generic engine
+and explicit application-family paths.
+
+**INV-012-LIGHT-PALETTE.** The following values are encoded sRGB. Resolve
+these roles through the existing Theme and appearance owners.
+
+| Role | Values in role order |
+| --- | --- |
+| Top bar and footer, pane header, working panel | #c9c9c9, #d0d0d0, #e1e1e1 |
+| Section and table headers, data wells and plots | #d2d2d2, #f4f4f4 |
+| Fields and editable table cells, dropdown | #fcfcfc, #efefef |
+| Button, hover, action bar | #ededed, #f7f7f7, #d8d8d8 |
+| Table row, alternating row, menu | #f1f1f1, #eaeaea, #f5f5f5 |
+| Seam, strong line, field border, button border | #b2b2b2, #a2a2a2, #999999, #929292 |
+| Text primary, secondary, tertiary, disabled | #1d1d1d, #424242, #555555, #969696 |
+| Primary button, checked control, active segment | #383b3d, #3d4245, #484e52 |
+| Focus and pending, selection, 3-pixel leading selection bar | #126b8f, #c5cdd1, #303538 |
+| Critical, critical ink and tint | #bf3029, #a9231d, #f4d9d5 |
+| Warning, warning ink and tint | #e8b43e, #7a5100, #f5e7bf |
+| Healthy, healthy tint, advisory | #28733d, #dcecde, #276b88 |
+
+Use white on the primary button, active segment, checked mark and solid
+critical. Use dark ink on warning fill. Reserve the focus accent for
+eligible focus and pending edits. Use a pale blue selection tint behind
+selected text with dark foreground. Retain a visible separate
+Capture cue. Use the dark neutral selection marker at the active tab
+and segment edge. Keep line and fill contrast on the light slider
+thumb. Give editable surfaces the lightest neutral role. At rest use the
+working panel for the toolbar and the outer-bar neutral behind panes.
+Derive unlisted variants locally from the appropriate Light roles. Pressed
+neutral controls darken, disabled ones recede, and hover retains a clear
+outline. A destructive action uses critical ink on its tint with an
+explicit edge. Reserve solid critical for the explicit confirmation
+action or alarm. Do not copy Dark ink or introduce ambient card shadows.
+Use independent marks and words for state, including in the tree and grid.
+
+**INV-012-LIGHT-PUBLICATION.** Use the same effective-change owner on
+Light ↔ Dark and on density, author style and System changes. A swap
+with equal complete metric inputs preserves the retained layout and text
+geometry. Update all affected ink on the ordinary frame. Preserve the
+mounted identity, drafts, validation, caret, selection, focus and Capture,
+scroll and reveal, active endpoint, column widths and expansion. Keep
+the row inset, 18 indentation, hierarchy guides and all real cell editor
+geometry in both palettes. A real metric change, including an explicit
+face or density change, still invalidates the appropriate measurements.
+A palette change must not write, commit, cancel or remount an editor.
+
+**REQ-012-LIGHT-PROOF.** Verify every named role and all three stock
+densities via construction, mutation, and round-trip palette changes.
+Check Intermediate30, explicit Light and Dark inputs, stock and custom
+face resolution, and application-authored treatments. Observe mounted
+controls and forms, headers, tabs, menus, dialogs, TreeView guides and
+a numeric editor, ListView and PropertyEditor cells, charts and state
+readouts. Verify ink, effective metrics, clipping, editor continuity,
+round trips and hit behavior with actual retained applications and real
+renderer output. Qualify native and browser presentation.
+
+**INV-012-EDITOR-ALIGNMENT.** Resolve the single-line editor mark axis
+from the actual control baseline and its font metrics under HAL-092 §8A.
+Center the selection band and the caret on that same axis. Shortening a
+mark must move its top by half the removed height. At Regular retain the
+1 by 15 caret. Keep a continuous highlight across runs and enough height
+for the selected glyphs. Apply the same physical alignment in both
+palettes. Selection must never move the text or alter range endpoints.
+
+The stock single-line glyph baseline includes its platform optical
+correction. This correction belongs to glyph origins only. Remove that
+stock correction from the mark axis before snapping, preserving any
+additional authored baseline displacement. At stock settings the mark
+axis therefore coincides with the single-line control center.

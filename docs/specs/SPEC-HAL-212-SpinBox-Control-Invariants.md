@@ -331,3 +331,10 @@ geometry and editing alignment together without replacing the editor.
 Preserve existing explicit alternatives, Light and CellIntegrated
 geometry and divider ownership, decimal and integer editing behavior,
 keyboard steps, clamp, cancellation and exactly-once emission.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+The ordinary desktop stepper, right-aligned resident editor, measured
+fit and matching hit regions apply to Light as in Dark. Preserve the
+separate Intermediate30, explicit-width and integrated allocations.

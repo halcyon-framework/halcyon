@@ -11,7 +11,7 @@ use crate::{
         icon::IconId,
         layout::{Constraints, LayoutResult},
         math::{RectF, Size},
-        paint::{Color, ColorStop, GradientDef, GradientKind, RoundedCorners, ShadowMode},
+        paint::{Color, ShadowMode},
         text_engine::{TextEngine, UiText},
         theme::Theme,
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
@@ -32,7 +32,7 @@ pub(crate) const VIEWPORT_MARGIN: f32 = 16.0;
 pub(crate) const CARD_PADDING: f32 = 16.0;
 
 /// Scoped modal card corner radius in logical units.
-pub(crate) const CARD_RADIUS: f32 = 4.0;
+pub(crate) const CARD_RADIUS: f32 = 0.0;
 
 /// Logical heading-to-content gap used by the shared card owners.
 pub(crate) const CONTENT_GAP: f32 = 12.0;
@@ -81,12 +81,12 @@ impl CardMetrics {
         }
     }
 
-    pub(crate) fn chrome_inset(&self, theme: &Theme) -> f32 {
-        if theme.is_dark() { DESKTOP_CHROME_INSET.min(self.width * 0.5) } else { self.padding }
+    pub(crate) fn chrome_inset(&self, _theme: &Theme) -> f32 {
+        DESKTOP_CHROME_INSET.min(self.width * 0.5)
     }
 
-    pub(crate) fn heading_top(&self, theme: &Theme) -> f32 {
-        if theme.is_dark() { 0.0 } else { self.padding }
+    pub(crate) fn heading_top(&self, _theme: &Theme) -> f32 {
+        0.0
     }
 }
 
@@ -107,7 +107,7 @@ pub(crate) struct HeadingLayout {
 }
 
 pub(crate) fn heading_font(theme: &Theme) -> UiText {
-    let increment = if theme.is_dark() { 2.0 } else { 3.0 };
+    let increment = 2.0;
     theme.ui_text(theme.typography.font_size + increment, DesktopFont::SemiBold)
 }
 
@@ -120,7 +120,7 @@ pub(crate) fn measure_heading(engine: &mut dyn TextEngine, theme: &Theme, title:
     let lines = font.wrap(engine, title, (width - text_offset).max(0.0));
     let line_height = font.measure(engine, "Ag").1;
     let content_height = (lines.len() as f32 * line_height).max(if has_icon { HEADING_HEIGHT } else { 0.0 });
-    let height = if theme.is_dark() { (content_height + 6.0).max(DESKTOP_HEADING_HEIGHT) } else { content_height };
+    let height = (content_height + 6.0).max(DESKTOP_HEADING_HEIGHT);
 
     HeadingLayout {
         lines,
@@ -134,8 +134,7 @@ pub(crate) fn measure_heading(engine: &mut dyn TextEngine, theme: &Theme, title:
 /// Uses supplied measured geometry only; no actions, modal lifetime or input ownership is acquired.
 pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, heading: &HeadingLayout, icon: Option<IconId>, destructive: bool, base: u32) {
     let metrics = CardMetrics::for_width(card.width);
-    let desktop = cx.theme.is_dark();
-    let radius = if desktop { 0.0 } else { CARD_RADIUS };
+    let radius = CARD_RADIUS;
     let heading_top = card.y + metrics.heading_top(cx.theme);
     let heading_inset = metrics.chrome_inset(cx.theme);
 
@@ -151,7 +150,7 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
     }
 
     let border_width = cx.one_px();
-    if desktop {
+    {
         // HAL-137 M.8. The band and seam stay inside the strong perimeter.
         let fill = cx.theme.colors.surfaces.level1.with_alpha(1.0);
         cx.scene.push_rect(card, fill, base + 2, None);
@@ -165,40 +164,9 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
                 .push_rect(RectF::new(band.x, band.bottom() - seam, band.width, seam), cx.theme.colors.borders.default, base + 4, None);
         }
         cx.scene.push_border_rect(card, cx.theme.colors.borders.strong, border_width, base + 4, None);
-    } else {
-        let fill = cx.theme.colors.surfaces.level2.with_alpha(1.0);
-        let upper = cx.theme.colors.surfaces.level3.with_alpha(1.0);
-        cx.scene.push_gradient_rect(
-            card,
-            CARD_RADIUS,
-            &GradientDef {
-                kind:  GradientKind::Linear,
-                stops: vec![
-                    ColorStop {
-                        offset: 0.0,
-                        color:  fill.lerp(upper, 0.15),
-                    },
-                    ColorStop { offset: 1.0, color: fill },
-                ],
-                p0:    (0.0, 0.0),
-                p1:    (0.0, 1.0),
-            },
-            base + 2,
-            None,
-        );
-
-        cx.scene
-            .push_border_rounded_rect(card, cx.theme.colors.borders.strong, border_width, RoundedCorners::uniform(CARD_RADIUS), base + 3, None);
-
-        let inset = border_width.min(card.width.max(0.0) * 0.5).min(card.height.max(0.0) * 0.5);
-        let inner = RectF::new(card.x + inset, card.y + inset, (card.width - 2.0 * inset).max(0.0), (card.height - 2.0 * inset).max(0.0));
-        let radius = (CARD_RADIUS - inset).max(0.0).min(inner.width * 0.5).min(inner.height * 0.5);
-
-        cx.scene
-            .push_border_rounded_rect(inner, fill.lerp(upper, 0.5), border_width, RoundedCorners::uniform(radius), base + 4, None);
     }
 
-    if desktop {
+    {
         let title_clip = RectF::new(card.x + heading_inset, heading_top, (card.width - 2.0 * heading_inset).max(0.0), heading.height.min(card.height));
         cx.scene.begin_clip(title_clip, None);
     }
@@ -223,7 +191,7 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
             cx.scene,
         );
     }
-    if desktop {
+    {
         cx.scene.end_clip();
     }
 }
@@ -367,7 +335,7 @@ mod tests {
                     .any(|n| matches!(n, SceneNode::Rect(r) if r.z_index == 0 && r.rect.width == width && r.color.a == 0.30))
             );
             assert!(nodes.iter().any(|n| matches!(n, SceneNode::Shadow(s) if s.z_index == 1)));
-            let heading = if theme.is_dark() {
+            let heading = {
                 assert_eq!(heading_height, 30.0);
                 assert!(
                     nodes
@@ -397,29 +365,10 @@ mod tests {
                         _ => None,
                     })
                     .unwrap()
-            } else {
-                assert!(heading_height >= HEADING_HEIGHT);
-                assert!(
-                    nodes.iter().any(|n| matches!(n, SceneNode::GradientRect(r) if r.z_index == 2 && r.radius == CARD_RADIUS
-                        && r.gradient.kind == GradientKind::Linear && r.gradient.p0 == (0.0, 0.0) && r.gradient.p1 == (0.0, 1.0)
-                        && r.gradient.stops == [ColorStop { offset: 0.0, color: theme.colors.surfaces.level2.with_alpha(1.0).lerp(theme.colors.surfaces.level3.with_alpha(1.0), 0.15) },
-                            ColorStop { offset: 1.0, color: theme.colors.surfaces.level2.with_alpha(1.0) }]))
-                );
-                assert!(
-                    nodes
-                        .iter()
-                        .any(|n| matches!(n, SceneNode::BorderRect(r) if r.z_index == 3 && r.radius == CARD_RADIUS))
-                );
-                assert!(
-                    nodes
-                        .iter()
-                        .any(|n| matches!(n, SceneNode::BorderRect(r) if r.z_index == 4 && r.rect.width < card.width && r.radius < CARD_RADIUS))
-                );
-                nodes.as_ref()
             };
             assert!(!nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(_))), "the heading has no decorative badge");
             assert!(heading.iter().any(|n| matches!(n, SceneNode::Path(r) if r.z_index == 5)));
-            let title_size = theme.typography.font_size + if theme.is_dark() { 2.0 } else { 3.0 };
+            let title_size = theme.typography.font_size + 2.0;
             assert!(
                 heading
                     .iter()

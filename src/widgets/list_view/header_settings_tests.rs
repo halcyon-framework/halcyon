@@ -85,7 +85,7 @@ fn tabular_caption_alignment_list_titles_custom_cells_drag_and_clipping() {
             )
         };
         let frame = draw(&mut f);
-        let padding = if theme.is_dark() { 8.0 } else { theme.geometry.text_field.padding_x };
+        let padding = 8.0;
         let mut ink = Vec::new();
         captions(&frame.scene_root, &mut ink);
         for id in 1..=4 {
@@ -147,7 +147,7 @@ fn tabular_caption_alignment_list_titles_custom_cells_drag_and_clipping() {
         f.tree.mark_layout_dirty(f.root);
         let narrow = draw(&mut f);
         let mut labels = Vec::new();
-        let expected_band = if theme.is_dark() { 26.0 } else { 24.0 };
+        let expected_band = 26.0;
         assert_eq!(f.tree.get_rect(f.scroll).unwrap().y, expected_band);
         assert_column_commands_exclude_settings(&narrow.scene_root, RectF::new(0.0, 0.0, 136.0, 192.0), 136.0, expected_band, &mut labels);
         let quiet = draw(&mut f);

@@ -857,3 +857,10 @@ normal editing and candidate validation. Preserve covering-face fallback,
 unresolved-cluster containment, immutable cache identity, password masking,
 IME, navigation, geometry, motion and the original source bytes. No change
 to the public unstyled engine default or to the no-catalog capability.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+The desktop admissions and binding rules of §19 apply equally to stock
+Light. The two palettes share each admitted face. No new catalog entry,
+extra asset, fallback priority, generic-family, or installation path.

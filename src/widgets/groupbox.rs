@@ -58,14 +58,9 @@ fn paint_recessed_frame(cx: &mut PaintContext, frame: RectF, gap_start: f32, gap
     let depth = bands as f32 * px;
     // The graphite plate must sit below a child's bevel, even across clips
     // (SPEC-PM-007 INV-PAINT-Z-ACROSS-CLIPS, SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
-    let body_layer = if cx.theme.is_dark() { 0 } else { GROUPBOX_BACKGROUND_LAYER };
-    cx.scene.push_rounded_rect(
-        inset_frame(frame, depth),
-        recipe.fill,
-        RoundedCorners::uniform((radius - depth).max(0.0)),
-        body_layer,
-        cx.scene_key,
-    );
+    let body_layer = 0;
+    cx.scene
+        .push_rounded_rect(inset_frame(frame, depth), recipe.fill, RoundedCorners::uniform((radius - depth).max(0.0)), body_layer, cx.scene_key);
     for (index, band) in recipe.bands.iter().take(bands).enumerate() {
         let inset = index as f32 * px;
         let band_bounds = inset_frame(frame, inset);
@@ -355,13 +350,17 @@ impl WidgetDowncast for GroupBox {
 }
 
 impl Widget for GroupBox {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next) || self.uses_recessed_appearance(previous) != self.uses_recessed_appearance(next)
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // INV-GEOM-SYNC-LEGEND: Prepare effective content insets and legend geometry in Layout.
         // Padding uses the explicit override or theme; border reservation remains theme-owned.
         // The configured font size stays live, and Paint consumes the prepared legend geometry.
         let padding = self.resolved_padding(cx.theme);
         let border_thickness = cx.theme.borders.b1;
-        let desktop = cx.theme.is_dark() && self.uses_recessed_appearance(cx.theme);
+        let desktop = self.uses_recessed_appearance(cx.theme);
 
         // 1. Measure the configured legend size; Paint uses these same metrics.
         let caps = desktop && !self.explicit_label_size && self.label_size == 14.0;
@@ -495,8 +494,7 @@ impl Widget for GroupBox {
         // Keep the neutral section rule thin; an explicit border retains its thickness.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let is_dark = cx.theme.is_dark();
-        let desktop = is_dark && self.uses_recessed_appearance(cx.theme);
+        let desktop = self.uses_recessed_appearance(cx.theme);
         let rule_height = if desktop {
             snap_to_physical(1.0, scale).max(one_px)
         } else if self.border_color.is_some() {
@@ -515,7 +513,7 @@ impl Widget for GroupBox {
         let bw = br - bx;
         let bh = bb - by;
 
-        let panel_fill = self.background.or_else(|| (!is_dark).then_some(cx.theme.colors.surfaces.level1));
+        let panel_fill = self.background;
 
         let frame = RectF::new(bx, by, bw, bh);
         let corners = RoundedCorners::uniform(self.legend.radius);

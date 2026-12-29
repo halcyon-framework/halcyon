@@ -1781,7 +1781,7 @@ impl<'a> PaintContext<'a> {
         }
 
         let color = self.theme.control_focus_color(captured);
-        if self.theme.is_dark() && self.theme.ordinary_control_focus() {
+        if self.theme.ordinary_control_focus() {
             // SPEC-HAL-012 INV-012-DESKTOP-STATE. Place the cue within the
             // indicator and reserve its center for the existing value mark.
             let width = (if captured { self.theme.focus_ring.captured_width } else { self.theme.focus_ring.focused_width }).min(limit);

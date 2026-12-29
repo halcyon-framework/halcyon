@@ -766,6 +766,10 @@ impl WidgetDowncast for SpinBox {
 }
 
 impl Widget for SpinBox {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.spin_box;
         let integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
@@ -918,7 +922,7 @@ impl Widget for SpinBox {
 
         let cell_integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let defaults = theme.stock_material_colors();
-        let perimeter = !cell_integrated && theme.is_dark() && theme.ordinary_control_focus() && theme.has_input_surface_recipe(&field_style);
+        let perimeter = !cell_integrated && theme.ordinary_control_focus() && theme.has_input_surface_recipe(&field_style);
         let shell_style = if perimeter { theme.ordinary_input_chrome(field_state) } else { theme.input_chrome(button_state) };
         let recipe = (!self.regions.trailing_stepper
             && !cell_integrated
@@ -931,9 +935,8 @@ impl Widget for SpinBox {
         if self.regions.trailing_stepper {
             let bounds = RectF::new(bx, by, br - bx, bh);
             let (face, radius, band) = if perimeter {
-                let (face, radius) = crate::widgets::text_field::paint_desktop_input_shell(
-                    cx, bounds, theme.geometry.text_field.radius, shell_style.chrome, emphasized, 0,
-                );
+                let (face, radius) =
+                    crate::widgets::text_field::paint_desktop_input_shell(cx, bounds, theme.geometry.text_field.radius, shell_style.chrome, emphasized, 0);
                 let band = if disabled { field_style.affordance } else { theme.colors.surfaces.level2 };
                 (face, radius, band)
             } else {
@@ -969,13 +972,7 @@ impl Widget for SpinBox {
                 }
             }
         } else if let Some(recipe) = &recipe {
-            let (face, radius) = crate::widgets::text_field::paint_bounded_input_surface(
-                cx,
-                control,
-                &shell_style,
-                perimeter && emphasized,
-                Some(recipe),
-            );
+            let (face, radius) = crate::widgets::text_field::paint_bounded_input_surface(cx, control, &shell_style, perimeter && emphasized, Some(recipe));
 
             if face.width > 0.0 && face.height > 0.0 {
                 cx.scene.begin_clip(face, Some(RoundedCorners::uniform(radius)));
@@ -1123,7 +1120,8 @@ impl Widget for SpinBox {
                 let viewport = RectF::new(field_rect.x + padding, field_rect.y, field_rect.width - 2.0 * padding, field_rect.height);
                 if viewport.width > 0.0 && viewport.height > 0.0 {
                     cx.scene.begin_clip(viewport, None);
-                    cx.text_engine.draw(&run, viewport.right() - run.width, text_y, value_color, SPIN_BOX_TEXT_LAYER, cx.scene);
+                    cx.text_engine
+                        .draw(&run, viewport.right() - run.width, text_y, value_color, SPIN_BOX_TEXT_LAYER, cx.scene);
                     cx.scene.end_clip();
                 }
             } else {

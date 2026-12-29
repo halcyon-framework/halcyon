@@ -1995,3 +1995,36 @@ and foreign handles, an attempted cycle, invalid index, protected order
 and allocation boundaries. Verify removal retires exactly the intended
 mounts even after slot reuse. Retain the existing document strip and
 customized bar guarantees.
+
+## 31. Showcase desktop composition (2026-12-29)
+
+**Status: Adopted / Binding for this bundled consumer.** Apply the stock
+HAL-012 desktop structure on the existing Inputs and Controls screen.
+This supersedes only the consumer requirements in §§18.3, 19.3 and 21
+that fix the old group shells, caption sizes, placements, insets, gaps
+and layout. It also supersedes earlier fixture positions that depend on
+that presentation. Keep the actual eleven named sections, contents,
+single outer vertical scroll owner with its real direct content Flex,
+existing controls, mounts, material and input behavior. The construction
+APIs and their lifetime and error guarantees remain in force.
+
+**INV-408-SHOWCASE-FORM.** Compose a flat working surface. At available
+content widths of at least 640 use two equal adjoining panes with a
+single 1-pixel seam. Below that width stack the same two panes. Use
+existing stock section bands or labels with trailing rules. Reserve
+a single unfilled GroupBox for the closely coupled calibration controls.
+Use its direct content recipe and stock legend. Use HAL-012 spacing,
+one label column per pane for ordinary rows and the existing explicit
+alignment samples where their demonstrated order matters. Keep all
+controls reachable without replacing them on a width change. Preserve
+distinct hit zones, clip, text entry, real label semantics, traversal,
+scrolling, control order and tooltip behavior. Retain the command row's
+ordinary three Button recipes with real Label children and callbacks.
+
+**REQ-408-SHOWCASE-FORM.** Verify first layout, stacking and a return
+to two columns on the same live form, with preserved state and tested
+control interactions. Cover the ordinary launch at 780 by 900, narrow
+and wide views, the toolbar and tab contacts, the bounds of real text
+and fields, and band and seam geometry. Check native presentation and
+the shared browser entry. Retain independent proof for the general
+GroupBox and composition contracts.

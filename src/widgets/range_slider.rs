@@ -602,9 +602,7 @@ impl RangeSlider {
         let geom = &theme.geometry.slider;
         let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture());
         let (rest_accent, rest_hover) = theme.track_accent_colors(false);
-        let recipe = theme
-            .slider_track_recipe()
-            .filter(|_| (!self.disabled || theme.is_dark()) && theme.ordinary_control_focus());
+        let recipe = theme.slider_track_recipe().filter(|_| theme.ordinary_control_focus());
         let scale = cx.scale_factor;
         let aligned_legacy = recipe.is_none() && self.aligned_parts.is_some();
 
@@ -697,10 +695,6 @@ impl RangeSlider {
 
         let stock_dark_track = self.display_style == TrackDisplayStyle::Track && theme.stock_dark_track_cross_metrics();
         let visual_thumb = |thumb: RectF| {
-            if !theme.is_dark() {
-                return thumb;
-            }
-
             let mut center = thumb.center();
             if stock_dark_track {
                 // HAL-275 keeps the longitudinal center from the existing
@@ -897,6 +891,10 @@ impl WidgetDowncast for RangeSlider {
 }
 
 impl Widget for RangeSlider {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.aligned_parts = None;
 

@@ -16,13 +16,11 @@ use crate::{
         layout::{Constraints, LayoutResult},
         math::{RectF, Size},
         paint::{Color, LAYER_CONTENT, RoundedCorners},
-        paragraph::TextStyle,
         text_engine::compute_control_text_baseline_y,
         theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
-    platform::font_manager::FontWeight,
     utils::id::{TreeWidgetId, WidgetInternalId},
 };
 
@@ -315,23 +313,17 @@ impl Widget for SegmentedControl {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.segmented_control;
         let font_size = cx.theme.typography.font_size;
-        let medium = TextStyle {
-            font_size,
-            weight: FontWeight::Medium,
-            ..TextStyle::default()
-        };
         let body = cx.theme.ui_body(font_size);
         let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
-        let light_style = (!cx.theme.is_dark() && cx.theme.ordinary_segmented_control()).then_some(medium);
 
         // Reserve the selected caption's width before it becomes active.
         let mut widths: Vec<f32> = Vec::with_capacity(self.segments.len());
 
         for seg in &self.segments {
             let run = body.shape(cx.text_engine, &seg.label);
-            let width = if seg.enabled && (active.font.is_some() || light_style.is_some()) {
+            let width = if seg.enabled && active.font.is_some() {
                 active
-                    .shape_styled(cx.text_engine, &seg.label, light_style.as_ref())
+                    .shape_styled(cx.text_engine, &seg.label, None)
                     .map_or(run.width, |selected| run.width.max(selected.width))
             } else {
                 run.width
@@ -396,7 +388,7 @@ impl Widget for SegmentedControl {
             .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Idle, ControlValidationState::Neutral);
         let recipe = cx.theme.segmented_control_recipe(self.segments[self.selected].enabled);
         let mechanical = recipe.is_some();
-        let graphite = mechanical && cx.theme.is_dark();
+        let graphite = mechanical;
         // SPEC-HAL-012 INV-012-DESKTOP-METRICS. Snap shared paint edges once
         // on the target grid. Keep the original advances and label baselines.
         let scale = cx.scale_factor;
@@ -512,7 +504,12 @@ impl Widget for SegmentedControl {
                 }
             } else {
                 cx.scene.push_border_rounded_rect(
-                    selected_rect, recipe.selected_edge, cx.one_px(), self.selected_corners(self.selected, radius), LAYER_CONTENT + 4, None,
+                    selected_rect,
+                    recipe.selected_edge,
+                    cx.one_px(),
+                    self.selected_corners(self.selected, radius),
+                    LAYER_CONTENT + 4,
+                    None,
                 );
             }
         }
@@ -529,11 +526,7 @@ impl Widget for SegmentedControl {
                     let focused = segment(fi);
                     // Offset the navigation cue inside the shared boundary.
                     let physical = graphite && cx.theme.ordinary_control_focus();
-                    let inset = if physical {
-                        1.0_f32.min(focused.width.min(focused.height) * 0.25)
-                    } else {
-                        0.0
-                    };
+                    let inset = if physical { 1.0_f32.min(focused.width.min(focused.height) * 0.25) } else { 0.0 };
                     let focus_rect = focused.expand(-inset);
                     let corners = self.selected_corners(fi, (ring_radius - inset).max(0.0));
 
@@ -812,11 +805,12 @@ mod tests {
     use crate::{
         core::{
             app::{layout_tree, test_begin_frame_layout_tracking},
+            paragraph::TextStyle,
             text_engine::TextEngine,
             theme::Theme,
             widget_tree::WidgetTree,
         },
-        platform::font_manager_text_engine::FontManagerTextEngine,
+        platform::{font_manager::FontWeight, font_manager_text_engine::FontManagerTextEngine},
         widgets::{flex::Flex, groupbox::GroupBox, tooltip_host::TooltipHost},
     };
 

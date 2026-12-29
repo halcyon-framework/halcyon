@@ -1421,6 +1421,10 @@ impl WidgetDowncast for Button {
 }
 
 impl Widget for Button {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         let previous_sdf = self.sdf_request.snapshot();
         if self.material_selection == ButtonMaterialSelection::Theme {
@@ -1447,8 +1451,7 @@ impl Widget for Button {
         self.sample_presentation(cx);
         let Some(theme) = cx.theme() else { return };
         let next_tone = self.requested_tone();
-        let caption_changed =
-            theme.is_dark() && (self.child.is_some() || self.typography.is_none()) && Self::caption_role(self.published_tone) != Self::caption_role(next_tone);
+        let caption_changed = (self.child.is_some() || self.typography.is_none()) && Self::caption_role(self.published_tone) != Self::caption_role(next_tone);
         let style = self.appearance_style(theme);
         let ordinary_style = next_sdf.map(|_| self.appearance_style_for_material(theme, false));
         if let Ok(style) = &style {
@@ -1554,7 +1557,7 @@ impl Widget for Button {
                 .node_mut(child_id)
                 .and_then(|node| node.widget.as_any_mut().downcast_mut::<crate::widgets::label::Label>())
                 .is_some_and(|label| label.set_caption_font(caption_role));
-            if font_changed && cx.theme.is_dark() {
+            if font_changed {
                 cx.tree.mark_layout_dirty(child_id);
             }
             // SPEC-HAL-026 §8: descend via cx.layout_child. Engine handles
@@ -1661,7 +1664,7 @@ impl Widget for Button {
         };
         assert_eq!(cx.appearance_facts(), Some(appearance.request().input.framework()), "Button paint must consume its update's framework publication");
         let ordinary = paint_ordinary && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
-        let desktop = (ordinary && cx.theme.desktop_button()) || (cx.theme.is_dark() && self.published_tone.is_some());
+        let desktop = (ordinary && cx.theme.desktop_button()) || self.published_tone.is_some();
         let scale = cx.scale_factor;
         let snap = |value| crate::core::math::snap_to_physical(value, scale);
         let paint_rect = if desktop {
@@ -1678,7 +1681,7 @@ impl Widget for Button {
         };
         // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Only the stock material has a
         // physical seam and bevel. Keep supplied logical widths authoritative.
-        let graphite = default_relief && cx.theme.is_dark() && cx.theme.borders.b1 == crate::core::theme::BorderSpec::default().b1;
+        let graphite = default_relief && cx.theme.borders.b1 == crate::core::theme::BorderSpec::default().b1;
         let pixel = cx.one_px().min(rect.width.min(rect.height).max(0.0) * 0.25);
         let bevel = if default_relief {
             appearance
@@ -1782,9 +1785,11 @@ impl Widget for Button {
                             let inset = 1.0_f32.min(paint_rect.width.min(paint_rect.height) * 0.125);
                             let cue = paint_rect.expand(-inset);
                             let width = width.min(cue.width.min(cue.height).max(0.0) * 0.5);
-                            cx.scene.push_border_rounded_rect(cue, stroke.color, width, RoundedCorners::uniform((radius - inset).max(0.0)), z, None);
+                            cx.scene
+                                .push_border_rounded_rect(cue, stroke.color, width, RoundedCorners::uniform((radius - inset).max(0.0)), z, None);
                         } else {
-                            cx.scene.push_border_rounded_rect(paint_rect, stroke.color, width, RoundedCorners::uniform(radius), z, None);
+                            cx.scene
+                                .push_border_rounded_rect(paint_rect, stroke.color, width, RoundedCorners::uniform(radius), z, None);
                         }
                     }
                     AppearancePrimitive::Surface(AppearanceSurface::Image(image)) => {
@@ -1806,7 +1811,9 @@ impl Widget for Button {
                     let color = if button.pressed { Color::BLACK.with_alpha(0.5) } else { Color::WHITE.with_alpha(0.06) };
                     cx.scene.push_rect(
                         RectF::new(paint_rect.x + inset, paint_rect.y + edge, paint_rect.width - 2.0 * inset, depth),
-                        color, LAYER_CONTENT + 1, None,
+                        color,
+                        LAYER_CONTENT + 1,
+                        None,
                     );
                 }
             }
@@ -1819,15 +1826,16 @@ impl Widget for Button {
                 Some((text.to_owned(), font, self.typography.clone()))
             } else if let Some(child_id) = self.child {
                 cx.tree.node(child_id).and_then(|node| {
-                    node.widget
-                        .text_presentation()
-                        .map(|presentation| {
-                            let font = node.widget.as_any().downcast_ref::<crate::widgets::label::Label>().map_or(
-                                crate::core::text_engine::UiText::new(presentation.font_size, None),
-                                |label| label.caption_font(cx.theme, presentation.font_size),
-                            );
-                            (presentation.text.to_owned(), font, presentation.typography.cloned())
-                        })
+                    node.widget.text_presentation().map(|presentation| {
+                        let font = node
+                            .widget
+                            .as_any()
+                            .downcast_ref::<crate::widgets::label::Label>()
+                            .map_or(crate::core::text_engine::UiText::new(presentation.font_size, None), |label| {
+                                label.caption_font(cx.theme, presentation.font_size)
+                            });
+                        (presentation.text.to_owned(), font, presentation.typography.cloned())
+                    })
                 })
             } else {
                 None

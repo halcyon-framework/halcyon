@@ -431,3 +431,10 @@ fields, callbacks, action identity, focus, capture, input, dismissal
 and restoration rules remain in force. Test checked keys, key-specific
 replacement, unmarked siblings, retained body updates and actual activation
 through the existing modal tests and a public consumer.
+
+### M.9 Stock Light workspace dialogs (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+Apply §M.8 to stock Light with its own desktop palette. This supersedes
+its previous frame and layout preservation. Explicit action tones and
+the actual key, modal, dismissal and focus ownership stay in force.

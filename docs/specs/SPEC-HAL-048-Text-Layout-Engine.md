@@ -830,3 +830,12 @@ application overrides. Exercise both bootstrap routes, live Dark and Light,
 a mounted editable mixed-script line, a numeric value, a selected segment,
 a header, a label and a button. Confirm native and web builds. Distinguish
 a successful build from a native or browser observation.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+For stock Light adopt the same desktop faces, request, lifetime and
+actual-ink evidence as for stock Dark. The earlier preservation of the
+Light default family ends for ordinary stock roles. Light/Dark alone
+no longer constitutes a face switch. Keep real changed-face tests by
+varying an actual supported metric or request.

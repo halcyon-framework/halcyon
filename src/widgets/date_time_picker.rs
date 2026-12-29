@@ -1308,7 +1308,7 @@ impl Widget for DateTimePicker {
             cx.scene.end_clip();
             if matches!(state, ControlChromeState::Focused | ControlChromeState::Captured) {
                 let scale = cx.scale_factor;
-                let height = if theme.is_dark() && theme.ordinary_control_focus() && theme.has_input_surface_recipe(&style) {
+                let height = if theme.ordinary_control_focus() && theme.has_input_surface_recipe(&style) {
                     crate::widgets::text_field::graphite_input_edge(cx, rect.width.min(rect.height))
                 } else {
                     let width = if cx.has_capture() { theme.focus_ring.captured_width } else { theme.focus_ring.focused_width };
@@ -1333,7 +1333,7 @@ impl Widget for DateTimePicker {
                     .all(f32::is_finite)
                 {
                     let accent = theme.colors.accents.primary;
-                    let cue = if accent == theme.stock_material_colors().accents.primary && (!theme.is_dark() || theme.has_input_surface_recipe(&style)) {
+                    let cue = if accent == theme.stock_material_colors().accents.primary && theme.has_input_surface_recipe(&style) {
                         style.chrome.focus_color
                     } else {
                         accent
@@ -1379,7 +1379,7 @@ impl Widget for DateTimePicker {
             },
             false,
             content_layer,
-            theme.ui_value(if theme.is_dark() { theme.typography.input_font_size } else { theme.typography.font_size }),
+            theme.ui_value(theme.typography.input_font_size),
         );
         cx.scene.end_clip();
         if let Some(icon) = cx

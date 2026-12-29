@@ -385,3 +385,9 @@ step of the 2026-12-05 formula for those same stock inputs. Keep the
 trigger aligned with the actual standard Button via the shared pure
 metric rule. The other input, icon, popup and qualification requirements
 remain in force.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+The desktop stock trigger height and padding reserve extend to Light.
+Keep the same Button, popup, caption, adornment and override owners.

@@ -735,20 +735,22 @@ impl ShowcaseScreen {
         // The real chassis Panel supplies live stock paint. Data and edit
         // wells keep their own surfaces inside the content plane.
         let panel_node = cx.tree.add_child(parent, Box::new(Label::new("")), None, 0);
-        let inset = if self.composition == ShowcaseComposition::Dedicated { cx.app.theme.radii.l.max(2.0) } else { 0.0 };
+        let inset = if self.composition == ShowcaseComposition::Dedicated && self.current_section != Section::InputsAndControls {
+            cx.app.theme.radii.l.max(2.0)
+        } else {
+            0.0
+        };
         let outer = cx
             .tree
             .add_child(panel_node, Box::new(Flex::column().with_padding(EdgeInsets::all(inset))), None, 0);
         halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(0.0).with_border(Color::TRANSPARENT, 0.0).with_theme_border());
 
         // slot 1: header row — breadcrumbs, tab hint, and theme toggle
-        let mut header = Flex::row()
+        let header = Flex::row()
             .with_spacing(8.0)
             .with_align_items(Alignment::Center)
-            .with_padding(EdgeInsets::new(0.0, 8.0, 0.0, 0.0));
-        if embedded {
-            header = header.with_wrap();
-        }
+            .with_padding(EdgeInsets::new(0.0, 12.0, 0.0, 12.0))
+            .with_wrap();
         let header_band = cx.tree.add_child(outer, Box::new(ChromeBand::new(40.0)), None, 1);
         let header_row = cx.tree.add_child(header_band, Box::new(header), None, 0);
         let mut breadcrumbs = Breadcrumbs::new(self.breadcrumb_sink.clone());
@@ -759,11 +761,18 @@ impl ShowcaseScreen {
         breadcrumbs.set_current_crumb(Some(CrumbId(self.current_section as u32 + 1)));
         cx.tree.add_child(header_row, Box::new(breadcrumbs), None, 0);
 
-        // Use the spacer's slot without reserving the caption's full width.
-        let tab_hint = cx
-            .tree
-            .add_child(header_row, Box::new(Label::new("Scroll over the tabs to see more.").with_size(11.0)), None, 1);
-        cx.tree.set_flex(tab_hint, FlexParams::new(1.0, 1.0, 1.0));
+        // Preserve the measured caption as the flex basis when the row wraps.
+        let tab_hint = cx.tree.add_child(
+            header_row,
+            Box::new(
+                Label::new("Scroll over the tabs to see more.")
+                    .with_size(11.0)
+                    .with_color_role(halcyon::widgets::label::LabelColorRole::Secondary),
+            ),
+            None,
+            1,
+        );
+        cx.tree.set_flex(tab_hint, FlexParams::flexible(1.0));
 
         // Theme toggle, top-right: the Switch owns its "Dark" label on the leading
         // (left) side (SPEC-HAL-208A), so clicking the label toggles. The Switch
@@ -772,9 +781,6 @@ impl ShowcaseScreen {
         let mut theme_switch = Switch::on(cx.app.theme.is_dark()).with_label("Dark").with_label_side(LabelSide::Leading);
         theme_switch.set_binding("dark_mode", theme_writer);
         cx.tree.add_child(header_row, Box::new(theme_switch), None, 2);
-
-        // slot 2: spacer
-        cx.tree.add_child(outer, Box::new(FixedSpacer::vertical(2.0)), None, 2);
 
         // slot 3: tab bar
         let mut tab_bar = TabBar::new(self.tab_sink.clone());
@@ -796,7 +802,7 @@ impl ShowcaseScreen {
         let (body, ()) = mount(
             cx.tree,
             outer,
-            flex(Flex::column().with_padding(EdgeInsets::new(4.0, 0.0, 0.0, 0.0)), ())
+            flex(Flex::column().with_padding(EdgeInsets::new(if self.current_section == Section::InputsAndControls { 0.0 } else { 4.0 }, 0.0, 0.0, 0.0)), ())
                 .with_flex(FlexParams::flexible(1.0))
                 .with_z_order(6)
                 .capture(),
@@ -894,7 +900,7 @@ impl ShowcaseScreen {
             .proc_metrics
             .as_deref()
             .map_or_else(|| "Process metrics unavailable".to_string(), proc_status_text);
-        self.chrome = Some(MountedChrome::mount(cx.tree, outer, tab_bar, embedded, update_rate, uptime, process));
+        self.chrome = Some(MountedChrome::mount(cx.tree, outer, tab_bar, true, update_rate, uptime, process));
 
         panel_node
     }
@@ -1707,7 +1713,7 @@ mod tests {
                     let _layout = LayoutAuthorityGuard::enter();
                     layout_tree(&mut tree, root, Constraints::tight(Size::new(390.0, 844.0)), &theme, &mut text, None);
                 }
-                let inset = if composition == ShowcaseComposition::Dedicated { radius.max(2.0) } else { 0.0 };
+                let inset = 0.0;
                 let outer = tree.children(panel)[0];
                 let outer_rect = tree.get_rect(outer).unwrap();
                 let header = tree.get_rect(tree.children(outer)[0]).unwrap();

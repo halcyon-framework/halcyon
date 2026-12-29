@@ -411,7 +411,7 @@ impl Widget for ColorPickerField {
             border_color,
             if material && matches!(state, ControlChromeState::Idle | ControlChromeState::Disabled) {
                 cx.one_px()
-            } else if material && t.is_dark() && t.ordinary_control_focus() {
+            } else if material && t.ordinary_control_focus() {
                 crate::widgets::text_field::graphite_input_edge(cx, rect.width.min(rect.height))
             } else if material {
                 (border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor

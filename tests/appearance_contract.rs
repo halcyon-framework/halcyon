@@ -158,10 +158,12 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
     assert_ne!(default_value.composition(), product_value.composition());
     assert_eq!(default_value.radius(), default_resting.radius);
     assert_eq!(product_value.radius(), 6.0);
-    assert!(
-        matches!(layer(&default_value, AppearanceRole::Surface), Some(AppearancePrimitive::Surface(AppearanceSurface::Gradient(_)))),
-        "resting default Button must use the approved satin gradient"
+    assert_eq!(
+        layer(&default_value, AppearanceRole::Surface),
+        Some(AppearancePrimitive::Surface(AppearanceSurface::Solid(Color::from_hex(0x3b3d40)))),
+        "the stock Button uses its flat desktop face"
     );
+    assert_eq!(layer(&default_value, AppearanceRole::Underlay), None);
     assert_eq!(layer(&default_value, AppearanceRole::Border), default_resting.border.map(AppearancePrimitive::Stroke));
     assert_eq!(default_value.content_color(), default_resting.content_color);
     assert_eq!(
@@ -196,14 +198,15 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
         theme.focus_ring.focused_width = 3.0;
         let values = theme.button_appearance_values(&contract);
         let resting = values.resting.as_ref().unwrap();
-        let AppearanceSurface::Gradient(gradient) = &resting.surface else {
-            panic!("resting default Button must use the approved satin gradient");
+        let AppearanceSurface::Solid(face) = &resting.surface else {
+            panic!("stock Button uses its flat desktop face");
         };
-        let gradient = gradient.clone();
-        assert!(gradient.definition().stops.iter().all(|stop| stop.color.a == 1.0));
+        assert_eq!(*face, theme.colors.controls.background);
+        assert_eq!(face.a, 1.0);
+        let surface = resting.surface.clone();
         let resting_radius = resting.radius;
         let resting_border = resting.border;
-        assert!(matches!(&resting.underlay, Some(AppearanceSurface::Gradient(_))));
+        assert!(resting.underlay.is_none());
         assert!(resting.overlay.is_none());
         assert_eq!(
             values.metrics,
@@ -239,7 +242,14 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
                 values.disabled.as_ref().unwrap(),
             ),
         ] {
-            assert!(matches!(&paint.surface, AppearanceSurface::Gradient(_)));
+            let expected_face = match expected_case {
+                ButtonPaintCase::Resting => theme.colors.controls.background,
+                ButtonPaintCase::Hovered => theme.colors.controls.background_hover,
+                ButtonPaintCase::Pressed => theme.colors.controls.background_pressed,
+                ButtonPaintCase::Disabled => Color::from_hex(if theme.is_dark() { 0x2d2f31 } else { 0xeaeaea }),
+                ButtonPaintCase::Selected => panic!("this fixture requests only untoggled Button states"),
+            };
+            assert_eq!(paint.surface, AppearanceSurface::Solid(expected_face));
             let state_request = AppearanceRequest {
                 input: AppearanceResolutionInput::new(resolution_input(false).framework(), facts, None),
                 ..request.clone()
@@ -252,7 +262,7 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
             assert_eq!(state_value.content_color(), paint.content_color);
             assert_eq!(layer(&state_value, AppearanceRole::Surface), Some(AppearancePrimitive::Surface(paint.surface.clone())));
             assert_eq!(layer(&state_value, AppearanceRole::Border), paint.border.map(AppearancePrimitive::Stroke));
-            assert!(matches!(&paint.underlay, Some(AppearanceSurface::Gradient(_))));
+            assert!(paint.underlay.is_none());
             assert_eq!(layer(&state_value, AppearanceRole::Underlay), paint.underlay.clone().map(AppearancePrimitive::Surface));
             assert!(paint.overlay.is_none());
             assert_eq!(layer(&state_value, AppearanceRole::FocusCue), None);
@@ -264,7 +274,7 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
             ..request.clone()
         };
         let unfocused = resolved(&config, &unfocused_request);
-        assert_eq!(layer(&unfocused, AppearanceRole::Surface), Some(AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient.clone()))));
+        assert_eq!(layer(&unfocused, AppearanceRole::Surface), Some(AppearancePrimitive::Surface(surface)));
         assert_eq!(unfocused.radius(), resting_radius);
         assert_eq!(layer(&unfocused, AppearanceRole::Underlay), resting.underlay.clone().map(AppearancePrimitive::Surface));
         assert_eq!(layer(&unfocused, AppearanceRole::Border), resting_border.map(AppearancePrimitive::Stroke));

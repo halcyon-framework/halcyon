@@ -154,25 +154,23 @@ mod tests {
         assert!(tree.read_widget(&handle, |header| header.primary_rule).unwrap().is_none());
         tree.mark_subtree_dirty(root);
         harness.frame(&mut tree, root, Constraints::new(0.0, 200.0, 0.0, 200.0), &Theme::light(), &mut text, &icons);
-        assert!(tree.read_widget(&handle, |header| header.primary_rule).unwrap().is_none());
+        assert_eq!(tree.read_widget(&handle, |header| header.primary_rule).unwrap().unwrap().0, rule_x);
         assert_eq!(tree.resolve_widget(&handle), Ok(root));
     }
 }
 
 impl Widget for SectionHeader {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        let desktop = cx.theme.is_dark();
         let primary_font_size = if cx.theme.stock_dark_body_size() {
             11.0
         } else {
             Self::primary_font_size(cx.theme.typography.font_size)
         };
-        let stock_font = desktop.then(|| cx.theme.desktop_section_font(primary_font_size));
+        let stock_font = Some(cx.theme.desktop_section_font(primary_font_size));
         self.primary_block.set_font_size(primary_font_size);
         self.primary_block.set_section_caption(stock_font);
         let primary_color = match self.emphasis {
-            SectionHeaderEmphasis::Primary if desktop => cx.theme.desktop_section_ink(),
-            SectionHeaderEmphasis::Primary => cx.theme.colors.typography.primary,
+            SectionHeaderEmphasis::Primary => cx.theme.desktop_section_ink(),
             SectionHeaderEmphasis::Subtle => cx.theme.colors.typography.secondary,
         };
         self.primary_block.set_color(Some(primary_color));
@@ -182,7 +180,7 @@ impl Widget for SectionHeader {
         self.primary_size = primary_result.size;
 
         let mut width = self.primary_size.width;
-        let rule = desktop && self.emphasis == SectionHeaderEmphasis::Primary;
+        let rule = self.emphasis == SectionHeaderEmphasis::Primary;
         let mut height = if rule { self.primary_size.height.max(18.0) } else { self.primary_size.height };
         self.primary_rule = if rule && !self.primary_text.is_empty() {
             self.primary_block.single_line_size().map(|line| (line.width + 8.0, height * 0.5))
@@ -204,15 +202,11 @@ impl Widget for SectionHeader {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if cx.theme.is_dark() {
-            let caption = RectF::new(rect.x, rect.y, rect.width, self.primary_size.height.min(rect.height));
-            cx.scene.begin_clip(caption, None);
-        }
+        let caption = RectF::new(rect.x, rect.y, rect.width, self.primary_size.height.min(rect.height));
+        cx.scene.begin_clip(caption, None);
         self.primary_block
             .paint(cx, RectF::new(rect.x, rect.y, rect.width, self.primary_size.height), &[]);
-        if cx.theme.is_dark() {
-            cx.scene.end_clip();
-        }
+        cx.scene.end_clip();
 
         if let Some((x, center)) = self.primary_rule {
             let rule = snap_to_physical(1.0, cx.scale_factor).max(cx.one_px()).min(rect.height);

@@ -1021,12 +1021,12 @@ fn desktop_data_treeview_resolves_visible_band_and_inherited_pitch_without_remou
         let mut previous = Theme::light();
 
         for (next, visible, header, inherited, step) in [
-            (Theme::light(), true, 24.0, 24.0, 20.0),
+            (Theme::light(), true, 26.0, 24.0, 18.0),
             (Theme::dark_with_density(DensityMode::Compact), true, 22.0, 20.0, 18.0),
             (Theme::dark(), false, 0.0, 24.0, 18.0),
             (Theme::dark_with_density(DensityMode::Comfortable), false, 0.0, 28.0, 18.0),
             (Theme::dark_with_density(DensityMode::Comfortable), true, 30.0, 28.0, 18.0),
-            (Theme::light(), true, 24.0, 24.0, 20.0),
+            (Theme::light(), true, 26.0, 24.0, 18.0),
         ] {
             let view = tree.node_mut(root).unwrap().widget_mut().as_any_mut().downcast_mut::<TreeView>().unwrap();
             if view.header_visible() != visible {

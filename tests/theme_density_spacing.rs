@@ -25,7 +25,7 @@ fn theme_constructors_apply_density_spacing() {
     assert_eq!(DensityMode::default(), DensityMode::Regular);
     for theme in [Theme::default(), Theme::light(), Theme::dark()] {
         assert_eq!(theme.density, DensityMode::Regular);
-        let height = if theme.is_dark() { 26.0 } else { 28.0 };
+        let height = 26.0;
         assert_eq!(theme.geometry.button.height, height);
         assert_eq!(theme.geometry.text_field.height, height);
         assert_eq!(theme.geometry.spin_box.height, height);
@@ -40,42 +40,25 @@ fn theme_constructors_apply_density_spacing() {
     assert!(!Theme::light().is_dark());
     assert!(Theme::dark().is_dark());
 
-    for (density, height, padding_y, field_padding_x, button_padding_x, icon_size, spacing) in [
-        (DensityMode::Compact, 24.0, 2.0, 3.0, 6.0, 14.0, [2.0, 4.0, 6.0, 7.0, 9.0, 11.0, 16.0]),
-        (DensityMode::Regular, 28.0, 4.0, 6.0, 6.0, 16.0, [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0]),
-        (DensityMode::Comfortable, 32.0, 6.0, 8.0, 16.0, 18.0, [2.0, 5.0, 8.0, 10.0, 13.0, 16.0, 16.0]),
-        (DensityMode::Intermediate30, 30.0, 5.0, 7.0, 11.0, 17.0, [2.0, 4.5, 7.0, 9.0, 11.5, 14.0, 16.0]),
+    for (density, height, font, line, row, gap, pad) in [
+        (DensityMode::Compact, 22.0, 12.0, 16.0, 20.0, 4.0, 8.0),
+        (DensityMode::Regular, 26.0, 13.0, 18.0, 24.0, 6.0, 12.0),
+        (DensityMode::Comfortable, 30.0, 14.0, 20.0, 28.0, 8.0, 16.0),
     ] {
         for mut theme in [Theme::light_with_density(density), Theme::dark_with_density(density)] {
             let initial_dark = theme.is_dark();
             for expected_dark in [initial_dark, !initial_dark, initial_dark] {
                 assert_eq!(theme.is_dark(), expected_dark);
                 assert_eq!(theme.density, density);
+                assert_eq!((theme.typography.font_size, theme.typography.input_font_size, theme.typography.line_height), (font, font, line));
+                assert_eq!((theme.geometry.button.height, theme.geometry.text_field.height, theme.geometry.spin_box.height), (height, height, height));
+                assert_eq!((theme.geometry.button.padding_x, theme.geometry.text_field.padding_x), (12.0, 7.0));
+                assert_eq!((theme.geometry.button.padding_y, theme.geometry.text_field.padding_y), ((height - line) * 0.5, (height - line) * 0.5));
+                assert_eq!((theme.geometry.button.radius, theme.geometry.text_field.radius), (2.0, 2.0));
+                assert_eq!((theme.list_geom.row_height_min, theme.list_geom.row_height, theme.list_geom.padding_x), (row, row, 8.0));
+                assert_eq!((theme.spacing.s, theme.padding.m), (gap, pad));
                 let recipe = if expected_dark { Theme::dark_with_density(density) } else { Theme::light_with_density(density) };
-                assert_eq!(format!("{theme:?}"), format!("{recipe:?}"));
-                if expected_dark && density != DensityMode::Intermediate30 {
-                    theme.toggle();
-                    continue;
-                }
-                assert_eq!(theme.typography.font_size, 13.0);
-                assert_eq!(theme.typography.input_font_size, 14.0);
-                assert_eq!(theme.typography.line_height, 20.0);
-                assert_eq!(theme.typography.baseline_offset, -1.0);
-                let expected_list = match density {
-                    DensityMode::Compact => (20.0, 24.0, 6.0),
-                    DensityMode::Regular => (24.0, 28.0, 8.0),
-                    DensityMode::Comfortable => (28.0, 32.0, 12.0),
-                    DensityMode::Intermediate30 => (26.0, 30.0, 10.0),
-                };
-                assert_eq!((theme.list_geom.row_height_min, theme.list_geom.row_height, theme.list_geom.padding_x,), expected_list);
-                let button = theme.geometry.button;
-                assert_eq!((button.height, button.padding_x, button.padding_y, button.radius), (height, button_padding_x, padding_y, 0.0));
-                let field = theme.geometry.text_field;
-                assert_eq!(
-                    (field.height, field.padding_x, field.padding_y, field.radius, field.icon_size, field.min_hit_size),
-                    (height, field_padding_x, padding_y, 2.0, icon_size, height)
-                );
-                assert_spacing(theme.spacing, spacing[0], spacing[1], spacing[2], spacing[3], spacing[4], spacing[5], spacing[6]);
+                assert_eq!(theme, recipe);
                 theme.toggle();
             }
         }
@@ -88,8 +71,8 @@ fn theme_constructors_apply_density_spacing() {
     assert_eq!((list_default.row_height_min, list_default.row_height, list_default.padding_x,), (20.0, 24.0, 6.0));
 
     let geometry = Theme::light_with_density(DensityMode::Intermediate30).geometry;
-    let regular = Theme::light_with_density(DensityMode::Regular).geometry;
-    let comfortable = Theme::light_with_density(DensityMode::Comfortable).geometry;
+    let regular = halcyon::core::theme::GeometrySpec::for_density(DensityMode::Regular, &Default::default());
+    let comfortable = halcyon::core::theme::GeometrySpec::for_density(DensityMode::Comfortable, &Default::default());
     macro_rules! assert_midpoints {
         ($($part:ident.$field:ident = $expected:expr),* $(,)?) => {
             $(

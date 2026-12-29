@@ -48,7 +48,7 @@ fn theme_capture_color_preserves_configuration_and_validation_precedence() {
     for (validation, border) in [
         (ControlValidationState::Neutral, theme.focus_ring.capture_color),
         (ControlValidationState::Error, theme.colors.semantic.error),
-        (ControlValidationState::Warning, theme.colors.semantic.warning),
+        (ControlValidationState::Warning, Color::from_hex(0x7a5100)),
         (ControlValidationState::Success, theme.colors.semantic.success),
     ] {
         let captured = theme.control_chrome(ControlChromeCategory::RecessedEditable, ControlChromeState::Captured, validation);

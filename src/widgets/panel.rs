@@ -9,7 +9,6 @@ use crate::{
         layout::{Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints},
         math::{RectF, Size},
         paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode, ZIndex},
-        style::{BorderStyle, DecorationStack, DecorationState},
         text_engine::UiText,
         theme::{RadiusSpec, Theme},
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
@@ -34,7 +33,7 @@ struct PanelHeading {
 /// Frames one tree-owned child with instance-owned margin, padding, and border insets.
 ///
 /// Layout uses the stored insets. A title reserves space above the child for
-/// a measured Dark heading band or the Light card heading. The panel itself
+/// a measured desktop heading band. The panel itself
 /// is noninteractive.
 pub struct Panel {
     id: WidgetInternalId,
@@ -155,16 +154,13 @@ impl Panel {
     }
 
     pub(crate) fn surface_border(&self, theme: &Theme) -> Color {
-        if self.title.is_some() && !theme.is_dark() {
-            return Color::TRANSPARENT;
-        }
         if self.theme_border {
-            if theme.is_dark() && self.background.is_none() && theme.colors.borders.default == theme.stock_material_colors().borders.default {
+            if self.background.is_none() && theme.colors.borders.default == theme.stock_material_colors().borders.default {
                 return theme.colors.borders.strong;
             }
             return theme.colors.borders.default;
         }
-        if theme.is_dark() && self.border.width.horizontal() == 0.0 && self.border.width.vertical() == 0.0 {
+        if self.border.width.horizontal() == 0.0 && self.border.width.vertical() == 0.0 {
             return Color::TRANSPARENT;
         }
         if self.title.is_some() && !self.explicit_border && self.border == Borders::new(1.0, Color::TRANSPARENT) {
@@ -173,7 +169,7 @@ impl Panel {
         self.border.color
     }
 
-    /// Sets equal authored Dark corners and the stored Light card shadow radius.
+    /// Sets equal authored corners.
     pub fn with_radius(mut self, radius: f32) -> Self {
         self.radius = CornerRadius::all(radius);
         self.explicit_radius = true;
@@ -209,11 +205,8 @@ impl Panel {
         RectF::new(rect.x + self.margin.left, rect.y + self.margin.top, rect.width - self.margin.horizontal(), rect.height - self.margin.vertical())
     }
     pub(crate) fn shadow_reach(&self, theme: &Theme) -> f32 {
-        if self.title.is_some() && !theme.is_dark() {
-            3.0 * PANEL_SHADOW_BLUR + 2.0 * PANEL_SHADOW_Y.abs()
-        } else {
-            0.0
-        }
+        let _ = theme;
+        0.0
     }
 
     pub(crate) fn top_contact_fill(&self, theme: &Theme) -> Color {
@@ -228,10 +221,10 @@ impl Panel {
                 && self.padding.vertical() == 0.0
                 && self.border.width.horizontal() == 0.0
                 && self.border.width.vertical() == 0.0
-                && !(theme.is_dark() && self.theme_border)
+                && !self.theme_border
             {
                 theme.colors.surfaces.base0
-            } else if theme.is_dark() && theme.colors.surfaces.content == theme.stock_material_colors().surfaces.content {
+            } else if theme.colors.surfaces.content == theme.stock_material_colors().surfaces.content {
                 theme.colors.surfaces.level1
             } else {
                 theme.colors.surfaces.content
@@ -290,6 +283,10 @@ impl WidgetDowncast for Panel {
 }
 
 impl Widget for Panel {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // INV-GEOM-SYNC-PANEL: Panel padding and border are instance-owned —
         // set via with_padding / with_border (constructor defaults below) and
@@ -299,7 +296,7 @@ impl Widget for Panel {
         let border = self.border;
 
         let mut heading_width = 0.0_f32;
-        self.heading = self.title.as_deref().filter(|_| cx.theme.is_dark()).map(|title| {
+        self.heading = self.title.as_deref().map(|title| {
             let font = cx.theme.ui_text(cx.theme.typography.font_size + 2.0, DesktopFont::SemiBold);
             let width = (constraints.max_width - self.margin.horizontal() - border.width.horizontal() - 2.0 * TITLE_INSET).max(0.0);
             let lines = font.wrap(cx.text_engine, title, width);
@@ -357,7 +354,6 @@ impl Widget for Panel {
         // SPEC-HAL-090 / SPEC-HAL-096C
         let shadow = self.shadow_reach(cx.theme) > 0.0;
         let border_width = cx.theme.borders.b1;
-        let radius = cx.theme.radii.l;
 
         // SPEC-HAL-010: Paint uses rect from traversal
         // Apply margin inset to get visual panel rect
@@ -382,14 +378,7 @@ impl Widget for Panel {
         // Plain Panels honor the constructor-set border color.
         let border_color = self.surface_border(cx.theme);
 
-        let stack = if border_width > 0.0 {
-            DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(border_width, border_color, radius))
-        } else {
-            DecorationStack::background(bg_color, radius)
-        };
-
         // No focus, no hover for Panel (pure chrome)
-        let state = DecorationState::default();
         let corners = self.desktop_corners(cx.theme);
         let desktop_edge = if border_color.a > 0.0 && (self.theme_border || self.border.width.horizontal() > 0.0 || self.border.width.vertical() > 0.0) {
             border_width
@@ -397,13 +386,9 @@ impl Widget for Panel {
             0.0
         };
         let paint_surface = |cx: &mut PaintContext| {
-            if cx.theme.is_dark() {
-                cx.scene.push_rounded_rect(panel_rect, bg_color, corners, 0, None);
-                if desktop_edge > 0.0 {
-                    cx.scene.push_border_rounded_rect(panel_rect, border_color, desktop_edge, corners, 1, None);
-                }
-            } else {
-                stack.paint(cx.scene, panel_rect, state, 0);
+            cx.scene.push_rounded_rect(panel_rect, bg_color, corners, 0, None);
+            if desktop_edge > 0.0 {
+                cx.scene.push_border_rounded_rect(panel_rect, border_color, desktop_edge, corners, 1, None);
             }
         };
 

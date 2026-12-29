@@ -904,3 +904,10 @@ Keep the explicit ToolbarButtonTone selection, hover, focus and disabled
 contract of §15. Any ordinary action may opt into the explicit HAL-012
 ButtonTone with the prescribed ordinary appearance precedence. The
 Toolbar never chooses that tone or alters a child.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+Apply §16 stock desktop toolbar geometry, grouped spacing, overflow
+and command appearance to Light. Keep command ownership and explicit
+tones unchanged.

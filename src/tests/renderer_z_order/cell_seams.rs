@@ -114,12 +114,7 @@ fn desktop_data_numeric_captions_use_real_width_in_all_cell_painter_paths() {
             captions(&frames.local_fragment(owner).unwrap(), &mut positions);
             positions.sort_by(|a, b| a.1.total_cmp(&b.1));
             let font = theme.ui_value(theme.typography.font_size);
-            let expected = if theme.is_dark() {
-                [92.0 - font.shape(&mut text, "123").width, 192.0 - font.shape(&mut text, "4.25").width, 208.0]
-            } else {
-                let inset = theme.geometry.text_field.padding_x;
-                [inset, 100.0 + inset, 200.0 + inset]
-            };
+            let expected = { [92.0 - font.shape(&mut text, "123").width, 192.0 - font.shape(&mut text, "4.25").width, 208.0] };
             assert_eq!(positions.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["123", "4.25", "4.25"]);
             for ((_, actual), expected) in positions.iter().zip(expected) {
                 assert!((actual - expected).abs() < 0.001, "caption x {actual} instead of {expected}");
@@ -839,12 +834,7 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
                 let catalog = text.font_face_catalog().unwrap();
                 let regular = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
                 let medium = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
-                let (body_metrics, value_metrics) = if dark {
-                    (text.metrics_bound_text(size, &regular).unwrap(), text.metrics_bound_text(size, &medium).unwrap())
-                } else {
-                    let metrics = text.font_metrics(size);
-                    (metrics, metrics)
-                };
+                let (body_metrics, value_metrics) = { (text.metrics_bound_text(size, &regular).unwrap(), text.metrics_bound_text(size, &medium).unwrap()) };
                 let nodes = texts(&scene);
                 for row in 0..3 {
                     let caption = if row == 0 { "Today" } else { "Completed" };
@@ -854,12 +844,13 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
                         .find(|node| node.text == caption && node.position.y >= y && node.position.y < y + 24.0)
                         .unwrap();
                     let expected_y = y + crate::core::text_engine::compute_control_text_baseline_y(
-                        24.0, value_metrics.ascent, value_metrics.descent, theme.typography.baseline_offset,
+                        24.0,
+                        value_metrics.ascent,
+                        value_metrics.descent,
+                        theme.typography.baseline_offset,
                     ) - value_metrics.ascent;
                     assert!((node.position.y - expected_y).abs() < 0.001, "{caption}: exact admitted control baseline");
-                    if dark {
-                        assert_eq!(node.binding.as_ref().unwrap().face().font_id(), medium.face().font_id());
-                    }
+                    assert_eq!(node.binding.as_ref().unwrap().face().font_id(), medium.face().font_id());
                     for label in [format!("Task {}", row + 1), "Normal".into()] {
                         let peer = nodes
                             .iter()
@@ -873,11 +864,8 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
                             assert_eq!(peer.binding.as_ref().unwrap().face().font_id(), regular.face().font_id());
                         }
                     }
-                    let inset = if dark { 8.0 } else { theme.geometry.text_field.padding_x };
-                    assert!(
-                        (node.position.x - (body_rect.x + 324.0 + inset)).abs() < 0.001,
-                        "{caption}: integrated trigger leading inset"
-                    );
+                    let inset = 8.0;
+                    assert!((node.position.x - (body_rect.x + 324.0 + inset)).abs() < 0.001, "{caption}: integrated trigger leading inset");
                 }
             }
             let mut builder = SceneBuilder::new();
@@ -1424,7 +1412,8 @@ fn listview_row_cursor_shared_editor_edges_actual_metal() {
         ));
         let focused = paint(&mut renderer, &frame!(), "choice-focused");
         assert_eq!(tree.cell_edges[&consumer][&(row.raw(), priority)].state, State::Focused);
-        assert_ne!(rgb(&focused, cell.x + 10.0, cell.bottom() - 1.0 / scale), row_rgb);
+        assert_eq!(rgb(&focused, cell.x + 10.0, cell.bottom() - 1.0 / scale), row_rgb, "the authored focus ink is shared with the row cursor");
+        assert_ne!(rgb(&focused, cell.x + 10.0, cell.bottom() - 1.0 / scale), capture_rgb, "Focus remains distinct from Capture");
         click!(Point::new(body_rect.x + 50.0, cell.bottom() + 12.0));
         let next = paint(&mut renderer, &frame!(), "focus-next-row");
         assert_eq!(tree.node(list).unwrap().widget.as_any().downcast_ref::<ListView<Rows>>().unwrap().focused_row(), Some(RowId::from_raw(3)));
@@ -1621,7 +1610,10 @@ fn listview_square_cell_seams_actual_metal_geometry_1x_2x_fractional() {
                         let editor = tree
                             .children(body)
                             .into_iter()
-                            .find(|id| tree.node(*id).unwrap().widget.as_any().is::<ComboBox>() && tree.get_absolute_paint_rect(*id).unwrap().y == 24.0)
+                            .find(|id| {
+                                tree.node(*id).unwrap().widget.as_any().is::<ComboBox>()
+                                    && tree.get_absolute_paint_rect(*id).unwrap().y == tree.get_absolute_paint_rect(body).unwrap().y
+                            })
                             .unwrap();
                         let rect = tree.get_absolute_paint_rect(editor).unwrap();
                         let scroll = tree.cumulative_scroll_offset(editor);

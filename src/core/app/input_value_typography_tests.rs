@@ -57,7 +57,7 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         (true, 2.0),
     ] {
         let theme = if dark { Theme::dark() } else { Theme::light() };
-        let (input_font_size, line_height, field_height) = if dark { (13.0, 18.0, 26.0) } else { (14.0, 20.0, 28.0) };
+        let (input_font_size, line_height, field_height) = (13.0, 18.0, 26.0);
         assert_eq!(theme.typography.font_size, 13.0);
         assert_eq!(theme.typography.input_font_size, input_font_size);
         assert_eq!(theme.typography.line_height, line_height);
@@ -111,15 +111,13 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             TooltipSceneInput::Explicit(None),
         );
         assert!(frame.scene_built);
-        // The rim spans the assembly. Dark joins one trailing stepper and
-        // Light retains a divider between each button and the numeric well.
+        // Both palettes retain one trailing stepper and the same two local seams.
         let spin_fragment = harness.local_fragment(tree.node(spin).unwrap().id).unwrap();
         let (mut rims, mut bands, mut dividers) = (Vec::new(), Vec::new(), Vec::new());
         spin_border_geometry(&spin_fragment, &mut rims, &mut bands, &mut dividers);
         let [(rim, stroke)] = rims.as_slice() else {
             panic!("one exterior rim on {dark} at {scale}x: {rims:?}")
         };
-        let one_px = 1.0 / scale;
         let bounds = tree.get_absolute_paint_rect(spin).unwrap();
         let snap = |value: f32| (value * scale).round() / scale;
         assert_eq!((rim.x, rim.y, rim.bottom()), (snap(bounds.x), snap(bounds.y), snap(bounds.bottom())));
@@ -128,7 +126,7 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         let spin_editor = tree.composite_child(&tree.composite_editor_id(spin_owner).unwrap()).unwrap();
         let spin_value_rect = tree.get_absolute_paint_rect(spin_editor).unwrap();
 
-        if dark {
+        {
             let width = scale.round() / scale;
             assert_eq!(*stroke, Some(width));
             let [vertical, horizontal] = dividers.as_slice() else {
@@ -145,27 +143,6 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             assert_eq!((horizontal.x, horizontal.y), (vertical.right(), midpoint));
             assert!((horizontal.height - width).abs() < 0.001);
             assert!((horizontal.right() - (rim.right() - width)).abs() < 0.001);
-        } else {
-            assert_eq!(*stroke, None, "Light keeps the one-pixel rim outside its inner band");
-            let [band] = bands.as_slice() else {
-                panic!("one continuous inner band at {scale}x: {bands:?}")
-            };
-            let expected = rim.expand(-one_px);
-            assert!((band.x - expected.x).abs() < 0.001 && (band.y - expected.y).abs() < 0.001);
-            assert!((band.width - expected.width).abs() < 0.001 && (band.height - expected.height).abs() < 0.001);
-            let [left, right] = dividers.as_slice() else {
-                panic!("two shared divider edges at {scale}x: {dividers:?}")
-            };
-            let face_inset = 2.0 * one_px;
-            for divider in [left, right] {
-                assert!((divider.width - one_px).abs() < 0.001, "one divider at each contact at {scale}x");
-                assert!((divider.y - (rim.y + face_inset)).abs() < 0.001);
-                assert!((divider.bottom() - (rim.bottom() - face_inset)).abs() < 0.001);
-            }
-            let button_width = theme.geometry.spin_box.button_width;
-            assert!(((left.right() - rim.x) - button_width).abs() < one_px + 0.001);
-            assert!(((rim.right() - right.x) - button_width).abs() < one_px + 0.001);
-            assert!(left.right() < right.x, "the two dividers leave the numeric well between them");
         }
 
         let local = |harness: &RetainedSceneTestHarness, tree: &WidgetTree, node| texts(&harness.local_fragment(tree.node(node).unwrap().id).unwrap());
@@ -212,12 +189,10 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             assert_eq!(value.font_size, input_font_size);
             let rect = tree.get_absolute_paint_rect(node).unwrap();
             let engine = renderer.text_engine_mut();
-            let metrics = if dark {
+            let metrics = {
                 let expected_face = if node == spin || node == slider { &medium } else { &regular };
                 assert_eq!(value.binding.as_ref().map(face_id), Some(face_id(expected_face)), "actual value face for {}", value.text);
                 engine.metrics_bound_text(input_font_size, expected_face).unwrap()
-            } else {
-                engine.font_metrics(input_font_size)
             };
             let expected =
                 rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset) - metrics.ascent;
@@ -241,25 +216,19 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             let output = local(&harness, &tree, node);
             let text = output.iter().find(|text| text.text == caption).unwrap();
             assert_eq!(text.font_size, 13.0);
-            if dark {
-                let face = if node == button { &medium } else { &regular };
-                assert_eq!(text.binding.as_ref().map(face_id), Some(face_id(face)), "{caption}");
-            }
+            let face = if node == button { &medium } else { &regular };
+            assert_eq!(text.binding.as_ref().map(face_id), Some(face_id(face)), "{caption}");
         }
         for node in [area, edit] {
             let output = local(&harness, &tree, node);
             assert!(output.iter().all(|text| text.font_size == input_font_size));
             assert!(!output.is_empty());
-            if dark {
-                assert!(output.iter().all(|text| text.binding.as_ref().map(face_id) == Some(face_id(&regular))));
-            }
+            assert!(output.iter().all(|text| text.binding.as_ref().map(face_id) == Some(face_id(&regular))));
         }
         let masks = local(&harness, &tree, password);
         assert_eq!(masks.len(), 6);
         assert!(masks.iter().all(|mask| mask.font_size == input_font_size && mask.text != "secret"));
-        if dark {
-            assert!(masks.iter().all(|mask| mask.binding.as_ref().map(face_id) == Some(face_id(&regular))));
-        }
+        assert!(masks.iter().all(|mask| mask.binding.as_ref().map(face_id) == Some(face_id(&regular))));
         for pair in masks.windows(2) {
             let advance = (pair[1].position.x - pair[0].position.x) * scale;
             assert!((advance - advance.round()).abs() < 0.001, "password slots retain physical phase");
@@ -281,18 +250,34 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         );
         let selected = local(&harness, &tree, host);
         let engine = renderer.text_engine_mut();
-        let metrics = if dark {
-            engine.metrics_bound_text(input_font_size, &regular).unwrap()
-        } else {
-            engine.font_metrics(input_font_size)
-        };
-        let background_height = if dark { 15.0 } else { metrics.ascent + metrics.descent };
-        let caret_width = if dark { 1.0 } else { theme.typography.caret_thickness };
+        let metrics = { engine.metrics_bound_text(input_font_size, &regular).unwrap() };
+        let caret_width = 1.0;
+        let host_rect = tree.get_absolute_paint_rect(host).unwrap();
+        // The field's actual center is independent of the glyph optical offset.
+        let axis = host_rect.center().y;
+        let expected_top = snap(axis - 7.5);
+        let background_height = snap(axis + 7.5) - expected_top;
+        let selection_top = expected_top;
+        let selection_height = background_height;
+        let selected_value = selected.iter().find(|text| text.text == "edge-router-07.ops.local").unwrap();
+        let glyph_top =
+            host_rect.y + compute_control_text_baseline_y(host_rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset) - metrics.ascent;
+        assert!((selected_value.position.y - glyph_top).abs() < 0.001, "selection never moves glyphs");
+        if scale == 2.0 {
+            assert_eq!((expected_top - host_rect.y, background_height), (5.5, 15.0));
+        }
+        for text in &selected {
+            for background in &text.backgrounds {
+                let top = if (background.width - caret_width).abs() < 0.001 { expected_top } else { selection_top };
+                assert!((text.position.y + background.y_offset - top).abs() < 0.001, "selection and caret retain the metric axis at {scale}x");
+                assert!(top >= host_rect.y && top + background.height <= host_rect.bottom());
+            }
+        }
         assert!(
             selected.iter().any(|text| text
                 .backgrounds
                 .iter()
-                .any(|background| background.width > 20.0 && (background.height - background_height).abs() < 0.001)),
+                .any(|background| background.width > 20.0 && (background.height - selection_height).abs() < 0.001)),
             "selection spans the value's background"
         );
         assert!(
@@ -303,6 +288,36 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             "captured caret has the stock field dimensions"
         );
         assert!(Arc::ptr_eq(&peer, &harness.local_fragment(tree.node(label).unwrap().id).unwrap()));
+        let mut authored = theme.clone();
+        let authored_delta = 2.0;
+        authored.typography.baseline_offset += authored_delta;
+        harness.frame_with_scene_inputs(
+            &mut tree,
+            root,
+            constraints,
+            &authored,
+            renderer.text_engine_mut(),
+            &icons,
+            Some(target),
+            Some((&domains, WindowId::PRIMARY)),
+            TooltipSceneInput::Explicit(None),
+        );
+        let authored_rect = tree.get_absolute_paint_rect(host).unwrap();
+        let authored_output = local(&harness, &tree, host);
+        let authored_axis = authored_rect.center().y + authored_delta;
+        let authored_top = snap(authored_axis - 7.5);
+        let authored_height = snap(authored_axis + 7.5) - authored_top;
+        assert!(
+            authored_output
+                .iter()
+                .any(|text| text.backgrounds.iter().any(|background| background.width > 20.0))
+        );
+        for text in &authored_output {
+            for background in &text.backgrounds {
+                assert!((text.position.y + background.y_offset - authored_top).abs() < 0.001);
+                assert!((background.height - authored_height).abs() < 0.001, "additional authored displacement survives at {scale}x");
+            }
+        }
         router.request_focus_for_widget(&mut tree, combo_owner, domains.primary_state_mut());
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(combo_owner));
         harness.frame_with_scene_inputs(
@@ -326,11 +341,9 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         let focused_value = focused_output.iter().find(|text| text.text == "Choice").unwrap();
         assert_eq!(focused_value.font_size, input_font_size);
         let engine = renderer.text_engine_mut();
-        let metrics = if dark {
+        let metrics = {
             assert_eq!(focused_value.binding.as_ref().map(face_id), Some(face_id(&regular)));
             engine.metrics_bound_text(input_font_size, &regular).unwrap()
-        } else {
-            engine.font_metrics(input_font_size)
         };
         let expected = combo_rect.y + compute_control_text_baseline_y(combo_rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset)
             - metrics.ascent;

@@ -1131,7 +1131,7 @@ mod tests {
                     let mut ink = Vec::new();
                     captions(&frame.scene_root, &mut ink);
                     let title = ink.iter().find(|(s, _)| s == "Tree").unwrap().1;
-                    let (step, padding) = if theme.is_dark() { (18.0, 8.0) } else { (20.0, theme.geometry.text_field.padding_x) };
+                    let (step, padding) = (theme.tree_indent_step(20.0), theme.data_view_text_padding());
                     assert_eq!(title, tree_label_inset(row_height, step));
                     assert_eq!(ink.iter().find(|(s, _)| s == "Value").unwrap().1, 170.0 + padding);
                     if offset == 0.0 {
@@ -1358,11 +1358,7 @@ impl Widget for TreeView {
         drop(core);
 
         let title_style = theme.data_view_title_style();
-        let header_text_color = if title_style.is_some() {
-            theme.data_view_title_ink()
-        } else {
-            theme.colors.typography.secondary
-        };
+        let header_text_color = if title_style.is_some() { theme.data_view_title_ink() } else { theme.colors.typography.secondary };
         let separator_color = theme.colors.borders.default;
 
         // Clip header content (matches ListView header clip).
@@ -1395,7 +1391,7 @@ impl Widget for TreeView {
             if let Some(title) = title {
                 let styled = shape_stock_data_caption(cx.text_engine, title, title_style.as_ref());
                 let (run, text_y) = match styled {
-                    Some(run) if theme.is_dark() => {
+                    Some(run) => {
                         let y = rect.y
                             + crate::core::text_engine::compute_control_text_baseline_y(header_h, run.ascent, run.descent, theme.typography.baseline_offset)
                             - run.ascent;

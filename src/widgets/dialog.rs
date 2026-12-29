@@ -237,7 +237,6 @@ impl Widget for DialogWidget {
             modal_frame::CARD_WIDTH + 2.0 * modal_frame::VIEWPORT_MARGIN
         };
 
-        let desktop = cx.theme.is_dark();
         let font_size = cx.theme.typography.font_size;
         let body_font = cx.theme.ui_body(font_size);
         let heading_font = modal_frame::heading_font(cx.theme);
@@ -248,19 +247,17 @@ impl Widget for DialogWidget {
             .split('\n')
             .map(|line| body_font.measure(cx.text_engine, line).0)
             .fold(0.0, f32::max);
-        let heading_width = if desktop {
+        let heading_width = {
             self.config
                 .title
                 .split('\n')
                 .map(|line| heading_font.measure(cx.text_engine, line).0)
                 .fold(0.0, f32::max)
-        } else {
-            heading_font.measure(cx.text_engine, &self.config.title).0
         } + if self.presentation.icon.is_some() { 30.0 } else { 0.0 };
 
         let natural_sizes: Vec<_> = children.iter().map(|&child| cx.layout_child(child, Constraints::unbounded())).collect();
         let footer_width = natural_sizes.iter().map(|size| size.width).sum::<f32>() + BUTTON_GAP * children.len().saturating_sub(1) as f32;
-        let chrome_padding = if desktop { modal_frame::DESKTOP_CHROME_INSET } else { modal_frame::CARD_PADDING };
+        let chrome_padding = { modal_frame::DESKTOP_CHROME_INSET };
         let desired_width = (body_width + 2.0 * modal_frame::CARD_PADDING)
             .max(heading_width.max(footer_width) + 2.0 * chrome_padding)
             .clamp(280.0, modal_frame::CARD_WIDTH);
@@ -297,7 +294,7 @@ impl Widget for DialogWidget {
         }
 
         let rows_height = rows.iter().map(|row| row.3).sum::<f32>() + BUTTON_GAP * rows.len().saturating_sub(1) as f32;
-        let stock_bar = desktop && !rows.is_empty();
+        let stock_bar = !rows.is_empty();
         let footer_height = if stock_bar { (rows_height + 14.0).max(40.0) } else { rows_height };
         let body_offset = metrics.heading_top(cx.theme) + heading.height + if body_lines.is_empty() { 0.0 } else { CONTENT_GAP };
         let footer_gap = if rows.is_empty() { 0.0 } else { modal_frame::FOOTER_GAP };
@@ -352,7 +349,7 @@ impl Widget for DialogWidget {
         if let Some(bar) = self.action_bar.get() {
             let edge = cx.one_px();
             let band = RectF::new(bar.x + rect.x + edge, bar.y + rect.y, (bar.width - 2.0 * edge).max(0.0), (bar.height - edge).max(0.0));
-            let fill = cx.theme.desktop_toolbar_fill().unwrap_or(cx.theme.colors.surfaces.chrome);
+            let fill = cx.theme.desktop_action_bar_fill().unwrap_or(cx.theme.colors.surfaces.chrome);
             cx.scene.push_rect(band, fill, 8, None);
             cx.scene
                 .push_rect(RectF::new(band.x, band.y, band.width, edge.min(band.height)), cx.theme.colors.borders.default, 9, None);
@@ -1199,7 +1196,7 @@ mod tests {
             harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
 
             let chrome = harness.local_fragment(owner).unwrap();
-            let heading = if theme.is_dark() {
+            let heading = {
                 assert!(
                     chrome
                         .iter()
@@ -1220,7 +1217,7 @@ mod tests {
                 assert!(
                     chrome
                         .iter()
-                        .any(|node| matches!(node, SceneNode::Rect(rect) if rect.z_index == 8 && rect.color == Color::from_hex(0x222325).into()))
+                        .any(|node| matches!(node, SceneNode::Rect(rect) if rect.z_index == 8 && rect.color == Color::from_hex(if theme.is_dark() { 0x222325 } else { 0xd8d8d8 }).into()))
                 );
                 chrome
                     .iter()
@@ -1229,15 +1226,6 @@ mod tests {
                         _ => None,
                     })
                     .unwrap()
-            } else {
-                assert!(
-                    chrome
-                        .iter()
-                        .any(|node| matches!(node, SceneNode::GradientRect(rect) if rect.z_index == 2 && rect.radius == 4.0))
-                );
-                assert!(chrome.iter().any(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 3)));
-                assert!(chrome.iter().any(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 4)));
-                chrome.as_ref()
             };
             assert!(heading.iter().any(|node| matches!(node, SceneNode::Path(path) if path.z_index == 5)));
             assert!(

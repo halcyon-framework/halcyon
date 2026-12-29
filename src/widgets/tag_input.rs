@@ -1644,7 +1644,7 @@ impl Widget for TagInput {
 
         let (affordance_body, affordance_radius, foreground_cue) = if let Some(geometry) = joined {
             let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
-            let edge = if standalone && t.is_dark() && t.ordinary_control_focus() && t.has_input_surface_recipe(&style) {
+            let edge = if standalone && t.ordinary_control_focus() && t.has_input_surface_recipe(&style) {
                 crate::widgets::text_field::graphite_input_edge(cx, geometry.control.width.min(geometry.control.height))
             } else if cx.has_capture() || cx.has_focus_cue() {
                 (style.chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
@@ -1935,7 +1935,7 @@ impl Widget for TagInput {
 
                         // Ghost completion (muted suffix after typed text)
                         if let Some(ref ghost) = self.ghost_completion {
-                            let input_font = if t.is_dark() { t.ui_body(t.typography.input_font_size) } else { font };
+                            let input_font = t.ui_body(t.typography.input_font_size);
                             let input_width = if input_text.is_empty() { 0.0 } else { input_font.shape(cx.text_engine, input_text).width };
                             let ghost_run = input_font.shape(cx.text_engine, ghost);
                             let ghost_x = tf_start + text_padding + input_width;
@@ -2156,7 +2156,7 @@ impl Widget for TagInput {
         let popup_chrome_layer = POPUP_TEXT_LAYER + if checked_fill.is_some() { 5 } else { 1 };
         let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
         let geometry = hit_geometry.snapped(cx.scale_factor);
-        let edge = if standalone && t.is_dark() && t.ordinary_control_focus() && t.has_input_surface_recipe(&style) {
+        let edge = if standalone && t.ordinary_control_focus() && t.has_input_surface_recipe(&style) {
             crate::widgets::text_field::graphite_input_edge(cx, geometry.control.width.min(geometry.control.height))
         } else if cx.has_capture() || cx.has_focus_cue() {
             (style.chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
@@ -2198,7 +2198,9 @@ impl Widget for TagInput {
 
                 match &self.popup_rows[display_idx] {
                     PopupRow::GroupHeader(group_name) => {
-                        let run = t.ui_text(font.size, crate::platform::font_manager::DesktopFont::SemiBold).shape(cx.text_engine, group_name);
+                        let run = t
+                            .ui_text(font.size, crate::platform::font_manager::DesktopFont::SemiBold)
+                            .shape(cx.text_engine, group_name);
                         let text_x = popup_rect.x + text_padding;
                         let text_y = row_y
                             + crate::core::text_engine::compute_control_text_baseline_y(ROW_HEIGHT, run.ascent, run.descent, t.typography.baseline_offset)
@@ -2291,7 +2293,7 @@ impl Widget for TagInput {
 
                         if checked {
                             if let Some(icon) = cx.icon_registry.get(IconId::CHECK) {
-                                let mark_color = if checked_fill.is_some() && t.is_dark() {
+                                let mark_color = if checked_fill.is_some() {
                                     if enabled { Color::WHITE } else { t.checkbox_disabled_mark() }
                                 } else {
                                     t.colors.typography.inverse

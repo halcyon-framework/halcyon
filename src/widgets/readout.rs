@@ -81,7 +81,7 @@ impl ReadoutTypography {
 
     fn for_theme(text_engine: &mut dyn TextEngine, theme: &Theme) -> Self {
         let mut typography = Self::from_base_font_size(theme.typography.font_size);
-        typography.desktop = theme.is_dark();
+        typography.desktop = true;
         let metrics = typography.label_font().metrics(text_engine);
         typography.label_line_height = metrics.line_height.ceil().max(typography.label_line_height);
         typography
@@ -709,7 +709,7 @@ impl WidgetDowncast for ReadoutTable {
 
 impl Widget for ReadoutTable {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        self.header_font = if cx.theme.is_dark() { cx.theme.ui_value(12.0) } else { UiText::new(10.5, None) };
+        self.header_font = cx.theme.ui_value(12.0);
         self.cell_font = cx.theme.ui_body(12.0);
         let height = 24.0 + self.rows.len() as f32 * 22.0 + 2.0;
         self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), height);

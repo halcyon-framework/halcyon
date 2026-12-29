@@ -268,3 +268,9 @@ text, typed output and error projection semantics. The feedback object
 remains solely a display message. Do not infer input validity, availability
 or pending changes from its content. A full-width labelled row can use
 ordinary explicit composition under HAL-012 without changing this API.
+
+### 7.5 Stock Light spacing (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+The stock desktop field, caption and message layout in §7.4 applies
+identically to Light. Explicit composition inputs remain authoritative.

@@ -155,14 +155,16 @@ operation is `TextEngine::resolve_text_style`. Ordinary Label layout and
 paint currently expect that resolution to succeed, so the constructor
 alone does not provide a recoverable path for an unavailable family.
 
-Stock Dark UI roles use bundled IBM Plex. Ordinary copy uses Sans Regular.
+Stock Light and Dark UI roles use the same bundled IBM Plex bindings.
+Ordinary copy uses Sans Regular.
 Buttons, numeric values and column captions use Medium. Active emphasis
 uses SemiBold, status-grid error values use Bold, and Console uses Mono
 Regular. Native and web startup admit the same faces. The bindings govern
 measurement and paint. Text editors keep the resolved face and cluster map for
 selection and caret placement. The existing font paths cover text the stock
-face cannot render. Light and explicit application styles retain their own
-font selection, including an explicit empty `TextStyle` family.
+face cannot render. A palette switch alone does not change font metrics or
+replace an editor. Explicit application styles retain their own font
+selection, including an explicit empty `TextStyle` family.
 
 The unstyled text engine still uses its existing default family. An upright
 Medium request through the empty `TextStyle` family may use a genuine weight-500

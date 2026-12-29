@@ -561,3 +561,9 @@ data is not a pending user modification. An application can present its
 own domain alarm or pending state through existing supported presentation
 paths. No guessed diagnostics, new data-source fields or erosion of Bool,
 choice, DateTime, capture or read-only behavior.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+Apply the same integrated boundaries, body and editor state rules from
+§25 in Light. Keep the independent consumer-specific seam contract.

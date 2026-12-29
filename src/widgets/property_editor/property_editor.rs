@@ -575,11 +575,7 @@ impl Widget for PropertyEditor {
         // Match value-editor horizontal text insets.
         let text_padding = theme.data_view_text_padding();
         let title_style = theme.data_view_title_style();
-        let header_text_color = if title_style.is_some() {
-            theme.data_view_title_ink()
-        } else {
-            theme.colors.typography.secondary
-        };
+        let header_text_color = if title_style.is_some() { theme.data_view_title_ink() } else { theme.colors.typography.secondary };
         let header_text_layer = if bands.is_some() { LAYER_CONTENT + 2 } else { LAYER_CONTENT };
         let separator_color = theme.colors.borders.default;
 
@@ -621,7 +617,7 @@ impl Widget for PropertyEditor {
                 // SPEC-HAL-092 §8A: canonical baseline placement. Header
                 // height differs from row height but the rule is the same
                 // — use ascent+descent, not run.height.
-                let metrics = if theme.is_dark() { run.metrics() } else { cx.text_engine.font_metrics(font_size) };
+                let metrics = run.metrics();
                 let baseline_y = rect.y + compute_control_text_baseline_y(header_h, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                 let text_y = baseline_y - if title_style.is_some() { run.ascent } else { metrics.ascent };
                 let text_x = visual_x + text_padding;

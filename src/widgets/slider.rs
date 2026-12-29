@@ -95,7 +95,7 @@ impl NumericHover {
 pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, z: ZIndex) {
     let colors = &cx.theme.colors;
 
-    if cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some() {
+    if cx.theme.slider_track_recipe().is_some() {
         cx.scene.push_rect(rect, cx.theme.desktop_separator(), z, cx.scene_key);
         if rect.width > 2.0 && rect.height > 2.0 {
             cx.scene.push_rect(rect.expand(-1.0), cx.theme.inactive_track_color(), z + 1, None);
@@ -154,7 +154,7 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
 
 /// Paint a Track extent inside the existing centerline mapping.
 pub(super) fn paint_track_extent(cx: &mut PaintContext, rect: RectF, radius: f32, color: Color, disabled: bool, z: ZIndex) {
-    if cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some() {
+    if cx.theme.slider_track_recipe().is_some() {
         let inner = rect.expand(-1.0);
         if inner.width > 0.0 && inner.height > 0.0 {
             cx.scene.push_rect(inner, color, z, None);
@@ -227,44 +227,26 @@ pub(super) fn paint_stock_track_thumb(
     disabled: bool,
     shadow_layer: ZIndex,
 ) {
-    if cx.theme.is_dark() {
-        let fill = if disabled {
-            cx.theme.disabled_control_ink()
-        } else {
-            recipe.thumb.lerp(recipe.thumb_hover, hover)
-        };
-        cx.scene.push_rect(rect, fill, shadow_layer + 1, None);
-        return;
-    }
-    if let Some((offset, blur, color)) = cx.theme.control_contact_shadow() {
-        cx.paint_drop_shadow_spread(rect, rect.height * 0.5, offset, 0.0, blur, color, shadow_layer);
-    }
-    let fill = recipe.thumb.lerp(recipe.thumb_hover, hover);
-    paint_track_thumb_with_edge(cx, rect, fill, recipe.thumb_edge, false, false, shadow_layer + 1);
+    let fill = if disabled {
+        cx.theme.disabled_control_ink()
+    } else {
+        recipe.thumb.lerp(recipe.thumb_hover, hover)
+    };
+    cx.scene.push_rect(rect, fill, shadow_layer + 1, None);
 }
 
 /// Paint the existing bounded stock authority mark within the supplied thumb.
 pub(super) fn paint_stock_track_indicator(cx: &mut PaintContext, thumb: RectF, recipe: crate::core::theme::SliderTrackRecipe, z: ZIndex) {
     let diameter = 4.0_f32.min(thumb.width.min(thumb.height) * 0.25);
-
     if diameter <= 0.0 {
         return;
     }
-
-    if cx.theme.is_dark() && cx.theme.ordinary_control_focus() {
-        // SPEC-HAL-012 INV-012-DESKTOP-STATE. Preserve the center mark and
-        // inset the current cue within the admitted paint silhouette.
+    if cx.theme.ordinary_control_focus() {
         cx.paint_control_focus(thumb, 0.0, f32::INFINITY, cx.has_capture(), z);
     }
     let center = thumb.center();
     let rect = RectF::new(center.x - diameter * 0.5, center.y - diameter * 0.5, diameter, diameter);
-    if cx.theme.is_dark() {
-        // The small square stays legible at 1x on the stock rectangular thumb.
-        cx.scene.push_rect(rect, recipe.thumb_indicator, z, None);
-    } else {
-        cx.scene
-            .push_rounded_rect(rect, recipe.thumb_indicator, RoundedCorners::uniform(diameter * 0.5), z, None);
-    }
+    cx.scene.push_rect(rect, recipe.thumb_indicator, z, None);
 }
 
 /// Paint shared round-thumb material with explicit fill/edge colors and state.
@@ -277,7 +259,7 @@ pub(super) fn paint_track_thumb_with_edge(cx: &mut PaintContext, rect: RectF, co
         return;
     }
 
-    let flat = cx.theme.is_dark() && cx.theme.slider_track_recipe().is_some_and(|recipe| recipe.thumb_edge == edge_color);
+    let flat = cx.theme.slider_track_recipe().is_some_and(|recipe| recipe.thumb_edge == edge_color);
     cx.scene.push_gradient_rect(
         rect,
         radius,
@@ -1168,7 +1150,7 @@ impl Slider {
         // each visible endpoint. Label/value placement retains the outer slot.
         // SPEC-HAL-012 INV-012-DESKTOP-CONTROLS. The new cue and paint
         // silhouette do not participate in this existing hit/center inset.
-        let cue_outset = if theme.is_dark() && theme.ordinary_control_focus() {
+        let cue_outset = if theme.ordinary_control_focus() {
             1.0 + 3.0 * one_px
         } else {
             Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px
@@ -1209,14 +1191,10 @@ impl Slider {
         }
 
         let hit_thumb = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_diameter_snapped, thumb_diameter_snapped);
-        let thumb_rect = if recipe.is_some() && cx.theme.is_dark() {
-            stock_thumb_rect(hit_thumb.center(), rect)
-        } else {
-            hit_thumb
-        };
+        let thumb_rect = if recipe.is_some() { stock_thumb_rect(hit_thumb.center(), rect) } else { hit_thumb };
         let thumb_color = if self.state.disabled { theme.colors.typography.muted } else { accent };
 
-        if let Some(recipe) = recipe.filter(|_| !self.state.disabled || theme.is_dark()) {
+        if let Some(recipe) = recipe {
             paint_stock_track_thumb(cx, thumb_rect, recipe, self.hover.value, self.state.disabled, 5);
         } else {
             paint_track_thumb(cx, thumb_rect, thumb_color, false, self.state.disabled, 5);
@@ -1480,6 +1458,10 @@ impl WidgetDowncast for Slider {
 }
 
 impl Widget for Slider {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.slider;
         self.layout_parts = None;

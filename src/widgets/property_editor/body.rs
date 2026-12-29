@@ -372,9 +372,7 @@ impl Widget for PropertyEditorBody {
                             }
                             cx.scene.push_gradient_rect(row_rect, 0.0, &gradient, LAYER_CONTENT - 1, None);
                         }
-                        if theme.is_dark() {
-                            crate::widgets::section_surfaces::paint_header_rim(cx, row_rect, recipe.header_highlight, LAYER_CONTENT);
-                        }
+                        crate::widgets::section_surfaces::paint_header_rim(cx, row_rect, recipe.header_highlight, LAYER_CONTENT);
                     } else {
                         let background = if is_section { list_colors.header_background } else { list_colors.subheader_background };
                         cx.scene.push_rect(row_rect, background, LAYER_CONTENT - 1, None);
@@ -395,7 +393,7 @@ impl Widget for PropertyEditorBody {
                         if max_w > 0.0 && !vr.label.is_empty() {
                             let run = shape_stock_data_caption(cx.text_engine, &vr.label, band_title_style.as_ref())
                                 .unwrap_or_else(|| theme.ui_body(font_size).shape(cx.text_engine, &vr.label));
-                            let metrics = if theme.is_dark() { run.metrics() } else { cx.text_engine.font_metrics(font_size) };
+                            let metrics = run.metrics();
                             let baseline_y =
                                 row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                             let ascent = if band_title_style.is_some() { run.ascent } else { metrics.ascent };
@@ -484,7 +482,7 @@ impl Widget for PropertyEditorBody {
                         let max_w = cell_clip_w - indent - TREE_CONTROL_WIDTH - tree_text_padding;
                         if max_w > 0.0 && !vr.label.is_empty() {
                             let run = theme.ui_body(font_size).shape(cx.text_engine, &vr.label);
-                            let metrics = if theme.is_dark() { run.metrics() } else { cx.text_engine.font_metrics(font_size) };
+                            let metrics = run.metrics();
                             let baseline_y =
                                 row_y + compute_control_text_baseline_y(row_height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
                             let text_y = baseline_y - metrics.ascent;

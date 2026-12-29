@@ -211,9 +211,9 @@ pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Opti
     if mechanical {
         let hover = if state.disabled { 0.0 } else { hover_t };
         let pressed = if state.active { 1.0 } else { 0.0 };
-        let checked = if theme.is_dark() && state.checked { 1.0 } else { 0.0 };
+        let checked = if state.checked { 1.0 } else { 0.0 };
         let mut recipe = theme.checkbox_recipe(checked, hover, pressed, state.disabled);
-        if !state.disabled && (!theme.is_dark() || (focused && !stock_focus)) {
+        if !state.disabled && focused && !stock_focus {
             recipe.edge = if state.active || (focused && !stock_focus) {
                 theme.colors.borders.focus
             } else {
@@ -293,6 +293,10 @@ impl WidgetDowncast for RadioButton {
 }
 
 impl Widget for RadioButton {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Height = control_height for consistent alignment with TextField/SpinBox/etc.
         let width = constraints.max_width;

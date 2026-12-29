@@ -47,17 +47,30 @@ impl Widget for ChromeBand {
         false
     }
 
-    fn layout(&mut self, cx: &mut LayoutContext, mut constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        if cx.theme.is_dark() {
-            constraints.min_height = constraints.min_height.max(self.height.min(constraints.max_height));
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+        let mut measured = Vec::with_capacity(children.len());
+        let mut content_height: f32 = 0.0;
+        let mut content_width: f32 = constraints.min_width;
+        let row_min_width = if constraints.max_width.is_finite() { constraints.max_width } else { constraints.min_width };
+        for &child in children {
+            let result = cx.layout_child_full(child, Constraints::new(row_min_width, constraints.max_width, 0.0, f32::INFINITY));
+            content_height += result.size.height;
+            content_width = content_width.max(result.size.width);
+            measured.push((child, result));
         }
-        self.body.layout(cx, constraints, children)
+        let size = constraints.constrain(halcyon::core::math::Size::new(content_width, self.height.max(content_height)));
+        let mut y = (size.height - content_height).max(0.0) * 0.5;
+        content_width = size.width;
+        for (child, result) in measured {
+            cx.set_child_rect(child, RectF::new(0.0, y, size.width, result.size.height));
+            y += result.size.height;
+            content_width = content_width.max(result.content_size.width);
+        }
+        LayoutResult::new(size, halcyon::core::math::Size::new(content_width, content_height.max(size.height)))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if cx.theme.is_dark() {
-            cx.scene.push_rect(rect, cx.theme.colors.surfaces.chrome, 0, cx.scene_key);
-        }
+        cx.scene.push_rect(rect, cx.theme.colors.surfaces.chrome, 0, cx.scene_key);
     }
 }
 
@@ -90,7 +103,7 @@ impl MountedChrome {
         let mut row = Flex::row()
             .with_spacing(10.0)
             .with_align_items(Alignment::Center)
-            .with_padding(EdgeInsets::new(3.0, 0.0, 3.0, 0.0));
+            .with_padding(EdgeInsets::new(3.0, 12.0, 3.0, 12.0));
         if wrap {
             row = row.with_wrap();
         }
@@ -133,7 +146,12 @@ impl MountedChrome {
             mount(tree, tip, widget(Label::new(update_rate)).capture()).expect("Showcase browser update-rate label")
         };
 
-        Self { tab_bar, update_rate, uptime: status.uptime, process: status.process }
+        Self {
+            tab_bar,
+            update_rate,
+            uptime: status.uptime,
+            process: status.process,
+        }
     }
 
     pub(super) fn tab_scroll_x(&self, tree: &WidgetTree) -> Option<f32> {

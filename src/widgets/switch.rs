@@ -18,7 +18,6 @@ use crate::{
     },
     model::form_binder::{BindingKey, ChangeWriter},
     utils::id::WidgetInternalId,
-    widgets::slider::paint_track_thumb_with_edge,
 };
 
 // ============================================================================
@@ -497,17 +496,14 @@ impl Switch {
 
     fn paint_stock_indicator(&self, cx: &mut PaintContext, track: RectF, recipe: SliderTrackRecipe) {
         let extent = track.width.min(track.height);
-
         if extent <= 0.0 || !extent.is_finite() {
             return;
         }
-
         let theme = cx.theme;
-        let radius = if theme.is_dark() { 2.0_f32.min(extent * 0.5) } else { extent * 0.5 };
+        let radius = 2.0_f32.min(extent * 0.5);
         let corners = RoundedCorners::uniform(radius);
-        let pixel = if theme.is_dark() { theme.geometry.switch.border_thickness } else { cx.one_px() };
+        let pixel = theme.geometry.switch.border_thickness;
         let (edge, face) = theme.switch_track_recipe(self.state.on, self.hover_t.clamp(0.0, 1.0), self.state.disabled);
-
         cx.scene.push_rounded_rect(track, edge, corners, LAYER_CONTENT, cx.scene_key);
         if extent > 2.0 * pixel {
             cx.scene.push_gradient_rect(
@@ -518,27 +514,16 @@ impl Switch {
                 None,
             );
         }
-
         if let Some(thumb) = self.rounded_thumb(cx, track) {
-            if theme.is_dark() {
-                let fill = if self.state.disabled { theme.disabled_control_ink() } else if self.state.on { crate::core::paint::Color::from_hex(0x1b1c1e) } else { recipe.thumb };
-                cx.scene.push_rect(thumb, fill, LAYER_CONTENT + 3, None);
-            } else {
             let fill = if self.state.disabled {
-                recipe.thumb.lerp(theme.colors.typography.muted, 0.2)
+                theme.disabled_control_ink()
+            } else if self.state.on {
+                theme.desktop_selector_mark()
             } else {
-                recipe.thumb.lerp(recipe.thumb_hover, self.hover_t.clamp(0.0, 1.0))
+                recipe.thumb
             };
-
-            cx.scene.begin_clip(track, Some(corners));
-            if let Some((offset, blur, color)) = theme.control_contact_shadow() {
-                cx.paint_drop_shadow_spread(thumb, thumb.height * 0.5, offset, 0.0, blur, color, LAYER_CONTENT + 2);
-            }
-            paint_track_thumb_with_edge(cx, thumb, fill, recipe.thumb_edge, self.state.active && !self.state.disabled, false, LAYER_CONTENT + 3);
-            cx.scene.end_clip();
-            }
+            cx.scene.push_rect(thumb, fill, LAYER_CONTENT + 3, None);
         }
-
         if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture() && theme.ordinary_control_focus() {
             cx.paint_control_focus(track, radius, f32::INFINITY, false, LAYER_CONTENT + 5);
         }
@@ -562,6 +547,10 @@ impl WidgetDowncast for Switch {
 }
 
 impl Widget for Switch {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.switch;
         let track_width = geom.track_width;

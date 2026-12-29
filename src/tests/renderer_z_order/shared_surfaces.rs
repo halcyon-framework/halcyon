@@ -813,7 +813,7 @@ fn workbench_data_surfaces_actual_metal() {
                 );
             }
             let expected = expected_color(theme.colors.list.row_background);
-            let tree_well = expected_color(if theme.is_dark() { crate::core::paint::Color::from_hex(0x17181a) } else { theme.colors.list.row_background });
+            let tree_well = expected_color(theme.colors.surfaces.content);
             let observed: Vec<_> = points.iter().map(|p| at(&before, width, 1.0, p.x, p.y)).collect();
             let corrected: Vec<_> = points.iter().map(|p| at(&reference, width, 1.0, p.x, p.y)).collect();
             eprintln!("workbench_data {name} points={points:?} ordinary={observed:?} ordered={corrected:?} expected={expected:?}");
@@ -959,12 +959,11 @@ fn tab_chrome_vertical_states_actual_metal() {
             }
         }
     }
-    fn corner_pixels(pixels: &[u8], scale: f32, face: RectF, first: bool, last: bool, selected_rule: bool) {
+    fn corner_pixels(pixels: &[u8], scale: f32, face: RectF, first: bool, last: bool, selected_rule: Option<[u8; 4]>) {
         let pixel = 1.0 / scale;
         let rule_left = at(pixels, 260, scale, face.x + 0.5 * pixel, face.center().y);
-        if selected_rule {
+        if let Some(ink) = selected_rule {
             let columns = (2.0 * scale).round() as u32;
-            let ink = [0xd5, 0xd8, 0xda, 0xff];
             for col in 0..columns {
                 let center = face.x + (col as f32 + 0.5) * pixel;
                 let actual = at(pixels, 260, scale, center, face.center().y);
@@ -983,7 +982,7 @@ fn tab_chrome_vertical_states_actual_metal() {
             let left = at(pixels, 260, scale, face.x + 0.5 / scale, y);
             let right = at(pixels, 260, scale, face.right() - 0.5 / scale, y);
             if rounded {
-                let straight = if selected_rule { rule_left } else { edge };
+                let straight = if selected_rule.is_some() { rule_left } else { edge };
                 assert!(distance(left, straight) > 3, "actual left corner cutout differs from the straight edge: {left:?} {straight:?}");
             } else {
                 assert!(left.iter().zip(edge).all(|(a, b)| a.abs_diff(b) <= 1), "internal left corner remains square");
@@ -1069,10 +1068,17 @@ fn tab_chrome_vertical_states_actual_metal() {
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
             let mut faces = Vec::new();
             outer_faces(&ready.scene_root, &mut faces);
-            let radius = if theme.is_dark() { 2.0 } else { 3.0 };
+            let radius = 2.0;
             assert_eq!(faces.iter().map(|(_, r)| *r).collect::<Vec<_>>(), vec![[radius, 0.0, 0.0, 0.0], [0.0; 4], [0.0, 0.0, radius, 0.0]]);
             for (index, (face, _)) in faces.iter().enumerate() {
-                corner_pixels(&pixels, scale, *face, index == 0, index == 2, theme.is_dark() && index == 0);
+                corner_pixels(
+                    &pixels,
+                    scale,
+                    *face,
+                    index == 0,
+                    index == 2,
+                    (index == 0).then_some(if theme.is_dark() { [0xd5, 0xd8, 0xda, 0xff] } else { [0x30, 0x35, 0x38, 0xff] }),
+                );
             }
             if scale == 1.0 {
                 save_pixels(&output, &pixels, &format!("vertical-{name}-states.ppm"));
@@ -1097,7 +1103,14 @@ fn tab_chrome_vertical_states_actual_metal() {
             outer_faces(&single_frame.scene_root, &mut faces);
             assert_eq!(faces.len(), 1);
             assert_eq!(faces[0].1, [radius, 0.0, radius, 0.0]);
-            corner_pixels(&single_pixels, scale, faces[0].0, true, true, theme.is_dark());
+            corner_pixels(
+                &single_pixels,
+                scale,
+                faces[0].0,
+                true,
+                true,
+                Some(if theme.is_dark() { [0xd5, 0xd8, 0xda, 0xff] } else { [0x30, 0x35, 0x38, 0xff] }),
+            );
             if scale == 1.0 {
                 save_pixels(&output, &single_pixels, &format!("vertical-{name}-single.ppm"));
             }
@@ -1188,7 +1201,7 @@ fn shared_surfaces_actual_tab_panel_full_partial_zero_resize_and_themes_gpu() {
             .unwrap();
             let card = frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
             let panel_owner = tree.widget_id_for_node(tree.resolve_widget(&panel).unwrap()).unwrap();
-            assert_eq!(has_shadow(&retained.local_fragment(panel_owner).unwrap()), !theme.is_dark(), "only Light casts the ordinary card shadow");
+            assert!(!has_shadow(&retained.local_fragment(panel_owner).unwrap()), "stock panels cast no shadow in either palette");
             let pixels = render(&mut renderer, &compositor, target, scale, &card);
             let span = tree
                 .read_widget(&bar, |control| control.selected_contact_span(rect(&tree, &bar), scale, theme.ordinary_tab_bar()))
@@ -1201,7 +1214,7 @@ fn shared_surfaces_actual_tab_panel_full_partial_zero_resize_and_themes_gpu() {
                 at(&pixels, 360, scale, x, p.y + 16.0),
                 "actual elevated Panel contact fill, without its former top shadow/border"
             );
-            let separator_y = if theme.is_dark() { p.y + 30.0 - 0.5 / scale } else { p.y + theme.borders.b1 + theme.typography.font_size + 8.0 };
+            let separator_y = p.y + 30.0 - 0.5 / scale;
             assert_ne!(
                 at(&pixels, 360, scale, x, separator_y),
                 at(&pixels, 360, scale, x, p.y + 16.0),
@@ -1587,13 +1600,11 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
     fn check_caption(renderer: &mut WgpuRenderer, caption: &TextNode, cell: RectF, theme: &Theme, active: bool) {
         let size = theme.typography.font_size;
         let engine = renderer.text_engine_mut();
-        let shaped = if theme.is_dark() {
+        let shaped = {
             let role = if active { DesktopFont::SemiBold } else { DesktopFont::Regular };
             let catalog = engine.font_face_catalog().unwrap();
             let binding = catalog.desktop_binding(role, Default::default()).unwrap();
             engine.shape_bound_text(&caption.text, size, &binding).unwrap()
-        } else {
-            engine.shape(&caption.text, size)
         };
         assert_eq!(caption.font_size, size);
         assert!(caption.binding == shaped.binding, "resolved tab face for {:?}, active={active}", caption.text);
@@ -1643,7 +1654,9 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             let selected = captions.iter().find(|value| value.text == "Gauges").unwrap();
             let binding = selected.binding.as_ref().unwrap();
             let tab_cells = [TabId(1), TabId(2), TabId(3)].map(|id| {
-                tree.read_widget(&bar, |bar| bar.primary_rect(id).unwrap()).unwrap().translate(geometry[0].x, geometry[0].y)
+                tree.read_widget(&bar, |bar| bar.primary_rect(id).unwrap())
+                    .unwrap()
+                    .translate(geometry[0].x, geometry[0].y)
             });
             let cell_for = |name: &str| match name {
                 "Property Editor" => tab_cells[0],
@@ -1668,15 +1681,13 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             assert_eq!(cues.len(), 1, "ordinary focus cue remains available");
             let pixel = 1.0 / scale;
             let (cue, stroke) = cues[0];
-            if theme.is_dark() {
+            {
                 assert_eq!(stroke, theme.focus_ring.focused_width);
                 let inside = cue.expand(-stroke);
                 assert!(inside.x <= caption.x && inside.right() >= caption.right());
                 assert!(inside.y <= caption.y && inside.bottom() >= caption.bottom(), "caption clears the entire perimeter: {inside:?} {caption:?}");
-            } else {
-                assert!(!cue.intersects(&caption), "ordinary caption preserves caption/cue clearance");
             }
-            let rows = ((if theme.is_dark() { 2.0 } else { 3.0 }) * scale).round() as u32;
+            let rows = (({ 2.0 }) * scale).round() as u32;
             let stripe = RectF::new(face.x, face.y, face.width, rows as f32 * pixel);
             assert!(stripe.bottom() < caption.y, "stripe clears the measured caption: {stripe:?}, {caption:?}");
             assert!(!stripe.intersects(&cue));
@@ -1700,7 +1711,7 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
                 })
                 .expect("one snapped stripe across the selected face");
             assert_eq!(cap.rect, face);
-            let stripe_ink = if theme.is_dark() { theme.desktop_selection_ink() } else { theme.colors.accents.primary };
+            let stripe_ink = { theme.desktop_selection_ink() };
             assert_eq!(cap.color, stripe_ink.into());
             assert!(
                 interiors
@@ -1789,15 +1800,20 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             for before in &captions {
                 let after = changed_captions.iter().find(|value| value.text == before.text).unwrap();
                 check_caption(&mut renderer, after, cell_for(&after.text), &theme, after.text == "Property Editor");
-                if theme.is_dark() && matches!(after.text.as_str(), "Property Editor" | "Gauges") {
+                if matches!(after.text.as_str(), "Property Editor" | "Gauges") {
                     assert!(before.binding != after.binding, "selection switches the face inside the settled cell");
                 } else {
                     same_caption(&mut renderer, before, after);
                 }
             }
-            assert_eq!(tab_cells, [TabId(1), TabId(2), TabId(3)].map(|id| {
-                tree.read_widget(&bar, |bar| bar.primary_rect(id).unwrap()).unwrap().translate(geometry[0].x, geometry[0].y)
-            }));
+            assert_eq!(
+                tab_cells,
+                [TabId(1), TabId(2), TabId(3)].map(|id| {
+                    tree.read_widget(&bar, |bar| bar.primary_rect(id).unwrap())
+                        .unwrap()
+                        .translate(geometry[0].x, geometry[0].y)
+                })
+            );
             let editor_x = captions.iter().find(|value| value.text == "Property Editor").unwrap().position.x;
             let y = stripe.center().y;
             assert!(distance(at(&pixels, 360, scale, editor_x, y), accent) > 3);

@@ -623,7 +623,7 @@ fn desktop_data_listview_keeps_provider_and_expansion_geometry_on_one_mount() {
         (Theme::dark(), 26.0, 24.0),
         (Theme::dark_with_density(DensityMode::Comfortable), 30.0, 28.0),
         (Theme::dark_with_density(DensityMode::Intermediate30), 24.0, 24.0),
-        (Theme::light(), 24.0, 24.0),
+        (Theme::light(), 26.0, 24.0),
     ] {
         list.tree.invalidate_theme(root, &previous, &next);
         list.compose_with_theme(&next);
@@ -665,7 +665,7 @@ fn desktop_data_listview_keeps_provider_and_expansion_geometry_on_one_mount() {
     assert!(displayed_extra > 0.0 && displayed_extra < 200.0);
     let body_height = list.tree.get_content_size(list.body).unwrap().height;
     assert_eq!(body_height, 24.0 * (ROW_COUNT - 1) as f32 + displayed_extra);
-    assert_eq!(list.list().natural_height(), 24.0 + body_height + footer_height);
+    assert_eq!(list.list().natural_height(), 26.0 + body_height + footer_height);
 }
 
 #[test]

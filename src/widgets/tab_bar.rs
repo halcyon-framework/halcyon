@@ -16,7 +16,6 @@ use crate::{
         layout::{Axis, Constraints, LayoutResult},
         math::{RectF, Size, snap_to_physical},
         paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners},
-        paragraph::TextStyle,
         theme::TabBarRecipe,
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::{
@@ -25,7 +24,6 @@ use crate::{
         },
     },
     model::tab_bar::{TabBarSink, TabReorderRequest, TabReorderSink},
-    platform::font_manager::FontWeight,
     utils::id::WidgetInternalId,
 };
 use std::cell::RefCell;
@@ -33,7 +31,7 @@ use std::cell::RefCell;
 /// Returns the existing physical-grid face inset for this scale and selected relief.
 fn face_inset(face: RectF, scale: f32, active: bool) -> f32 {
     let pixel = 1.0 / scale;
-    let bevel = snap_to_physical(1.5, scale).max(pixel);
+    let bevel = pixel;
     if active && face.width.min(face.height) > 2.0 * (pixel + bevel) { pixel + bevel } else { pixel }
 }
 
@@ -53,8 +51,7 @@ fn paint_tab_face(
         return;
     }
 
-    let desktop = cx.theme.is_dark();
-    let radius = if desktop { 2.0_f32 } else { 3.0_f32 }.min(extent * 0.5);
+    let radius = { 2.0_f32 }.min(extent * 0.5);
     let layer = base + 2;
     let pixel = cx.one_px();
     let bounds_at = |inset: f32| {
@@ -69,7 +66,7 @@ fn paint_tab_face(
     if let Some(contact) = contact.filter(|c| active && c.joined.iter().next().is_some()) {
         // The selection stripe follows the face's rounded top. Below it the
         // panel surface runs between the one-pixel sides to the open join.
-        let crown = snap_to_physical(if desktop { 2.0 } else { 3.0 }, cx.scale_factor).max(pixel).min(face.height);
+        let crown = snap_to_physical(2.0, cx.scale_factor).max(pixel).min(face.height);
         let stripe = RectF::new(face.x, face.y, face.width, crown);
         cx.scene.begin_clip(face, Some(corners_at(0.0)));
         cx.scene.push_rect(face, cx.theme.colors.borders.strong, layer, None);
@@ -77,7 +74,7 @@ fn paint_tab_face(
         // Clip the rounded face to the stripe so its straight top stays
         // opaque and the cut below the two upper corners stays square.
         cx.scene.begin_clip(stripe, None);
-        let selection = if desktop { cx.theme.desktop_selection_ink() } else { cx.theme.colors.accents.primary };
+        let selection = { cx.theme.desktop_selection_ink() };
         cx.scene.push_rounded_rect(face, selection, RoundedCorners::uniform(radius), layer + 1, None);
         cx.scene.end_clip();
         let bounds = RectF::new(face.x + pixel, face.y + crown, face.width - 2.0 * pixel, face.height - crown);
@@ -110,25 +107,17 @@ fn paint_tab_face(
     cx.scene.push_rect(face, surface.edge, layer, None);
     cx.scene.end_clip();
 
-    let graphite = cx.theme.is_dark();
-    let bevel_width = if graphite { pixel } else { snap_to_physical(1.5, cx.scale_factor).max(pixel) };
-    let has_bevel = recipe.selected_relief
-        && if graphite {
-            active && extent > 4.0 * pixel
-        } else {
-            face_inset(face, cx.scale_factor, active) > pixel
-        };
+    let bevel_width = { pixel };
+    let has_bevel = recipe.selected_relief && face_inset(face, cx.scale_factor, active) > pixel;
     let (face_inset, face_layer) = if has_bevel {
         let bevel = bounds_at(pixel);
         // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Re-clipping the bevel on
         // its own edge attenuates its only physical pixel. Clip the contour.
-        if graphite {
+        {
             cx.scene.begin_clip(face, Some(corners_at(0.0)));
-        } else {
-            cx.scene.begin_clip(bevel, Some(corners_at(pixel)));
         }
         cx.scene.push_gradient_rect(bevel, 0.0, &recipe.selected_bevel, layer + 1, None);
-        let upper_light = RectF::new(bevel.x, bevel.y, bevel.width, if graphite { pixel } else { 2.0 * bevel_width });
+        let upper_light = RectF::new(bevel.x, bevel.y, bevel.width, pixel);
         cx.scene.push_gradient_rect(upper_light, 0.0, &recipe.selected_upper_light, layer + 2, None);
         cx.scene.end_clip();
         (pixel + bevel_width, layer + 3)
@@ -143,7 +132,7 @@ fn paint_tab_face(
         cx.scene.end_clip();
     }
 
-    if desktop && active {
+    if active {
         let height = snap_to_physical(2.0, cx.scale_factor).min(face.height);
         // The contour owns the rounded corners. Clip along only the stripe
         // so the straight first pixel does not also get the contour mask.
@@ -153,7 +142,7 @@ fn paint_tab_face(
         cx.scene.end_clip();
     }
 
-    if let Some(on_right) = active_neighbor_on_right.filter(|_| recipe.selected_relief && !graphite) {
+    if let Some(on_right) = active_neighbor_on_right.filter(|_| recipe.selected_relief) {
         // The selected face casts a short contact shade onto the neighboring
         // face. The rail and the selected face keep their original bounds.
         let width = snap_to_physical(2.0, cx.scale_factor).max(pixel).min(face.width);
@@ -180,7 +169,7 @@ fn paint_vertical_tab_face(
     }
 
     let pixel = cx.one_px();
-    let radius = if cx.theme.is_dark() { 2.0_f32 } else { 3.0_f32 }.min(face.width * 0.5).min(face.height * 0.5);
+    let radius = { 2.0_f32 }.min(face.width * 0.5).min(face.height * 0.5);
     let corners =
         |inset: f32| RoundedCorners::new(if first { (radius - inset).max(0.0) } else { 0.0 }, 0.0, if last { (radius - inset).max(0.0) } else { 0.0 }, 0.0);
     // Each shared row boundary belongs to its following row, exactly once.
@@ -189,22 +178,15 @@ fn paint_vertical_tab_face(
     cx.scene.push_rect(face, surface.edge, LAYER_CONTENT + 2, None);
     cx.scene.end_clip();
 
-    let bevel = if cx.theme.is_dark() { pixel } else { snap_to_physical(1.5, cx.scale_factor).max(pixel) };
+    let bevel = { pixel };
     let inset = if recipe.selected_relief && active && face.width.min(face.height) > 2.0 * (pixel + bevel) {
         let inner = bounds(pixel);
-        if cx.theme.is_dark() {
+        {
             cx.scene.begin_clip(face, Some(corners(0.0)));
-        } else {
-            cx.scene.begin_clip(inner, Some(corners(pixel)));
         }
         cx.scene.push_gradient_rect(inner, 0.0, &recipe.selected_bevel, LAYER_CONTENT + 3, None);
-        cx.scene.push_gradient_rect(
-            RectF::new(inner.x, inner.y, inner.width, if cx.theme.is_dark() { pixel } else { (2.0 * bevel).min(inner.height) }),
-            0.0,
-            &recipe.selected_upper_light,
-            LAYER_CONTENT + 4,
-            None,
-        );
+        cx.scene
+            .push_gradient_rect(RectF::new(inner.x, inner.y, inner.width, pixel), 0.0, &recipe.selected_upper_light, LAYER_CONTENT + 4, None);
         cx.scene.end_clip();
         pixel + bevel
     } else {
@@ -217,7 +199,7 @@ fn paint_vertical_tab_face(
         cx.scene.push_gradient_rect(inner, 0.0, &surface.face, LAYER_CONTENT + 5, None);
         cx.scene.end_clip();
     }
-    if cx.theme.is_dark() && active {
+    if active {
         let width = snap_to_physical(2.0, cx.scale_factor).max(pixel).min(face.width);
         cx.scene.begin_clip(RectF::new(face.x, face.y, width, face.height), None);
         cx.scene
@@ -1152,13 +1134,13 @@ impl TabBar {
                 let mut focus_face = if self.composed { face.intersection(&primary).unwrap_or_default() } else { face };
                 let pixel = cx.one_px();
                 let selected_rule = snap_to_physical(2.0, cx.scale_factor).max(pixel);
-                if mechanical && is_active && cx.theme.is_dark() && self.axis == Axis::Vertical {
+                if mechanical && is_active && self.axis == Axis::Vertical {
                     // Keep the focus perimeter and its fallback mark off the leading rule.
                     let inset = selected_rule.min(focus_face.width);
                     focus_face.x += inset;
                     focus_face.width -= inset;
                 }
-                let desktop_cue = (mechanical && cx.theme.is_dark() && cx.theme.ordinary_control_focus()).then(|| {
+                let desktop_cue = (mechanical && cx.theme.ordinary_control_focus()).then(|| {
                     // SPEC-HAL-012 INV-012-DESKTOP-STATE. Reserve the shared
                     // rail, selection stripe and actual shaped caption.
                     let top = if is_active && self.axis == Axis::Horizontal { selected_rule } else { pixel };
@@ -1201,15 +1183,8 @@ impl TabBar {
 
 impl Widget for TabBar {
     fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
-        let metrics = |theme: &crate::core::theme::Theme| {
-            (
-                theme.ui_body(theme.typography.font_size),
-                theme.tab_padding_x(),
-                theme.tab_height(),
-                theme.spacing.xxs,
-                !theme.is_dark() && theme.ordinary_tab_bar(),
-            )
-        };
+        let metrics =
+            |theme: &crate::core::theme::Theme| (theme.ui_body(theme.typography.font_size), theme.tab_padding_x(), theme.tab_height(), theme.spacing.xxs);
         metrics(previous) != metrics(next)
     }
 
@@ -1290,14 +1265,8 @@ impl Widget for TabBar {
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.tab_padding_x();
         let mut height = cx.theme.tab_height();
-        let medium = TextStyle {
-            font_size,
-            weight: FontWeight::Medium,
-            ..TextStyle::default()
-        };
         let body = cx.theme.ui_body(font_size);
         let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
-        let light_style = (!cx.theme.is_dark() && cx.theme.ordinary_tab_bar()).then_some(medium);
 
         self.tab_rects.clear();
         self.primary_rects.clear();
@@ -1307,9 +1276,9 @@ impl Widget for TabBar {
         for entry in &self.tabs {
             let run = body.shape(cx.text_engine, &entry.label);
             // Reserve both genuine weights before selection changes.
-            let (width, text_height) = if active.font.is_some() || light_style.is_some() {
+            let (width, text_height) = if active.font.is_some() {
                 active
-                    .shape_styled(cx.text_engine, &entry.label, light_style.as_ref())
+                    .shape_styled(cx.text_engine, &entry.label, None)
                     .map_or((run.width, run.height), |selected| (run.width.max(selected.width), run.height.max(selected.height)))
             } else {
                 (run.width, run.height)
@@ -1402,13 +1371,8 @@ impl Widget for TabBar {
         let contact = if self.axis == Axis::Horizontal { *self.surface_contact.borrow() } else { None };
         if let (Some(recipe), Some(contact)) = (&mut recipe, contact) {
             if contact.joined.iter().next().is_some() {
-                if cx.theme.is_dark() {
-                    // Carry the joined fill across the flat stock face, including
-                    // the upper stop (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
-                    for stop in &mut recipe.selected.face.stops {
-                        stop.color = contact.fill;
-                    }
-                } else if let Some(stop) = recipe.selected.face.stops.last_mut() {
+                // A joined stock face uses the contact fill at every stop.
+                for stop in &mut recipe.selected.face.stops {
                     stop.color = contact.fill;
                 }
             }
@@ -1455,7 +1419,7 @@ impl Widget for TabBar {
         if let Some(source) = source {
             let moved = rect.translate(self.reorder_offset(source), 0.0);
             let face = self.displayed_face(source, moved, cx.scale_factor, mechanical);
-            if !mechanical || !cx.theme.is_dark() {
+            if !mechanical {
                 let shadow = RectF::new(face.x - 2.0, face.y + 3.0, face.width + 4.0, face.height + 2.0);
                 cx.scene.push_rect(shadow, cx.theme.colors.surfaces.base0.with_alpha(0.35), 23, None);
             }
@@ -1953,7 +1917,7 @@ mod tests {
             assert_eq!(bar.content_width, natural.height);
             let mut nodes = Vec::new();
             walk(&frame.scene_root, &mut nodes);
-            let radius = if theme.is_dark() { 2.0 } else { 3.0 };
+            let radius = 2.0;
             if let Some(recipe) = theme.tab_bar_recipe() {
                 assert_eq!(
                     outer_corners(&nodes),
@@ -1963,13 +1927,13 @@ mod tests {
                 for gradient in [&recipe.selected.face, &recipe.hovered.face, &recipe.inactive.face] {
                     assert!(nodes.iter().any(|n| matches!(n, SceneNode::GradientRect(g) if &g.gradient == gradient)));
                 }
-                assert_eq!(recipe.selected_relief, !theme.is_dark());
+                assert!(!recipe.selected_relief);
                 assert_eq!(
                     nodes
                         .iter()
                         .any(|n| matches!(n, SceneNode::GradientRect(g) if g.gradient == recipe.selected_bevel)),
                     recipe.selected_relief,
-                    "stock Dark omits the selected bevel while Light retains it"
+                    "both stock palettes omit the selected bevel"
                 );
             } else {
                 assert!(
@@ -1983,7 +1947,7 @@ mod tests {
                 .filter_map(|n| if let SceneNode::Text(t) = n { Some((t.text.clone(), t.position, t.font_size)) } else { None })
                 .collect();
             assert_eq!(captions.len(), 3);
-            let padding = if theme.is_dark() { 14.0 } else { theme.geometry.button.padding_x };
+            let padding = 14.0;
             assert!(captions.iter().all(|(_, p, _)| p.x == padding));
             assert!(
                 nodes
@@ -1998,10 +1962,12 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            let [(mark, border, ink)] = marks.as_slice() else { panic!("one bounded focus cue") };
+            let [(mark, border, ink)] = marks.as_slice() else {
+                panic!("one bounded focus cue")
+            };
             assert_eq!(mark.intersection(&geometry[3]), Some(*mark));
-            if theme.is_dark() && *border > 0.0 {
-                assert_eq!((*border, *ink), (2.0, crate::core::paint::Color::from_hex(0x86c1dc).into()));
+            if *border > 0.0 {
+                assert_eq!((*border, *ink), (2.0, theme.colors.borders.focus.into()));
             } else {
                 assert_eq!(*border, 0.0);
                 assert!(mark.width <= 6.0);

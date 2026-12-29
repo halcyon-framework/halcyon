@@ -221,7 +221,7 @@ impl Widget for DisclosureToggle {
         .into_iter()
         .enumerate()
         {
-            if progress > 0.001 && !(mechanical && cx.theme.is_dark()) {
+            if progress > 0.001 && !mechanical {
                 let color = tint.with_alpha(progress * progress * max_alpha);
 
                 if mechanical {

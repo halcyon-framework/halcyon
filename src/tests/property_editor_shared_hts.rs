@@ -98,7 +98,7 @@ fn desktop_data_property_editor_preserves_an_equal_authored_height() {
             (Theme::dark_with_density(DensityMode::Compact), 22.0, 20.0),
             (Theme::dark(), 26.0, 24.0),
             (Theme::dark_with_density(DensityMode::Comfortable), 30.0, 28.0),
-            (Theme::light(), 24.0, 24.0),
+            (Theme::light(), 26.0, 24.0),
         ] {
             tree.invalidate_theme(root, &previous, &next);
             frames.frame(&mut tree, root, bounds, &next, &mut text, &icons);

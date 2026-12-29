@@ -92,11 +92,7 @@ impl GroupedPopupColors {
     fn from_theme(theme: &Theme) -> Self {
         let colors = &theme.colors;
         let rule = colors.borders.strong.with_alpha(1.0);
-        let (heading, footer, text) = if theme.is_dark() {
-            (colors.list.header_background.lerp(rule, 0.44), colors.surfaces.chrome, colors.typography.primary)
-        } else {
-            (colors.list.header_background.lerp(colors.typography.primary, 0.92), colors.typography.primary, colors.typography.inverse)
-        };
+        let (heading, footer, text) = (colors.list.header_background.lerp(rule, 0.44), colors.surfaces.chrome, colors.typography.primary);
         Self {
             heading: heading.with_alpha(1.0),
             footer: footer.with_alpha(1.0),
@@ -2903,11 +2899,7 @@ impl ComboBox {
             ControlChromeState::Idle
         };
 
-        let style = if ordinary {
-            t.ordinary_input_chrome(chrome_state)
-        } else {
-            t.input_chrome(chrome_state)
-        };
+        let style = if ordinary { t.ordinary_input_chrome(chrome_state) } else { t.input_chrome(chrome_state) };
         let chrome = style.chrome;
 
         // One shell owns the input face and its existing disclosure compartment.
@@ -3105,7 +3097,10 @@ impl ComboBox {
             }
             cx.scene.end_clip();
         } else if physical {
-            let chrome = crate::core::theme::ControlChromeSpec { fill: Some(bg_color), ..chrome };
+            let chrome = crate::core::theme::ControlChromeSpec {
+                fill: Some(bg_color),
+                ..chrome
+            };
             crate::widgets::text_field::paint_desktop_input_shell(cx, snapped, radius, chrome, emphasized, layer_offset);
         } else if let Some(recipe) = &surface_recipe {
             if let Some((offset, blur, color)) = t.control_contact_shadow() {
@@ -3156,7 +3151,7 @@ impl ComboBox {
             cx.scene.begin_clip(affordance, None);
             let rounded_affordance = RectF::new(left - inner_radius, by + inset, affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0));
             let layer = layer_offset + LAYER_CONTENT + 3 + u32::from(!cell_integrated);
-            if t.is_dark() && !cell_integrated && self.enabled && self.cell_hovered {
+            if !cell_integrated && self.enabled && self.cell_hovered {
                 let pressed = cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
                 let fill = if pressed { t.colors.controls.background_pressed } else { t.colors.controls.background_hover };
                 cx.scene
@@ -3328,6 +3323,10 @@ impl ComboBox {
 }
 
 impl Widget for ComboBox {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     /// Measure the shell, real child and passive marks under current parent constraints.
     ///
     /// Uses actual typography, leading/disclosure reservations and grouped heading
@@ -3622,7 +3621,6 @@ impl Widget for ComboBox {
         let edge = if selected.is_none()
             && self.frosted_glass.is_none()
             && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone
-            && cx.theme.is_dark()
             && cx.theme.ordinary_control_focus()
             && cx.theme.has_input_surface_recipe(&style)
         {

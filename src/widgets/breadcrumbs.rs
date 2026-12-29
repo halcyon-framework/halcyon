@@ -343,15 +343,8 @@ impl Widget for Breadcrumbs {
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.geometry.button.padding_x;
         let height = cx.theme.geometry.button.height;
-        let medium = TextStyle {
-            font_size,
-            weight: FontWeight::Medium,
-            ..TextStyle::default()
-        };
-        let mechanical = cx.theme.ordinary_breadcrumbs();
         let body = cx.theme.ui_body(font_size);
         let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
-        let light_style = (!cx.theme.is_dark() && mechanical).then_some(medium);
 
         self.crumb_rects.clear();
         let mut cursor_x = 0.0f32;
@@ -366,9 +359,9 @@ impl Widget for Breadcrumbs {
             }
 
             let run = body.shape(cx.text_engine, label);
-            let width = if active.font.is_some() || light_style.is_some() {
+            let width = if active.font.is_some() {
                 active
-                    .shape_styled(cx.text_engine, label, light_style.as_ref())
+                    .shape_styled(cx.text_engine, label, None)
                     .map_or(run.width, |active_run| run.width.max(active_run.width))
             } else {
                 run.width

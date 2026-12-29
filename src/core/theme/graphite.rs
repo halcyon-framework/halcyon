@@ -1,4 +1,4 @@
-//! Stock Halcyon Dark desktop inputs (SPEC-HAL-012 INV-012-DESKTOP-INK and METRICS).
+//! Shared desktop measurements and palette roles (SPEC-HAL-012).
 //! These are encoded sRGB. Only the color constructor converts to linear light.
 
 use super::{
@@ -68,6 +68,65 @@ pub(super) const BUTTON_PADDING_X: f32 = 12.0;
 pub(super) const FIELD_PADDING_X: f32 = 7.0;
 pub(super) const STEPPER_WIDTH: f32 = 16.0;
 pub(super) const TRACK_THICKNESS: f32 = 4.0;
+
+// The palettes change ink, never the geometry or paint primitives of a role.
+pub(super) fn light(role: u32) -> Color {
+    Color::from_hex(match role {
+        BACKING | CHROME => 0xc9c9c9,
+        PANE_HEADER => 0xd0d0d0,
+        BODY => 0xe1e1e1,
+        BAND => 0xd2d2d2,
+        WELL => 0xf4f4f4,
+        FIELD | ACTIVE_FIELD => 0xfcfcfc,
+        DROPDOWN => 0xefefef,
+        FACE => 0xededed,
+        TOOLBAR => 0xe1e1e1,
+        SEAM => 0xb2b2b2,
+        PANEL_EDGE => 0xa2a2a2,
+        FIELD_EDGE => 0x999999,
+        BUTTON_EDGE => 0x929292,
+        ROW_LINE => 0xd7d7d7,
+        BEVEL => 0xe9e9e9,
+        QUIET_LIP => 0xb2b2b2,
+        SEPARATOR => 0xb2b2b2,
+        HOVER => 0xf7f7f7,
+        PRESSED => 0xd8d8d8,
+        DISABLED | DISABLED_FIELD => 0xeaeaea,
+        HOVER_BEVEL => 0x777777,
+        INDICATOR => 0x777777,
+        SELECTOR_HOVER => 0x424242,
+        CHECKED => 0x3d4245,
+        PRESSED_FIELD => 0xf4f4f4,
+        DISABLED_FIELD_EDGE => 0xb2b2b2,
+        THUMB => 0x303538,
+        THUMB_HOVER => 0x484e52,
+        TRACK => 0xc5c5c5,
+        ACCENT => 0x383b3d,
+        FOCUS => 0x126b8f,
+        PRIMARY => 0x1d1d1d,
+        SECONDARY => 0x424242,
+        MUTED => 0x555555,
+        DISABLED_INK => 0x969696,
+        SECTION_INK => 0x424242,
+        SELECTED => 0xc5cdd1,
+        TEXT_SELECTION => 0xc5dfe9,
+        SEGMENT_ACTIVE => 0x484e52,
+        TOGGLED => 0xc5cdd1,
+        TOGGLED_EDGE => 0x777777,
+        MENU => 0xf5f5f5,
+        MENU_EDGE => 0x929292,
+        CRITICAL | ERROR_EDGE => 0xbf3029,
+        WARNING => 0xe8b43e,
+        HEALTHY => 0x28733d,
+        ADVISORY => 0x276b88,
+        ERROR_FIELD => 0xf4d9d5,
+        WARNING_EDGE => 0x7a5100,
+        0x212224 => 0xf1f1f1,
+        0x2b2d2f => 0xd2d2d2,
+        0xf08078 => 0xa9231d,
+        _ => role,
+    })
+}
 
 struct DesktopDensity {
     control: f32,

@@ -371,3 +371,10 @@ This adopts no new interaction, focus state, Capture eligibility or label owner.
 INV-012-DESKTOP-STATE replace stock Dark mechanical silhouette, dimensions
 and cue values. Preserve the indicator-local focus contract, existing
 explicit appearance precedence, hit ownership and label association.
+
+## Stock Light desktop presentation (2026-12-29)
+
+**Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
+Apply the stock desktop selector geometry and state contract to Light.
+Preserve indicator-local hit and focus ownership, explicit appearance
+and label behavior.

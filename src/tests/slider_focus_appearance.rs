@@ -98,7 +98,7 @@ fn collect_presentation(
                 presentation.indicator = Some((dial.rect, dial.rect.height * 0.5));
                 presentation.indicator_z = Some(dial.z_index);
             }
-            SceneNode::RoundedRect(field) if field.z_index == 5 && [0x1b1c1e, 0x161718].map(Color::from_hex).contains(&field.color) => {
+            SceneNode::RoundedRect(field) if field.z_index == 5 && [0x1b1c1e, 0x161718, 0xfcfcfc, 0xf4f4f4].map(Color::from_hex).contains(&field.color) => {
                 presentation.value_fields.push(field.rect);
             }
             SceneNode::RoundedRect(thumb) if thumb.z_index == 5 => {
@@ -153,7 +153,11 @@ fn collect_presentation(
                 });
             }
             SceneNode::BorderRect(border)
-                if border.z_index >= LAYER_FOCUS && !presentation.value_fields.iter().any(|field| field.intersection(&border.rect) == Some(border.rect)) =>
+                if border.z_index >= LAYER_FOCUS
+                    && !presentation
+                        .value_fields
+                        .iter()
+                        .any(|field| field.intersection(&border.rect) == Some(border.rect)) =>
             {
                 presentation.cues.push(FocusCue {
                     rect:    border.rect,
@@ -285,14 +289,16 @@ fn slider_focus_appearance_capture_modulates_the_existing_shape() {
             assert_eq!(focused.indicator_color, resting.indicator_color);
             assert_eq!(captured.indicator_color, resting.indicator_color);
             assert_eq!(captured.track_fill, resting.track_fill);
-            assert_eq!(captured.cues.len(), 1);
-            assert_eq!(focused.cues.len(), 1);
-            assert_eq!(focused.cues[0].color, Color::from_hex(0xa6a9ab));
-            assert_eq!(captured.cues, focused.cues);
-            for cue in [&focused.cues[0], &captured.cues[0]] {
+            assert_eq!(captured.cues.len(), 2);
+            assert_eq!(focused.cues.len(), 2);
+            assert_eq!(focused.cues[0].color, theme.colors.borders.focus.into());
+            assert_eq!(captured.cues[0].color, theme.focus_ring.capture_color.into());
+            assert_eq!(focused.cues[0].width, 2.0);
+            assert_eq!(captured.cues[0].width, 1.0);
+            for cue in [&focused.cues[1], &captured.cues[1]] {
                 assert_eq!(cue.rect.center(), idle.center());
-                assert_eq!(cue.rect.width, 4.0_f32.min(idle.height * 0.25));
-                assert_eq!(cue.radius, cue.rect.width / 2.0);
+                assert_eq!(cue.rect.size(), Size::new(2.0, 2.0));
+                assert_eq!(cue.radius, 0.0);
                 assert_eq!(cue.width, 0.0);
                 assert!(cue.z_index > captured.indicator_z.unwrap());
             }

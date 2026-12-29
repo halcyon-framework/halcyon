@@ -215,7 +215,7 @@ fn prove_eventlog_detail_selection(verify_palette: bool) {
         let selected = Some(("alpha\n".len(), DETAIL.len()));
         assert_eq!(offsets(&tree), selected);
         for text in ["βeta", "γ"] {
-            assert_painted_text_backgrounds(&successor.scene_root, text, &[Color::from_hex(0x1D7DFC).with_alpha(0.35)]);
+            assert_painted_text_backgrounds(&successor.scene_root, text, &[Color::from_hex(0xc5dfe9)]);
         }
 
         let mut app = AppContext::new(theme);

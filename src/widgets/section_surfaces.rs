@@ -555,24 +555,21 @@ pub(super) fn paint_header_rim(cx: &mut PaintContext, rect: RectF, highlight: Co
     if rect.height <= px || rect.width <= 0.0 {
         return;
     }
-    let mut y = rect.y;
-    if cx.theme.is_dark() {
-        y = (rect.y * cx.scale_factor).ceil() / cx.scale_factor;
-        if rect.bottom() - y < 2.0 * px {
-            return;
-        }
-        cx.scene
-            .push_rect(RectF::new(rect.x, y, rect.width, px), cx.theme.colors.borders.subtle, layer, None);
-        y += px;
+    let mut y = (rect.y * cx.scale_factor).ceil() / cx.scale_factor;
+    if rect.bottom() - y < 2.0 * px {
+        return;
     }
+    cx.scene
+        .push_rect(RectF::new(rect.x, y, rect.width, px), cx.theme.colors.borders.subtle, layer, None);
+    y += px;
     cx.scene.push_rect(RectF::new(rect.x, y, rect.width, px), highlight, layer, None);
 }
 
 /// Projects the existing top and bottom structural rules onto the scene grid.
 fn paint_hairline(cx: &mut PaintContext, rect: RectF) {
     let sf = cx.scene.scale_factor();
-    let desktop = cx.theme.is_dark() && cx.theme.colors.borders == cx.theme.stock_material_colors().borders;
-    if cx.theme.is_dark() && !desktop {
+    let desktop = cx.theme.colors.borders == cx.theme.stock_material_colors().borders;
+    if !desktop {
         paint_header_rim(cx, rect, cx.theme.colors.borders.highlight, LAYER_CONTENT + 1);
         return;
     }
@@ -584,8 +581,7 @@ fn paint_hairline(cx: &mut PaintContext, rect: RectF) {
 
     cx.scene
         .push_rect(RectF::new(rect.x, top_y, rect.width, rule), cx.theme.colors.borders.highlight, LAYER_CONTENT + 1, None);
-    cx.scene
-        .push_rect(RectF::new(rect.x, y, rect.width, rule), bottom_ink, LAYER_CONTENT + 1, None);
+    cx.scene.push_rect(RectF::new(rect.x, y, rect.width, rule), bottom_ink, LAYER_CONTENT + 1, None);
 }
 
 /// Shapes the display label at its settled size and existing fixed text origin.

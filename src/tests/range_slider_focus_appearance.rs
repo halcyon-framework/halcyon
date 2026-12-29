@@ -303,7 +303,7 @@ fn range_slider_focus_appearance_capture_enlarges_both_round_thumbs() {
 // Each stock palette keeps the same material throughout endpoint interaction.
 #[test]
 fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
-    for (theme, thumb, cue_count) in [(Theme::light(), 0xf1f2f2, 1), (Theme::dark(), 0xd5d8da, 2)] {
+    for (theme, thumb, cue_count) in [(Theme::light(), 0x303538, 2), (Theme::dark(), 0xd5d8da, 2)] {
         for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Radial] {
             for mode in [None, Some(KeyboardAuthorityMode::Navigation), Some(KeyboardAuthorityMode::Capture)] {
                 for pressed in [RangeHandle::Low, RangeHandle::High] {
@@ -400,7 +400,7 @@ fn range_slider_focus_appearance_same_value_press_remembers_the_actual_endpoint(
                     let mut thumbs = shown.thumbs.clone();
                     thumbs.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
                     assert_eq!(thumbs.len(), 2);
-                    assert_eq!(shown.cues.len(), if theme.is_dark() { 2 } else { 1 });
+                    assert_eq!(shown.cues.len(), 2);
                     for cue in &shown.cues {
                         assert_eq!(cue.rect.center(), thumbs[if handle == RangeHandle::Low { 0 } else { 1 }].0.center());
                     }

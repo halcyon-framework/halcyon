@@ -1985,6 +1985,10 @@ impl WidgetDowncast for TextArea {
 }
 
 impl Widget for TextArea {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        !previous.same_control_metrics(next)
+    }
+
     /// Advances the existing scroll, drag-autoscroll, blink, and caret presentation owners.
     ///
     /// Scroll and blink consume the supplied delta; optional caret projection consumes

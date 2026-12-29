@@ -12,6 +12,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.307.0-beta] - 2026-12-29
+
+- Share stock desktop geometry, IBM Plex typography and control silhouettes between Light and Dark. Live palette changes retain control and editor geometry, with centered single-line selection and caret marks.
+- Recompose the existing Showcase Inputs and Controls screen with adjoining form panes, section bands, aligned field captions and compact application chrome. Keep its controls mounted while switching between columns and a stacked layout.
+
 ## [0.306.0-beta] - 2026-12-29
 
 - Apply measured stock Dark row and header heights to the ordinary data views while preserving authored row geometry and shared substrate ownership.

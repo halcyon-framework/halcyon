@@ -423,19 +423,19 @@ fn desktop_type_retained_label_and_tabs_distinguish_face_changes_from_ink() {
     let regular = catalog.desktop_binding(DesktopFont::Regular, Default::default()).unwrap();
     let semibold = catalog.desktop_binding(DesktopFont::SemiBold, Default::default()).unwrap();
     let default = f.text.font_id();
-    let light_width = f.text.shape(caption, 13.0).width;
+    let explicit_width = f.text.shape(caption, 13.0).width;
     let dark_width = f.text.shape_bound_text(caption, 13.0, &regular).unwrap().width;
-    assert_ne!(light_width, dark_width);
-    assert_eq!(f.tree.get_rect(node).unwrap().width, light_width);
+    assert_ne!(explicit_width, dark_width);
+    assert_eq!(f.tree.get_rect(node).unwrap().width, dark_width);
     let epoch = f.tree.node(node).unwrap().layout_epoch;
 
     let mut theme = Theme::dark();
     f.app.set_theme(theme.clone());
     assert!(f.publish());
-    assert!(f.tree.node(node).unwrap().dirty_layout);
+    assert!(!f.tree.node(node).unwrap().dirty_layout);
     assert!(f.frame().scene_built);
     assert_eq!(f.tree.resolve_widget(&f.label), Ok(node));
-    assert!(f.tree.node(node).unwrap().layout_epoch > epoch);
+    assert_eq!(f.tree.node(node).unwrap().layout_epoch, epoch);
     assert_eq!(f.tree.get_rect(node).unwrap().width, dark_width);
     let fragment = f.retained.local_fragment(owner).unwrap();
     assert!(fragment.iter().any(|part| matches!(part, SceneNode::Text(run)
@@ -472,7 +472,39 @@ fn desktop_type_retained_label_and_tabs_distinguish_face_changes_from_ink() {
     assert!(f.publish());
     assert!(f.frame().scene_built);
     assert_eq!(f.tree.resolve_widget(&f.label), Ok(node));
-    assert_eq!(f.tree.get_rect(node).unwrap().width, light_width);
+    assert_eq!(f.tree.get_rect(node).unwrap().width, dark_width);
+
+    // A real same-size family request still excludes the old measurements.
+    let change_style = |f: &mut Mounted, style| {
+        let _phase = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+        let mut cx = crate::core::widget::UpdateContext::new(None);
+        let node = f.tree.resolve_widget(&f.label).unwrap();
+        cx.begin_widget_update_for_owner(f.tree.widget_id_for_node(node).unwrap());
+        let changed = f
+            .tree
+            .node_mut(node)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Label>()
+            .unwrap()
+            .set_typography(style, &mut cx)
+            .unwrap();
+        assert_eq!(cx.take_widget_invalidations(), (changed, false, changed));
+        if changed {
+            f.tree.mark_layout_dirty(node);
+            f.tree.mark_paint_dirty(node);
+        }
+        changed
+    };
+    assert!(change_style(&mut f, Some(TextStyle::default().with_size(13.0))));
+    assert!(f.frame().scene_built);
+    assert_eq!(f.tree.resolve_widget(&f.label), Ok(node));
+    assert_eq!(f.tree.get_rect(node).unwrap().width, explicit_width);
+    assert!(f.tree.node(node).unwrap().layout_epoch > label_epoch);
+    assert!(change_style(&mut f, None));
+    f.frame();
+    assert_eq!(f.tree.get_rect(node).unwrap().width, dark_width);
 }
 
 #[test]
@@ -501,6 +533,173 @@ fn hal425e_equal_and_round_trip_selection_preserve_all_retained_work() {
     f.app.set_theme(f.app.theme.clone());
     assert!(f.publish());
     assert_eq!(f.published.colors.typography.primary, Color::from_hex(0x592B71));
+}
+
+#[test]
+fn desktop_light_live_palette_keeps_controls_and_resident_editor_geometry() {
+    use crate::{
+        core::theme::DensityMode,
+        model::tab_bar::tab_bar_sink,
+        runtime::actions::ActionId,
+        widgets::{
+            button::Button,
+            checkbox::Checkbox,
+            combo_box::ComboBox,
+            range_slider::RangeSlider,
+            slider::Slider,
+            spin_box::SpinBox,
+            switch::Switch,
+            tab_bar::{TabBar, TabId},
+            text_field::TextField,
+        },
+    };
+    let mut f = Mounted::new();
+    let column = f.tree.children(f.root)[0];
+    let mut field = TextField::new().with_text("10.42.18.77:9443");
+    field.set_select_all_on_capture(true);
+    let field = f.tree.add_child(column, Box::new(field), None, 0);
+    let handle = f.tree.widget_handle::<TextField>(field).unwrap();
+    let row = f.tree.add_child(column, Box::new(Flex::row()), None, 0);
+    let spin = f.tree.add_child(row, Box::new(SpinBox::new().with_value(9443)), None, 0);
+    let combo = f.tree.add_child(row, Box::new(ComboBox::simple(vec!["Choice".into()])), None, 0);
+    let button = f.tree.add_child(row, Box::new(Button::with_text("Apply")), None, 0);
+    let checks = f.tree.add_child(column, Box::new(Flex::row()), None, 0);
+    let check = f.tree.add_child(checks, Box::new(Checkbox::new().with_label("Keep value")), None, 0);
+    let switch = f.tree.add_child(checks, Box::new(Switch::new()), None, 0);
+    let slider = f.tree.add_child(column, Box::new(Slider::new(0.0, 100.0).with_value(42.0)), None, 0);
+    let range = f.tree.add_child(column, Box::new(RangeSlider::new(0.0, 100.0, 20.0, 80.0)), None, 0);
+    let mut tabs = TabBar::new(tab_bar_sink());
+    tabs.set_tabs(&[(TabId(1), "Settings", true), (TabId(2), "Details", true)]);
+    tabs.set_active_tab(Some(TabId(1)));
+    let tabs = f.tree.add_child(column, Box::new(tabs), None, 0);
+    f.tree.set_text_field_text(&handle, "10.42.18.77:9443 draft").unwrap();
+    f.frame();
+    let owner = f.tree.widget_id_for_node(field).unwrap();
+    let mut router = EventRouter::new();
+    router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+    assert!(router.handle_engine_action(&mut f.tree, ActionId::ENTER_WIDGET, Some(f.root), f.domains.primary_state_mut(), &mut f.text, None));
+    let snapshot = |f: &Mounted| {
+        f.tree
+            .read_widget(&handle, |field| {
+                let saved = field.capture_edit_handoff().unwrap();
+                (saved.text().to_owned(), saved.cursor_byte(), saved.selection_anchor_byte(), saved.selection_head_byte())
+            })
+            .unwrap()
+    };
+    let draft = snapshot(&f);
+    let spin_owner = f.tree.widget_id_for_node(spin).unwrap();
+    let spin_editor = f.tree.composite_child(&f.tree.composite_editor_id(spin_owner).unwrap()).unwrap();
+    let nodes = [field, spin, spin_editor, combo, button, check, switch, slider, range, tabs];
+    let mounts: Vec<_> = nodes
+        .iter()
+        .map(|&node| f.tree.concrete_mount(f.tree.widget_id_for_node(node).unwrap()))
+        .collect();
+    for density in [
+        DensityMode::Compact,
+        DensityMode::Regular,
+        DensityMode::Comfortable,
+        DensityMode::Intermediate30,
+    ] {
+        f.app.set_theme(Theme::dark_with_density(density));
+        f.publish();
+        f.frame();
+        let geometry: Vec<_> = nodes
+            .iter()
+            .map(|&node| (f.tree.get_rect(node), f.tree.node(node).unwrap().layout_epoch))
+            .collect();
+        for theme in [Theme::light_with_density(density), Theme::dark_with_density(density)] {
+            f.app.set_theme(theme);
+            assert!(f.publish());
+            for &node in &nodes {
+                assert!(!f.tree.node(node).unwrap().dirty_layout, "palette-only change dirtied {node:?}");
+            }
+            assert!(f.frame().scene_built);
+            assert_eq!(
+                nodes
+                    .iter()
+                    .map(|&node| (f.tree.get_rect(node), f.tree.node(node).unwrap().layout_epoch))
+                    .collect::<Vec<_>>(),
+                geometry
+            );
+            assert_eq!(
+                nodes
+                    .iter()
+                    .map(|&node| f.tree.concrete_mount(f.tree.widget_id_for_node(node).unwrap()))
+                    .collect::<Vec<_>>(),
+                mounts
+            );
+            assert_eq!(snapshot(&f), draft);
+            assert_eq!(f.tree.resolve_widget(&handle), Ok(field));
+            assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(f.domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Capture);
+            assert_eq!(f.tree.composite_child(&f.tree.composite_editor_id(spin_owner).unwrap()), Some(spin_editor));
+        }
+    }
+}
+
+#[test]
+fn desktop_light_selector_and_slider_cue_regions_match_in_both_authority_states() {
+    use crate::{
+        core::scene::Color as SceneColor,
+        widgets::{checkbox::Checkbox, radio_group::RadioId, radio_group_widget::RadioGroup, slider::Slider, switch::Switch},
+    };
+
+    fn cues(nodes: &[SceneNode], colors: &[SceneColor], clips: &mut Vec<RectF>, result: &mut Vec<(RectF, f32, f32, Vec<RectF>)>) {
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(fragment) => cues(&fragment.children, colors, clips, result),
+                SceneNode::Clip(clip) => {
+                    clips.push(clip.rect);
+                    cues(&clip.children, colors, clips, result);
+                    clips.pop();
+                }
+                SceneNode::BorderRect(border) if colors.contains(&border.border_color) => {
+                    result.push((border.rect, border.border_width, border.radius, clips.clone()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut f = Mounted::new();
+        f.retained = RetainedSceneTestHarness::new_at_scale(scale);
+        let column = f.tree.children(f.root)[0];
+        let row = f.tree.add_child(column, Box::new(Flex::row().with_spacing(12.0)), None, 0);
+        let controls = [
+            f.tree.add_child(row, Box::new(Checkbox::new()), None, 0),
+            f.tree.add_child(row, Box::new(Switch::new()), None, 0),
+            f.tree.add_child(row, Box::new(RadioGroup::new(&[RadioId(1)])), None, 0),
+            f.tree.add_child(row, Box::new(Slider::new(0.0, 100.0)), None, 0),
+        ];
+        let mut router = EventRouter::new();
+        f.frame();
+        for control in controls {
+            let owner = f.tree.widget_id_for_node(control).unwrap();
+            router.request_focus_with_text_engine(&mut f.tree, owner, f.domains.primary_state_mut(), Some(&mut f.text));
+            for captured in [false, true] {
+                if captured {
+                    router.enter_capture_with_text_engine(&mut f.tree, owner, control, f.domains.primary_state_mut(), Some(&mut f.text));
+                }
+                let mut reference = None;
+                for theme in [Theme::dark(), Theme::light(), Theme::dark()] {
+                    f.app.set_theme(theme);
+                    f.publish();
+                    f.frame();
+                    let colors = [f.published.control_focus_color(false).into(), f.published.control_focus_color(true).into()];
+                    let mut actual = Vec::new();
+                    cues(&f.retained.local_fragment(owner).unwrap(), &colors, &mut Vec::new(), &mut actual);
+                    assert!(!actual.is_empty(), "{control:?} at {scale}x has a real indicator cue");
+                    if let Some(reference) = &reference {
+                        assert_eq!(&actual, reference, "{control:?}, captured={captured}, scale={scale}");
+                    } else {
+                        reference = Some(actual);
+                    }
+                }
+            }
+            router.clear_focus_with_text_engine(&mut f.tree, f.domains.primary_state_mut(), Some(&mut f.text));
+        }
+    }
 }
 
 #[test]
