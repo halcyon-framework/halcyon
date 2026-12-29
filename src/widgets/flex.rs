@@ -27,6 +27,7 @@ pub struct Flex {
     padding:             EdgeInsets,
     scrollbar_clearance: bool,
     spacing:             f32,
+    form_spacing:        bool,
     align_items:         Alignment,
     justify_content:     Justification,
     background:          Option<Color>,
@@ -71,6 +72,7 @@ impl Flex {
             padding:             EdgeInsets::zero(),
             scrollbar_clearance: false,
             spacing:             0.0,
+            form_spacing:        false,
             align_items:         Alignment::Start,
             justify_content:     Justification::Start,
             background:          None,
@@ -92,6 +94,7 @@ impl Flex {
             padding:             EdgeInsets::zero(),
             scrollbar_clearance: false,
             spacing:             0.0,
+            form_spacing:        false,
             align_items:         Alignment::Start,
             justify_content:     Justification::Start,
             background:          None,
@@ -131,7 +134,12 @@ impl Flex {
     /// For a share of free space, give a [`FlexSpacer`](crate::widgets::flex_spacer::FlexSpacer)
     /// a positive grow weight. A spacer is a child, so this spacing also applies beside it.
     pub fn with_spacing(mut self, spacing: f32) -> Self {
-        self.spacing = spacing;
+        self.set_spacing(spacing);
+        self
+    }
+
+    pub(crate) fn with_form_spacing(mut self) -> Self {
+        self.form_spacing = true;
         self
     }
 
@@ -141,6 +149,7 @@ impl Flex {
     /// tree. The caller must arrange the appropriate layout invalidation.
     pub fn set_spacing(&mut self, spacing: f32) {
         self.spacing = spacing;
+        self.form_spacing = false;
     }
 
     /// Returns the main-axis direction selected at construction.
@@ -1042,7 +1051,8 @@ impl Flex {
                     if self.toolbar && it.divider && it.leading > 0.0 {
                         let thickness = cx.theme.geometry.divider.thickness;
                         let center = main_cursor - it.leading * 0.5 - thickness * 0.5;
-                        let inset = cx.theme.spacing.s.min(line_cross * 0.5);
+                        let cross_inset = if cx.theme.measured_desktop() { 4.0 } else { cx.theme.spacing.s };
+                        let inset = cross_inset.min(line_cross * 0.5);
                         self.toolbar_dividers.push(match self.axis {
                             Axis::Horizontal => {
                                 RectF::new(content_offset_x + center, content_offset_y + cross_cursor + inset, thickness, (line_cross - 2.0 * inset).max(0.0))
@@ -1106,11 +1116,15 @@ impl WidgetDowncast for Flex {
 
 impl Widget for Flex {
     fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
-        self.scrollbar_clearance
-            && previous.scrollbar_geom.thickness + previous.scrollbar_geom.hit_expansion != next.scrollbar_geom.thickness + next.scrollbar_geom.hit_expansion
+        (self.scrollbar_clearance
+            && previous.scrollbar_geom.thickness + previous.scrollbar_geom.hit_expansion != next.scrollbar_geom.thickness + next.scrollbar_geom.hit_expansion)
+            || (self.form_spacing && previous.measured_desktop() != next.measured_desktop())
     }
 
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+        if self.form_spacing {
+            self.spacing = if cx.theme.measured_desktop() { 4.0 } else { 0.0 };
+        }
         if self.toolbar {
             return self.layout_wrap(cx, constraints, children);
         }

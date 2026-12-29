@@ -7,9 +7,11 @@ use crate::{
     core::{
         event::{Event, EventPhase},
         layout::{Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints},
-        math::RectF,
-        paint::{Color, LAYER_CONTENT, ShadowMode, ZIndex},
+        math::{RectF, Size},
+        paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode, ZIndex},
         style::{BorderStyle, DecorationStack, DecorationState},
+        text_engine::UiText,
+        theme::{RadiusSpec, Theme},
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
@@ -20,13 +22,20 @@ use crate::{
 const PANEL_TITLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 3;
 const PANEL_SHADOW_BLUR: f32 = 10.0;
 const PANEL_SHADOW_Y: f32 = 2.0;
+const TITLE_INSET: f32 = 12.0;
+
+struct PanelHeading {
+    font:        UiText,
+    lines:       Vec<String>,
+    line_height: f32,
+    height:      f32,
+}
 
 /// Frames one tree-owned child with instance-owned margin, padding, and border insets.
 ///
-/// Layout uses the stored insets. Paint separately resolves the face radius and
-/// frame thickness from the theme, and the fill and frame color from the current
-/// panel configuration. A title selects the elevated card path and reserves a
-/// strip above the child. The panel itself is noninteractive.
+/// Layout uses the stored insets. A title reserves space above the child for
+/// a measured Dark heading band or the Light card heading. The panel itself
+/// is noninteractive.
 pub struct Panel {
     id: WidgetInternalId,
 
@@ -44,23 +53,24 @@ pub struct Panel {
     /// Painted frame thickness comes from the theme, not these layout widths.
     pub border: Borders,
 
-    /// Stored corner data whose top-left radius is used by the card shadow.
-    ///
-    /// The painted face and frame use the theme's large radius instead.
+    /// Optional authored corners for Dark and the stored Light shadow radius.
+    /// The default Dark surface is square.
     pub radius: CornerRadius,
 
     /// Explicit fill, or a theme surface when `None`: `surfaces.card` when titled,
-    /// `surfaces.base0` for plain panels with zero padding and layout border widths,
-    /// and `surfaces.content` for other plain panels.
+    /// `surfaces.base0` for unframed flush panels, and `surfaces.level1` for
+    /// ordinary Dark panels. Other plain Light panels use `surfaces.content`.
     pub background: Option<Color>,
 
-    /// Optional title rendered as painted chrome at the top of the content
-    /// area, with a 1-logical-unit separator below. Purely visual — not a child widget.
-    /// Presence also selects card fill/shadow treatment and reserves a title strip.
+    /// Optional visual title. It reserves a heading and separator above the child.
     pub title: Option<String>,
 
     surface_contacts: RefCell<Option<Box<[Option<PanelContact>; 2]>>>,
     theme_border:     bool,
+    explicit_border:  bool,
+    explicit_radius:  bool,
+    default_radius:   f32,
+    heading:          Option<PanelHeading>,
 }
 
 impl Panel {
@@ -84,14 +94,17 @@ impl Panel {
             title: None,
             surface_contacts: RefCell::new(None),
             theme_border: false,
+            explicit_border: false,
+            explicit_radius: false,
+            default_radius: 6.0,
+            heading: None,
         }
     }
 
     /// Creates a titled card with zero margin and 12 logical units of padding.
     ///
-    /// The layout border is 1 unit and transparent. Stored shadow corner radii
-    /// start at 4 units. Stock Dark uses a physical rim. Light uses elevation
-    /// with a transparent frame. The theme supplies the face radius and fill.
+    /// The layout border is 1 unit. Stock Dark has a square surface and heading
+    /// band. Light uses the existing elevated surface and transparent frame.
     pub fn card(child: NodeId, title: &str) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -104,6 +117,10 @@ impl Panel {
             title: Some(title.to_string()),
             surface_contacts: RefCell::new(None),
             theme_border: false,
+            explicit_border: false,
+            explicit_radius: false,
+            default_radius: 4.0,
+            heading: None,
         }
     }
 
@@ -119,13 +136,14 @@ impl Panel {
         self
     }
 
-    /// Sets equal layout border widths and the explicit plain-frame color.
+    /// Sets equal layout border widths and an explicit frame color.
     ///
-    /// This disables theme color selection. Painted frame thickness remains
-    /// theme-owned. A titled card keeps its separate surface treatment.
+    /// This disables theme color selection. The theme supplies the stroke
+    /// thickness for a visible frame.
     pub fn with_border(mut self, color: Color, width: f32) -> Self {
         self.border = Borders::new(width, color);
         self.theme_border = false;
+        self.explicit_border = true;
         self
     }
 
@@ -136,32 +154,29 @@ impl Panel {
         self
     }
 
-    fn graphite_card(&self, theme: &crate::core::theme::Theme) -> bool {
-        self.title.is_some() && self.background.is_none() && theme.is_dark() && theme.colors.surfaces.card == theme.stock_material_colors().surfaces.card
-    }
-
-    pub(crate) fn surface_border(&self, theme: &crate::core::theme::Theme) -> Color {
-        if self.title.is_some() {
-            // Contact preparation and local decoration must agree on the same
-            // exposed rim (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
-            if self.graphite_card(theme) { theme.colors.borders.strong } else { Color::TRANSPARENT }
-        } else if self.theme_border {
-            // A plain zero-inset panel may share the canvas color. Keep its
-            // upper edge legible at a tab contact (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF).
+    pub(crate) fn surface_border(&self, theme: &Theme) -> Color {
+        if self.title.is_some() && !theme.is_dark() {
+            return Color::TRANSPARENT;
+        }
+        if self.theme_border {
             if theme.is_dark() && self.background.is_none() && theme.colors.borders.default == theme.stock_material_colors().borders.default {
                 return theme.colors.borders.strong;
             }
-            theme.colors.borders.default
-        } else {
-            self.border.color
+            return theme.colors.borders.default;
         }
+        if theme.is_dark() && self.border.width.horizontal() == 0.0 && self.border.width.vertical() == 0.0 {
+            return Color::TRANSPARENT;
+        }
+        if self.title.is_some() && !self.explicit_border && self.border == Borders::new(1.0, Color::TRANSPARENT) {
+            return theme.colors.borders.strong;
+        }
+        self.border.color
     }
 
-    /// Sets equal stored corner radii, including the radius used by the card shadow.
-    ///
-    /// The painted face and frame continue to use the theme's large radius.
+    /// Sets equal authored Dark corners and the stored Light card shadow radius.
     pub fn with_radius(mut self, radius: f32) -> Self {
         self.radius = CornerRadius::all(radius);
+        self.explicit_radius = true;
         self
     }
 
@@ -193,10 +208,19 @@ impl Panel {
     pub(crate) fn surface_rect(&self, rect: RectF) -> RectF {
         RectF::new(rect.x + self.margin.left, rect.y + self.margin.top, rect.width - self.margin.horizontal(), rect.height - self.margin.vertical())
     }
-    pub(crate) fn shadow_reach(&self) -> f32 {
-        if self.title.is_some() { 3.0 * PANEL_SHADOW_BLUR + 2.0 * PANEL_SHADOW_Y.abs() } else { 0.0 }
+    pub(crate) fn shadow_reach(&self, theme: &Theme) -> f32 {
+        if self.title.is_some() && !theme.is_dark() {
+            3.0 * PANEL_SHADOW_BLUR + 2.0 * PANEL_SHADOW_Y.abs()
+        } else {
+            0.0
+        }
     }
-    pub(crate) fn surface_fill(&self, theme: &crate::core::theme::Theme) -> Color {
+
+    pub(crate) fn top_contact_fill(&self, theme: &Theme) -> Color {
+        if self.heading.is_some() { theme.colors.surfaces.level3 } else { self.surface_fill(theme) }
+    }
+
+    pub(crate) fn surface_fill(&self, theme: &Theme) -> Color {
         self.background.unwrap_or_else(|| {
             if self.title.is_some() {
                 theme.colors.surfaces.card
@@ -204,12 +228,55 @@ impl Panel {
                 && self.padding.vertical() == 0.0
                 && self.border.width.horizontal() == 0.0
                 && self.border.width.vertical() == 0.0
+                && !(theme.is_dark() && self.theme_border)
             {
                 theme.colors.surfaces.base0
+            } else if theme.is_dark() && theme.colors.surfaces.content == theme.stock_material_colors().surfaces.content {
+                theme.colors.surfaces.level1
             } else {
                 theme.colors.surfaces.content
             }
         })
+    }
+
+    fn desktop_corners(&self, theme: &Theme) -> RoundedCorners {
+        if self.explicit_radius || self.radius != CornerRadius::all(self.default_radius) {
+            let r = self.radius;
+            RoundedCorners::new(r.top_left, r.top_right, r.bottom_left, r.bottom_right)
+        } else {
+            let radius = theme.radii.l;
+            RoundedCorners::uniform(if radius == RadiusSpec::default().l { 0.0 } else { radius })
+        }
+    }
+
+    fn paint_desktop_heading(&self, cx: &mut PaintContext, panel: RectF, heading: &PanelHeading, corners: RoundedCorners, frame_width: f32) {
+        let edge = frame_width.max(0.0).min(panel.width.min(panel.height) * 0.5);
+        let band = RectF::new(panel.x + edge, panel.y + edge, panel.width - 2.0 * edge, (heading.height - edge).min(panel.height - 2.0 * edge));
+        if band.width <= 0.0 || band.height <= 0.0 {
+            return;
+        }
+        cx.scene.begin_clip(panel, Some(corners));
+        cx.scene.push_rect(band, cx.theme.colors.surfaces.level3, 3, None);
+        let rule = cx.one_px().min(band.height);
+        cx.scene
+            .push_rect(RectF::new(band.x, band.bottom() - rule, band.width, rule), cx.theme.colors.borders.default, 4, None);
+        let inset = TITLE_INSET.min(band.width * 0.5);
+        let top = panel.y + ((heading.height - heading.lines.len() as f32 * heading.line_height) * 0.5).max(0.0);
+        cx.scene
+            .begin_clip(RectF::new(band.x + inset, band.y, (band.width - 2.0 * inset).max(0.0), band.height - rule), None);
+        for (index, line) in heading.lines.iter().enumerate() {
+            let run = heading.font.shape(cx.text_engine, line);
+            cx.text_engine.draw(
+                &run,
+                band.x + inset,
+                top + index as f32 * heading.line_height,
+                cx.theme.colors.typography.primary,
+                PANEL_TITLE_TEXT_LAYER,
+                cx.scene,
+            );
+        }
+        cx.scene.end_clip();
+        cx.scene.end_clip();
     }
 }
 
@@ -231,11 +298,34 @@ impl Widget for Panel {
         let padding = self.padding;
         let border = self.border;
 
-        // Title occupies vertical space at the top of the content area when present.
-        let title_height = if self.title.is_some() { cx.theme.typography.font_size + 8.0 } else { 0.0 };
+        let mut heading_width = 0.0_f32;
+        self.heading = self.title.as_deref().filter(|_| cx.theme.is_dark()).map(|title| {
+            let font = cx.theme.ui_text(cx.theme.typography.font_size + 2.0, DesktopFont::SemiBold);
+            let width = (constraints.max_width - self.margin.horizontal() - border.width.horizontal() - 2.0 * TITLE_INSET).max(0.0);
+            let lines = font.wrap(cx.text_engine, title, width);
+            for line in &lines {
+                heading_width = heading_width.max(font.measure(cx.text_engine, line).0);
+            }
+            heading_width += 2.0 * TITLE_INSET + self.margin.horizontal() + border.width.horizontal();
+            let line_height = font.measure(cx.text_engine, "Ag").1;
+            let height = (lines.len() as f32 * line_height + 6.0).max(30.0);
+            PanelHeading {
+                font,
+                lines,
+                line_height,
+                height,
+            }
+        });
 
-        // SPEC-HAL-010: Use canonical box model
+        // SPEC-HAL-010: Use canonical box model and reserve the actual heading.
         let mut child_constraints = shrink_constraints(constraints, self.margin, border, padding);
+        let title_height = self.heading.as_ref().map_or_else(
+            || if self.title.is_some() { cx.theme.typography.font_size + 8.0 } else { 0.0 },
+            |heading| heading.height.min(child_constraints.max_height),
+        );
+        if let Some(heading) = self.heading.as_mut() {
+            heading.height = title_height;
+        }
         // Reduce vertical room available to the child by the title strip.
         child_constraints.max_height = (child_constraints.max_height - title_height).max(0.0);
         child_constraints.min_height = (child_constraints.min_height - title_height).max(0.0);
@@ -256,12 +346,16 @@ impl Widget for Panel {
         let mut size = compute_box_model(child_size, self.margin, border, padding).size;
         // Title strip lives inside the content rect; add it back to the total.
         size.height += title_height;
+        if self.heading.is_some() {
+            size = constraints.constrain(Size::new(size.width.max(heading_width), size.height));
+        }
         LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Geometry precedence: theme token (if available) → constructor default
         // SPEC-HAL-090 / SPEC-HAL-096C
+        let shadow = self.shadow_reach(cx.theme) > 0.0;
         let border_width = cx.theme.borders.b1;
         let radius = cx.theme.radii.l;
 
@@ -270,20 +364,8 @@ impl Widget for Panel {
         let panel_rect =
             RectF::new(rect.x + self.margin.left, rect.y + self.margin.top, rect.width - self.margin.horizontal(), rect.height - self.margin.vertical());
 
-        // Plain Panels have two roles:
-        // - full-bleed root/chassis panels (zero padding + zero border) use
-        //   `surfaces.base0`, so the application window background is visible
-        //   and theme-reactive;
-        // - ordinary content panels use `surfaces.content`, preserving the
-        //   data/editor surface continuity expected by list/property widgets.
-        // Card mode uses `surfaces.card` — a dedicated elevation token,
-        // calibrated per theme.
         let bg_color = self.surface_fill(cx.theme);
-
-        // Stock Dark cards use a bounded rim instead of the Light elevation
-        // shadow (SPEC-HAL-012 INV-012-GRAPHITE-RELIEF). Preserve custom cards.
-        let graphite_card = self.graphite_card(cx.theme);
-        if self.title.is_some() && !graphite_card && self.surface_contacts.borrow().is_none() {
+        if shadow && self.surface_contacts.borrow().is_none() {
             cx.scene.push_shadow(
                 panel_rect,
                 self.radius.top_left,
@@ -300,10 +382,7 @@ impl Widget for Panel {
         // Plain Panels honor the constructor-set border color.
         let border_color = self.surface_border(cx.theme);
 
-        // Build decoration stack with background and optional border
-        let stack = if graphite_card {
-            DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(cx.one_px(), border_color, radius))
-        } else if border_width > 0.0 {
+        let stack = if border_width > 0.0 {
             DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(border_width, border_color, radius))
         } else {
             DecorationStack::background(bg_color, radius)
@@ -311,6 +390,22 @@ impl Widget for Panel {
 
         // No focus, no hover for Panel (pure chrome)
         let state = DecorationState::default();
+        let corners = self.desktop_corners(cx.theme);
+        let desktop_edge = if border_color.a > 0.0 && (self.theme_border || self.border.width.horizontal() > 0.0 || self.border.width.vertical() > 0.0) {
+            border_width
+        } else {
+            0.0
+        };
+        let paint_surface = |cx: &mut PaintContext| {
+            if cx.theme.is_dark() {
+                cx.scene.push_rounded_rect(panel_rect, bg_color, corners, 0, None);
+                if desktop_edge > 0.0 {
+                    cx.scene.push_border_rounded_rect(panel_rect, border_color, desktop_edge, corners, 1, None);
+                }
+            } else {
+                stack.paint(cx.scene, panel_rect, state, 0);
+            }
+        };
 
         // base_z=0 is the background/fill layer. Child content that must appear
         // above it paints at LAYER_CONTENT or higher. SPEC-PM-007 forbids using
@@ -318,12 +413,12 @@ impl Widget for Panel {
         if let Some(contacts) = self.surface_contacts.borrow().as_ref() {
             // A declared cut omits the original commands; it is not a later
             // colored cover over already sealed border or shadow pixels.
-            let reach = self.shadow_reach();
+            let reach = self.shadow_reach(cx.theme);
             let bounds = RectF::new(panel_rect.x - reach, panel_rect.y - reach, panel_rect.width + 2.0 * reach, panel_rect.height + 2.0 * reach);
             let (allowed, omitted) = decoration_regions(bounds, contacts);
             for region in allowed.iter() {
                 cx.scene.begin_clip(region, None);
-                if self.title.is_some() && !graphite_card {
+                if shadow {
                     cx.scene.push_shadow(
                         panel_rect,
                         self.radius.top_left,
@@ -336,7 +431,7 @@ impl Widget for Panel {
                         None,
                     );
                 }
-                stack.paint(cx.scene, panel_rect, state, 0);
+                paint_surface(cx);
                 cx.scene.end_clip();
             }
             for region in omitted.iter().filter_map(|r| r.intersection(&panel_rect)) {
@@ -360,13 +455,12 @@ impl Widget for Panel {
                 }
             }
         } else {
-            stack.paint(cx.scene, panel_rect, state, 0);
+            paint_surface(cx);
         }
 
-        // Title chrome: text top-left inside the panel content area, with a
-        // 1px subtle separator below it spanning the full content width.
-        // Layout reserved `title_height = font_size + 8.0` at the top.
-        if let Some(ref title) = self.title {
+        if let Some(heading) = &self.heading {
+            self.paint_desktop_heading(cx, panel_rect, heading, corners, desktop_edge);
+        } else if let Some(ref title) = self.title {
             let font_size = cx.theme.typography.font_size;
             let title_height = font_size + 8.0;
             let title_x = panel_rect.x + border_width + self.padding.left;

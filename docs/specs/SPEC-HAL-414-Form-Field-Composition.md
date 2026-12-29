@@ -255,3 +255,16 @@ failure cleanup, and an independent public consumer. The actual field
 behavior, rendered scene checks, compilation and platform/runtime
 evidence remain separate. Update the public guide only after the
 source/API and runnable consumer have been verified.
+
+### 7.4 Stock Dark stacked field spacing — 2026-12-29
+
+**Status: Adopted / Binding.** For ordinary stock Dark the unconfigured
+stacked caption/control/help assembly of §7 uses a 4 gap. The caption
+uses the secondary 12/16 role. Help and error text use the appropriate
+12/16 hint and error roles. Keep explicit spacing and message sizes.
+Resolve these defaults on the same live layout and text owners, including
+Theme changes. Keep existing Light behavior, wrap, accessibility, empty
+text, typed output and error projection semantics. The feedback object
+remains solely a display message. Do not infer input validity, availability
+or pending changes from its content. A full-width labelled row can use
+ordinary explicit composition under HAL-012 without changing this API.

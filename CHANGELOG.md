@@ -12,6 +12,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.305.0-beta] - 2026-12-29
+
+- Add explicit Primary, Destructive and Danger appearances to ordinary Buttons and uniquely keyed Dialog actions.
+- Update stock Dark stacked forms, section headings, toolbar and tab layout, panels, menus, tooltips and dialogs through their existing owners.
+
 ## [0.304.0-beta] - 2026-12-29
 
 - Use bundled IBM Plex Sans and IBM Plex Mono for stock Dark desktop text roles. Keep the resolved faces through measurement, editing and rendering, with the existing Light and explicit typography paths.

@@ -1,29 +1,71 @@
 use halcyon::{
     core::{
         composition::{build, flex, mount, widget},
-        layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult},
+        layout::{Alignment, Constraints, EdgeInsets, FlexParams, Justification, LayoutResult},
         math::RectF,
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     utils::id::WidgetInternalId,
-    widgets::{
-        divider::Divider,
-        flex::Flex,
-        flex_spacer::FlexSpacer,
-        label::Label,
-        tab_bar::TabBar,
-    },
+    widgets::{divider::Divider, flex::Flex, flex_spacer::FlexSpacer, label::Label, tab_bar::TabBar},
 };
 
 #[cfg(target_arch = "wasm32")]
 use super::tip::Tip;
 
+/// Presentation for the Showcase's existing header and footer rows.
+/// The real Flex still owns child measurement, wrapping and positioning.
+pub(super) struct ChromeBand {
+    body:   Flex,
+    height: f32,
+}
+
+impl ChromeBand {
+    pub(super) fn new(height: f32) -> Self {
+        Self {
+            body: Flex::column().with_align_items(Alignment::Stretch).with_justify_content(Justification::Center),
+            height,
+        }
+    }
+}
+
+impl WidgetDowncast for ChromeBand {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ChromeBand {
+    fn id(&self) -> WidgetInternalId {
+        self.body.id()
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn layout(&mut self, cx: &mut LayoutContext, mut constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+        if cx.theme.is_dark() {
+            constraints.min_height = constraints.min_height.max(self.height.min(constraints.max_height));
+        }
+        self.body.layout(cx, constraints, children)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        if cx.theme.is_dark() {
+            cx.scene.push_rect(rect, cx.theme.colors.surfaces.chrome, 0, cx.scene_key);
+        }
+    }
+}
+
 pub(super) struct MountedChrome {
     pub(super) tab_bar: WidgetHandle<TabBar>,
-    update_rate: WidgetHandle<Label>,
-    uptime: WidgetHandle<Label>,
-    process: WidgetHandle<LiveStat>,
+    update_rate:        WidgetHandle<Label>,
+    uptime:             WidgetHandle<Label>,
+    process:            WidgetHandle<LiveStat>,
 }
 
 struct StatusRowMounts {
@@ -54,9 +96,10 @@ impl MountedChrome {
         }
 
         // Fixed slots keep value changes local to paint and preserve the status layout.
+        let band = tree.add_child(parent, Box::new(ChromeBand::new(24.0)), None, 8);
         let status = mount(
             tree,
-            parent,
+            band,
             flex(
                 row,
                 build(|scope| {
@@ -78,7 +121,7 @@ impl MountedChrome {
                     Ok(StatusRowMounts { update_rate, uptime, process })
                 }),
             )
-            .with_z_order(8),
+            .with_z_order(0),
         )
         .expect("Showcase status row");
 

@@ -1627,6 +1627,65 @@ fn button_appearance_pointer_activation_is_independent_of_visual_state() {
 }
 
 #[test]
+fn desktop_chrome_tone_replacement_keeps_activation_and_restores_material() {
+    use crate::{
+        core::{
+            appearance::{ButtonPaintCase, ButtonTone},
+            event::PointerEventKind::*,
+        },
+        widgets::button::{Button, ButtonSdfRestingProfile, ToolbarButtonTone},
+    };
+
+    let mut f = PointerAppearanceFixture::new();
+    let handle = f.tree.widget_handle::<Button>(f.root).unwrap();
+    let read = |tree: &WidgetTree| {
+        tree.read_widget(&handle, |button| {
+            let appearance = button.resolved_appearance().unwrap();
+            (appearance.paint_case(), appearance.content_color(), button.sdf_request_snapshot())
+        })
+        .unwrap()
+    };
+    let apply = |tree: &mut WidgetTree, tone| tree.update_widget(&handle, |button, _| button.set_tone(tone)).unwrap();
+    f.button_mut().request_sdf_material(Some(ButtonSdfRestingProfile::DarkV3)).unwrap();
+    f.frame();
+    assert_eq!(read(&f.tree).2.unwrap().profile, ButtonSdfRestingProfile::DarkV3);
+
+    assert!(apply(&mut f.tree, ButtonTone::Primary));
+    assert!(!apply(&mut f.tree, ButtonTone::Primary));
+    assert_eq!(f.clicks.get(), 0);
+    f.frame();
+    assert!(read(&f.tree).2.is_none());
+    assert_eq!(read(&f.tree).1, Color::from_hex(0x121314));
+
+    f.pointer(Move, 10.0);
+    f.frame();
+    assert_eq!(read(&f.tree).0, ButtonPaintCase::Hovered);
+    f.pointer(Down, 10.0);
+    assert!(apply(&mut f.tree, ButtonTone::Destructive));
+    f.frame();
+    assert!(f.pressed());
+    assert_eq!(read(&f.tree).1, Color::from_hex(0xf4a59f));
+    f.pointer(Move, 150.0);
+    f.pointer(Up, 10.0);
+    assert_eq!(f.clicks.get(), 0);
+
+    assert!(apply(&mut f.tree, ButtonTone::Danger));
+    f.pointer(Down, 10.0);
+    f.frame();
+    assert_eq!(read(&f.tree).1, Color::WHITE);
+    f.pointer(Up, 10.0);
+    assert_eq!(f.clicks.get(), 1);
+    f.button_mut().set_toolbar_chrome(ToolbarButtonTone::Neutral, None);
+    f.frame();
+    assert_ne!(read(&f.tree).1, Color::WHITE);
+    f.button_mut().use_default_appearance();
+    f.frame();
+    assert_eq!(read(&f.tree).2.unwrap().profile, ButtonSdfRestingProfile::DarkV3);
+    assert_eq!(f.tree.resolve_widget(&handle), Ok(f.root));
+    assert_eq!(f.clicks.get(), 1);
+}
+
+#[test]
 fn button_appearance_pointer_activation_cancels_on_exit_and_window_loss() {
     use crate::core::event::PointerEventKind::*;
     for window_loss in [false, true] {
@@ -3274,17 +3333,17 @@ fn button_default_row_matches_fields_and_contains_theme_font() {
 // Minimum proof: identical metrics keep natural height/layout; changed padding changes the box model.
 #[test]
 fn button_default_row_preserves_equivalent_style_and_explicit_padding() {
-    use crate::core::appearance::ButtonAppearanceContract;
+    use crate::core::{appearance::ButtonAppearanceContract, text_engine::compute_control_line_height};
     let mut f = ButtonAppearanceFixture::new();
     let label = f.tree.add_child(f.nodes[1], Box::new(crate::widgets::label::Label::new("Run")), None, 0);
     f.button_mut().child = Some(label);
     f.button_mut().text = None;
     f.frame();
     let height = f.button().layout_bounds.height;
+    assert_eq!(height, 26.0);
     let layouts = f.layouts.get();
     let contract = ButtonAppearanceContract::standard();
     let values = f.theme.button_appearance_values(&contract);
-    let padding = values.metrics.unwrap().padding;
     f.button_mut().set_appearance(button_product_style(contract, values, 1).unwrap(), None).unwrap();
     f.frame();
     assert_eq!(f.button().layout_bounds.height, height);
@@ -3296,6 +3355,10 @@ fn button_default_row_preserves_equivalent_style_and_explicit_padding() {
     let explicit = crate::core::layout::Padding::all(9.0);
     f.button_mut().padding = Some(explicit);
     f.frame();
-    assert_eq!(f.button().layout_bounds.height, height - padding.vertical() + explicit.vertical());
+    let caption = f.theme.ui_value(f.theme.typography.font_size).shape(&mut f.text, "Run");
+    let text_height = compute_control_line_height(f.theme.typography.line_height, &caption.metrics(), f.theme.typography.baseline_offset);
+    let expected = caption.height.max(text_height) + explicit.vertical();
+    assert_eq!(f.button().layout_bounds.height, expected);
+    assert_eq!(f.tree.get_rect(label).unwrap().y, explicit.top);
     assert_eq!(f.button().resolved_appearance().unwrap().metrics().padding, explicit);
 }

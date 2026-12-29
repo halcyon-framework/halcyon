@@ -212,6 +212,13 @@ Field captions use secondary ink.
 Selecting `SdfV3` explicitly still requests the existing optical profiles.
 See the [Halcyon Dark amendment](../specs/SPEC-HAL-012-Theming.md#halcyon-dark--stock-desktop-presentation-2026-12-29).
 
+A regular Dark toolbar uses 8 logical pixels of main-axis inset and 5
+on the cross axis. A row of ordinary 26-pixel controls measures 36 pixels
+before parent constraints. The tab strip reserves 28 pixels at Regular,
+24 at Compact and 32 at Comfortable, growing to fit larger content.
+An ordinary Dark `form_field` uses a 4-pixel gap and 12-pixel caption
+and message roles. Explicit spacing and message sizes still apply.
+
 For a separate caption, import `LabelColorRole` from
 `halcyon::widgets::label` and use
 `Label::new("Target node").with_color_role(LabelColorRole::Secondary)`.
@@ -290,8 +297,9 @@ Button has a theme-level `ButtonMaterialPolicy` with `Standard` and
 Explicitly selecting `SdfV3` requests the existing LightV3 or DarkV3 family
 according to the selected theme; density does not select that family.
 
-The Button selection order is prepared appearance, then an explicit instance
-material override, then the theme policy. An explicit withdrawal through
+The most recent explicit appearance request takes precedence over the
+stored material preference. Requests include prepared appearance,
+inline chrome, toolbar chrome and an ordinary action tone. An explicit material withdrawal through
 `request_sdf_material(None)` excludes inherited material until
 `use_theme_material()` restores it. Selection still goes through the
 existing resource, target and readiness checks. A requested material is not
@@ -302,11 +310,26 @@ interface. Its error result belongs to that operation. Do not treat it as an
 unrestricted skin parser or replace the Button's input behavior to obtain
 different chrome.
 
-Sources: [Button](../../src/widgets/button.rs), `set_appearance` at line 772,
-`request_sdf_material` at line 835 and `use_theme_material` at line 848;
-the adopted scoped
-[theme-selected material contract](../specs/SPEC-HAL-012-Theming.md#explicit-theme-selected-button-material-2026-11-22).
-This guide does not qualify every material, target or decorative capability.
+Use an ordinary action tone where an action needs emphasis.
+
+```rust
+use halcyon::prelude::{Button, ButtonTone};
+
+let save = Button::with_text("Save").with_tone(ButtonTone::Primary);
+let remove = Button::with_text("Remove").with_tone(ButtonTone::Destructive);
+let confirm = Button::with_text("Delete permanently").with_tone(ButtonTone::Danger);
+```
+
+`set_tone` replaces the request and reports whether it changed. Ordinary
+Update publishes the appearance. `use_default_appearance` restores the
+ordinary appearance and its stored material preference. On a `Dialog`,
+use `with_button_tone("delete", ButtonTone::Danger)?` for one configured
+action key. The key must identify exactly one Button. Default and cancel
+flags and destructive heading emphasis keep their own meaning.
+
+[Button](../../src/widgets/button.rs) ·
+[Dialog](../../src/widgets/dialog.rs) ·
+[Action appearance and desktop chrome](../specs/SPEC-HAL-012-Theming.md#action-appearance-and-desktop-chrome-2026-12-29).
 
 ## Change a running application's theme
 

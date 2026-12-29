@@ -238,3 +238,19 @@ Those are separate concerns.
 - Improves structure without owning it
 
 This SPEC locks SectionHeader as a **safe structural primitive**.
+
+## Stock Dark section rule (2026-12-29)
+
+**Status: Adopted / Binding.** For stock Dark only, qualify INV-D3/D4 and
+the primary ink in HAL-349 §2. Use the HAL-012 caps role, 11/14 and
+section ink on the ordinary primary SectionHeader. Preserve the existing
+primary case convention, equal size for subtle emphasis, caller case and
+secondary color for subtle text. The primary desktop label with rule uses
+an 18 minimum line box. Its rule follows the measured label on the same
+line, with a gap of 8. Draw the remaining positive length only, respecting
+constraints, wrap, clipping and optional secondary text. The preceding 6
+group gap belongs to composition. Avoid duplicate dividers. Retain the
+existing background-free, noninteractive header and distinct HAL-351
+surfaces. Use section role and caps at the separate bands and stock frame
+legends, preserving supplied metadata and custom presentation. Never
+rewrite an authored value, key, accessible name or source string.

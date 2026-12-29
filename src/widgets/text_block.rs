@@ -15,7 +15,7 @@ use crate::{
         math::{RectF, Size},
         paint::Color,
         paragraph::{LayoutParams, LineWithSource, Paragraph, ParagraphLayoutEngine, Run, TextAlign, TextStyle},
-        text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError},
+        text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError, UiText},
         text_selection::{ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans},
         theme::Theme,
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
@@ -61,12 +61,14 @@ pub struct TextBlock {
 
     /// Raw logical font size supplied to the paragraph/text owners.
     font_size: f32,
+    explicit_font_size: bool,
 
     /// Ordinary explicit color; absence uses the theme's primary typography.
     color: Option<Color>,
 
     /// Framework message role, whose semantic color takes precedence.
     form_message_role: Option<FormFieldMessageRole>,
+    section_caption: Option<UiText>,
 
     /// Horizontal line placement used by paint and selection hit testing.
     align: TextAlign,
@@ -112,8 +114,10 @@ impl TextBlock {
             id:                  WidgetInternalId::new(),
             text:                text.into(),
             font_size:           18.0,
+            explicit_font_size:  false,
             color:               None, // Default: use theme.colors.typography.primary
             form_message_role:   None,
+            section_caption:    None,
             align:               TextAlign::Left,
             wrap:                true,
             lines:               Vec::new(),
@@ -133,6 +137,7 @@ impl TextBlock {
     /// The value is not validated. No tree invalidation is requested.
     pub fn with_size(mut self, size: f32) -> Self {
         self.font_size = size;
+        self.explicit_font_size = true;
         self.invalidate_cache();
         self
     }
@@ -178,6 +183,7 @@ impl TextBlock {
     fn text_color(&self, theme: &Theme) -> Color {
         match self.form_message_role {
             Some(FormFieldMessageRole::Help) => theme.colors.typography.muted,
+            Some(FormFieldMessageRole::Error) if theme.measured_desktop() => theme.desktop_error_ink(),
             Some(FormFieldMessageRole::Error) => theme.colors.semantic.error,
             None => self.color.unwrap_or(theme.colors.typography.primary),
         }
@@ -185,9 +191,24 @@ impl TextBlock {
 
     /// Replace the raw size and clear the cache only when its difference exceeds epsilon.
     pub(crate) fn set_font_size(&mut self, size: f32) {
-        if (self.font_size - size).abs() > f32::EPSILON {
+        if !self.explicit_font_size || (self.font_size - size).abs() > f32::EPSILON {
             self.font_size = size;
+            self.explicit_font_size = true;
             self.invalidate_cache();
+        }
+    }
+
+    pub(crate) fn set_section_caption(&mut self, font: Option<UiText>) {
+        if self.section_caption != font {
+            self.section_caption = font;
+            self.invalidate_cache();
+        }
+    }
+
+    pub(crate) fn single_line_size(&self) -> Option<Size> {
+        match self.lines.as_slice() {
+            [entry] => Some(Size::new(entry.line.width, entry.line.height)),
+            _ => None,
         }
     }
 
@@ -351,19 +372,29 @@ impl Widget for TextBlock {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let max_width = constraints.max_width;
 
+        let desktop_message = self.form_message_role.is_some() && cx.theme.measured_desktop();
+        let stock_size = desktop_message && !self.explicit_font_size;
+        let font_size = if stock_size { 12.0 } else { self.font_size };
+        let ui_font = self.section_caption.or_else(|| desktop_message.then(|| cx.theme.ui_body(font_size)));
         let catalog = cx.text_engine.font_face_catalog();
-        let primary = if catalog.is_some() {
-            Some(
+        let primary = catalog.as_ref().map(|catalog| {
+            ui_font.and_then(|font| font.binding(catalog)).unwrap_or_else(|| {
                 cx.text_engine
-                    .resolve_text_style(&TextStyle::default().with_size(self.font_size))
+                    .resolve_text_style(&TextStyle::default().with_size(font_size))
                     .expect("UI-TYPOGRAPHY-INPUT: TextBlock primary face unavailable")
-                    .binding,
-            )
-        } else {
-            None
-        };
+                    .binding
+            })
+        });
 
-        let canonical_metrics = cx.text_engine.metrics("", self.font_size);
+        let mut canonical_metrics = match ui_font {
+            Some(font) => font.metrics(cx.text_engine),
+            None => cx.text_engine.metrics("", font_size),
+        };
+        if stock_size {
+            canonical_metrics.line_height = canonical_metrics.line_height.max(16.0);
+        } else if self.section_caption.is_some() {
+            canonical_metrics.line_height = canonical_metrics.line_height.max(14.0);
+        }
         let metrics_key = [
             canonical_metrics.ascent.to_bits(),
             canonical_metrics.descent.to_bits(),
@@ -418,7 +449,10 @@ impl Widget for TextBlock {
 
             // Build paragraph with uniform styling
             let color = self.text_color(cx.theme);
-            let paragraph = Paragraph::from_plain_text(self.text.clone(), self.font_size, color);
+            let mut paragraph = Paragraph::from_plain_text(self.text.clone(), font_size, color);
+            if self.section_caption.is_some() && let Some(binding) = &primary {
+                paragraph.spans[0].style.cluster_gap = binding.cluster_gap();
+            }
 
             // Prefer catalog layout, then the engine's shaper, retaining the existing fallback.
             self.lines = if let Some(catalog) = &catalog {

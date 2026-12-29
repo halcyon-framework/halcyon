@@ -394,3 +394,40 @@ HAL-265A retains its declared Proposed status. Section M.2 adopts its authored-g
 The inherited test named test_all_builtins_comply_with_visual_contract actually covers IDs 1 through 17. Preserve that existing test and its original coverage in this unit, and validate TRASH explicitly with the new modal_trash_has_stable_action_identity_and_valid_geometry owner test. The complete registry identity test still includes the new icon. Do not describe this bounded result as successful visual validation of all 24 built-ins.
 
 The attempted broader check through TRASH exposed the unchanged MAIL (ID 19) layer-2 quarter-grid coordinates (19.5, 8.25), (12, 13.75), (4.5, 8.25). Preserve that actual failed result as an unresolved inherited icon finding. It is not caused or fixed by modal presentation. Existing icon definitions and validate_icon remain unchanged; no skip/ignore, allowlist, altered precision rule or passing relabel is authorized. A separate icon correction requires its own inspected scope and preservation/visual qualification.
+
+### M.8 Stock Dark workspace dialogs — 2026-12-29
+
+**Status: Adopted / Binding.** For stock Dark replace M.3's outer radius,
+gradient, inset highlight, heading and footer decoration by the HAL-012
+panel, a single strong border, square corners and the existing bounded
+shadow. Keep the backdrop. Use a full-width band and one seam at the
+heading, minimum height 30, horizontal padding 12 and stock title role.
+Keep the registry icon, optional destructive emphasis and wrap. Use the
+current measured heading on every sizing path. Fit to the finite available
+width and preserve M.3's body margins, clamp and wrapping. In Dialog
+use the stock action bar with one top seam, minimum height 40, horizontal
+inset 12 and 8 between actions. Measure all real button rows, including
+wrapped rows. Ordinary modal body composition retains its own children
+and any authored footer. Preserve M.4 ordering using actual rectangular
+primitives. Light retains the earlier frame and layout.
+
+**INV-137-EXPLICIT-TONE.** The ordinary Dialog builder also exposes
+
+~~~rust
+pub fn with_button_tone(
+    self,
+    key: impl Into<String>,
+    tone: ButtonTone,
+) -> Result<Self, DialogAppearanceError>;
+~~~
+
+Validate a unique configured key as in M.2 using the same two errors.
+The last valid explicit tone per key wins and installs the HAL-012
+appearance on that key's actual ordinary Button at construction. This
+qualifies M.6.1 for that explicit request only. No implicit destructive,
+default, cancel or positional role. Do not revive the withdrawn modal
+style. The old destructive key retains only its M.2 meaning. All config
+fields, callbacks, action identity, focus, capture, input, dismissal
+and restoration rules remain in force. Test checked keys, key-specific
+replacement, unmarked siblings, retained body updates and actual activation
+through the existing modal tests and a public consumer.

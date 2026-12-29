@@ -4,7 +4,7 @@ use crate::core::event::KeyCode;
 
 use std::cell::Cell;
 
-pub use crate::core::appearance::ToolbarButtonTone;
+pub use crate::core::appearance::{ButtonTone, ToolbarButtonTone};
 
 use crate::{
     core::{
@@ -32,6 +32,7 @@ use crate::{
         widget_tree::{NodeId, WidgetHandle, WidgetInvalidation},
     },
     model::form_binder::{BindingKey, ChangeWriter},
+    platform::font_manager::DesktopFont,
     renderer::{
         image_binding::{ImageBindingFailure, ImageBindingIdentity, ImageBindingSampling},
         sdf_material_status::{CHAMPAGNE_V4_RADIUS, ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource},
@@ -84,6 +85,7 @@ enum RequestedButtonAppearance {
     Prepared(PreparedButtonStyle, Option<ProductSelectionFact>),
     InlineChrome,
     ToolbarChrome(ToolbarButtonTone, Option<ProductSelectionFact>),
+    Tone(ButtonTone),
 }
 
 impl std::fmt::Display for ButtonPresentationError {
@@ -504,6 +506,9 @@ pub struct Button {
     /// Padding published before layout, with no interaction facts.
     appearance_metrics: Option<ButtonAppearanceMetrics>,
 
+    /// The explicit tone settled alongside paint and caption metrics in Update.
+    published_tone: Option<ButtonTone>,
+
     /// Immutable last update result; paint cannot publish or mutate it.
     resolved_appearance: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
 
@@ -690,6 +695,7 @@ impl Button {
             resolved_appearance:         Err(ButtonAppearanceError::MissingFrameworkPublication),
             pending_ordinary_appearance: None,
             default_relief_published:    false,
+            published_tone:             None,
             binding:                     None,
         }
     }
@@ -733,6 +739,7 @@ impl Button {
             resolved_appearance:         Err(ButtonAppearanceError::MissingFrameworkPublication),
             pending_ordinary_appearance: None,
             default_relief_published:    false,
+            published_tone:             None,
             binding:                     None,
         }
     }
@@ -821,8 +828,24 @@ impl Button {
         (projection.facts.mark, projection.icon, caption)
     }
 
-    fn uses_square_icon(&self, theme: &Theme) -> bool {
-        self.padding.is_none() && self.requested_appearance.is_none() && theme.desktop_square_icon_button()
+    fn uses_square_icon(&self, theme: &Theme, padding: Padding) -> bool {
+        self.uses_stock_padding(theme, padding) && theme.desktop_square_icon_button()
+    }
+
+    fn uses_stock_padding(&self, theme: &Theme, padding: Padding) -> bool {
+        let geometry = theme.geometry.button;
+        self.padding.is_none() && padding == Padding::symmetric(geometry.padding_x, geometry.padding_y)
+    }
+
+    fn requested_tone(&self) -> Option<ButtonTone> {
+        match self.requested_appearance {
+            Some(RequestedButtonAppearance::Tone(tone)) => Some(tone),
+            _ => None,
+        }
+    }
+
+    fn caption_role(tone: Option<ButtonTone>) -> DesktopFont {
+        if tone == Some(ButtonTone::Primary) { DesktopFont::SemiBold } else { DesktopFont::Medium }
     }
 
     fn paint_icon_content(
@@ -836,7 +859,7 @@ impl Button {
         color: Color,
     ) {
         let mut padding = appearance.metrics().padding;
-        if self.uses_square_icon(cx.theme) {
+        if self.uses_square_icon(cx.theme, padding) {
             padding.left = padding.top;
             padding.right = padding.bottom;
         }
@@ -1088,7 +1111,7 @@ impl Button {
     /// Existing prepared appearance replacement and default restoration still apply.
     /// This records the inline choice for ordinary Update and takes priority over
     /// SDF material publication while installed.
-    /// This replaces any prepared or toolbar-chrome request.
+    /// This replaces any previous appearance request.
     pub fn with_inline_chrome(mut self) -> Self {
         self.requested_appearance = Some(RequestedButtonAppearance::InlineChrome);
         self.appearance_pending = true;
@@ -1113,14 +1136,35 @@ impl Button {
     /// resolution or presentation success and emits no callback or frame request.
     /// The supplied fact retains its exact owner and does not become a mode model.
     ///
-    /// This replaces prepared/inline requests. Ordinary Theme Button metrics and
+    /// This replaces any previous appearance request. Ordinary Theme Button metrics and
     /// explicit padding remain authoritative. Content, bindings, availability and
     /// focus-cue modality are unchanged; choose [`FocusCueModality::KeyboardOnly`]
     /// explicitly when required. SDF publication is suppressed while this request
     /// is installed, without changing its stored preference. [`Self::use_default_appearance`]
     /// restores ordinary material selection.
     pub fn set_toolbar_chrome(&mut self, tone: ToolbarButtonTone, selection: Option<ProductSelectionFact>) -> bool {
-        let request = RequestedButtonAppearance::ToolbarChrome(tone, selection);
+        self.set_appearance_request(RequestedButtonAppearance::ToolbarChrome(tone, selection))
+    }
+
+    /// Request explicit action presentation on the ordinary Button.
+    ///
+    /// For example, [`ButtonTone::Primary`] emphasizes a Save action. It leaves
+    /// activation, authorization and focus with their existing owners.
+    pub fn with_tone(mut self, tone: ButtonTone) -> Self {
+        self.set_tone(tone);
+        self
+    }
+
+    /// Replace the previous appearance request and publish it during ordinary Update.
+    ///
+    /// Returns `true` for a changed request. The stored material preference
+    /// remains available when [`Self::use_default_appearance`] restores ordinary
+    /// appearance. This request schedules no frame and invokes no callback.
+    pub fn set_tone(&mut self, tone: ButtonTone) -> bool {
+        self.set_appearance_request(RequestedButtonAppearance::Tone(tone))
+    }
+
+    fn set_appearance_request(&mut self, request: RequestedButtonAppearance) -> bool {
         if self.requested_appearance.as_ref() == Some(&request) {
             return false;
         }
@@ -1130,7 +1174,7 @@ impl Button {
         true
     }
 
-    /// Remove the prepared, inline or toolbar override for the next ordinary Update.
+    /// Remove the explicit appearance override for the next ordinary Update.
     ///
     /// Material selection is unchanged; use [`Self::use_theme_material`] to
     /// restore the theme's material policy as well. The last published result
@@ -1145,8 +1189,8 @@ impl Button {
     }
 
     /// Select an explicit SDF profile for the next Update. Pass `None` to
-    /// withdraw the request and opt out of Theme material. Prepared, inline and
-    /// toolbar appearance requests retain priority without replacing this preference.
+    /// withdraw the request and opt out of Theme material. Explicit appearance
+    /// requests retain priority without replacing this preference.
     ///
     /// Revision exhaustion returns [`ButtonSdfRequestError::RevisionOverflow`]
     /// without replacing the existing request or material selection. Acceptance
@@ -1303,6 +1347,7 @@ impl Button {
                     Some(RequestedButtonAppearance::ToolbarChrome(tone, selection)) => {
                         theme.button_toolbar_appearance_values(&contract, *tone, selection.is_some_and(|fact| fact.selected))
                     }
+                    Some(RequestedButtonAppearance::Tone(tone)) => theme.button_tone_appearance_values(&contract, *tone),
                     _ if material => theme.button_material_appearance_values(&contract),
                     _ => theme.button_appearance_values(&contract),
                 },
@@ -1401,6 +1446,9 @@ impl Widget for Button {
         }
         self.sample_presentation(cx);
         let Some(theme) = cx.theme() else { return };
+        let next_tone = self.requested_tone();
+        let caption_changed =
+            theme.is_dark() && (self.child.is_some() || self.typography.is_none()) && Self::caption_role(self.published_tone) != Self::caption_role(next_tone);
         let style = self.appearance_style(theme);
         let ordinary_style = next_sdf.map(|_| self.appearance_style_for_material(theme, false));
         if let Ok(style) = &style {
@@ -1415,7 +1463,7 @@ impl Widget for Button {
                 let framework = cx.appearance_facts().ok_or(ButtonAppearanceError::MissingFrameworkPublication)?;
                 let selection = self.requested_appearance.as_ref().and_then(|request| match request {
                     RequestedButtonAppearance::Prepared(_, selection) | RequestedButtonAppearance::ToolbarChrome(_, selection) => *selection,
-                    RequestedButtonAppearance::InlineChrome => None,
+                    RequestedButtonAppearance::InlineChrome | RequestedButtonAppearance::Tone(_) => None,
                 });
                 let input = AppearanceResolutionInput::new(framework, self.appearance_facts(), selection).with_focus_cue_modality(self.focus_cue_modality);
                 match style.resolve(input) {
@@ -1426,6 +1474,10 @@ impl Widget for Button {
         };
         let next = resolve(style);
         let next_ordinary = ordinary_style.map(resolve);
+        if caption_changed {
+            cx.invalidate_layout();
+        }
+        self.published_tone = next_tone;
         let projection_changed = |before: &Result<ResolvedButtonAppearance, ButtonAppearanceError>,
                                   after: &Result<ResolvedButtonAppearance, ButtonAppearanceError>| {
             match (before, after) {
@@ -1479,12 +1531,10 @@ impl Widget for Button {
                 .is_some_and(|label| label.size.is_none())
                 && node.widget.text_presentation().is_some_and(|caption| caption.typography.is_none())
         });
-        let stock_fit = cx.theme.button_control_fit().filter(|_| {
-            self.padding.is_none()
-                && self.requested_appearance.is_none()
-                && self.typography.is_none()
-                && (self.child.is_none() || standard_child_caption)
-        });
+        let stock_fit = cx
+            .theme
+            .button_control_fit()
+            .filter(|_| self.uses_stock_padding(cx.theme, padding) && self.typography.is_none() && (self.child.is_none() || standard_child_caption));
         self.stock_icon_inset = None;
         let mut layout_padding = padding;
         if stock_fit.is_some() {
@@ -1495,13 +1545,15 @@ impl Widget for Button {
         // SPEC-HAL-010: Use canonical box model
         let child_constraints = shrink_constraints(constraints, Margins::zero(), Borders::none(), layout_padding);
         let mut child_layout = None;
-        let caption_font = cx.theme.ui_value(cx.theme.typography.font_size);
+        let tone = if self.appearance_metrics.is_some() { self.published_tone } else { self.requested_tone() };
+        let caption_role = Self::caption_role(tone);
+        let caption_font = cx.theme.ui_text(cx.theme.typography.font_size, caption_role);
         let child_size = if let Some(child_id) = self.child {
             let font_changed = cx
                 .tree
                 .node_mut(child_id)
                 .and_then(|node| node.widget.as_any_mut().downcast_mut::<crate::widgets::label::Label>())
-                .is_some_and(|label| label.set_caption_font(crate::platform::font_manager::DesktopFont::Medium));
+                .is_some_and(|label| label.set_caption_font(caption_role));
             if font_changed && cx.theme.is_dark() {
                 cx.tree.mark_layout_dirty(child_id);
             }
@@ -1557,7 +1609,7 @@ impl Widget for Button {
             let glyph = IconSize::S.logical_px();
             let content_height = child_size.height.max(glyph);
             let height = stock_fit.map_or(content_height + pv, |fit| fit.natural_height(content_height));
-            let square = self.uses_square_icon(cx.theme);
+            let square = self.uses_square_icon(cx.theme, padding);
             let width = if square { height } else { (child_size.height + pv).max(glyph + ph) };
             let natural = Size::new(width + if mark == ActionMark::None { 0.0 } else { glyph_width }, height);
             self.layout_bounds = constraints.constrain(natural);
@@ -1596,7 +1648,9 @@ impl Widget for Button {
         let request = self.sdf_request_snapshot();
         let champagne = request.is_some_and(|r| r.profile == ButtonSdfRestingProfile::ChampagneV4);
         let sdf = request.and_then(|request| cx.button_sdf_material(request.revision)).cloned();
-        let projection = if sdf.is_none() && !champagne {
+        let palette_pending = self.material_selection == ButtonMaterialSelection::Theme && sdf.as_ref().is_some_and(|input| input.palette_pending);
+        let paint_ordinary = !champagne && (sdf.is_none() || palette_pending);
+        let projection = if paint_ordinary {
             self.pending_ordinary_appearance.as_deref().unwrap_or(&self.resolved_appearance)
         } else {
             &self.resolved_appearance
@@ -1606,8 +1660,8 @@ impl Widget for Button {
             return;
         };
         assert_eq!(cx.appearance_facts(), Some(appearance.request().input.framework()), "Button paint must consume its update's framework publication");
-        let ordinary = !champagne && sdf.is_none() && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
-        let desktop = ordinary && cx.theme.desktop_button();
+        let ordinary = paint_ordinary && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
+        let desktop = (ordinary && cx.theme.desktop_button()) || (cx.theme.is_dark() && self.published_tone.is_some());
         let scale = cx.scale_factor;
         let snap = |value| crate::core::math::snap_to_physical(value, scale);
         let paint_rect = if desktop {
@@ -1617,7 +1671,7 @@ impl Widget for Button {
             rect
         };
         let default_relief = ordinary && !desktop;
-        let radius = if ordinary {
+        let radius = if ordinary || desktop {
             appearance.radius().min(paint_rect.width.max(0.0) * 0.5).min(paint_rect.height.max(0.0) * 0.5)
         } else {
             appearance.radius()
@@ -1643,7 +1697,7 @@ impl Widget for Button {
         let key = SceneNodeKey::from(self.id.0);
         let outline_radius = if champagne {
             CHAMPAGNE_V4_RADIUS
-        } else if sdf.is_some() && request.is_some_and(|r| r.profile.is_v3()) {
+        } else if !paint_ordinary && sdf.is_some() && request.is_some_and(|r| r.profile.is_v3()) {
             3.0
         } else {
             radius
@@ -1662,7 +1716,7 @@ impl Widget for Button {
             // at its existing layer; decoration cannot enter overlay scope.
             for layer in appearance.composition() {
                 let z = appearance_layer_z_index(layer.role);
-                if layer.role == AppearanceRole::Surface && (champagne || sdf.is_some()) {
+                if layer.role == AppearanceRole::Surface && !paint_ordinary {
                     if let Some(image) = material_image {
                         cx.scene
                             .push_admitted_image(image.coverage, &image.binding, image.uv, Color::from_hex(0xFFFFFF), z, Some(key));
@@ -1761,7 +1815,8 @@ impl Widget for Button {
             let (mark, icon, caption) = self.action_content();
             let icon = if self.presentation == ButtonPresentation::Text { None } else { icon };
             let label_text = if let Some(text) = caption.or(self.text.as_deref()) {
-                Some((text.to_owned(), cx.theme.ui_value(cx.theme.typography.font_size), self.typography.clone()))
+                let font = cx.theme.ui_text(cx.theme.typography.font_size, Self::caption_role(self.published_tone));
+                Some((text.to_owned(), font, self.typography.clone()))
             } else if let Some(child_id) = self.child {
                 cx.tree.node(child_id).and_then(|node| {
                     node.widget

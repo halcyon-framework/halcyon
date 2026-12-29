@@ -596,7 +596,11 @@ pub(crate) struct BarGpuWitness {
 #[cfg(target_os = "macos")]
 pub(crate) fn records_trigger_render_witness(theme: Theme, width: u32) -> BarGpuWitness {
     use crate::{
-        core::{paint::LAYER_CONTENT, scene::SceneNode, theme::ControlChromeCategory},
+        core::{
+            paint::LAYER_CONTENT,
+            scene::SceneNode,
+            theme::{ControlChromeCategory, RadiusSpec},
+        },
         model::{
             dropdown_menu::{DropdownMenuHandle, dropdown_menu_handle},
             menu_item::MenuItem,
@@ -675,24 +679,36 @@ pub(crate) fn records_trigger_render_witness(theme: Theme, width: u32) -> BarGpu
         .min(rect.width.max(0.0) * 0.5)
         .min(rect.height.max(0.0) * 0.5);
     let fragment = s.frames.local_fragment(id(&s, &menu)).unwrap();
-    let surface = fragment.iter().find_map(|node| match node {
-        SceneNode::RoundedRect(node) if node.z_index == LAYER_CONTENT => Some(node.radius),
-        _ => None,
-    });
+    let surface = fragment
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::RoundedRect(node) if node.z_index == LAYER_CONTENT => Some(node),
+            _ => None,
+        })
+        .expect("actual trigger face");
     let border = fragment.iter().find_map(|node| match node {
         SceneNode::BorderRect(node) if node.z_index == LAYER_CONTENT + 1 => Some(node.radius),
         _ => None,
     });
-    let focus = fragment.iter().find_map(|node| match node {
-        SceneNode::BorderRect(node) if node.z_index == LAYER_CONTENT + 4 => Some(node.radius),
-        _ => None,
-    });
-    assert_eq!(surface, Some(radius), "actual retained trigger surface uses the admitted contour");
+    let focus = fragment
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::BorderRect(node) if node.z_index == LAYER_CONTENT + 4 => Some(node),
+            _ => None,
+        })
+        .expect("actual focused trigger has its own cue");
+    assert_eq!(surface.radius, radius, "actual retained trigger surface uses the admitted contour");
     assert_eq!(border, Some(radius), "actual retained trigger border uses the same contour");
-    assert_eq!(focus, Some(radius), "actual focused trigger uses the same contour");
+    if theme.desktop_button() && theme.ordinary_control_focus() && theme.radii.s == RadiusSpec::default().s {
+        assert_eq!(focus.rect, surface.rect.expand(-1.0));
+        assert_eq!(focus.radius, (radius - 1.0).max(0.0));
+        assert_eq!(focus.border_width, 2.0);
+    } else {
+        assert_eq!(focus.radius, radius, "authored and Light cues retain their contour");
+    }
     if theme.geometry.button.radius == 0.0 && theme.radii.s > 0.0 {
         assert!(
-            surface.unwrap() > 0.0 && border.unwrap() > 0.0 && focus.unwrap() > 0.0,
+            surface.radius > 0.0 && border.unwrap() > 0.0 && focus.radius > 0.0,
             "zero legacy Button geometry does not erase the actual rounded surface/border/focus"
         );
     }

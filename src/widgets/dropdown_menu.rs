@@ -425,7 +425,7 @@ impl Widget for DropdownMenu {
         );
 
         if self.trigger_icons.is_some() {
-            let color = if self.disabled { cx.theme.colors.typography.muted } else { cx.theme.colors.list.text };
+            let color = if self.disabled { cx.theme.disabled_control_ink() } else { cx.theme.colors.list.text };
             self.paint_icon_trigger_content(cx, rect, color, crate::core::paint::LAYER_CONTENT + 3);
         }
     }
@@ -630,7 +630,7 @@ mod tests {
                 event::{FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, PointerId, UiInteractionPolicy, WindowId},
                 event_router::EventRouter,
                 icons::builtin_registry,
-                paint::LAYER_CONTENT,
+                paint::{Color, LAYER_CONTENT},
                 scene::SceneNode,
                 text_engine::TextEngine,
                 theme::Theme,
@@ -704,6 +704,9 @@ mod tests {
         let bounds = geometry(&tree);
         let rect = bounds[1].2;
         let disabled_rect = bounds[3].2;
+        let snapped = |rect: RectF| RectF::new(rect.x.round(), rect.y.round(), rect.right().round() - rect.x.round(), rect.bottom().round() - rect.y.round());
+        let face = snapped(rect);
+        let disabled_face = snapped(disabled_rect);
         let hit = |tree: &WidgetTree| {
             let result = tree.hit_test(rect.x + 2.0, rect.y + rect.height * 0.5).unwrap();
             (result.widget_id, result.local_pos, result.absolute_bounds)
@@ -741,10 +744,10 @@ mod tests {
         };
         let mut previous = harness.local_fragment(owner).unwrap();
         let resting = ordinary(&previous);
-        assert_eq!(resting.0, vec![(rect, theme.colors.controls.background.into(), 2.0, LAYER_CONTENT)]);
+        assert_eq!(resting.0, vec![(face, Color::from_hex(0x3b3d40).into(), 2.0, LAYER_CONTENT)]);
         assert_eq!(resting.1.len(), 1);
-        assert_eq!(resting.1[0].0, rect);
-        assert_eq!(resting.1[0].2, theme.colors.controls.border.into());
+        assert_eq!(resting.1[0].0, face);
+        assert_eq!(resting.1[0].2, Color::from_hex(0x56595d).into());
         assert_eq!((resting.1[0].3, resting.1[0].4, resting.1[0].5), (1.0, 2.0, LAYER_CONTENT + 1));
         assert_eq!(resting.1[0].1.a, 0.0);
         assert_eq!(resting.2.iter().map(|text| text.0.to_string()).collect::<Vec<_>>(), vec!["Actions".to_string()]);
@@ -767,13 +770,12 @@ mod tests {
                 .iter()
                 .all(|node| !matches!(node, SceneNode::BorderRect(border) if border.z_index == LAYER_CONTENT + 4))
         );
-        let translate = |source: RectF| RectF::new(source.x + disabled_rect.x - rect.x, source.y + disabled_rect.y - rect.y, source.width, source.height);
         assert_eq!(
             disabled_snapshot.0,
             resting
                 .0
                 .iter()
-                .map(|(rect, color, radius, z)| (translate(*rect), *color, *radius, *z))
+                .map(|(_, _, radius, z)| (disabled_face, Color::from_hex(0x2d2f31).into(), *radius, *z))
                 .collect::<Vec<_>>()
         );
         assert_eq!(
@@ -781,7 +783,7 @@ mod tests {
             resting
                 .1
                 .iter()
-                .map(|(rect, fill, _, width, radius, z)| (translate(*rect), *fill, theme.colors.borders.subtle.into(), *width, *radius, *z))
+                .map(|(_, fill, _, width, radius, z)| (disabled_face, *fill, Color::from_hex(0x3a3c3f).into(), *width, *radius, *z))
                 .collect::<Vec<_>>()
         );
         assert_eq!(disabled_snapshot.2.len(), 1);
@@ -796,7 +798,7 @@ mod tests {
             let disabled_run = text.shape(&disabled.0, disabled.2);
             assert_eq!((disabled_run.width, disabled_run.height), (enabled_run.width, enabled_run.height));
             assert_eq!(enabled.3, theme.colors.controls.text.into());
-            assert_eq!(disabled.3, theme.colors.typography.muted.into(), "disabled trigger content {} must use the existing muted theme role", disabled.0);
+            assert_eq!(disabled.3, Color::from_hex(0x5c5f62).into(), "disabled trigger ink for {}", disabled.0);
         }
         let mut composed = composition(&initial);
         let check_projection = |nodes: &[SceneNode], focused: bool, phase: &str| {
@@ -810,7 +812,7 @@ mod tests {
             assert_eq!(rings.len(), usize::from(focused), "{phase}: trigger cue must follow current framework owner and construction-time policy");
             if focused {
                 let ring = rings[0];
-                assert_eq!(ring.rect, rect);
+                assert_eq!(ring.rect, face);
                 assert_eq!(ring.border_color, theme.colors.borders.focus.into());
                 assert_eq!(ring.border_width, theme.focus_ring.focused_width);
                 assert_eq!(ring.radius, 2.0);
@@ -1001,12 +1003,12 @@ mod tests {
         let hover_fragment = harness.local_fragment(owner).unwrap();
         assert_eq!(
             ordinary(&hover_fragment).0,
-            vec![(rect, theme.colors.controls.background_hover.into(), 2.0, LAYER_CONTENT)],
+            vec![(face, Color::from_hex(0x474a4d).into(), 2.0, LAYER_CONTENT)],
             "routed enabled hover uses the raised-control hover face"
         );
         let mut hover_ordinary = resting.clone();
-        hover_ordinary.0[0].1 = theme.colors.controls.background_hover.into();
-        hover_ordinary.1[0].2 = theme.colors.controls.border_hover.into();
+        hover_ordinary.0[0].1 = Color::from_hex(0x474a4d).into();
+        hover_ordinary.1[0].2 = Color::from_hex(0x6c7074).into();
         assert_eq!(ordinary(&hover_fragment), hover_ordinary);
         assert_eq!(focus_borders(&hover_fragment), focused_borders);
         let hover_composed = changed(&hovered, &harness, &focused_fragment, &hover_composed);
@@ -1086,6 +1088,36 @@ mod tests {
         assert_eq!(geometry(&tree), bounds);
         assert_eq!(hit(&tree), original_hit);
         assert!(!router.continuous_frames_requested());
+
+        theme.focus_ring = Theme::dark().focus_ring;
+        tree.mark_subtree_dirty(root);
+        frame!(&navigation_domains);
+        let stock_cues = focus_borders(&harness.local_fragment(owner).unwrap());
+        assert_eq!(stock_cues.len(), 1);
+        assert_eq!((stock_cues[0].0, stock_cues[0].2, stock_cues[0].3), (face.expand(-1.0), Color::from_hex(0x86c1dc).into(), 2.0));
+
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time,
+                pos: rect.center(),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            Some(root),
+            &mut text,
+            None,
+            navigation_domains.primary_state_mut(),
+            &mut bindings,
+        );
+        frame!(&navigation_domains);
+        assert!(controller.borrow().is_open());
+        let pressed = ordinary(&harness.local_fragment(owner).unwrap());
+        assert_eq!(pressed.0, [(face, Color::from_hex(0x2a2c2e).into(), 2.0, LAYER_CONTENT)]);
+        assert_eq!(pressed.1[0].2, Color::from_hex(0x56595d).into());
+        assert_eq!(tree.get_absolute_paint_rect(node), Some(rect));
     }
 
     #[test]

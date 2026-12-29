@@ -5,6 +5,145 @@ use crate::{
 };
 
 #[test]
+fn desktop_chrome_ordinary_action_toolbar_real_metal() {
+    use crate::{
+        core::{
+            appearance::{ProductAppearanceOwner, ProductSelectionFact},
+            event::InteractionDomains,
+        },
+        model::tab_bar::tab_bar_sink,
+        platform::font_manager::FontWeight,
+        widgets::{
+            button::{ButtonTone, ToolbarButtonTone},
+            tab_bar::{TabBar, TabId},
+        },
+    };
+
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/evidence/desktop-chrome-metal");
+    std::fs::create_dir_all(&output).unwrap();
+    let (width, height) = (600_u32, 96_u32);
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("native Metal target");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+        let toolbar = Toolbar::new().mount(&mut tree, root);
+        let group = tree.add_child(toolbar.content, Box::new(ToolbarGroup::new()), None, 0);
+        let mut selected = Button::with_text("Checked");
+        selected.set_toolbar_chrome(
+            ToolbarButtonTone::Neutral,
+            Some(ProductSelectionFact {
+                owner:    ProductAppearanceOwner(23),
+                selected: true,
+            }),
+        );
+        let actions = [
+            Button::with_text("Save").with_tone(ButtonTone::Primary),
+            Button::with_text("Remove").with_tone(ButtonTone::Destructive),
+            Button::with_text("Confirm").with_tone(ButtonTone::Danger),
+            Button::with_text("Ordinary"),
+            Button::with_text("Disabled").with_enabled(false).with_tone(ButtonTone::Danger),
+            selected,
+            Button::with_text("Focus"),
+        ]
+        .map(|button| tree.add_child(group, Box::new(button), None, 0));
+        let focus_owner = tree.widget_id_for_node(actions[6]).unwrap();
+        let focus_handle = tree.widget_handle::<Button>(actions[6]).unwrap();
+        let mut tabs = TabBar::new(tab_bar_sink());
+        tabs.set_tabs(&[(TabId(1), "Details", true), (TabId(2), "History", true)]);
+        tabs.set_active_tab(Some(TabId(1)));
+        let tab = tree.add_child(root, Box::new(tabs), None, 0);
+        let tab_handle = tree.widget_handle::<TabBar>(tab).unwrap();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut harness = RetainedSceneTestHarness::new_at_scale(scale);
+        let icons = builtin_registry();
+        let bounds = Constraints::tight(Size::new(width as f32, height as f32));
+
+        for dark in [true, false] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            tree.mark_subtree_dirty(root);
+            let initial = harness.frame_with_appearance(&mut tree, root, bounds, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            let frame = if dark {
+                router.request_focus_for_widget(&mut tree, focus_owner, domains.primary_state_mut());
+                harness.frame_with_appearance(&mut tree, root, bounds, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY)
+            } else {
+                initial
+            };
+            if dark {
+                let mut weights = [None; 2];
+                visit_scene_nodes(&frame.scene_root, &mut |node| {
+                    if let SceneNode::Text(label) = node {
+                        let index = match label.text.as_str() {
+                            "Save" => 0,
+                            "Ordinary" => 1,
+                            _ => return,
+                        };
+                        weights[index] = label.binding.as_ref().map(|binding| binding.face().weight());
+                    }
+                });
+                assert_eq!(weights, [Some(FontWeight::SemiBold), Some(FontWeight::Medium)]);
+            }
+            let mut scene = SceneGraph::new();
+            scene.clear_color = theme.colors.surfaces.base0.into();
+            scene.root = frame.scene_root;
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            let w = (width as f32 * scale) as usize;
+            let h = (height as f32 * scale) as usize;
+            let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+            for rgba in pixels.chunks_exact(4) {
+                ppm.extend_from_slice(&rgba[..3]);
+            }
+            let name = if dark { "dark" } else { "light" };
+            std::fs::write(output.join(format!("action-toolbar-{name}-{scale}x.ppm")), ppm).unwrap();
+
+            let sample = |x: f32, y: f32| -> [u8; 3] {
+                let offset = ((y * scale).floor() as usize * w + (x * scale).floor() as usize) * 4;
+                pixels[offset..offset + 3].try_into().unwrap()
+            };
+            let bar = tree.get_absolute_paint_rect(toolbar.toolbar).unwrap();
+            let strip = tree.get_absolute_paint_rect(tab).unwrap();
+            let (active, inactive) = tree
+                .read_widget(&tab_handle, |bar| (bar.primary_rect(TabId(1)).unwrap(), bar.primary_rect(TabId(2)).unwrap()))
+                .unwrap();
+            let rects = actions.map(|node| tree.get_absolute_paint_rect(node).unwrap());
+            assert_eq!(tree.resolve_widget(&focus_handle), Ok(actions[6]));
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(focus_owner));
+            if dark {
+                let close = |color: [u8; 3], expected: [u8; 3]| {
+                    assert!(color.into_iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 3), "{scale}x: {color:?} vs {expected:?}");
+                };
+                assert_eq!(bar.height, 36.0);
+                assert_eq!(strip.height, 28.0);
+                assert_eq!(rects[0].x - bar.x, 8.0);
+                assert_eq!(rects[0].y - bar.y, 5.0);
+                assert!(rects.iter().all(|rect| rect.height == 26.0 && rect.right() <= bar.right()));
+                close(sample(bar.right() - 3.0, bar.center().y), [0x22, 0x23, 0x25]);
+                for (rect, fill) in rects.into_iter().zip([
+                    [0xb9, 0xbe, 0xc2],
+                    [0x4a, 0x26, 0x24],
+                    [0xc8, 0x37, 0x2f],
+                    [0x3b, 0x3d, 0x40],
+                    [0x2d, 0x2f, 0x31],
+                    [0x4a, 0x50, 0x56],
+                    [0x3b, 0x3d, 0x40],
+                ]) {
+                    close(sample(rect.x + 5.0, rect.center().y), fill);
+                }
+                close(sample(rects[6].x + 1.5, rects[6].center().y), [0x86, 0xc1, 0xdc]);
+                // The horizontal face begins one logical pixel below the strip's origin.
+                for y in [strip.y + 1.25, strip.y + 2.75] {
+                    close(sample(strip.x + active.center().x, y), [0xd5, 0xd8, 0xda]);
+                    assert_ne!(sample(strip.x + active.center().x, y), sample(strip.x + inactive.center().x, y));
+                }
+            } else {
+                assert_ne!(sample(rects[0].x + 5.0, rects[0].center().y), sample(rects[3].x + 5.0, rects[3].center().y));
+            }
+        }
+    }
+}
+
+#[test]
 fn toolbar_real_metal_material_clip_and_retained_children_follow_the_actual_viewport() {
     let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/evidence/toolbar");
     std::fs::create_dir_all(&output).unwrap();

@@ -79,7 +79,7 @@ mod temporal_span_tree;
 #[path = "../temporal_demos/strip.rs"]
 mod temporal_strip;
 
-use chrome::MountedChrome;
+use chrome::{ChromeBand, MountedChrome};
 use tab_display::MountedMetricCard;
 use tab_live_data::MountedLiveData;
 
@@ -732,18 +732,14 @@ impl ShowcaseScreen {
         // Writer for the header theme toggle (read back in flush_pending_actions).
         let theme_writer = self.binder.writer();
 
-        // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash).
-        // Neither the Panel nor the outer Flex bakes a background: a full-bleed
-        // Panel with no background paints theme.colors.surfaces.base0 live at
-        // paint, and the Flex stays transparent over it. The whole root surface
-        // is therefore theme-reactive, so a theme switch re-themes via repaint
-        // with no rebuild.
+        // The real chassis Panel supplies live stock paint. Data and edit
+        // wells keep their own surfaces inside the content plane.
         let panel_node = cx.tree.add_child(parent, Box::new(Label::new("")), None, 0);
         let inset = if self.composition == ShowcaseComposition::Dedicated { cx.app.theme.radii.l.max(2.0) } else { 0.0 };
         let outer = cx
             .tree
             .add_child(panel_node, Box::new(Flex::column().with_padding(EdgeInsets::all(inset))), None, 0);
-        halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(0.0).with_border(Color::TRANSPARENT, 0.0));
+        halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(0.0).with_border(Color::TRANSPARENT, 0.0).with_theme_border());
 
         // slot 1: header row — breadcrumbs, tab hint, and theme toggle
         let mut header = Flex::row()
@@ -753,7 +749,8 @@ impl ShowcaseScreen {
         if embedded {
             header = header.with_wrap();
         }
-        let header_row = cx.tree.add_child(outer, Box::new(header), None, 1);
+        let header_band = cx.tree.add_child(outer, Box::new(ChromeBand::new(40.0)), None, 1);
+        let header_row = cx.tree.add_child(header_band, Box::new(header), None, 0);
         let mut breadcrumbs = Breadcrumbs::new(self.breadcrumb_sink.clone());
         breadcrumbs.set_crumbs(&[
             (CrumbId(0), "Halcyon Showcase", true),

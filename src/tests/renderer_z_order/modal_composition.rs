@@ -761,7 +761,9 @@ fn records_visual_trigger_states_actual_metal() {
     let light = Theme::light();
     let dark = Theme::dark();
     assert_eq!(light.geometry.button.radius, 0.0);
-    assert_eq!(dark.geometry.button.radius, 0.0);
+    assert_eq!(dark.geometry.button.radius, 2.0);
+    let mut dark_legacy = dark.clone();
+    dark_legacy.geometry.button.radius = 0.0;
     let mut small = light.clone();
     small.geometry.button.radius = 7.0;
     small.radii.s = 0.5;
@@ -775,6 +777,7 @@ fn records_visual_trigger_states_actual_metal() {
     for (name, theme, expected) in [
         ("light", light, 2.0),
         ("dark", dark, 2.0),
+        ("dark-legacy-radius", dark_legacy, 2.0),
         ("authored-small", small, 0.5),
         ("authored-capped", capped, 2.0),
         ("authored-square", square, 0.0),

@@ -11,10 +11,10 @@
 
 use crate::core::{
     icon::{IconId, IconSize},
-    math::RectF,
+    math::{RectF, snap_to_physical},
     paint::{LAYER_CONTENT, RoundedCorners},
     text_engine::{GlyphRun, TextMetrics, compute_control_text_baseline_y},
-    theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
+    theme::{ControlChromeCategory, ControlChromeState, ControlValidationState, RadiusSpec},
     widget::PaintContext,
 };
 
@@ -61,21 +61,32 @@ pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, fla
     };
     // INV-225-STANDARD-CHROME: the existing raised palette and standard
     // rounded-control perimeter, without acquiring Button appearance identity.
-    let chrome = cx
-        .theme
-        .control_chrome(ControlChromeCategory::RaisedClickable, state, ControlValidationState::Neutral);
+    let desktop = cx.theme.desktop_button();
+    let chrome = if desktop {
+        cx.theme.desktop_button_chrome(state)
+    } else {
+        cx.theme
+            .control_chrome(ControlChromeCategory::RaisedClickable, state, ControlValidationState::Neutral)
+    };
+    let face = if desktop {
+        let snap = |value| snap_to_physical(value, cx.scale_factor);
+        let (left, top) = (snap(rect.x), snap(rect.y));
+        RectF::new(left, top, snap(rect.right()) - left, snap(rect.bottom()) - top)
+    } else {
+        rect
+    };
     let radius = cx
         .theme
         .chrome_radius(ControlChromeCategory::RaisedClickable, cx.theme.radii.s, false)
-        .min(rect.width.max(0.0) * 0.5)
-        .min(rect.height.max(0.0) * 0.5);
+        .min(face.width.max(0.0) * 0.5)
+        .min(face.height.max(0.0) * 0.5);
     let corners = RoundedCorners::uniform(radius);
     let content_color = chrome.content_color;
     if let Some(fill) = chrome.fill {
-        cx.scene.push_rounded_rect(rect, fill, corners, LAYER_CONTENT, None);
+        cx.scene.push_rounded_rect(face, fill, corners, LAYER_CONTENT, None);
     }
     cx.scene
-        .push_border_rounded_rect(rect, chrome.border_color, chrome.border_width, corners, LAYER_CONTENT + 1, None);
+        .push_border_rounded_rect(face, chrome.border_color, chrome.border_width, corners, LAYER_CONTENT + 1, None);
 
     // Label text
     let (label_run, metrics) = shape_trigger_caption(cx, label);
@@ -102,10 +113,18 @@ pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, fla
 
     // Focus ring
     if flags.enabled && flags.focused {
-        let focus = cx
-            .theme
-            .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Focused, ControlValidationState::Neutral);
-        cx.scene
-            .push_border_rounded_rect(rect, focus.focus_color, focus.focus_width, corners, LAYER_FOCUS, None);
+        if desktop && cx.theme.ordinary_control_focus() && cx.theme.radii.s == RadiusSpec::default().s {
+            let inset = 1.0_f32.min(face.width.min(face.height).max(0.0) * 0.125);
+            let cue = face.expand(-inset);
+            let width = chrome.focus_width.min(cue.width.min(cue.height).max(0.0) * 0.5);
+            cx.scene
+                .push_border_rounded_rect(cue, chrome.focus_color, width, RoundedCorners::uniform((radius - inset).max(0.0)), LAYER_FOCUS, None);
+        } else {
+            let focus = cx
+                .theme
+                .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Focused, ControlValidationState::Neutral);
+            cx.scene
+                .push_border_rounded_rect(face, focus.focus_color, focus.focus_width, corners, LAYER_FOCUS, None);
+        }
     }
 }

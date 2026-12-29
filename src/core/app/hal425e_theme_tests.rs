@@ -214,9 +214,9 @@ fn hal425e_desktop_face_color_does_not_change_mounted_control_metrics() {
     let button_owner = f.tree.widget_id_for_node(button).unwrap();
 
     for (density, height, tab_height) in [
-        (DensityMode::Compact, 22.0, 22.0),
+        (DensityMode::Compact, 22.0, 24.0),
         (DensityMode::Regular, 26.0, 28.0),
-        (DensityMode::Comfortable, 30.0, 30.0),
+        (DensityMode::Comfortable, 30.0, 32.0),
     ] {
         let stock = Theme::dark_with_density(density);
         let mut recolored = stock.clone();

@@ -13,6 +13,7 @@ use crate::core::{
     text_shaper::{SpacedShape, TextShaper},
 };
 use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) mod source_ink;
 pub use crate::core::text_shaper::{ClusterGap, SourceCluster, TextInputError};
@@ -254,6 +255,39 @@ impl UiText {
 
         let run = self.shape(engine, text);
         (run.width, run.height)
+    }
+
+    /// Wrap newline-separated paragraphs with this same measure/paint request.
+    /// Whitespace-delimited words use one space. Oversized tokens break at grapheme boundaries.
+    pub(crate) fn wrap(self, engine: &mut dyn TextEngine, text: &str, width: f32) -> Vec<String> {
+        let mut lines = Vec::new();
+        if text.is_empty() {
+            return lines;
+        }
+
+        for paragraph in text.split('\n') {
+            let mut line = String::new();
+            for word in paragraph.split_whitespace() {
+                let candidate = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+                if self.measure(engine, &candidate).0 <= width {
+                    line = candidate;
+                    continue;
+                }
+
+                if !line.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                }
+                for grapheme in word.graphemes(true) {
+                    let candidate = format!("{line}{grapheme}");
+                    if !line.is_empty() && self.measure(engine, &candidate).0 > width {
+                        lines.push(std::mem::take(&mut line));
+                    }
+                    line.push_str(grapheme);
+                }
+            }
+            lines.push(line);
+        }
+        lines
     }
 }
 

@@ -536,7 +536,8 @@ impl Widget for MenuBar {
 
         // Bar background across the full strip (INV-D5: theme-resolved).
         // SPEC-HAL-333 INV-D4 paints the bar and title fills with square corners.
-        cx.scene.push_rect(rect, controls.background, LAYER_CONTENT, None);
+        let fill = if cx.theme.desktop_button() { cx.theme.colors.surfaces.chrome } else { controls.background };
+        cx.scene.push_rect(rect, fill, LAYER_CONTENT, None);
         // Bottom hairline separating bar from content (SPEC-HAL-332).
         let hairline = RectF::new(rect.x, rect.y + rect.height - HAIRLINE, rect.width, HAIRLINE);
         cx.scene.push_rect(hairline, cx.theme.colors.borders.default, LAYER_CONTENT + 1, None);
@@ -551,7 +552,7 @@ impl Widget for MenuBar {
             if is_open {
                 // SPEC-HAL-333 emphasis: the open title paints the popover
                 // surface so title and popup read as one connected surface.
-                cx.scene.push_rect(abs, cx.theme.colors.surfaces.level3, LAYER_CONTENT + 1, None);
+                cx.scene.push_rect(abs, cx.theme.menu_surface(), LAYER_CONTENT + 1, None);
             } else if is_hovered {
                 cx.scene.push_rect(abs, controls.background_hover, LAYER_CONTENT + 1, None);
             }

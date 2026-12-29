@@ -24,8 +24,7 @@ fn legible(source: Color, fill: Color) -> bool {
     contrast_ratio(source, fill) >= 4.5 && contrast_ratio(display_sample(source), display_sample(fill)) >= 4.5
 }
 
-/// Minimal bounded linear-light adjustment, shared only by the admitted
-/// compact readout and full-cell Bool color dispositions.
+/// Minimal bounded linear-light adjustment for an admitted foreground role.
 pub(crate) fn contrasted_color(source: Color, fill: Color, dark: bool) -> Color {
     if legible(source, fill) {
         return source;

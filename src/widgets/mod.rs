@@ -112,7 +112,7 @@ pub mod trigger_chrome;
 pub use action_palette::ActionPalette;
 pub use aligned_order_book::{AlignedOrderBook, AlignedOrderBookRowLayout, AlignedOrderBookSelection};
 pub use auxiliary_text::AuxiliaryText;
-pub use button::ToolbarButtonTone;
+pub use button::{ButtonTone, ToolbarButtonTone};
 
 // Experimental layout exclusion flow container.
 pub use exclusion_flow::{ExclusionFlow, ExclusionFlowDebug};

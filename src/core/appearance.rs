@@ -44,6 +44,19 @@ pub enum ButtonMaterialPolicy {
     SdfV3,
 }
 
+/// Explicit action appearance for an ordinary [`Button`](crate::widgets::button::Button).
+///
+/// The application chooses this presentation independently of command policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonTone {
+    /// Prominent action.
+    Primary,
+    /// Destructive action.
+    Destructive,
+    /// Emphatic destructive confirmation.
+    Danger,
+}
+
 /// Explicit quiet appearance intent for an ordinary Button (HAL405 section 15).
 ///
 /// Tone selects Theme paint values, not action policy, confirmation or product

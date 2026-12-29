@@ -844,6 +844,11 @@ pub(crate) struct ButtonSdfPaintInput {
     /// Current prospective input; key still names the actual committed material.
     pub(crate) requested_revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
 
+    pub(crate) source: crate::renderer::sdf_material_status::SdfMaterialSource,
+
+    /// A palette replacement has no current material publication yet.
+    pub(crate) palette_pending: bool,
+
     pub(crate) image: Option<ButtonSdfPaintImage>,
 }
 

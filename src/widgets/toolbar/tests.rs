@@ -14,6 +14,40 @@ use crate::{
     widgets::{fixed_spacer::FixedSpacer, flex_spacer::FlexSpacer, text_field::TextField},
 };
 
+#[test]
+fn desktop_chrome_toolbar_measures_actual_controls_on_both_axes() {
+    use crate::{core::theme::DensityMode, widgets::button::Button};
+
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let icons = builtin_registry();
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let toolbar = Toolbar::new().with_axis(axis).mount(&mut tree, root);
+        let button = tree.add_child(toolbar.content, Box::new(Button::with_text("Apply")), None, 0);
+        let live = tree.widget_handle::<Button>(button).unwrap();
+        let mut harness = RetainedSceneTestHarness::new();
+        let bounds = Constraints::new(0.0, 340.0, 0.0, 120.0);
+        for (density, height) in [(DensityMode::Compact, 22.0), (DensityMode::Regular, 26.0), (DensityMode::Comfortable, 30.0)] {
+            let theme = Theme::dark_with_density(density);
+            tree.mark_subtree_dirty(root);
+            harness.frame(&mut tree, root, bounds, &theme, &mut text, &icons);
+            let plate = tree.get_rect(toolbar.toolbar).unwrap();
+            let viewport = tree.get_rect(toolbar.scroll).unwrap();
+            let control = tree.get_rect(button).unwrap();
+            assert_eq!(control.height, height);
+            if axis == Axis::Horizontal {
+                assert_eq!((viewport.x, viewport.y), (8.0, 5.0));
+                assert_eq!(plate.height, height + 10.0);
+            } else {
+                assert_eq!((viewport.x, viewport.y), (5.0, 8.0));
+                assert_eq!(plate.width, viewport.width + 10.0);
+            }
+            assert_eq!(tree.resolve_widget(&live), Ok(button));
+        }
+    }
+}
+
 fn axes(main: f32, cross: f32, axis: Axis) -> Size {
     if axis == Axis::Horizontal { Size::new(main, cross) } else { Size::new(cross, main) }
 }

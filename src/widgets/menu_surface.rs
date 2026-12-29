@@ -204,10 +204,11 @@ impl MenuSurfaceOverlay {
         let font = theme.typography.font_size;
         let request = theme.ui_body(font);
         let height = theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN);
-        let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
+        let (padding_x, padding_y) = theme.menu_padding();
+        let padding = padding_x.max(MENU_PADDING_X_MIN);
 
         let mut width = min_width;
-        let mut total = if theme.desktop_menu() { 6.0 } else { 0.0 };
+        let mut total = 2.0 * padding_y;
 
         let leading_icon_width = if items.iter().any(|item| matches!(item, MenuItem::ActionRow { icon: Some(_), .. })) {
             font + 6.0
@@ -284,7 +285,7 @@ impl MenuSurfaceOverlay {
     }
 
     /// Chooses right/left by actual available extent and clamps the natural child origin.
-    fn child_placement(parent: RectF, row: RectF, width: f32, height: f32, viewport: RectF) -> ChildPlacement {
+    fn child_placement(parent: RectF, row: RectF, width: f32, height: f32, padding_y: f32, viewport: RectF) -> ChildPlacement {
         let right_space = viewport.right() - parent.right();
         let left_space = parent.x - viewport.x;
         let left = width > right_space && (width <= left_space || left_space > right_space);
@@ -293,7 +294,7 @@ impl MenuSurfaceOverlay {
         ChildPlacement {
             rect: RectF::new(
                 x.max(viewport.x).min((viewport.right() - width).max(viewport.x)),
-                row.y.max(viewport.y).min((viewport.bottom() - height).max(viewport.y)),
+                (row.y - padding_y).max(viewport.y).min((viewport.bottom() - height).max(viewport.y)),
                 width,
                 height,
             ),
@@ -322,6 +323,7 @@ impl MenuSurfaceOverlay {
             return current.take().is_some();
         }
 
+        let (padding_x, padding_y) = theme.menu_padding();
         let key = ProjectionKey {
             revision: surface.projection_revision(),
             session: surface.session(),
@@ -332,8 +334,8 @@ impl MenuSurfaceOverlay {
             viewport,
             font: theme.ui_body(theme.typography.font_size),
             row_height: theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN),
-            padding_x: theme.list_geom.padding_x.max(MENU_PADDING_X_MIN),
-            padding_y: if theme.desktop_menu() { 3.0 } else { 0.0 },
+            padding_x: padding_x.max(MENU_PADDING_X_MIN),
+            padding_y,
             dropdown_root,
         };
 
@@ -418,7 +420,9 @@ impl MenuSurfaceOverlay {
                         ..
                     } if !child.is_empty() => {
                         let (width, height, _, _) = Self::measure_items(text, theme, child, min_width, mark);
-                        Some(Self::child_placement(rect, *row, width, height, viewport))
+                        // Align the actual first row. The child's outer padding
+                        // stays inside its measured, viewport-clamped rectangle.
+                        Some(Self::child_placement(rect, *row, width, height, key.padding_y, viewport))
                     }
                     _ => None,
                 })
@@ -1032,6 +1036,7 @@ mod directional_tests {
             RectF::new(40.0, 0.0, 20.0, 24.0),
             140.0,
             50.0,
+            0.0,
             RectF::new(0.0, 0.0, 100.0, 80.0),
         );
         assert!(!p.left, "equal no-fit extents choose right");
@@ -1041,8 +1046,51 @@ mod directional_tests {
             RectF::new(60.0, 0.0, 20.0, 24.0),
             140.0,
             50.0,
+            0.0,
             RectF::new(0.0, 0.0, 100.0, 80.0),
         );
         assert!(p.left, "larger available extent decides the truthful no-fit side");
+    }
+
+    #[test]
+    fn desktop_chrome_menu_padding_aligns_child_rows_and_keeps_noncommands_inert() {
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let theme = Theme::dark();
+        let overlay = MenuSurfaceOverlay::new();
+        let output = Rc::new(Cell::new(None));
+        let mut surface = MenuSurface::new(output.clone());
+        let viewport = RectF::new(0.0, 0.0, 480.0, 320.0);
+
+        for (x, y, left) in [(12.0, 20.0, false), (400.0, 278.0, true)] {
+            let owner = RectF::new(x, y, 65.0, 24.0);
+            surface.show(vec![branch(), MenuItem::Separator]);
+            assert!(overlay.prepare_dropdown(&mut text, &theme, &surface, 120.0, owner, viewport));
+            let (panel, invoking, separator, child) = {
+                let projection = overlay.projection.borrow();
+                let root = &projection.as_ref().unwrap().levels[0];
+                (root.rect, root.rows[0], root.rows[1], root.children[0].unwrap())
+            };
+            assert_eq!(invoking.y - panel.y, 3.0);
+            assert_eq!(panel.bottom() - separator.bottom(), 3.0);
+            assert_eq!(invoking.height, 24.0);
+            assert_eq!(separator.height, 7.0);
+            assert_eq!(child.left, left);
+            assert_eq!(child.rect.y + 3.0, invoking.y);
+            assert!(child.rect.x >= viewport.x && child.rect.right() <= viewport.right());
+            assert!(child.rect.y >= viewport.y && child.rect.bottom() <= viewport.bottom());
+            assert_eq!(overlay.hit(&surface, Point::new(panel.center().x, panel.y + 1.0)), None);
+            assert_eq!(overlay.hit(&surface, Point::new(panel.center().x, panel.bottom() - 1.0)), None);
+            let separator_point = separator.center();
+            overlay.down(&mut surface, separator_point, true, PointerId::MOUSE);
+            overlay.up(&mut surface, separator_point, true, PointerId::MOUSE);
+            assert_eq!(output.get(), None);
+            assert!(surface.is_open());
+            surface.hover_at_level(0, Some(0));
+            assert!(overlay.prepare_dropdown(&mut text, &theme, &surface, 120.0, owner, viewport));
+            let projection = overlay.projection.borrow();
+            let opened = &projection.as_ref().unwrap().levels[1];
+            assert_eq!(opened.rect, child.rect);
+            assert_eq!(opened.rows[0].y, invoking.y);
+        }
     }
 }

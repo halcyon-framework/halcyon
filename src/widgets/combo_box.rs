@@ -2443,8 +2443,8 @@ impl ComboBox {
         }
 
         // Browsing/Custom/NoMatch are interactive feedback shown DURING
-        // popup browsing. Once the popup is closed (committed state), the
-        // value area should look identical to a TextField — Default.
+        // popup browsing. A closed value uses the current default selector or
+        // editor appearance according to its actual input state.
         if !self.popup_open.get() {
             return InputBgState::Default;
         }
@@ -2912,6 +2912,7 @@ impl ComboBox {
         // ComboBox keeps its semantic input-state fills as a documented
         // RecessedEditable exception.
         let input_background = self.input_background_state();
+        let selector_face = desktop && !(self.text_input_enabled && cx.has_capture());
         let popup_visible = self.popup_open.get() || self.popup_presentation.reveal > 0.0;
         let row_hover_face = cell_integrated
             && cx.cell_editor_row_hovered()
@@ -2922,6 +2923,7 @@ impl ComboBox {
         let bg_color = match input_background {
             InputBgState::Default if row_hover_face => t.colors.list.row_hover,
             InputBgState::Default if pointer_down && self.enabled => t.input_chrome(ControlChromeState::Pressed).chrome.fill.unwrap(),
+            InputBgState::Default | InputBgState::Browsing if selector_face => style.affordance,
             InputBgState::Default => chrome.fill.unwrap_or(t.colors.surfaces.content),
             InputBgState::Browsing => style.browsing,
             InputBgState::Custom => t.colors.combo_box_input.custom,
@@ -2970,7 +2972,15 @@ impl ComboBox {
         let surface_recipe =
             (!cell_integrated && selected.is_none() && joined.is_none() && self.frosted_glass.is_none() && input_background == InputBgState::Default)
                 .then(|| t.input_surface_recipe(&style))
-                .flatten();
+                .flatten()
+                .map(|mut recipe| {
+                    if desktop {
+                        for stop in &mut recipe.face.stops {
+                            stop.color = bg_color;
+                        }
+                    }
+                    recipe
+                });
         let integrated_affordance = (cell_integrated
             && chrome_state == ControlChromeState::Idle
             && !cx.is_focused()
@@ -3593,8 +3603,14 @@ impl Widget for ComboBox {
         };
 
         let chrome = style.chrome;
-        let popup_surface = selected.map_or(cx.theme.colors.surfaces.content, InputSurfaceAppearance::popup_surface);
-        let popup_highlight = selected.map_or(style.affordance, InputSurfaceAppearance::popup_highlight);
+        let desktop_popup = selected.is_none()
+            && self.frosted_glass.is_none()
+            && cx.theme.desktop_menu()
+            && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
+        let default_surface = if desktop_popup { cx.theme.menu_surface() } else { cx.theme.colors.surfaces.content };
+        let default_highlight = if desktop_popup { cx.theme.colors.list.row_selected } else { style.affordance };
+        let popup_surface = selected.map_or(default_surface, InputSurfaceAppearance::popup_surface);
+        let popup_highlight = selected.map_or(default_highlight, InputSurfaceAppearance::popup_highlight);
         let border = selected.map_or(chrome.border_color, |value| selected_border(value, chrome_state, chrome.border_color));
         let edge = if selected.is_none()
             && self.frosted_glass.is_none()
@@ -4873,7 +4889,7 @@ mod text_z_order_tests {
                         assert_eq!(gradients[0].gradient, recipe.affordance);
                         assert!(nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(face)
                             if face.rect == rect && face.radius == 2.0 && face.z_index == LAYER_CONTENT + 3
-                                && face.color == ordinary_style.chrome.fill.unwrap().into()
+                                && face.color == crate::core::paint::Color::from_hex(0x34363a).into()
                         )));
                         assert!(nodes.iter().any(|n| matches!(n, SceneNode::BorderRect(edge)
                             if edge.rect == rect && edge.radius == 2.0 && edge.z_index == LAYER_CONTENT + 4
@@ -4919,9 +4935,17 @@ mod text_z_order_tests {
             assert_eq!(popup.height, ROW_HEIGHT * 2.0);
             let overlay = harness.overlay_fragment(owner).unwrap();
             let popup_nodes = surface_nodes(&overlay);
-            let normal = if selected { value.popup_surface() } else { theme.colors.surfaces.content };
+            let normal = if selected {
+                value.popup_surface()
+            } else if dark {
+                crate::core::paint::Color::from_hex(0x2e3033)
+            } else {
+                theme.colors.surfaces.content
+            };
             let highlight = if selected {
                 value.popup_highlight()
+            } else if dark {
+                crate::core::paint::Color::from_hex(0x3c4247)
             } else {
                 theme.input_chrome(ControlChromeState::Captured).affordance
             };
@@ -4961,6 +4985,11 @@ mod text_z_order_tests {
                         .iter()
                         .any(|n| matches!(n, SceneNode::GradientRect(g) if g.gradient == *value.surface().definition()))
                 );
+            } else if dark {
+                let expected_face = crate::core::paint::Color::from_hex(if editable { 0x161718 } else { 0x34363a });
+                assert!(surface_nodes(&joined_local).iter().any(|node| matches!(
+                    node, SceneNode::Path(face) if !face.is_stroke && face.z_index == 2 && face.color == expected_face.into()
+                )));
             }
             let option = Point::new(rect.x + popup.x + 15.0, rect.y + popup.y + ROW_HEIGHT * 1.5);
             route!(pointer(true, option));

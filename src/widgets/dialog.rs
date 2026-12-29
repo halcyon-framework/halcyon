@@ -24,10 +24,9 @@ use crate::{
         widget_tree::{ControlSubtreePlacement, NodeId},
     },
     model::dialog::DialogHandle,
-    platform::font_manager::DesktopFont,
     utils::id::WidgetInternalId,
     widgets::{
-        button::Button,
+        button::{Button, ButtonTone},
         label::Label,
         modal_frame::{self, CONTENT_GAP, CardMetrics, HeadingLayout},
     },
@@ -166,6 +165,10 @@ struct DialogWidget {
 
     /// Layout-cached logical body start relative to the panel top.
     body_offset: Cell<f32>,
+
+    /// Measured body line pitch and the stock Dark action band's local extent.
+    body_line_height: Cell<f32>,
+    action_bar:       Cell<Option<RectF>>,
 }
 
 impl DialogWidget {
@@ -181,6 +184,8 @@ impl DialogWidget {
             body_lines: RefCell::new(Vec::new()),
             heading: RefCell::new(HeadingLayout::default()),
             body_offset: Cell::new(0.0),
+            body_line_height: Cell::new(0.0),
+            action_bar: Cell::new(None),
         }
     }
 
@@ -232,9 +237,10 @@ impl Widget for DialogWidget {
             modal_frame::CARD_WIDTH + 2.0 * modal_frame::VIEWPORT_MARGIN
         };
 
+        let desktop = cx.theme.is_dark();
         let font_size = cx.theme.typography.font_size;
         let body_font = cx.theme.ui_body(font_size);
-        let heading_font = cx.theme.ui_text(font_size + 3.0, DesktopFont::SemiBold);
+        let heading_font = modal_frame::heading_font(cx.theme);
         let body_width = self
             .body
             .borrow()
@@ -242,26 +248,39 @@ impl Widget for DialogWidget {
             .split('\n')
             .map(|line| body_font.measure(cx.text_engine, line).0)
             .fold(0.0, f32::max);
-        let heading_width = heading_font.measure(cx.text_engine, &self.config.title).0 + if self.presentation.icon.is_some() { 30.0 } else { 0.0 };
+        let heading_width = if desktop {
+            self.config
+                .title
+                .split('\n')
+                .map(|line| heading_font.measure(cx.text_engine, line).0)
+                .fold(0.0, f32::max)
+        } else {
+            heading_font.measure(cx.text_engine, &self.config.title).0
+        } + if self.presentation.icon.is_some() { 30.0 } else { 0.0 };
 
         let natural_sizes: Vec<_> = children.iter().map(|&child| cx.layout_child(child, Constraints::unbounded())).collect();
         let footer_width = natural_sizes.iter().map(|size| size.width).sum::<f32>() + BUTTON_GAP * children.len().saturating_sub(1) as f32;
-        let desired_width = (body_width.max(heading_width).max(footer_width) + 2.0 * modal_frame::CARD_PADDING).clamp(280.0, modal_frame::CARD_WIDTH);
+        let chrome_padding = if desktop { modal_frame::DESKTOP_CHROME_INSET } else { modal_frame::CARD_PADDING };
+        let desired_width = (body_width + 2.0 * modal_frame::CARD_PADDING)
+            .max(heading_width.max(footer_width) + 2.0 * chrome_padding)
+            .clamp(280.0, modal_frame::CARD_WIDTH);
         let metrics = CardMetrics::for_width(desired_width.min((screen_width - 2.0 * modal_frame::VIEWPORT_MARGIN).max(0.0)));
 
-        let heading = modal_frame::measure_heading(cx.text_engine, &self.config.title, heading_font, metrics.content_width, self.presentation.icon.is_some());
-        let body_lines = modal_frame::wrap_text(cx.text_engine, &self.body.borrow().text, body_font, metrics.content_width);
+        let heading = modal_frame::measure_heading(cx.text_engine, cx.theme, &self.config.title, &metrics, self.presentation.icon.is_some());
+        let body_lines = body_font.wrap(cx.text_engine, &self.body.borrow().text, metrics.content_width);
         let (_, line_height) = body_font.measure(cx.text_engine, "Ag");
         let body_height = body_lines.len() as f32 * line_height;
+        let footer_inset = metrics.chrome_inset(cx.theme);
+        let footer_content_width = (metrics.width - 2.0 * footer_inset).max(0.0);
         let button_sizes: Vec<_> = children
             .iter()
-            .map(|&child| cx.layout_child(child, Constraints::new(0.0, metrics.content_width, 0.0, f32::INFINITY)))
+            .map(|&child| cx.layout_child(child, Constraints::new(0.0, footer_content_width, 0.0, f32::INFINITY)))
             .collect();
 
         let mut rows = Vec::new();
         let (mut start, mut row_width, mut row_height) = (0, 0.0, 0.0_f32);
         for (i, size) in button_sizes.iter().enumerate() {
-            if i > start && row_width + BUTTON_GAP + size.width > metrics.content_width {
+            if i > start && row_width + BUTTON_GAP + size.width > footer_content_width {
                 rows.push((start, i, row_width, row_height));
                 start = i;
                 row_width = 0.0;
@@ -277,10 +296,13 @@ impl Widget for DialogWidget {
             rows.push((start, button_sizes.len(), row_width, row_height));
         }
 
-        let footer_height = rows.iter().map(|row| row.3).sum::<f32>() + BUTTON_GAP * rows.len().saturating_sub(1) as f32;
-        let body_offset = metrics.padding + heading.height + if body_lines.is_empty() { 0.0 } else { CONTENT_GAP };
+        let rows_height = rows.iter().map(|row| row.3).sum::<f32>() + BUTTON_GAP * rows.len().saturating_sub(1) as f32;
+        let stock_bar = desktop && !rows.is_empty();
+        let footer_height = if stock_bar { (rows_height + 14.0).max(40.0) } else { rows_height };
+        let body_offset = metrics.heading_top(cx.theme) + heading.height + if body_lines.is_empty() { 0.0 } else { CONTENT_GAP };
         let footer_gap = if rows.is_empty() { 0.0 } else { modal_frame::FOOTER_GAP };
-        let panel_height = body_offset + body_height + footer_gap + footer_height + metrics.padding;
+        let footer_top = body_offset + body_height + footer_gap;
+        let panel_height = footer_top + footer_height + if stock_bar { 0.0 } else { metrics.padding };
         let screen_height = if constraints.max_height.is_finite() {
             constraints.max_height
         } else {
@@ -290,9 +312,9 @@ impl Widget for DialogWidget {
         let panel_rect =
             RectF::new((screen_size.width - metrics.width) * 0.5, ((screen_size.height - panel_height) * 0.5).max(0.0), metrics.width, panel_height);
 
-        let mut y = panel_rect.y + body_offset + body_height + footer_gap;
+        let mut y = panel_rect.y + footer_top + (footer_height - rows_height) * 0.5;
         for (start, end, width, height) in rows {
-            let mut x = panel_rect.x + metrics.padding + metrics.content_width - width;
+            let mut x = panel_rect.right() - footer_inset - width;
             for i in start..end {
                 let size = button_sizes[i];
                 cx.set_child_rect(children[i], RectF::new(x, y + (height - size.height) * 0.5, size.width, size.height));
@@ -306,6 +328,9 @@ impl Widget for DialogWidget {
         *self.body_lines.borrow_mut() = body_lines;
         *self.heading.borrow_mut() = heading;
         self.body_offset.set(body_offset);
+        self.body_line_height.set(line_height);
+        self.action_bar
+            .set(stock_bar.then(|| RectF::new(panel_rect.x, panel_rect.y + footer_top, panel_rect.width, footer_height)));
 
         LayoutResult::fit(screen_size)
     }
@@ -324,9 +349,18 @@ impl Widget for DialogWidget {
 
         modal_frame::paint_chrome(cx, rect, panel_abs_rect, &self.heading.borrow(), self.presentation.icon, !self.presentation.destructive.is_empty(), 0);
 
+        if let Some(bar) = self.action_bar.get() {
+            let edge = cx.one_px();
+            let band = RectF::new(bar.x + rect.x + edge, bar.y + rect.y, (bar.width - 2.0 * edge).max(0.0), (bar.height - edge).max(0.0));
+            let fill = cx.theme.desktop_toolbar_fill().unwrap_or(cx.theme.colors.surfaces.chrome);
+            cx.scene.push_rect(band, fill, 8, None);
+            cx.scene
+                .push_rect(RectF::new(band.x, band.y, band.width, edge.min(band.height)), cx.theme.colors.borders.default, 9, None);
+        }
+
         let font = cx.theme.ui_body(cx.theme.typography.font_size);
         let metrics = CardMetrics::for_width(panel_rect.width);
-        let (_, line_height) = font.measure(cx.text_engine, "Ag");
+        let line_height = self.body_line_height.get();
         let body_y_start = panel_abs_rect.y + self.body_offset.get();
 
         for (i, line) in self.body_lines.borrow().iter().enumerate() {
@@ -375,6 +409,9 @@ pub struct Dialog {
     /// Explicit heading/icon and destructive-emphasis metadata.
     presentation: DialogPresentation,
 
+    /// Explicit ordinary Button appearance by uniquely configured action index.
+    button_tones: Vec<(usize, ButtonTone)>,
+
     /// Mutable local body/producer retained across ordinary body reflow.
     body: Rc<RefCell<DialogBody>>,
 
@@ -404,6 +441,7 @@ impl Dialog {
         Self {
             config: Rc::new(config),
             presentation: DialogPresentation::default(),
+            button_tones: Vec::new(),
             body,
             handle,
             needs_rebuild: true,
@@ -433,7 +471,32 @@ impl Dialog {
     /// the Dialog: refusal drops it and marks its shared handle closed, preserving
     /// any previously stored result key. It is not a state-preserving refusal.
     pub fn with_destructive_button(mut self, key: impl Into<String>) -> Result<Self, DialogAppearanceError> {
-        let key = key.into();
+        let index = self.button_index(key.into())?;
+        if !self.presentation.destructive.contains(&index) {
+            self.presentation.destructive.push(index);
+        }
+        Ok(self)
+    }
+
+    /// Apply an explicit [`ButtonTone`] to the ordinary Button for a unique action key.
+    ///
+    /// The last tone for that key wins. The action keeps its existing result,
+    /// focus and dismissal behavior. Other Buttons keep their own appearance.
+    ///
+    /// # Errors
+    ///
+    /// Uses the same key checks and consuming refusal as [`Self::with_destructive_button`].
+    pub fn with_button_tone(mut self, key: impl Into<String>, tone: ButtonTone) -> Result<Self, DialogAppearanceError> {
+        let index = self.button_index(key.into())?;
+        if let Some((_, current)) = self.button_tones.iter_mut().find(|(action, _)| *action == index) {
+            *current = tone;
+        } else {
+            self.button_tones.push((index, tone));
+        }
+        Ok(self)
+    }
+
+    fn button_index(&self, key: String) -> Result<usize, DialogAppearanceError> {
         let mut matches = self.config.buttons.iter().enumerate().filter(|(_, button)| button.key == key);
 
         // Appearance roles require an existing configured action key.
@@ -446,11 +509,7 @@ impl Dialog {
             return Err(DialogAppearanceError::AmbiguousButtonKey { key });
         }
 
-        if !self.presentation.destructive.contains(&index) {
-            self.presentation.destructive.push(index);
-        }
-
-        Ok(self)
+        Ok(index)
     }
 
     /// Replaces the local body producer with an owned engine-delta callback.
@@ -486,7 +545,10 @@ impl Screen for Dialog {
 
         for (index, action) in self.config.buttons.iter().enumerate() {
             let pending = self.pressed_index.clone();
-            let button = Button::with_text(action.label.clone()).on_click(move || pending.set(Some(index)));
+            let mut button = Button::with_text(action.label.clone()).on_click(move || pending.set(Some(index)));
+            if let Some((_, tone)) = self.button_tones.iter().find(|(action, _)| *action == index) {
+                button = button.with_tone(*tone);
+            }
             let node = cx.tree.add_child(root, Box::new(button), None, 0);
             buttons.push(node);
             handles.push(cx.tree.widget_handle::<Button>(node).expect("fresh Dialog Button mount"));
@@ -990,6 +1052,79 @@ mod tests {
     }
 
     #[test]
+    fn desktop_chrome_dialog_tone_keys_and_real_action_band() {
+        use crate::core::{appearance::ButtonPaintCase, paint::Color};
+
+        assert_eq!(
+            Dialog::new(confirmation_config(), DialogHandle::new())
+                .with_button_tone("missing", ButtonTone::Primary)
+                .err(),
+            Some(DialogAppearanceError::UnknownButtonKey { key: "missing".into() })
+        );
+        let mut duplicate = confirmation_config();
+        duplicate.buttons[0].key = "delete".into();
+        assert_eq!(
+            Dialog::new(duplicate, DialogHandle::new()).with_button_tone("delete", ButtonTone::Danger).err(),
+            Some(DialogAppearanceError::AmbiguousButtonKey { key: "delete".into() })
+        );
+
+        for width in [320.0, 390.0] {
+            let mut theme = Theme::dark();
+            theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+            let handle = DialogHandle::new();
+            let dialog = Dialog::new(confirmation_config(), handle.clone())
+                .with_destructive_button("delete")
+                .unwrap()
+                .with_button_tone("delete", ButtonTone::Primary)
+                .unwrap()
+                .with_button_tone("delete", ButtonTone::Danger)
+                .unwrap();
+            let (mut app, mut tree, root, modal) = open_dialog(dialog, &theme);
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let constraints = Constraints::tight(Size::new(width, 420.0));
+            let icons = crate::core::icons::builtin_registry();
+            harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            settle_initial_focus(&mut tree, modal, &mut router, &mut domains, &mut text);
+            harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            let widget = mounted(&tree, modal);
+            let card = widget.panel_rect.get();
+            let bar = widget.action_bar.get().unwrap();
+            assert_eq!(widget.heading.borrow().height, 30.0);
+            assert_eq!(bar.height, 40.0);
+            assert_eq!(bar.bottom(), card.bottom());
+            assert!(card.x >= 16.0 && card.right() <= width - 16.0);
+            let buttons = button_handles(&tree, modal);
+            let nodes: Vec<_> = buttons.iter().map(|button| tree.resolve_widget(button).unwrap()).collect();
+            for node in nodes.iter() {
+                let action = tree.get_rect(*node).unwrap();
+                assert!(action.x >= bar.x + 12.0 && action.right() <= bar.right() - 12.0);
+                assert!(action.y >= bar.y && action.bottom() <= bar.bottom());
+            }
+            assert!(tree.read_widget(&buttons[0], |button| button.sdf_request_snapshot().is_some()).unwrap());
+            assert!(
+                tree.read_widget(&buttons[1], |button| {
+                    let appearance = button.resolved_appearance().unwrap();
+                    appearance.paint_case() == ButtonPaintCase::Resting && appearance.content_color() == Color::WHITE && button.sdf_request_snapshot().is_none()
+                })
+                .unwrap()
+            );
+            assert_eq!(domains.primary_state().focus_manager.focused(), tree.widget_id_for_node(nodes[0]));
+            route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Right, true, false, false));
+            assert_eq!(domains.primary_state().focus_manager.focused(), tree.widget_id_for_node(nodes[1]));
+            route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Enter, true, false, false));
+            route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Enter, false, false, false));
+            app.flush_pending_actions_all(&mut tree);
+            app.process_nav_queue();
+            app.rebuild_active_view(&mut tree);
+            assert_eq!(handle.pressed_key().as_deref(), Some("delete"));
+            assert!(!handle.is_open());
+        }
+    }
+
+    #[test]
     fn dialog_narrow_layout_wraps_real_text_and_keeps_button_navigation_order() {
         let mut config = confirmation_config();
         config.title = "AnUnbrokenInternationalHeading".repeat(2);
@@ -1042,6 +1177,8 @@ mod tests {
 
     #[test]
     fn dialog_chrome_and_real_buttons_use_separate_order_and_one_actual_focus_cue() {
+        use crate::core::paint::Color;
+
         for mut theme in [Theme::light(), Theme::dark()] {
             theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
             let dialog = Dialog::new(confirmation_config(), DialogHandle::new())
@@ -1062,16 +1199,49 @@ mod tests {
             harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
 
             let chrome = harness.local_fragment(owner).unwrap();
-            assert!(
+            let heading = if theme.is_dark() {
+                assert!(
+                    chrome
+                        .iter()
+                        .any(|node| matches!(node, SceneNode::Rect(rect) if rect.z_index == 2 && rect.color == theme.colors.surfaces.level1.into()))
+                );
+                assert!(
+                    chrome
+                        .iter()
+                        .any(|node| matches!(node, SceneNode::Rect(rect) if rect.z_index == 3 && rect.color == theme.colors.surfaces.level2.into()))
+                );
+                assert_eq!(
+                    chrome
+                        .iter()
+                        .filter(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 4 && rect.radius == 0.0))
+                        .count(),
+                    1
+                );
+                assert!(
+                    chrome
+                        .iter()
+                        .any(|node| matches!(node, SceneNode::Rect(rect) if rect.z_index == 8 && rect.color == Color::from_hex(0x222325).into()))
+                );
                 chrome
                     .iter()
-                    .any(|node| matches!(node, SceneNode::GradientRect(rect) if rect.z_index == 2 && rect.radius == 4.0))
-            );
-            assert!(chrome.iter().any(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 3)));
-            assert!(chrome.iter().any(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 4)));
-            assert!(chrome.iter().any(|node| matches!(node, SceneNode::Path(path) if path.z_index == 5)));
+                    .find_map(|node| match node {
+                        SceneNode::Clip(clip) => Some(clip.children.as_slice()),
+                        _ => None,
+                    })
+                    .unwrap()
+            } else {
+                assert!(
+                    chrome
+                        .iter()
+                        .any(|node| matches!(node, SceneNode::GradientRect(rect) if rect.z_index == 2 && rect.radius == 4.0))
+                );
+                assert!(chrome.iter().any(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 3)));
+                assert!(chrome.iter().any(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 4)));
+                chrome.as_ref()
+            };
+            assert!(heading.iter().any(|node| matches!(node, SceneNode::Path(path) if path.z_index == 5)));
             assert!(
-                chrome
+                heading
                     .iter()
                     .any(|node| matches!(node, SceneNode::Text(text) if text.z_index == 6 && text.text == "Delete task?"))
             );

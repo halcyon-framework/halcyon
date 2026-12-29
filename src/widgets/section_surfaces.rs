@@ -26,12 +26,10 @@ use crate::{
         math::{RectF, Size, snap_to_physical},
         paint::{Color, LAYER_CONTENT, RoundedCorners},
         text_engine::UiText,
-        text_shaper::ClusterGap,
         theme::Theme,
         widget::{EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
-    platform::font_manager::DesktopFont,
     utils::id::WidgetInternalId,
     widgets::disclosure_indicator::paint_disclosure_indicator,
 };
@@ -129,15 +127,9 @@ struct SectionSurfaceTypography {
 impl SectionSurfaceTypography {
     fn for_theme(theme: &Theme) -> Self {
         let size = (theme.typography.font_size - 2.0).max(10.0).round();
-        let mut label = theme.ui_text(size, DesktopFont::SemiBold);
-        if label.font.is_some()
-            && let Ok(gap) = ClusterGap::new(size * 0.06)
-        {
-            label = label.with_gap(gap);
-        }
         Self {
-            label,
-            meta: theme.ui_body(size),
+            label: theme.desktop_section_font(size),
+            meta:  theme.ui_body(size),
         }
     }
 }

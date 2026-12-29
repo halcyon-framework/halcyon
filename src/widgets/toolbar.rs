@@ -183,15 +183,15 @@ impl Toolbar {
         self
     }
 
-    /// Store raw EdgeInsets without new validation. With no override, Layout
-    /// resolves theme padding.m on the main axis and padding.s on the cross axis.
+    /// Store raw EdgeInsets without new validation. Otherwise Layout uses
+    /// the live Theme defaults, including stock Dark's 8 main and 5 cross inset.
     pub fn with_padding(mut self, padding: EdgeInsets) -> Self {
         self.padding = Some(padding);
         self
     }
 
-    /// Store between-group/direct-unit spacing. With no override, Layout resolves
-    /// the current theme.spacing.m; this does not schedule an independent frame.
+    /// Store between-group/direct-unit spacing. The stock Dark default is 8.
+    /// This does not schedule an independent frame.
     ///
     /// # Panics
     ///
@@ -302,8 +302,7 @@ impl Widget for Toolbar {
     }
 
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
-        let main = cx.theme.padding.m;
-        let cross = cx.theme.padding.s;
+        let (main, cross) = cx.theme.toolbar_padding();
         let padding = self.padding.unwrap_or_else(|| {
             if self.axis == Axis::Horizontal {
                 EdgeInsets {
@@ -332,9 +331,14 @@ impl Widget for Toolbar {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
         match self.appearance {
-            ToolbarAppearance::Default => cx
-                .scene
-                .push_gradient_rect(rect, 0.0, &cx.theme.toolbar_band_gradient(self.axis == Axis::Vertical), 0, cx.scene_key),
+            ToolbarAppearance::Default => {
+                if let Some(fill) = cx.theme.desktop_toolbar_fill() {
+                    cx.scene.push_rect(rect, fill, 0, cx.scene_key);
+                } else {
+                    cx.scene
+                        .push_gradient_rect(rect, 0.0, &cx.theme.toolbar_band_gradient(self.axis == Axis::Vertical), 0, cx.scene_key);
+                }
+            }
             ToolbarAppearance::Solid(color) => cx.scene.push_rect(rect, color, 0, cx.scene_key),
             ToolbarAppearance::Transparent => {}
         }
@@ -376,7 +380,7 @@ struct ToolbarStrip {
     /// Existing Flex owns ordered units, wrapping and group-boundary projection.
     flex: Flex,
 
-    /// Optional override, otherwise resolved from current theme.spacing.m.
+    /// Optional override, otherwise resolved from the current Theme.
     spacing: Option<f32>,
 }
 
@@ -400,7 +404,7 @@ impl Widget for ToolbarStrip {
     }
 
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        self.flex.set_spacing(self.spacing.unwrap_or(cx.theme.spacing.m));
+        self.flex.set_spacing(self.spacing.unwrap_or_else(|| cx.theme.toolbar_group_spacing()));
         self.flex.layout(cx, constraints, children)
     }
 

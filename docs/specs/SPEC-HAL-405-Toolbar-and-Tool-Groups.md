@@ -889,3 +889,18 @@ command, document, draft, overlay, customization or lifetime owners. Contextual
 selection bars remain application composition. Roving focus, menu tracking,
 automatic collapse, split-button semantics, new tooltip behavior and additional
 appearance slots are not adopted by this section.
+
+## 16. Stock desktop Toolbar (2026-12-29)
+
+**Status: Adopted / Binding.** For stock Dark at the measured densities
+the following replaces the generic token choices of the Toolbar layout
+defaults. Use 8 main-axis and 5 cross-axis padding, the desktop density
+gap within a group, 8 between groups, and a one-pixel divider with 4
+inset at each cross end. Resolve a regular 26 control to a natural 36
+band. Keep larger content, overrides, wrap, the existing toolbar viewport
+and scrollbar clearance. The defaults apply in the appropriate axes.
+HAL-012 supplies the toolbar background and quiet and toggled recipes.
+Keep the explicit ToolbarButtonTone selection, hover, focus and disabled
+contract of §15. Any ordinary action may opt into the explicit HAL-012
+ButtonTone with the prescribed ordinary appearance precedence. The
+Toolbar never chooses that tone or alters a child.

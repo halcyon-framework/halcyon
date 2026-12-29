@@ -145,9 +145,11 @@ fn paint_tab_face(
 
     if desktop && active {
         let height = snap_to_physical(2.0, cx.scale_factor).min(face.height);
-        cx.scene.begin_clip(face, Some(corners_at(0.0)));
+        // The contour owns the rounded corners. Clip along only the stripe
+        // so the straight first pixel does not also get the contour mask.
+        cx.scene.begin_clip(RectF::new(face.x, face.y, face.width, height), None);
         cx.scene
-            .push_rect(RectF::new(face.x, face.y, face.width, height), cx.theme.desktop_selection_ink(), layer + 4, None);
+            .push_rounded_rect(face, cx.theme.desktop_selection_ink(), corners_at(0.0), layer + 4, None);
         cx.scene.end_clip();
     }
 
@@ -213,10 +215,13 @@ fn paint_vertical_tab_face(
     if inner.width > 0.0 && inner.height > 0.0 {
         cx.scene.begin_clip(inner, Some(corners(inset)));
         cx.scene.push_gradient_rect(inner, 0.0, &surface.face, LAYER_CONTENT + 5, None);
-        if cx.theme.is_dark() && active {
-            let height = snap_to_physical(2.0, cx.scale_factor).min(inner.height);
-            cx.scene.push_rect(RectF::new(inner.x, inner.y, inner.width, height), cx.theme.desktop_selection_ink(), LAYER_CONTENT + 6, None);
-        }
+        cx.scene.end_clip();
+    }
+    if cx.theme.is_dark() && active {
+        let width = snap_to_physical(2.0, cx.scale_factor).max(pixel).min(face.width);
+        cx.scene.begin_clip(RectF::new(face.x, face.y, width, face.height), None);
+        cx.scene
+            .push_rounded_rect(face, cx.theme.desktop_selection_ink(), corners(0.0), LAYER_CONTENT + 6, None);
         cx.scene.end_clip();
     }
 }
@@ -1144,16 +1149,19 @@ impl TabBar {
         if focused {
             if let Some(face) = face {
                 let caption = RectF::new(start, text_y, content_width, run.height);
-                let focus_face = if self.composed { face.intersection(&primary).unwrap_or_default() } else { face };
+                let mut focus_face = if self.composed { face.intersection(&primary).unwrap_or_default() } else { face };
+                let pixel = cx.one_px();
+                let selected_rule = snap_to_physical(2.0, cx.scale_factor).max(pixel);
+                if mechanical && is_active && cx.theme.is_dark() && self.axis == Axis::Vertical {
+                    // Keep the focus perimeter and its fallback mark off the leading rule.
+                    let inset = selected_rule.min(focus_face.width);
+                    focus_face.x += inset;
+                    focus_face.width -= inset;
+                }
                 let desktop_cue = (mechanical && cx.theme.is_dark() && cx.theme.ordinary_control_focus()).then(|| {
                     // SPEC-HAL-012 INV-012-DESKTOP-STATE. Reserve the shared
                     // rail, selection stripe and actual shaped caption.
-                    let pixel = cx.one_px();
-                    let top = if is_active {
-                        snap_to_physical(2.0, cx.scale_factor).max(pixel)
-                    } else {
-                        pixel
-                    };
+                    let top = if is_active && self.axis == Axis::Horizontal { selected_rule } else { pixel };
                     let cue = RectF::new(focus_face.x + pixel, focus_face.y + top, focus_face.width - 2.0 * pixel, focus_face.height - top - pixel);
                     let clearance = (caption.x - cue.x)
                         .min(cue.right() - caption.right())
@@ -1299,12 +1307,12 @@ impl Widget for TabBar {
         for entry in &self.tabs {
             let run = body.shape(cx.text_engine, &entry.label);
             // Reserve both genuine weights before selection changes.
-            let width = if active.font.is_some() || light_style.is_some() {
+            let (width, text_height) = if active.font.is_some() || light_style.is_some() {
                 active
                     .shape_styled(cx.text_engine, &entry.label, light_style.as_ref())
-                    .map_or(run.width, |selected| run.width.max(selected.width))
+                    .map_or((run.width, run.height), |selected| (run.width.max(selected.width), run.height.max(selected.height)))
             } else {
-                run.width
+                (run.width, run.height)
             };
             let text_width = if entry.display == TabDisplay::Icon { 0.0 } else { width };
             let icon_width = if entry.display == TabDisplay::Text {
@@ -1319,7 +1327,13 @@ impl Widget for TabBar {
                 assert!(children.contains(&node), "HAL420: composed Close is a direct child");
                 cx.layout_child(node, Constraints::unbounded())
             });
-            let cell_height = height.max(close_size.height);
+            let caption_height = match entry.display {
+                TabDisplay::Text => text_height,
+                TabDisplay::Icon => font_size,
+                TabDisplay::TextAndIcon => text_height.max(font_size),
+            };
+            let minimum = if cx.theme.measured_desktop() { height.max(caption_height + 2.0) } else { height };
+            let cell_height = minimum.max(close_size.height);
             height = height.max(cell_height);
             let gutter = if close.is_some() { cx.theme.spacing.xxs } else { 0.0 };
             let width = primary_width + close_size.width + gutter;
@@ -2328,11 +2342,6 @@ mod tests {
         let mut theme = Theme::dark();
         theme.colors.borders.focus = crate::core::paint::Color::from_hex(0x83969e);
         let mut text = FontManagerTextEngine::new();
-        let width = tabs[..2]
-            .iter()
-            .map(|(_, label, _)| text.shape(label, theme.typography.font_size).width + 2.0 * theme.geometry.button.padding_x)
-            .sum::<f32>();
-        let constraints = Constraints::tight(Size::new(width, 120.0));
         let sink = tab_bar_sink();
         let mut control = TabBar::new(sink.clone());
         control.set_tabs(&tabs);
@@ -2353,6 +2362,12 @@ mod tests {
         let mut bindings = BindingRegistry::new();
         let icons = crate::core::icons::builtin_registry();
         let mut harness = RetainedSceneTestHarness::new();
+        let wide = Size::new(600.0, 120.0);
+        harness.frame_with_appearance(&mut tree, root, Constraints::tight(wide), &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+        let measured = bar(&tree, node);
+        assert!(measured.content_width <= wide.width);
+        let width = measured.tab_rects[1].right();
+        let constraints = Constraints::tight(Size::new(width, 120.0));
         let frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, text: &mut FontManagerTextEngine, domains: &InteractionDomains| {
             harness.frame_with_appearance(tree, root, constraints, &theme, text, &icons, domains, WindowId::PRIMARY)
         };
@@ -2600,7 +2615,7 @@ mod tests {
         assert_eq!(rail[0].0.x, origin.x);
         assert_eq!(rail[0].0.width, origin.width);
         assert_eq!(rail[0].0.bottom(), targets[0].bottom().round());
-        assert_eq!(rail[0].1, crate::core::paint::Color::from_hex(0x4b4e50).into());
+        assert_eq!(rail[0].1, crate::core::paint::Color::from_hex(0x2c2e30).into());
         let check_projection = |fragment: &[SceneNode], target: Option<usize>| {
             let (clip, contents) = clipped(fragment);
             assert_eq!(clip, origin);
@@ -2608,20 +2623,31 @@ mod tests {
             let marks = contents
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::RoundedRect(mark) if mark.z_index == LAYER_CONTENT + 7 => Some(mark),
+                    SceneNode::RoundedRect(mark) if mark.z_index == LAYER_CONTENT + 7 => Some((mark.rect, mark.color, mark.radius, None, mark.z_index)),
+                    SceneNode::Clip(clip) => match clip.children.as_slice() {
+                        [SceneNode::BorderRect(mark)] if mark.z_index == LAYER_CONTENT + 7 => {
+                            assert_eq!(clip.rect, mark.rect);
+                            Some((mark.rect, mark.border_color, mark.radius, Some(mark.border_width), mark.z_index))
+                        }
+                        _ => None,
+                    },
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             assert_eq!(marks.len(), usize::from(target.is_some()), "current keyboard target needs one cue, including on the selected tab");
             if let Some(index) = target {
-                let mark = marks[0];
-                assert_eq!(mark.rect.intersection(&targets[index]), Some(mark.rect));
-                assert_eq!(mark.color, crate::core::paint::Color::from_hex(0xa8aeb1).into());
-                assert_eq!(mark.rect.width, 2.0);
-                assert_eq!(mark.rect.height, 2.0);
-                assert_eq!(mark.radius, 1.0);
-                assert!(ordinary.0.iter().all(|rect| rect.2 < mark.z_index));
-                assert!(ordinary.1.iter().all(|label| label.4 < mark.z_index));
+                let (mark, color, radius, stroke, layer) = marks[0];
+                assert_eq!(mark.intersection(&targets[index]), Some(mark));
+                assert_eq!(color, crate::core::paint::Color::from_hex(0x86c1dc).into());
+                if let Some(stroke) = stroke {
+                    assert!((1.0..=2.0).contains(&stroke));
+                    assert!(mark.width > 2.0 * stroke && mark.height > 2.0 * stroke);
+                } else {
+                    assert_eq!(mark.size(), Size::new(2.0, 2.0));
+                    assert_eq!(radius, 1.0);
+                }
+                assert!(ordinary.0.iter().all(|rect| rect.2 < layer));
+                assert!(ordinary.1.iter().all(|label| label.4 < layer));
             }
             assert_eq!(rest(fragment), ordinary);
         };

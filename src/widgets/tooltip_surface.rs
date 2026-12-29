@@ -125,9 +125,10 @@ impl TooltipSurface {
             height: tooltip_height,
         };
 
+        let desktop = cx.theme.desktop_tooltip_surface();
         let recipe = cx.theme.tooltip_surface_recipe();
         let (offset_y, blur, alpha) = cx.theme.tooltip_shadow(recipe.is_some());
-        let bounds = if recipe.is_some() {
+        let bounds = if desktop.is_some() || recipe.is_some() {
             let scale = cx.scale_factor;
             let x = snap_to_physical(tooltip_rect.x, scale);
             let y = snap_to_physical(tooltip_rect.y, scale);
@@ -147,7 +148,11 @@ impl TooltipSurface {
                 .push_shadow(bounds, radius, ShadowMode::Drop, (0.0, offset_y), 0.0, blur, Color::from_srgb(0.0, 0.0, 0.0, alpha), LAYER_OVERLAY, None);
         }
 
-        let (text_layer, backgrounds) = if let Some(recipe) = recipe {
+        let (text_layer, backgrounds) = if let Some((fill, edge)) = desktop {
+            cx.scene.push_rect(bounds, fill, LAYER_OVERLAY + 1, None);
+            cx.scene.push_border_rect(bounds, edge, cx.one_px(), LAYER_OVERLAY + 2, None);
+            (LAYER_OVERLAY + 3, Vec::new())
+        } else if let Some(recipe) = recipe {
             cx.scene
                 .push_rounded_rect(bounds, recipe.edge, RoundedCorners::uniform(radius), LAYER_OVERLAY + 1, None);
 
@@ -221,5 +226,86 @@ impl Widget for TooltipSurface {
     // INV-226-C1: No hit regions.
     fn hit_testable(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        core::{
+            animation::Timeline,
+            event::KeyboardAuthorityMode,
+            icons::builtin_registry,
+            rect_authority::PaintAuthorityGuard,
+            scene::{SceneBuilder, SceneNode},
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
+
+    #[test]
+    fn desktop_chrome_tooltip_uses_one_outline_without_stock_dark_shadow() {
+        let tree = WidgetTree::new();
+        let icons = builtin_registry();
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let timeline = Timeline::new();
+        let interpolated = Default::default();
+        let payload = TooltipPayload::Text("Connection status".into());
+        for scale in [1.0, 2.0] {
+            for theme in [Theme::dark(), Theme::light()] {
+                let mut scene = SceneBuilder::new();
+                let mut hits = Vec::new();
+                let mut tips = Vec::new();
+                {
+                    let mut cx = PaintContext::new(
+                        &tree,
+                        &mut scene,
+                        &theme,
+                        &mut text,
+                        &icons,
+                        0,
+                        &timeline,
+                        &interpolated,
+                        &mut hits,
+                        &mut tips,
+                        scale,
+                        None,
+                        KeyboardAuthorityMode::Navigation,
+                    );
+                    let _paint = PaintAuthorityGuard::enter();
+                    TooltipSurface::paint_standalone(&mut cx, Point::new(12.0, 24.0), &payload);
+                }
+                assert!(hits.is_empty());
+                let scene = scene.build();
+                assert_eq!(scene.root.iter().any(|node| matches!(node, SceneNode::Shadow(_))), !theme.is_dark());
+                assert!(
+                    scene
+                        .root
+                        .iter()
+                        .any(|node| matches!(node, SceneNode::Text(label) if label.text == "Connection status"))
+                );
+                if theme.is_dark() {
+                    assert_eq!(
+                        scene
+                            .root
+                            .iter()
+                            .filter(|node| matches!(node, SceneNode::Rect(well) if well.color == theme.colors.surfaces.content.into()))
+                            .count(),
+                        1
+                    );
+                    assert_eq!(
+                        scene
+                            .root
+                            .iter()
+                            .filter(|node| matches!(node, SceneNode::BorderRect(edge) if edge.border_width == 1.0 / scale && edge.radius == 0.0))
+                            .count(),
+                        1
+                    );
+                    assert!(!scene.root.iter().any(|node| matches!(node, SceneNode::GradientRect(_))));
+                }
+            }
+        }
     }
 }

@@ -338,12 +338,14 @@ pub struct FormFieldFeedback {
 
 /// Prepare an ordinary field without adding a form model or focus target.
 /// Caption, control, optional help and requested feedback use one vertical Flex.
+/// Stock Dark uses a 4-pixel gap and smaller caption and message roles.
+/// Use [`FormFieldRecipe::with_spacing`] to specify a different gap.
 pub fn form_field<R: Mount>(caption: impl Into<String>, control: R) -> FormFieldRecipe<R> {
     FormFieldRecipe {
         caption: caption.into(),
         control,
         help: None,
-        layout: Flex::column(),
+        layout: Flex::column().with_form_spacing(),
         params: None,
     }
 }
@@ -2674,7 +2676,7 @@ fn install_form_field<R: Mount, O>(
     let mut recipe = flex(
         layout,
         build(|scope| {
-            scope.mount(widget(Label::new(caption)))?;
+            scope.mount(widget(Label::new(caption).with_form_caption()))?;
             let control = scope.mount(control)?;
 
             if let Some(help) = help.filter(|text| !text.is_empty()) {

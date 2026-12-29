@@ -800,7 +800,20 @@ fn tab_chrome_vertical_states_actual_metal() {
             }
         }
     }
-    fn corner_pixels(pixels: &[u8], scale: f32, face: RectF, first: bool, last: bool) {
+    fn corner_pixels(pixels: &[u8], scale: f32, face: RectF, first: bool, last: bool, selected_rule: bool) {
+        let pixel = 1.0 / scale;
+        let rule_left = at(pixels, 260, scale, face.x + 0.5 * pixel, face.center().y);
+        if selected_rule {
+            let columns = (2.0 * scale).round() as u32;
+            let ink = [0xd5, 0xd8, 0xda, 0xff];
+            for col in 0..columns {
+                let center = face.x + (col as f32 + 0.5) * pixel;
+                let actual = at(pixels, 260, scale, center, face.center().y);
+                assert!(distance(actual, ink) <= 3, "opaque selected rule at {scale}×, column {col}: {actual:?}");
+            }
+            let adjacent = face.x + (columns as f32 + 0.5) * pixel;
+            assert!(distance(at(pixels, 260, scale, adjacent, face.center().y), ink) > 3, "rule has the exact snapped extent");
+        }
         // A nonterminal bottom joint is open: its following row owns that
         // separator. Only a terminal bottom has an edge to compare corners to.
         for (y, rounded) in [(face.y + 0.5 / scale, first), (face.bottom() - 0.5 / scale, true)]
@@ -811,7 +824,8 @@ fn tab_chrome_vertical_states_actual_metal() {
             let left = at(pixels, 260, scale, face.x + 0.5 / scale, y);
             let right = at(pixels, 260, scale, face.right() - 0.5 / scale, y);
             if rounded {
-                assert!(distance(left, edge) > 3, "actual left corner cutout differs from bottom/top edge: {left:?} {edge:?}");
+                let straight = if selected_rule { rule_left } else { edge };
+                assert!(distance(left, straight) > 3, "actual left corner cutout differs from the straight edge: {left:?} {straight:?}");
             } else {
                 assert!(left.iter().zip(edge).all(|(a, b)| a.abs_diff(b) <= 1), "internal left corner remains square");
             }
@@ -899,7 +913,7 @@ fn tab_chrome_vertical_states_actual_metal() {
             let radius = if theme.is_dark() { 2.0 } else { 3.0 };
             assert_eq!(faces.iter().map(|(_, r)| *r).collect::<Vec<_>>(), vec![[radius, 0.0, 0.0, 0.0], [0.0; 4], [0.0, 0.0, radius, 0.0]]);
             for (index, (face, _)) in faces.iter().enumerate() {
-                corner_pixels(&pixels, scale, *face, index == 0, index == 2);
+                corner_pixels(&pixels, scale, *face, index == 0, index == 2, theme.is_dark() && index == 0);
             }
             if scale == 1.0 {
                 save_pixels(&output, &pixels, &format!("vertical-{name}-states.ppm"));
@@ -924,7 +938,7 @@ fn tab_chrome_vertical_states_actual_metal() {
             outer_faces(&single_frame.scene_root, &mut faces);
             assert_eq!(faces.len(), 1);
             assert_eq!(faces[0].1, [radius, 0.0, radius, 0.0]);
-            corner_pixels(&single_pixels, scale, faces[0].0, true, true);
+            corner_pixels(&single_pixels, scale, faces[0].0, true, true, theme.is_dark());
             if scale == 1.0 {
                 save_pixels(&output, &single_pixels, &format!("vertical-{name}-single.ppm"));
             }
@@ -1028,8 +1042,9 @@ fn shared_surfaces_actual_tab_panel_full_partial_zero_resize_and_themes_gpu() {
                 at(&pixels, 360, scale, x, p.y + 16.0),
                 "actual elevated Panel contact fill, without its former top shadow/border"
             );
+            let separator_y = if theme.is_dark() { p.y + 30.0 - 0.5 / scale } else { p.y + theme.borders.b1 + theme.typography.font_size + 8.0 };
             assert_ne!(
-                at(&pixels, 360, scale, x, p.y + theme.borders.b1 + theme.typography.font_size + 8.0),
+                at(&pixels, 360, scale, x, separator_y),
                 at(&pixels, 360, scale, x, p.y + 16.0),
                 "Card's independent internal title separator is retained"
             );

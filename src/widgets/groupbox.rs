@@ -1,5 +1,7 @@
 // GroupBox - Framed tree-owned content with a painted inline caption
 
+use std::borrow::Cow;
+
 use crate::{
     core::{
         layout::{Constraints, LayoutResult, Padding},
@@ -22,6 +24,7 @@ const GROUPBOX_BACKGROUND_LAYER: ZIndex = LAYER_CONTENT - 1;
 #[derive(Default)]
 struct LegendLayout {
     font_size:      f32,
+    caps:           bool,
     style:          Option<TextStyle>,
     width:          f32,
     height:         f32,
@@ -164,16 +167,18 @@ pub struct GroupBox {
 
     /// Legend font size in logical units, used directly for measurement and shaping.
     ///
-    /// Defaults to 14; this live value is not synchronized from the theme.
+    /// Defaults to 14. The ordinary Dark legend uses its 11-pixel caps role
+    /// when the size is left at its default.
     pub label_size: f32,
 
-    /// Explicit legend text color, or the theme's `typography.primary` when `None`.
+    /// Explicit legend text color, or the theme's current section ink.
     ///
     /// `Some` also prevents selection of the recessed GroupBox recipe.
     pub label_color: Option<Color>,
 
-    padding_override: Option<Padding>,
-    legend:           LegendLayout,
+    padding_override:    Option<Padding>,
+    explicit_label_size: bool,
+    legend:              LegendLayout,
 }
 
 impl GroupBox {
@@ -212,6 +217,7 @@ impl GroupBox {
             label_size:        14.0,
             label_color:       None, // Default: use theme.colors.typography.primary
             padding_override:  None,
+            explicit_label_size: false,
             legend:            LegendLayout::default(),
         }
     }
@@ -269,6 +275,7 @@ impl GroupBox {
     /// by theme typography; no validation or automatic mounted invalidation is added.
     pub fn with_label_size(mut self, size: f32) -> Self {
         self.label_size = size;
+        self.explicit_label_size = true;
         self
     }
 
@@ -284,6 +291,10 @@ impl GroupBox {
 
     fn uses_recessed_appearance(&self, theme: &Theme) -> bool {
         self.background.is_none() && self.border_color.is_none() && self.label_color.is_none() && theme.ordinary_group_box()
+    }
+
+    fn legend_caption(&self, caps: bool) -> Cow<'_, str> {
+        if caps { Cow::Owned(self.label.to_ascii_uppercase()) } else { Cow::Borrowed(&self.label) }
     }
 
     fn paint_legend(
@@ -317,11 +328,16 @@ impl GroupBox {
         }
         cx.scene
             .begin_clip(RectF::new(gap_start, bounds.y, clip_right - gap_start, bounds.height), None);
-        let font = cx.theme.ui_text(self.legend.font_size, DesktopFont::SemiBold);
-        let run = font.try_shape_desktop(cx.text_engine, &self.label).unwrap_or_else(|| {
+        let font = if self.legend.caps {
+            cx.theme.desktop_section_font(self.legend.font_size)
+        } else {
+            cx.theme.ui_text(self.legend.font_size, DesktopFont::SemiBold)
+        };
+        let caption = self.legend_caption(self.legend.caps);
+        let run = font.try_shape_desktop(cx.text_engine, &caption).unwrap_or_else(|| {
             cx.text_engine
-                .shape_styled(&self.label, self.legend.style.as_ref(), self.legend.font_size)
-                .unwrap_or_else(|_| cx.text_engine.shape(&self.label, self.legend.font_size))
+                .shape_styled(&caption, self.legend.style.as_ref(), self.legend.font_size)
+                .unwrap_or_else(|_| cx.text_engine.shape(&caption, self.legend.font_size))
         });
         cx.text_engine
             .draw(&run, text_x, text_y, self.label_color.unwrap_or_else(|| cx.theme.desktop_section_ink()), GROUPBOX_LABEL_TEXT_LAYER, cx.scene);
@@ -348,34 +364,41 @@ impl Widget for GroupBox {
         let desktop = cx.theme.is_dark() && self.uses_recessed_appearance(cx.theme);
 
         // 1. Measure the configured legend size; Paint uses these same metrics.
-        let label_font_size = self.label_size;
+        let caps = desktop && !self.explicit_label_size && self.label_size == 14.0;
+        let label_font_size = if caps { 11.0 } else { self.label_size };
+        let caption = self.legend_caption(caps);
         let style = self.uses_recessed_appearance(cx.theme).then(|| TextStyle {
             font_size: label_font_size,
             weight: FontWeight::Medium,
             ..TextStyle::default()
         });
-        let font = cx.theme.ui_text(label_font_size, DesktopFont::SemiBold);
-        let (width, metrics) = if let Some(run) = font.try_shape_desktop(cx.text_engine, &self.label) {
+        let font = if caps {
+            cx.theme.desktop_section_font(label_font_size)
+        } else {
+            cx.theme.ui_text(label_font_size, DesktopFont::SemiBold)
+        };
+        let (width, metrics) = if let Some(run) = font.try_shape_desktop(cx.text_engine, &caption) {
             (run.width, run.metrics())
-        } else if let Some(run) = style
-            .as_ref()
-            .and_then(|style| font.shape_styled(cx.text_engine, &self.label, Some(style)).ok())
-        {
+        } else if let Some(run) = style.as_ref().and_then(|style| font.shape_styled(cx.text_engine, &caption, Some(style)).ok()) {
             let metrics = cx
                 .text_engine
                 .metrics_styled(style.as_ref(), label_font_size)
                 .unwrap_or_else(|_| cx.text_engine.font_metrics(label_font_size));
             (run.width, metrics)
         } else {
-            (cx.text_engine.measure(&self.label, label_font_size).0, cx.text_engine.font_metrics(label_font_size))
+            (cx.text_engine.measure(&caption, label_font_size).0, cx.text_engine.font_metrics(label_font_size))
         };
         let glyph_height = metrics.ascent + metrics.descent;
-        let label_height = metrics.line_height.max(glyph_height + 2.0 * cx.theme.typography.baseline_offset.abs());
+        let label_height = metrics
+            .line_height
+            .max(glyph_height + 2.0 * cx.theme.typography.baseline_offset.abs())
+            .max(if caps { 14.0 } else { 0.0 });
         let text_top = compute_control_text_baseline_y(label_height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset) - metrics.ascent;
         let frame_center_y = text_top + glyph_height * 0.5;
         let default_desktop_insets = desktop && self.padding_override.is_none() && cx.theme.stock_dark_pane_padding();
         self.legend = LegendLayout {
             font_size: label_font_size,
+            caps,
             style,
             width,
             height: glyph_height,
@@ -683,12 +706,43 @@ mod text_z_order_tests {
                         let mut texts = Vec::new();
                         let mut rects = Vec::new();
                         collect(&local, &mut texts, &mut rects);
-                        let caption = texts.iter().find(|text| text.text == title).unwrap();
+                        let desktop = theme.is_dark() && recessed;
+                        let display = if desktop { title.to_ascii_uppercase() } else { title.to_owned() };
+                        let caption = texts.iter().find(|text| text.text == display).unwrap();
                         let chip = rects.iter().find(|rect| rect.z_index == 5).map(|rect| rect.rect);
-                        let top = if recessed {
+                        let rule_height = if desktop {
+                            scale.round() / scale
+                        } else if flat {
+                            3.0 / scale
+                        } else {
+                            1.0 / scale
+                        };
+                        let top = if desktop {
+                            assert_eq!(caption.font_size, 11.0);
+                            assert_eq!(caption.color, Color::from_hex(0xc3c6c9).into());
+                            assert!(chip.is_none());
+                            assert!(rects.iter().all(|rect| rect.is_outline && rect.z_index == 4));
+                            let borders: Vec<_> = local
+                                .iter()
+                                .filter_map(|node| {
+                                    let SceneNode::Clip(clip) = node else { return None };
+                                    let [SceneNode::BorderRect(border)] = clip.children.as_slice() else { return None };
+                                    assert_eq!(border.border_width, rule_height);
+                                    assert_eq!(border.radius, 0.0);
+                                    Some((clip.rect, border.rect))
+                                })
+                                .collect();
+                            assert_eq!(borders.len(), if padding == Some(0.0) { 2 } else { 3 });
+                            for (clip, border) in &borders {
+                                if clip.x < caption.position.x && clip.right() > caption.position.x {
+                                    assert!((clip.y - border.y - rule_height).abs() < 0.001);
+                                }
+                            }
+                            borders[0].1.y
+                        } else if recessed {
                             assert!(chip.is_none());
                             assert_eq!(rects.len(), 1, "only the recessed opaque body");
-                            assert_eq!(rects[0].z_index, if theme.is_dark() { 0 } else { GROUPBOX_BACKGROUND_LAYER });
+                            assert_eq!(rects[0].z_index, GROUPBOX_BACKGROUND_LAYER);
                             let bands: Vec<_> = local
                                 .iter()
                                 .filter_map(|node| {
@@ -696,9 +750,6 @@ mod text_z_order_tests {
                                     let [SceneNode::Path(path)] = clip.children.as_slice() else { return None };
                                     let gradient = path.gradient.as_ref().unwrap();
                                     assert_eq!(path.z_index, GROUPBOX_BACKGROUND_LAYER);
-                                    if theme.is_dark() {
-                                        assert!(rects[0].z_index < path.z_index);
-                                    }
                                     Some((clip.rect, gradient.mapping_rect()))
                                 })
                                 .collect();
@@ -719,14 +770,28 @@ mod text_z_order_tests {
                                 .min_by(f32::total_cmp)
                                 .unwrap()
                         };
-                        let rule_height = if flat { 3.0 / scale } else { 1.0 / scale };
                         let style = TextStyle {
                             font_size: caption.font_size,
                             weight: FontWeight::Medium,
                             ..TextStyle::default()
                         };
-                        let metrics = text_engine.metrics_styled(recessed.then_some(&style), caption.font_size).unwrap();
-                        if recessed {
+                        let (metrics, text_width) = if theme.is_dark() {
+                            assert_eq!(caption.binding.as_ref().unwrap().face().weight(), FontWeight::SemiBold);
+                            let font = if desktop {
+                                theme.desktop_section_font(11.0)
+                            } else {
+                                theme.ui_text(14.0, DesktopFont::SemiBold)
+                            };
+                            let run = font.try_shape_desktop(&mut text_engine, &display).unwrap();
+                            assert_eq!(run.binding.as_ref(), caption.binding.as_ref());
+                            (run.metrics(), run.width)
+                        } else {
+                            let request = recessed.then_some(&style);
+                            let metrics = text_engine.metrics_styled(request, caption.font_size).unwrap();
+                            let width = text_engine.shape_styled(title, request, caption.font_size).unwrap().width;
+                            (metrics, width)
+                        };
+                        if recessed && !theme.is_dark() {
                             assert_eq!(caption.binding.as_ref().unwrap().face().weight(), FontWeight::Medium);
                         }
                         let glyph_center = caption.position.y + (metrics.ascent + metrics.descent) * 0.5;
@@ -748,12 +813,11 @@ mod text_z_order_tests {
                                 };
                                 clip.children
                                     .iter()
-                                    .any(|node| matches!(node, SceneNode::Text(text) if text.text == title))
+                                    .any(|node| matches!(node, SceneNode::Text(text) if text.text == display))
                                     .then_some(clip.rect)
                             })
                             .expect("caption has a local clip");
                         assert!(clip.x >= bounds.x && clip.right() < bounds.right());
-                        let text_width = text_engine.shape_styled(title, recessed.then_some(&style), caption.font_size).unwrap().width;
                         if title == "Calibration" {
                             assert!(caption.position.x + text_width <= clip.right() + 0.001);
                             let left_gap = caption.position.x - clip.x;
@@ -777,6 +841,7 @@ mod text_z_order_tests {
                         let node = tree.node(root).unwrap();
                         assert!(!node.widget.hit_testable() && !node.widget.focusable());
                         let laid_out = node.widget.as_any().downcast_ref::<GroupBox>().unwrap();
+                        assert_eq!(laid_out.label, title);
                         assert!((caption.position.y - bounds.y - laid_out.legend.text_top_y).abs() < 0.001);
                         assert!((glyph_center - bounds.y - laid_out.legend.frame_center_y).abs() < 0.001);
                         let unchanged = harness.frame_with_custom_render_target(&mut tree, root, constraints, &theme, &mut text_engine, &icons, target);

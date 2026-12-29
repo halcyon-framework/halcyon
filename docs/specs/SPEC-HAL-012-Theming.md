@@ -2765,3 +2765,75 @@ once. Keep the existing additive padding path for explicit padding and
 typography, Light, custom geometry and Intermediate30. No paint-time size
 correction. Prove actual mounted heights of 22, 26 and 30 with fitting
 stock content and separate real growth for oversize authored content.
+
+## Action appearance and desktop chrome (2026-12-29)
+
+**Status: Adopted / Binding.** The explicit action appearance below is
+available on the ordinary Button. The stock Dark layout details apply
+to the measured desktop densities in INV-012-DESKTOP-METRICS.
+
+### Explicit ordinary Button tone
+
+**INV-012-ACTION-OWNER.** Expose the public copyable, equatable, debuggable
+enum `core::appearance::ButtonTone` with variants `Primary`, `Destructive`
+and `Danger`, also via the existing ordinary Button and widget exports.
+These mean prominent action, destructive action and emphatic destructive
+confirmation respectively. They carry no authorization or command policy.
+Ordinary Button exposes these methods.
+
+~~~rust
+pub fn with_tone(self, tone: ButtonTone) -> Self;
+pub fn set_tone(&mut self, tone: ButtonTone) -> bool;
+~~~
+
+The builder and setter replace the one requested appearance on this
+Button. The setter returns true exactly for a changed request. As with
+toolbar chrome, the next ordinary Update publishes the result. The request
+by itself never selects a frame or changes focus. All existing explicit
+appearance requests replace one another, including this request. Preserve
+the stored material preference. Use the existing explicit finite appearance
+precedence while a tone is installed. Restore the ordinary current default
+and material on `use_default_appearance`. No additional selector owner,
+semantic state, input handler, alternate activation or modal-only button.
+
+**INV-012-ACTION-STATE.** Use the current Theme, its existing Button contract
+and publication. Stock Dark uses the Primary, Destructive and confirm danger
+recipes in INV-012-DESKTOP-CONTROLS. A destructive press uses the darker
+error field tone. On a solid danger face preserve white ink and use the
+destructive hover edge and a lighter face for hover, a darker face with the
+ordinary inset on press. Retain the common disabled treatment. Resolve
+explicit tone on Light through Light's corresponding primary and error
+roles with contrasting foreground. Leave unrequested appearances alone.
+Primary uses the stock emphasized weight. Preserve explicit typography,
+padding and content. Use effective metrics, including changed text metrics,
+for invalidation. Retain disabled precedence, current focus eligibility,
+capture, animations, re-entry and ordinary cancellation. Appearance changes
+generate no command. Position, label, default flag and destructive metadata
+never implicitly install a Button tone.
+
+### Navigation, menus and groups
+
+**INV-012-DESKTOP-CHROME.** Use HAL-012 desktop roles through stock owners.
+A horizontal tab strip reserves control height plus 2, tab inset 14, panel
+on active with a 2 leading top rule. Respect larger actual content and
+retained close/action extents in either orientation. Orient the rule at
+the exposed edge in a vertical strip. Keep the adjoining seam continuous.
+Preserve scroll clearance, hit separation, dirty, hover, lifted and reorder
+feedback. Section bands, title with rule and unfilled outlines use the
+appropriate existing grouping role. Retain explicit panel fills, framing,
+material, group captions and disclosure settings. Keep a single divider
+at shared pane boundaries. Do not impose global application layout.
+
+The menu's top and bottom padding are each 3. Include these in complete
+placement, clamping, child alignment, clipping, hit and row projection.
+A child aligns the first row with the invoking row where space permits.
+Padding and separator space identify no command. Use the established
+projection, focus, submenu tracking and dismissal owners. Preserve native
+system menus. Use a single quiet outlined well for a tooltip.
+
+**REQ-012-ACTION-PROOF.** Check public construction, retained replacement,
+equal requests, explicit typography, fallback, material restoration,
+disabled and focused appearance, primary and destructive states, actual
+activation and cancellation. Check both stock palettes, real nested menus,
+tabs, controls and adjacent surfaces at 1× and 2× and a constrained
+viewport. Screens and application behavior must remain operable.

@@ -405,7 +405,7 @@ impl Binding {
                             let left = (contact.x.max(pg.clip.x) * scale).ceil() / scale;
                             let right = (contact.right().min(pg.clip.right()) * scale).floor() / scale;
                             if right > left && pg.clip.y <= pr.y && tg.clip.bottom() >= tr.bottom() {
-                                let fill = surface.surface_fill(theme);
+                                let fill = if content.is_some() { surface.surface_fill(theme) } else { surface.top_contact_fill(theme) };
                                 let mut ti = TabsContact {
                                     fill,
                                     scale,
@@ -419,7 +419,7 @@ impl Binding {
                                     ..Default::default()
                                 };
 
-                                let reach = surface.shadow_reach().max(theme.radii.l);
+                                let reach = surface.shadow_reach(theme).max(theme.radii.l);
                                 let stroke = (theme.borders.b1 * scale).round() / scale;
                                 pi.cuts.add(RectF::new(left, pr.y - reach, right - left, reach + theme.borders.b1));
                                 if content.is_none() {
@@ -563,7 +563,7 @@ impl Binding {
                             };
 
                             // Replace the facing decoration at the contact, including the gutter.
-                            let reach = pa.shadow_reach().max(pb.shadow_reach());
+                            let reach = pa.shadow_reach(theme).max(pb.shadow_reach(theme));
                             let cut_near = if horizontal {
                                 RectF::new(near - theme.radii.l, start, theme.radii.l + reach, end - start)
                             } else {

@@ -94,6 +94,10 @@ fn density_metrics(density: DensityMode) -> Option<DesktopDensity> {
     })
 }
 
+pub(super) fn desktop_control_height(density: DensityMode) -> Option<f32> {
+    density_metrics(density).map(|metrics| metrics.control)
+}
+
 pub(super) fn control_height_matches(density: DensityMode, height: f32, padding: f32) -> bool {
     density_metrics(density).is_some_and(|metrics| height == metrics.control && padding == (metrics.control - metrics.line) * 0.5)
 }

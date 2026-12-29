@@ -5,7 +5,6 @@
 //! retain actions, input, dismissal, Focus/Capture and central restoration.
 
 use std::{any::Any, cell::RefCell};
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     core::{
@@ -14,6 +13,7 @@ use crate::{
         math::{RectF, Size},
         paint::{Color, ColorStop, GradientDef, GradientKind, RoundedCorners, ShadowMode},
         text_engine::{TextEngine, UiText},
+        theme::Theme,
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
@@ -48,6 +48,8 @@ const ICON_GAP: f32 = 10.0;
 
 /// Minimum logical heading height when an icon is configured.
 const HEADING_HEIGHT: f32 = 24.0;
+const DESKTOP_HEADING_HEIGHT: f32 = 30.0;
+pub(crate) const DESKTOP_CHROME_INSET: f32 = 12.0;
 
 /// Shared card width, derived padding and usable content width; no input or modal lifetime owner.
 pub(crate) struct CardMetrics {
@@ -78,6 +80,14 @@ impl CardMetrics {
             content_width: (width - 2.0 * padding).max(0.0),
         }
     }
+
+    pub(crate) fn chrome_inset(&self, theme: &Theme) -> f32 {
+        if theme.is_dark() { DESKTOP_CHROME_INSET.min(self.width * 0.5) } else { self.padding }
+    }
+
+    pub(crate) fn heading_top(&self, theme: &Theme) -> f32 {
+        if theme.is_dark() { 0.0 } else { self.padding }
+    }
 }
 
 /// Layout-published wrapped heading text and its reserved icon/text geometry.
@@ -96,53 +106,21 @@ pub(crate) struct HeadingLayout {
     pub text_offset: f32,
 }
 
-/// Wraps newline-separated paragraphs using ordinary TextEngine measurements.
-/// Whitespace-delimited words are packed with one space; oversized tokens split at
-/// grapheme boundaries. A single oversized grapheme can still exceed the width.
-/// Empty input yields no lines; nonempty input preserves its paragraph boundaries.
-pub(crate) fn wrap_text(engine: &mut dyn TextEngine, text: &str, font: UiText, width: f32) -> Vec<String> {
-    let mut lines = Vec::new();
-
-    if text.is_empty() {
-        return lines;
-    }
-
-    for paragraph in text.split('\n') {
-        let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            let candidate = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if font.measure(engine, &candidate).0 <= width {
-                line = candidate;
-                continue;
-            }
-
-            // Emit the preceding line before splitting an oversized word.
-            if !line.is_empty() {
-                lines.push(std::mem::take(&mut line));
-            }
-
-            for grapheme in word.graphemes(true) {
-                let candidate = format!("{line}{grapheme}");
-                if !line.is_empty() && font.measure(engine, &candidate).0 > width {
-                    lines.push(std::mem::take(&mut line));
-                }
-
-                line.push_str(grapheme);
-            }
-        }
-        lines.push(line);
-    }
-
-    lines
+pub(crate) fn heading_font(theme: &Theme) -> UiText {
+    let increment = if theme.is_dark() { 2.0 } else { 3.0 };
+    theme.ui_text(theme.typography.font_size + increment, DesktopFont::SemiBold)
 }
 
 /// Wraps the heading beside any configured icon reservation and measures its height.
 /// Icon presence is configuration, not a registry lookup; missing definitions do not remove that reservation.
-pub(crate) fn measure_heading(engine: &mut dyn TextEngine, title: &str, font: UiText, width: f32, has_icon: bool) -> HeadingLayout {
+pub(crate) fn measure_heading(engine: &mut dyn TextEngine, theme: &Theme, title: &str, metrics: &CardMetrics, has_icon: bool) -> HeadingLayout {
+    let font = heading_font(theme);
+    let width = (metrics.width - 2.0 * metrics.chrome_inset(theme)).max(0.0);
     let text_offset = if has_icon { (ICON_SIZE + ICON_GAP).min(width) } else { 0.0 };
-    let lines = wrap_text(engine, title, font, (width - text_offset).max(0.0));
+    let lines = font.wrap(engine, title, (width - text_offset).max(0.0));
     let line_height = font.measure(engine, "Ag").1;
-    let height = (lines.len() as f32 * line_height).max(if has_icon { HEADING_HEIGHT } else { 0.0 });
+    let content_height = (lines.len() as f32 * line_height).max(if has_icon { HEADING_HEIGHT } else { 0.0 });
+    let height = if theme.is_dark() { (content_height + 6.0).max(DESKTOP_HEADING_HEIGHT) } else { content_height };
 
     HeadingLayout {
         lines,
@@ -156,8 +134,10 @@ pub(crate) fn measure_heading(engine: &mut dyn TextEngine, title: &str, font: Ui
 /// Uses supplied measured geometry only; no actions, modal lifetime or input ownership is acquired.
 pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, heading: &HeadingLayout, icon: Option<IconId>, destructive: bool, base: u32) {
     let metrics = CardMetrics::for_width(card.width);
-    let fill = cx.theme.colors.surfaces.level2.with_alpha(1.0);
-    let upper = cx.theme.colors.surfaces.level3.with_alpha(1.0);
+    let desktop = cx.theme.is_dark();
+    let radius = if desktop { 0.0 } else { CARD_RADIUS };
+    let heading_top = card.y + metrics.heading_top(cx.theme);
+    let heading_inset = metrics.chrome_inset(cx.theme);
 
     cx.scene.push_rect(viewport, Color::BLACK.with_alpha(0.30), base, None);
 
@@ -167,58 +147,84 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
         (elevation.far_offset_y, elevation.far_blur, elevation.far_alpha),
     ] {
         cx.scene
-            .push_shadow(card, CARD_RADIUS, ShadowMode::Drop, (0.0, offset), 0.0, blur, Color::BLACK.with_alpha(alpha), base + 1, None);
+            .push_shadow(card, radius, ShadowMode::Drop, (0.0, offset), 0.0, blur, Color::BLACK.with_alpha(alpha), base + 1, None);
     }
 
-    cx.scene.push_gradient_rect(
-        card,
-        CARD_RADIUS,
-        &GradientDef {
-            kind:  GradientKind::Linear,
-            stops: vec![
-                ColorStop {
-                    offset: 0.0,
-                    color:  fill.lerp(upper, 0.15),
-                },
-                ColorStop { offset: 1.0, color: fill },
-            ],
-            p0:    (0.0, 0.0),
-            p1:    (0.0, 1.0),
-        },
-        base + 2,
-        None,
-    );
-
     let border_width = cx.one_px();
-    cx.scene
-        .push_border_rounded_rect(card, cx.theme.colors.borders.strong, border_width, RoundedCorners::uniform(CARD_RADIUS), base + 3, None);
+    if desktop {
+        // HAL-137 M.8. The band and seam stay inside the strong perimeter.
+        let fill = cx.theme.colors.surfaces.level1.with_alpha(1.0);
+        cx.scene.push_rect(card, fill, base + 2, None);
+        let inner = card.expand(-border_width);
+        let band_height = (heading.height - border_width).min(inner.height);
+        if inner.width > 0.0 && band_height > 0.0 {
+            let band = RectF::new(inner.x, inner.y, inner.width, band_height);
+            cx.scene.push_rect(band, cx.theme.colors.surfaces.level2, base + 3, None);
+            let seam = border_width.min(band.height);
+            cx.scene
+                .push_rect(RectF::new(band.x, band.bottom() - seam, band.width, seam), cx.theme.colors.borders.default, base + 4, None);
+        }
+        cx.scene.push_border_rect(card, cx.theme.colors.borders.strong, border_width, base + 4, None);
+    } else {
+        let fill = cx.theme.colors.surfaces.level2.with_alpha(1.0);
+        let upper = cx.theme.colors.surfaces.level3.with_alpha(1.0);
+        cx.scene.push_gradient_rect(
+            card,
+            CARD_RADIUS,
+            &GradientDef {
+                kind:  GradientKind::Linear,
+                stops: vec![
+                    ColorStop {
+                        offset: 0.0,
+                        color:  fill.lerp(upper, 0.15),
+                    },
+                    ColorStop { offset: 1.0, color: fill },
+                ],
+                p0:    (0.0, 0.0),
+                p1:    (0.0, 1.0),
+            },
+            base + 2,
+            None,
+        );
 
-    let inset = border_width.min(card.width.max(0.0) * 0.5).min(card.height.max(0.0) * 0.5);
-    let inner = RectF::new(card.x + inset, card.y + inset, (card.width - 2.0 * inset).max(0.0), (card.height - 2.0 * inset).max(0.0));
-    let radius = (CARD_RADIUS - inset).max(0.0).min(inner.width * 0.5).min(inner.height * 0.5);
+        cx.scene
+            .push_border_rounded_rect(card, cx.theme.colors.borders.strong, border_width, RoundedCorners::uniform(CARD_RADIUS), base + 3, None);
 
-    cx.scene
-        .push_border_rounded_rect(inner, fill.lerp(upper, 0.5), border_width, RoundedCorners::uniform(radius), base + 4, None);
+        let inset = border_width.min(card.width.max(0.0) * 0.5).min(card.height.max(0.0) * 0.5);
+        let inner = RectF::new(card.x + inset, card.y + inset, (card.width - 2.0 * inset).max(0.0), (card.height - 2.0 * inset).max(0.0));
+        let radius = (CARD_RADIUS - inset).max(0.0).min(inner.width * 0.5).min(inner.height * 0.5);
+
+        cx.scene
+            .push_border_rounded_rect(inner, fill.lerp(upper, 0.5), border_width, RoundedCorners::uniform(radius), base + 4, None);
+    }
+
+    if desktop {
+        let title_clip = RectF::new(card.x + heading_inset, heading_top, (card.width - 2.0 * heading_inset).max(0.0), heading.height.min(card.height));
+        cx.scene.begin_clip(title_clip, None);
+    }
 
     if let Some(definition) = icon.and_then(|id| cx.icon_registry.get(id)) {
         let color = if destructive { cx.theme.colors.semantic.error } else { cx.theme.colors.accents.primary };
         cx.scene
-            .push_icon(definition, card.x + metrics.padding, card.y + metrics.padding + (heading.height - ICON_SIZE) * 0.5, ICON_SIZE, color, base + 5);
+            .push_icon(definition, card.x + heading_inset, heading_top + (heading.height - ICON_SIZE) * 0.5, ICON_SIZE, color, base + 5);
     }
 
-    let font = cx.theme.ui_text(cx.theme.typography.font_size + 3.0, DesktopFont::SemiBold);
+    let font = heading_font(cx.theme);
     let title_height = heading.lines.len() as f32 * heading.line_height;
 
     for (i, line) in heading.lines.iter().enumerate() {
         let run = font.shape(cx.text_engine, line);
         cx.text_engine.draw(
             &run,
-            card.x + metrics.padding + heading.text_offset,
-            card.y + metrics.padding + (heading.height - title_height) * 0.5 + i as f32 * heading.line_height,
+            card.x + heading_inset + heading.text_offset,
+            heading_top + (heading.height - title_height) * 0.5 + i as f32 * heading.line_height,
             cx.theme.colors.typography.primary,
             base + 6,
             cx.scene,
         );
+    }
+    if desktop {
+        cx.scene.end_clip();
     }
 }
 
@@ -283,13 +289,13 @@ impl Widget for ModalFrame {
             CARD_WIDTH + 2.0 * VIEWPORT_MARGIN
         };
         let metrics = CardMetrics::for_viewport(width);
-        let font = cx.theme.ui_text(cx.theme.typography.font_size + 3.0, DesktopFont::SemiBold);
-        let heading = measure_heading(cx.text_engine, &self.title, font, metrics.content_width, self.icon.is_some());
-        let remaining = (constraints.max_height - 2.0 * VIEWPORT_MARGIN - 2.0 * metrics.padding - heading.height - CONTENT_GAP).max(0.0);
+        let heading = measure_heading(cx.text_engine, cx.theme, &self.title, &metrics, self.icon.is_some());
+        let body_top = metrics.heading_top(cx.theme) + heading.height + CONTENT_GAP;
+        let remaining = (constraints.max_height - 2.0 * VIEWPORT_MARGIN - body_top - metrics.padding).max(0.0);
 
         let body_size = cx.layout_child(*body, Constraints::new(metrics.content_width, metrics.content_width, 0.0, remaining));
 
-        let card_height = 2.0 * metrics.padding + heading.height + CONTENT_GAP + body_size.height;
+        let card_height = body_top + body_size.height + metrics.padding;
         let height = if constraints.max_height.is_finite() {
             constraints.max_height
         } else {
@@ -298,10 +304,7 @@ impl Widget for ModalFrame {
         let viewport = constraints.constrain(Size::new(width, height));
         let card = RectF::new((viewport.width - metrics.width) * 0.5, ((viewport.height - card_height) * 0.5).max(0.0), metrics.width, card_height);
 
-        cx.set_child_rect(
-            *body,
-            RectF::new(card.x + metrics.padding, card.y + metrics.padding + heading.height + CONTENT_GAP, metrics.content_width, body_size.height),
-        );
+        cx.set_child_rect(*body, RectF::new(card.x + metrics.padding, card.y + body_top, metrics.content_width, body_size.height));
 
         *self.geometry.borrow_mut() = (card, heading);
 
@@ -332,7 +335,7 @@ mod tests {
 
     #[test]
     fn shared_frame_uses_real_narrow_layout_and_strict_chrome_layers_in_current_theme() {
-        for (width, theme) in [(320.0, Theme::light()), (390.0, Theme::dark())] {
+        for (width, theme) in [(320.0, Theme::light()), (390.0, Theme::light()), (320.0, Theme::dark()), (390.0, Theme::dark())] {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
             let body = mount(&mut tree, root, modal_frame("New task", widget(Label::new("Actual body")).capture()).with_header_icon(IconId::PLUS)).unwrap();
@@ -346,12 +349,15 @@ mod tests {
             assert!(harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons).scene_built);
 
             let frame = tree.node(host).unwrap().widget().as_any().downcast_ref::<ModalFrame>().unwrap();
-            let card = frame.geometry.borrow().0;
+            let (card, heading_height) = {
+                let geometry = frame.geometry.borrow();
+                (geometry.0, geometry.1.height)
+            };
             let content = tree.get_absolute_paint_rect(body_node).unwrap();
             assert!(card.x >= VIEWPORT_MARGIN && card.right() <= width - VIEWPORT_MARGIN);
             assert_eq!(card.width, (width - 2.0 * VIEWPORT_MARGIN).min(CARD_WIDTH));
             assert!(content.x >= card.x + CARD_PADDING && content.right() <= card.right() - CARD_PADDING + 0.001);
-            assert!(content.y >= card.y + CARD_PADDING + HEADING_HEIGHT + CONTENT_GAP);
+            assert_eq!(content.y, card.y + CardMetrics::for_width(card.width).heading_top(&theme) + heading_height + CONTENT_GAP);
             assert!(content.bottom() <= card.bottom() - CARD_PADDING + 0.001);
 
             let nodes = harness.local_fragment(owner).unwrap();
@@ -361,30 +367,63 @@ mod tests {
                     .any(|n| matches!(n, SceneNode::Rect(r) if r.z_index == 0 && r.rect.width == width && r.color.a == 0.30))
             );
             assert!(nodes.iter().any(|n| matches!(n, SceneNode::Shadow(s) if s.z_index == 1)));
-            assert!(
+            let heading = if theme.is_dark() {
+                assert_eq!(heading_height, 30.0);
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Rect(r) if r.z_index == 2 && r.rect == card && r.color == theme.colors.surfaces.level1.into()))
+                );
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Rect(r) if r.z_index == 3 && r.rect.width == card.width - 2.0 && r.rect.bottom() == card.y + 30.0))
+                );
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Rect(r) if r.z_index == 4 && r.rect.bottom() == card.y + 30.0))
+                );
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::BorderRect(r) if r.z_index == 4 && r.rect == card && r.radius == 0.0))
+                );
+                assert!(!nodes.iter().any(|n| matches!(n, SceneNode::GradientRect(_))));
                 nodes
                     .iter()
-                    .any(|n| matches!(n, SceneNode::GradientRect(r) if r.z_index == 2 && r.radius == CARD_RADIUS
-                    && r.gradient.kind == GradientKind::Linear && r.gradient.p0 == (0.0, 0.0) && r.gradient.p1 == (0.0, 1.0)
-                    && r.gradient.stops == [ColorStop { offset: 0.0, color: theme.colors.surfaces.level2.with_alpha(1.0).lerp(theme.colors.surfaces.level3.with_alpha(1.0), 0.15) },
-                        ColorStop { offset: 1.0, color: theme.colors.surfaces.level2.with_alpha(1.0) }]))
-            );
-            assert!(
-                nodes
-                    .iter()
-                    .any(|n| matches!(n, SceneNode::BorderRect(r) if r.z_index == 3 && r.radius == CARD_RADIUS))
-            );
-            assert!(
-                nodes
-                    .iter()
-                    .any(|n| matches!(n, SceneNode::BorderRect(r) if r.z_index == 4 && r.rect.width < card.width && r.radius < CARD_RADIUS))
-            );
+                    .find_map(|node| match node {
+                        SceneNode::Clip(clip) => Some(clip.children.as_slice()),
+                        _ => None,
+                    })
+                    .unwrap()
+            } else {
+                assert!(heading_height >= HEADING_HEIGHT);
+                assert!(
+                    nodes.iter().any(|n| matches!(n, SceneNode::GradientRect(r) if r.z_index == 2 && r.radius == CARD_RADIUS
+                        && r.gradient.kind == GradientKind::Linear && r.gradient.p0 == (0.0, 0.0) && r.gradient.p1 == (0.0, 1.0)
+                        && r.gradient.stops == [ColorStop { offset: 0.0, color: theme.colors.surfaces.level2.with_alpha(1.0).lerp(theme.colors.surfaces.level3.with_alpha(1.0), 0.15) },
+                            ColorStop { offset: 1.0, color: theme.colors.surfaces.level2.with_alpha(1.0) }]))
+                );
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::BorderRect(r) if r.z_index == 3 && r.radius == CARD_RADIUS))
+                );
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::BorderRect(r) if r.z_index == 4 && r.rect.width < card.width && r.radius < CARD_RADIUS))
+                );
+                nodes.as_ref()
+            };
             assert!(!nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(_))), "the heading has no decorative badge");
-            assert!(nodes.iter().any(|n| matches!(n, SceneNode::Path(r) if r.z_index == 5)));
+            assert!(heading.iter().any(|n| matches!(n, SceneNode::Path(r) if r.z_index == 5)));
+            let title_size = theme.typography.font_size + if theme.is_dark() { 2.0 } else { 3.0 };
             assert!(
-                nodes
+                heading
                     .iter()
-                    .any(|n| matches!(n, SceneNode::Text(t) if t.z_index == 6 && t.text == "New task" && t.font_size == theme.typography.font_size + 3.0))
+                    .any(|n| matches!(n, SceneNode::Text(t) if t.z_index == 6 && t.text == "New task" && t.font_size == title_size))
             );
 
             let original_node = body_node;
@@ -405,7 +444,7 @@ mod tests {
     fn shared_wrapping_keeps_graphemes_and_bounds_overlong_tokens() {
         let mut text = FontManagerTextEngine::new();
         let value = "e\u{301}".repeat(40);
-        let lines = wrap_text(&mut text, &value, UiText::new(14.0, None), 70.0);
+        let lines = UiText::new(14.0, None).wrap(&mut text, &value, 70.0);
         assert!(lines.len() > 1);
         assert_eq!(lines.concat(), value);
         for line in &lines {

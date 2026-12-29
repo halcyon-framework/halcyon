@@ -74,6 +74,7 @@ pub struct Label {
     typography:     Option<crate::core::paragraph::TextStyle>,
     paint_disabled: bool,
     default_font:   DesktopFont,
+    form_caption:   bool,
 
     /// Layout's request is also used by selection hit testing, which has no Theme.
     resolved_font: UiText,
@@ -140,6 +141,25 @@ impl Label {
         theme.ui_text(size, self.default_font)
     }
 
+    pub(crate) fn with_form_caption(mut self) -> Self {
+        self.form_caption = true;
+        self
+    }
+
+    fn desktop_form_caption(&self, theme: &Theme) -> bool {
+        self.form_caption && theme.measured_desktop()
+    }
+
+    fn label_size(&self, theme: &Theme) -> f32 {
+        self.size.unwrap_or_else(|| {
+            if self.desktop_form_caption(theme) && theme.stock_dark_body_size() {
+                12.0
+            } else {
+                theme.typography.font_size
+            }
+        })
+    }
+
     /// Create a label with the supplied text and theme-driven size and color.
     ///
     /// No explicit typography, text selection or forwarded activation target is installed.
@@ -151,6 +171,7 @@ impl Label {
             color:              None,
             color_role:         LabelColorRole::Primary,
             default_font:       DesktopFont::Regular,
+            form_caption:       false,
             typography:         None,
             paint_disabled:     false,
             resolved_font:      crate::core::text_engine::UiText::new(13.0, None),
@@ -257,8 +278,8 @@ impl WidgetDowncast for Label {
 impl Widget for Label {
     fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
         self.typography.is_none()
-            && self.caption_font(previous, self.size.unwrap_or(previous.typography.font_size))
-                != self.caption_font(next, self.size.unwrap_or(next.typography.font_size))
+            && (self.caption_font(previous, self.label_size(previous)) != self.caption_font(next, self.label_size(next))
+                || (self.form_caption && self.size.is_none() && previous.measured_desktop() != next.measured_desktop()))
     }
 
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
@@ -266,7 +287,7 @@ impl Widget for Label {
         let font_size = self
             .typography
             .as_ref()
-            .map_or_else(|| self.size.unwrap_or(cx.theme.typography.font_size), |style| style.font_size);
+            .map_or_else(|| self.label_size(cx.theme), |style| style.font_size);
         self.resolved_font = self.caption_font(cx.theme, font_size);
 
         // SPEC-HAL-011 Section 3.5: Use LayoutContext text metrics to measure text
@@ -286,7 +307,11 @@ impl Widget for Label {
         } else {
             cx.text_engine.metrics(&self.text, font_size)
         };
-        let height = metrics.line_height; // Use line_height for accurate spacing
+        let height = if self.desktop_form_caption(cx.theme) && self.size.is_none() && self.typography.is_none() {
+            metrics.line_height.max(16.0)
+        } else {
+            metrics.line_height
+        };
 
         // Constrain to bounds
         let final_width = width.clamp(constraints.min_width, constraints.max_width);
@@ -304,7 +329,7 @@ impl Widget for Label {
             return;
         }
 
-        let font_size = self.size.unwrap_or(cx.theme.typography.font_size);
+        let font_size = self.label_size(cx.theme);
         let run = self
             .caption_font(cx.theme, font_size)
             .shape_styled(cx.text_engine, &self.text, self.typography.as_ref())
@@ -312,6 +337,7 @@ impl Widget for Label {
         // SPEC-HAL-011 INV-011-LABEL-COLOR-ROLE. Both drawing paths use the same live foreground.
         let ink = &cx.theme.colors.typography;
         let color = self.color.unwrap_or(match self.color_role {
+            LabelColorRole::Primary if self.desktop_form_caption(cx.theme) => ink.secondary,
             LabelColorRole::Primary => ink.primary,
             LabelColorRole::Secondary => ink.secondary,
             LabelColorRole::Muted => ink.muted,

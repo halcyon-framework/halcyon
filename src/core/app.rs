@@ -6093,7 +6093,7 @@ impl RetainedSceneCache {
     fn prepare_sdf_paint_inputs(&mut self, tree: &mut WidgetTree) {
         use crate::{
             core::widget::{ButtonSdfPaintImage, ButtonSdfPaintInput},
-            renderer::sdf_material_status::SdfMaterialStatus,
+            renderer::sdf_material_status::{SdfMaterialSource, SdfMaterialStatus},
         };
 
         if self.selected_sdf_materials.is_none() && self.sdf_paint_inputs.is_none() {
@@ -6115,18 +6115,27 @@ impl RetainedSceneCache {
                             .as_ref()
                             .is_some_and(|staging| staging.can_continue_selection(&current, publication.key()))
                 });
-            let was_active = previous
-                .get(&owner)
-                .is_some_and(|input| input.key.tree_lifetime() == current.key.tree_lifetime());
-            // Initial pending admission preserves the existing valid selection.
-            // Once selected, missing renewed evidence omits SDF rather than
-            // falling back to another material or reusing an obsolete image.
-            if publication.is_none() && !was_active {
+            let prior = previous.get(&owner).filter(|input| input.key.tree_lifetime() == current.key.tree_lifetime());
+            // An admitted request still needs current evidence. Keep its missing
+            // publication visible to Paint without reusing an obsolete image.
+            if publication.is_none() && prior.is_none() {
                 continue;
             }
+            // A LightV3/DarkV3 change can still be preparing a new basis while
+            // ordinary Theme paint is already current. This carries only that
+            // pending fact. Terminal unavailability and active-size gates stay
+            // with their material owners.
+            let palette_pending = publication.is_none() && prior.is_some_and(|prior| {
+                match (prior.source, current.source) {
+                    (SdfMaterialSource::V3 { dark: old }, SdfMaterialSource::V3 { dark: new }) => old != new || prior.palette_pending,
+                    _ => false,
+                }
+            });
             let mut input = ButtonSdfPaintInput {
                 requested_revision: current.request_revision,
                 key:                publication.map(|publication| publication.key().clone()).unwrap_or(current.key),
+                source:             current.source,
+                palette_pending,
                 image:              None,
             };
             if let Some(SdfMaterialStatus::Ready { binding }) = publication.map(|p| p.status()) {

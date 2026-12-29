@@ -733,13 +733,44 @@ fn form_field_construction_failure_uses_existing_flex_cleanup() {
 }
 
 #[test]
-fn form_field_messages_wrap_and_follow_current_theme_without_new_targets() {
+fn desktop_chrome_public_action_appearance_replaces_one_request() {
+    use halcyon::{
+        core::appearance::ButtonTone,
+        model::dialog::DialogHandle,
+        prelude::Button,
+        widgets::dialog::{Dialog, DialogButton, DialogConfig},
+    };
+
+    let mut save = Button::with_text("Save").with_tone(ButtonTone::Primary);
+    assert!(!save.set_tone(ButtonTone::Primary));
+    assert!(save.set_tone(ButtonTone::Destructive));
+    save.use_default_appearance();
+    assert!(save.set_tone(ButtonTone::Destructive));
+
+    let config = DialogConfig {
+        title:                    "Remove record".into(),
+        body:                     "Remove the selected record from this workspace?".into(),
+        buttons:                  vec![DialogButton {
+            key:        "confirm".into(),
+            label:      "Remove".into(),
+            is_default: false,
+            is_cancel:  false,
+        }],
+        dismiss_on_escape:        true,
+        dismiss_on_outside_click: true,
+    };
+    assert!(Dialog::new(config, DialogHandle::new()).with_button_tone("confirm", ButtonTone::Danger).is_ok());
+}
+
+#[test]
+fn desktop_chrome_form_field_messages_wrap_and_follow_current_theme_without_new_targets() {
     use halcyon::{
         core::{
             app::{EngineTicker, build_scene_with_appearance},
             event::{InteractionDomains, WindowId},
             layout_transition::ActiveLayoutTransitions,
             math::Size,
+            paint::Color,
             scene::{SceneNode, TextNode},
             theme::Theme,
             transition::TransitionLayer,
@@ -778,6 +809,20 @@ fn form_field_messages_wrap_and_follow_current_theme_without_new_targets() {
     let input_node = tree.resolve_widget(&input).unwrap();
     let field_root = tree.parent(input_node).unwrap();
     let message = tree.children(field_root)[3];
+    let (stock, _) = mount(
+        &mut tree,
+        root,
+        form_field("Stock caption", widget(TextField::new().with_text("Stock draft")).capture())
+            .with_help("Stock help")
+            .with_feedback("Stock error"),
+    )
+    .unwrap();
+    let stock_node = tree.resolve_widget(&stock).unwrap();
+    let stock_root = tree.parent(stock_node).unwrap();
+    let gap = |tree: &WidgetTree, field| {
+        let nodes = tree.children(field);
+        tree.get_rect(nodes[1]).unwrap().y - tree.get_rect(nodes[0]).unwrap().bottom()
+    };
     let mut engine = FontManagerTextEngine::new_with_system_ui();
     let mut frame = |tree: &mut WidgetTree, width: f32, theme: &Theme| {
         EngineTicker::new(Instant::now()).begin_frame();
@@ -805,6 +850,7 @@ fn form_field_messages_wrap_and_follow_current_theme_without_new_targets() {
     };
     let light = Theme::light();
     let scene = frame(&mut tree, 360.0, &light);
+    assert_eq!(gap(&tree, stock_root), 0.0);
     let wide = tree.get_absolute_paint_rect(message).unwrap();
     let mut visible = Vec::new();
     texts(&scene.root, &mut visible);
@@ -820,6 +866,8 @@ fn form_field_messages_wrap_and_follow_current_theme_without_new_targets() {
     );
     let dark = Theme::dark();
     let scene = frame(&mut tree, 120.0, &dark);
+    assert_eq!(gap(&tree, stock_root), 4.0);
+    assert_eq!(gap(&tree, field_root), 3.0);
     let narrow = tree.get_absolute_paint_rect(message).unwrap();
     assert!(narrow.width.is_finite() && narrow.height.is_finite() && narrow.width <= 120.0 && narrow.height > wide.height);
     let mut visible = Vec::new();
@@ -832,8 +880,19 @@ fn form_field_messages_wrap_and_follow_current_theme_without_new_targets() {
     assert!(
         visible
             .iter()
-            .any(|text| !text.text.is_empty() && text.color == dark.colors.semantic.error.into() && text.font_size == 12.0)
+            .any(|text| !text.text.is_empty() && text.color == Color::from_hex(0xf08078).into() && text.font_size == 12.0)
     );
+    for (label, color) in [
+        ("Stock caption", dark.colors.typography.secondary),
+        ("Stock help", dark.colors.typography.muted),
+        ("Stock error", Color::from_hex(0xf08078)),
+    ] {
+        assert!(
+            visible
+                .iter()
+                .any(|text| text.text == label && text.color == color.into() && text.font_size == 12.0)
+        );
+    }
     assert_eq!(tree.resolve_widget(&input), Ok(input_node));
     feedback.set_error(&mut tree, "").unwrap();
     let scene = frame(&mut tree, 120.0, &dark);
@@ -842,8 +901,12 @@ fn form_field_messages_wrap_and_follow_current_theme_without_new_targets() {
     assert!(
         !visible
             .iter()
-            .any(|text| !text.text.is_empty() && text.color == dark.colors.semantic.error.into())
+            .any(|text| !text.text.is_empty() && text.color == Color::from_hex(0xf08078).into() && text.text != "Stock error")
     );
+    frame(&mut tree, 360.0, &light);
+    assert_eq!(gap(&tree, stock_root), 0.0);
+    assert_eq!(tree.resolve_widget(&stock), Ok(stock_node));
+    assert_eq!(tree.read_widget(&stock, |field| field.text().to_owned()), Ok("Stock draft".to_owned()));
 }
 
 fn configured_tree() -> TreeView {

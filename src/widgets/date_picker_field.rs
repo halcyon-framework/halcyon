@@ -372,17 +372,15 @@ impl Widget for DatePickerField {
             widget_id:      tree_widget_id,
         });
 
-        // Popup border (push_border_rect at LAYER_OVERLAY — same pattern as MenuSurface).
-        {
-            use crate::core::paint::LAYER_OVERLAY;
+        use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
+        if cx.theme.desktop_menu() && cx.theme.colors.surfaces.content == cx.theme.stock_material_colors().surfaces.content {
+            cx.scene.push_rect(popup_rect, cx.theme.menu_surface(), LAYER_OVERLAY, None);
+            cx.scene
+                .push_border_rect(popup_rect, cx.theme.menu_edge(), cx.one_px(), LAYER_OVERLAY + 1, None);
+        } else {
             cx.scene.push_border_rect(popup_rect, cx.theme.colors.borders.default, 1.0, LAYER_OVERLAY, None);
-        }
-
-        // Background blocker: covers z=0 text from siblings painted after paint_overlay.
-        // TextBackgroundSpan at LAYER_OVERLAY + 1 renders in text pass after z=0 content
-        // (occluding it) but before picker text at LAYER_OVERLAY + 2.
-        {
-            use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
+            // The authored and Light branch retains its existing blocker in the
+            // same order as the embedded calendar's caption pass.
             let bg_color = cx.theme.colors.surfaces.content;
             let bg_run = cx.text_engine.shape(" ", cx.theme.typography.font_size);
             cx.scene.push_text_with_backgrounds(
