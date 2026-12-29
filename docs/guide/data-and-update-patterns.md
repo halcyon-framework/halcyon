@@ -152,7 +152,7 @@ Omitting one can display stale data. Construct inside the View description
 for a fresh cache per installation. There is no dependency discovery,
 implicit observation or promised speedup.
 
-The [TODO Mounted summary](../../examples/todo/screens/home.rs) uses
+The [TODO Mounted summary](../../examples/todo/screens/home.rs#L868-L870) uses
 `Planner::order_input_revision` for its own surviving Planner. That revision
 covers committed data, filters and calendar changes. Selection, status and
 unapplied drafts do not affect its counts. Its ordinary projection still
@@ -397,7 +397,7 @@ equivalent, while a stale handle cannot be made valid by supplying
 the same number. Reject invalid readings in the application if needed.
 A floating-point NaN compares unequal even to itself.
 
-Now inspect `Mounted::project` in the [task summary](../../examples/todo/screens/home.rs).
+Now inspect `Mounted::project` in the [task summary](../../examples/todo/screens/home.rs#L213-L238).
 In the `0.301.0-beta` source it obtains counts and matches through
 the [explicit shared calculation](#share-a-computed-presentation-value).
 The [planner's scans](../../examples/todo/model/mod.rs#L360-L373) run on a

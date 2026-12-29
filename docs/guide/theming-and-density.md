@@ -314,7 +314,7 @@ reviewed on 2026-12-29.
 | Select an explicit theme while running | Call `AppContext::set_theme` or its `ScreenContext::set_theme` delegate from the ordinary update or action path. |
 | Follow System while running | Call `AppContext::follow_system_theme(light, dark)` with two complete application-authored themes. |
 
-The [TODO theme-selection match](../../examples/todo/screens/home.rs)
+The [TODO theme-selection match](../../examples/todo/screens/home.rs#L528-L532)
 shows all three menu choices. Light and Dark call `set_theme`;
 System calls `follow_system_theme`.
 
