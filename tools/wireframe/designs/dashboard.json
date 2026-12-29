@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "root": {
+    "key": "root",
+    "widget": { "kind": "Flex", "properties": { "spacing": 14 } },
+    "slots": { "content": [
+      { "key": "dashboard-title", "widget": { "kind": "SectionHeader", "properties": { "text": "Operations dashboard", "secondary": "Current load and next review" } } },
+      {
+        "key": "indicators",
+        "widget": { "kind": "Flex", "properties": { "direction": "row", "spacing": 12 } },
+        "slots": { "content": [
+          {
+            "key": "capacity-card", "flex": { "grow": 1 },
+            "widget": { "kind": "Card", "properties": { "title": "Capacity", "radius": 12 } },
+            "slots": { "content": [
+              { "key": "capacity", "widget": { "kind": "Gauge", "properties": { "min": 0, "max": 100, "value": 73, "label": "Percent" } } }
+            ] }
+          },
+          {
+            "key": "delivery-card", "flex": { "grow": 1 },
+            "widget": { "kind": "Card", "properties": { "title": "Delivery", "radius": 12 } },
+            "slots": { "content": [
+              { "key": "completed", "widget": { "kind": "Label", "properties": { "text": "18 of 24 complete" } } },
+              { "key": "completion", "widget": { "kind": "ProgressBar", "properties": { "value": 0.75 } } }
+            ] }
+          }
+        ] }
+      },
+      {
+        "key": "review-region",
+        "widget": { "kind": "WindowRegion", "properties": { "title": "Review", "height": 244 } },
+        "slots": { "content": [
+          {
+            "key": "review-split",
+            "widget": { "kind": "SplitLayout", "properties": { "direction": "row", "ratio": 0.5 } },
+            "slots": {
+              "first": [
+                { "key": "traffic", "widget": { "kind": "Label", "properties": { "text": "Traffic · last seven days" } } },
+                { "key": "traffic-trend", "widget": { "kind": "Sparkline", "properties": { "data": [12, 17, 15, 24, 21, 33, 30] } } },
+                { "key": "queue", "widget": { "kind": "LinearGauge", "properties": { "value": 38, "label": "Queue use" } } }
+              ],
+              "second": [
+                { "key": "review-title", "widget": { "kind": "Label", "properties": { "text": "Next review", "target": "review-time" } } },
+                { "key": "review-time", "widget": { "kind": "TimePicker", "properties": { "hour": 9, "minute": 30 } } },
+                { "key": "review-date", "widget": { "kind": "DatePickerField", "properties": {} } }
+              ]
+            }
+          }
+        ] }
+      }
+    ] }
+  }
+}

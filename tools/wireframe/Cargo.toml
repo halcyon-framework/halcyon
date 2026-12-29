@@ -1,0 +1,20 @@
+[package]
+name = "halcyon-wireframe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "wireframe"
+path = "src/main.rs"
+
+[dependencies]
+halcyon = { package = "halcyon-rs", path = "../.." }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.149"
+thiserror = "=2.0.17"
+
+[profile.dev]
+opt-level = 1

@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Add Wireframe, a native editor and typed Rust library for composing, editing and saving retained Halcyon designs, with opt-in local JSON commands.
 - Validate Form Field titles at the Save checkpoint and retain the last feedback while typing.
 - Add a Shipment Review example that validates an editable quantity and reserves stock once through ordinary local commands.
 - Keep canceled Async Analysis previews from reappearing when a rejected edit is repaired to the same source bytes.

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "root": {
+    "key": "root",
+    "widget": { "kind": "Flex", "properties": { "spacing": 18 } },
+    "slots": {
+      "content": [
+        {
+          "key": "settings-title",
+          "widget": { "kind": "SectionHeader", "properties": { "text": "Account settings", "secondary": "Profile and delivery preferences" } }
+        },
+        {
+          "key": "settings-tabs",
+          "widget": { "kind": "TabLayout", "properties": {
+            "panels": [{ "key": "account", "label": "Account" }, { "key": "appearance", "label": "Appearance" }],
+            "selected": "account"
+          } },
+          "slots": {
+            "account": [
+              {
+                "key": "account-sections",
+                "widget": { "kind": "Flex", "properties": { "spacing": 14 } },
+                "slots": {
+                  "content": [
+                    {
+                      "key": "profile",
+                      "widget": { "kind": "GroupBox", "properties": { "title": "Profile" } },
+                      "slots": {
+                        "content": [
+                          {
+                            "key": "name-editor",
+                            "widget": { "kind": "Flex", "properties": { "spacing": 5 } },
+                            "hint": "Move this whole row to Delivery to retain the editor and its label.",
+                            "slots": {
+                              "content": [
+                                { "key": "name-label", "widget": { "kind": "Label", "properties": { "text": "Display name", "target": "account-field" } } },
+                                { "key": "account-field", "widget": { "kind": "TextField", "properties": { "placeholder": "Display name", "initial": "Alex Chen" } } }
+                              ]
+                            }
+                          },
+                          { "key": "profile-tip", "widget": { "kind": "AuxiliaryText", "properties": { "text": "Shown to members of your workspace." } } }
+                        ]
+                      }
+                    },
+                    {
+                      "key": "delivery",
+                      "widget": { "kind": "GroupBox", "properties": { "title": "Delivery" } },
+                      "slots": {
+                        "content": [
+                          { "key": "alerts", "widget": { "kind": "Switch", "properties": { "label": "Send weekly updates", "on": true } } },
+                          { "key": "medium", "widget": { "kind": "ComboBox", "properties": {
+                            "label": "Delivery channel", "options": [
+                              { "label": "Email", "value": "email" }, { "label": "In-app", "value": "app" }
+                            ], "default": "email"
+                          } } }
+                        ]
+                      }
+                    },
+                    { "key": "settings-action", "widget": { "kind": "Button", "properties": { "text": "Apply preferences" } } }
+                  ]
+                }
+              }
+            ],
+            "appearance": [
+              {
+                "key": "appearance-card",
+                "widget": { "kind": "Card", "properties": { "title": "Appearance" } },
+                "slots": {
+                  "content": [
+                    { "key": "density", "widget": { "kind": "SegmentedControl", "properties": {
+                      "options": [{ "label": "Comfortable" }, { "label": "Compact" }], "selected": 0
+                    } } },
+                    { "key": "show-details", "widget": { "kind": "Checkbox", "properties": { "label": "Show profile details", "checked": true } } }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -84,6 +84,7 @@ Import windowing types through `halcyon::winit` to use the framework's windowing
 - [Roadmap](ROADMAP.md)
 - [Web Showcase](examples/web_showcase/README.md)
 - [Web Touch Input](examples/web_touch_input/README.md)
+- [Wireframe native editor and Rust API](tools/wireframe/README.md)
 
 ## Platform support
 
