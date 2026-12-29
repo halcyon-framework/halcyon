@@ -28,15 +28,34 @@ use crate::{core::widget_tree::NodeId, utils::id::TreeWidgetId};
 
 /// Marker trait for types that can be projected as authority.
 ///
-/// SPEC-HAL-190 Section 13.1: A type is projectable as authority if it
-/// implements this marker trait. The trait carries no methods; it exists
-/// for type discrimination in generic contexts.
+/// This method-free marker identifies projectable types under SPEC-HAL-190 Section 13.1.
+/// The marker alone does not register a value. The owning widget exposes its
+/// value through [`Widget::provided_authority`](crate::core::widget::Widget::provided_authority).
+///
+/// An application panel can directly own one selection that a separately supplied
+/// list and inspector read independently. The panel retains the selection when
+/// either reader is removed.
 ///
 /// # Examples
 ///
-/// ```ignore
-/// struct TabularSubstrate { /* ... */ }
-/// impl Authority for TabularSubstrate {}
+/// ```
+/// use halcyon::core::authority::Authority;
+/// use halcyon::widgets::tabular_view::row::RowId;
+/// use std::any::TypeId;
+///
+/// struct Selection(Option<RowId>);
+///
+/// impl Authority for Selection {}
+///
+/// fn authority_id<A: Authority>(_: &A) -> TypeId {
+///     TypeId::of::<A>()
+/// }
+///
+/// let row = RowId::new();
+/// let selection = Selection(Some(row));
+///
+/// assert_eq!(authority_id(&selection), TypeId::of::<Selection>());
+/// assert_eq!(selection.0, Some(row));
 /// ```
 ///
 /// # Invariants
@@ -63,6 +82,13 @@ pub struct SealedMarker(());
 /// The engine context is responsible for issuing phase-bound borrows under
 /// SPEC-HAL-190 Section 13.3.
 ///
+/// [`LayoutContext::authority`](crate::core::widget::LayoutContext::authority)
+/// checks the current node, then follows its parents toward the root. Read the
+/// nearest match with [`Self::get`]. Lookup returns `None` if there is no current
+/// node or matching authority on that path. See
+/// [`Widget::as_authority_owner`](crate::core::widget::Widget::as_authority_owner)
+/// for a complete tree example.
+///
 /// # Invariants
 ///
 /// - The constructor is crate-private (INV-AUTH-PROJECTION-1).
@@ -71,13 +97,20 @@ pub struct SealedMarker(());
 ///
 /// # Example
 ///
-/// ```ignore
-/// fn layout(&mut self, cx: &mut LayoutContext, ...) -> LayoutResult {
-///     if let Some(projection) = cx.authority::<TabularSubstrate>() {
-///         let columns = projection.get().columns();
-///         // Use columns for layout
-///     }
-///     // Rust checks the borrow lifetime. The engine contract limits use to this phase.
+/// This helper counts columns using the context supplied to a child's layout callback.
+///
+/// ```no_run
+/// use halcyon::core::authority::Authority;
+/// use halcyon::model::tabular::column::ColumnId;
+/// use halcyon::prelude::LayoutContext;
+///
+/// struct Columns(Vec<ColumnId>);
+///
+/// impl Authority for Columns {}
+///
+/// fn column_count(cx: &LayoutContext<'_>) -> Option<usize> {
+///     let columns = cx.authority::<Columns>()?;
+///     Some(columns.get().0.len())
 /// }
 /// ```
 pub struct Projection<'phase, A: Authority> {
@@ -104,11 +137,14 @@ impl<'phase, A: Authority> Projection<'phase, A> {
 // Step 3: AuthorityProvider Trait (SPEC-HAL-190 Section 13.2)
 // ============================================================================
 
-/// Trait for widgets that provide (own) authority state.
+/// Trait for borrowing directly owned authority.
 ///
-/// SPEC-HAL-190 Section 13.2: Widgets that own authorities declare this
-/// during tree construction. The engine uses this to build the authority
-/// registry.
+/// SPEC-HAL-190 Section 13.2 describes the registration pattern. WidgetTree calls
+/// [`Widget::provided_authority`](crate::core::widget::Widget::provided_authority)
+/// at insertion and during lookup. Implementing this separate trait alone does
+/// not register authority. A widget's hook can delegate to [`Self::provided_authority`].
+/// See [`Widget::as_authority_owner`](crate::core::widget::Widget::as_authority_owner)
+/// for the tree example.
 ///
 /// # Invariants
 ///
@@ -118,12 +154,39 @@ impl<'phase, A: Authority> Projection<'phase, A> {
 ///
 /// # Example
 ///
-/// ```ignore
-/// impl AuthorityProvider for ListView {
+/// This checks the borrows returned by the trait on a local panel.
+///
+/// ```
+/// use halcyon::core::authority::{Authority, AuthorityProvider};
+/// use halcyon::widgets::tabular_view::row::RowId;
+/// use std::any::{Any, TypeId};
+///
+/// struct Selection(Option<RowId>);
+///
+/// impl Authority for Selection {}
+///
+/// struct Panel {
+///     selection: Selection,
+/// }
+///
+/// impl AuthorityProvider for Panel {
 ///     fn provided_authority(&self) -> Option<(&dyn Any, TypeId)> {
-///         Some((&self.substrate as &dyn Any, TypeId::of::<TabularSubstrate>()))
+///         Some((&self.selection, TypeId::of::<Selection>()))
 ///     }
 /// }
+///
+/// let row = RowId::new();
+/// let mut panel = Panel {
+///     selection: Selection(Some(row)),
+/// };
+///
+/// let (value, type_id) = panel.provided_authority().unwrap();
+/// let selection = value.downcast_ref::<Selection>().unwrap();
+///
+/// assert_eq!(type_id, TypeId::of::<Selection>());
+/// assert!(std::ptr::eq(selection, &panel.selection));
+/// assert_eq!(selection.0, Some(row));
+/// assert!(panel.provided_authority_mut().is_none());
 /// ```
 pub trait AuthorityProvider {
     /// Request shared access to directly owned authority.
@@ -212,19 +275,33 @@ impl AuthorityRegistry {
 
 /// Trait for structured requests expressing desired semantic change.
 ///
-/// SPEC-HAL-190 Section 14.2: Intents are emitted by child widgets to
-/// express desired changes without performing mutation. They are
-/// processed only by the authority owner.
+/// SPEC-HAL-190 Section 14.2 describes requests from child widgets. Use
+/// [`EventContext::emit_intent`](crate::core::widget::EventContext::emit_intent)
+/// during event handling. A `true` result means the request was buffered.
+/// Only the authority owner decides what to apply during deferred handling.
 ///
 /// # Examples
 ///
-/// ```ignore
-/// struct SelectRowIntent {
-///     row_id: RowId,
+/// This checks recovery of a typed request from an erased intent.
+///
+/// ```
+/// use halcyon::core::authority::Intent;
+/// use halcyon::widgets::tabular_view::row::RowId;
+/// use std::any::Any;
+///
+/// struct SelectRow(RowId);
+///
+/// impl Intent for SelectRow {
+///     fn as_any(&self) -> &dyn Any {
+///         self
+///     }
 /// }
-/// impl Intent for SelectRowIntent {
-///     fn as_any(&self) -> &dyn Any { self }
-/// }
+///
+/// let row = RowId::new();
+/// let request = SelectRow(row);
+/// let intent: &dyn Intent = &request;
+///
+/// assert_eq!(intent.as_any().downcast_ref::<SelectRow>().unwrap().0, row);
 /// ```
 ///
 /// # Invariants
@@ -341,23 +418,68 @@ impl IntentBuffers {
 /// for an admitted owner's nonempty drained batch. Owner order is unspecified,
 /// so each batch's result must be independent of other owners' same-pass changes.
 ///
-/// The example uses an application-local `ListView` and assumes selection and
-/// resize operations supplied by that application.
+/// This example tests a standalone owner's reducer with an owned batch. The
+/// owner checks its row and column IDs and accepts positive widths.
 ///
 /// # Example
 ///
-/// ```ignore
-/// impl AuthorityOwner for ListView {
+/// ```
+/// use halcyon::core::authority::{AuthorityOwner, Intent};
+/// use halcyon::model::tabular::column::ColumnId;
+/// use halcyon::widgets::tabular_view::row::RowId;
+/// use std::any::Any;
+///
+/// enum PanelIntent {
+///     Select(RowId),
+///     Resize(ColumnId, u32),
+/// }
+///
+/// impl Intent for PanelIntent {
+///     fn as_any(&self) -> &dyn Any {
+///         self
+///     }
+/// }
+///
+/// struct Panel {
+///     row: RowId,
+///     column: ColumnId,
+///     selection: Option<RowId>,
+///     width: u32,
+/// }
+///
+/// impl AuthorityOwner for Panel {
 ///     fn process_intents(&mut self, intents: Vec<Box<dyn Intent>>) {
 ///         for intent in intents {
-///             if let Some(select) = intent.as_any().downcast_ref::<SelectRowIntent>() {
-///                 self.substrate.select(select.row_id);
-///             } else if let Some(resize) = intent.as_any().downcast_ref::<ResizeColumnIntent>() {
-///                 self.substrate.resize_column(resize.column_id, resize.new_width);
+///             match intent.as_any().downcast_ref::<PanelIntent>() {
+///                 Some(PanelIntent::Select(row)) if *row == self.row => {
+///                     self.selection = Some(*row);
+///                 }
+///                 Some(PanelIntent::Resize(column, width)) if *column == self.column && *width > 0 => {
+///                     self.width = *width;
+///                 }
+///                 _ => {}
 ///             }
 ///         }
 ///     }
 /// }
+///
+/// let row = RowId::new();
+/// let column = ColumnId::new();
+/// let mut panel = Panel {
+///     row,
+///     column,
+///     selection: None,
+///     width: 80,
+/// };
+///
+/// panel.process_intents(vec![
+///     Box::new(PanelIntent::Select(row)),
+///     Box::new(PanelIntent::Resize(column, 120)),
+///     Box::new(PanelIntent::Resize(column, 0)),
+/// ]);
+///
+/// assert_eq!(panel.selection, Some(row));
+/// assert_eq!(panel.width, 120);
 /// ```
 pub trait AuthorityOwner {
     /// Handles the owned `intents` batch for this authority owner.

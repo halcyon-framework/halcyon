@@ -4293,18 +4293,104 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
-    /// Exposes this widget's actual `AuthorityOwner` to the existing deferred intent drain.
+    /// Exposes this widget's actual [`AuthorityOwner`] to the existing deferred intent drain.
     /// The default is `None`. The drain owns timing, eligible frame roots and disposal of
     /// work for removed/ineligible owners; this query promises no unconditional per-frame
     /// execution and does not process intents itself.
     ///
     /// # Implementation
     ///
-    /// A widget directly owning authority and implementing `AuthorityOwner` may return itself:
-    /// ```ignore
-    /// fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
-    ///     Some(self)
+    /// A widget that directly owns authority and implements `AuthorityOwner` may
+    /// return `Some(self)`. Use [`Self::provided_authority`] to expose the value.
+    ///
+    /// The example processes an isolated batch before mounting. It then looks up
+    /// the panel's authority from two child nodes in a standalone tree.
+    ///
+    /// ```
+    /// use halcyon::core::authority::{Authority, AuthorityOwner, Intent};
+    /// use halcyon::prelude::{
+    ///     Constraints, Flex, Label, LayoutContext, LayoutResult, NodeId, PaintContext,
+    ///     RectF, Widget, WidgetDowncast, WidgetInternalId, WidgetTree,
+    /// };
+    /// use halcyon::widgets::tabular_view::row::RowId;
+    /// use std::any::{Any, TypeId};
+    ///
+    /// struct Selection(Option<RowId>);
+    /// impl Authority for Selection {}
+    ///
+    /// struct ClearSelection;
+    ///
+    /// impl Intent for ClearSelection {
+    ///     fn as_any(&self) -> &dyn Any {
+    ///         self
+    ///     }
     /// }
+    ///
+    /// struct Panel {
+    ///     column: Flex,
+    ///     selection: Selection,
+    /// }
+    ///
+    /// impl WidgetDowncast for Panel {
+    ///     fn as_any(&self) -> &dyn Any {
+    ///         self
+    ///     }
+    ///
+    ///     fn as_any_mut(&mut self) -> &mut dyn Any {
+    ///         self
+    ///     }
+    /// }
+    ///
+    /// impl Widget for Panel {
+    ///     fn id(&self) -> WidgetInternalId {
+    ///         self.column.id()
+    ///     }
+    ///
+    ///     fn layout(&mut self, cx: &mut LayoutContext, limits: Constraints, children: &[NodeId]) -> LayoutResult {
+    ///         self.column.layout(cx, limits, children)
+    ///     }
+    ///
+    ///     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
+    ///         self.column.paint(cx, rect, children);
+    ///     }
+    ///
+    ///     fn provided_authority(&self) -> Option<(&dyn Any, TypeId)> {
+    ///         Some((&self.selection, TypeId::of::<Selection>()))
+    ///     }
+    ///
+    ///     fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
+    ///         Some(self)
+    ///     }
+    /// }
+    ///
+    /// impl AuthorityOwner for Panel {
+    ///     fn process_intents(&mut self, intents: Vec<Box<dyn Intent>>) {
+    ///         for intent in intents {
+    ///             if intent.as_any().is::<ClearSelection>() {
+    ///                 self.selection.0 = None;
+    ///             }
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let mut panel = Panel {
+    ///     column: Flex::column(),
+    ///     selection: Selection(Some(RowId::new())),
+    /// };
+    ///
+    /// let owner = panel.as_authority_owner().unwrap();
+    /// owner.process_intents(vec![Box::new(ClearSelection)]);
+    /// assert!(panel.selection.0.is_none());
+    ///
+    /// let mut tree = WidgetTree::new();
+    /// let root = tree.create_root(Box::new(panel), None, 0);
+    /// let list = tree.add_child(root, Box::new(Label::new("Rows")), None, 0);
+    /// let inspector = tree.add_child(root, Box::new(Label::new("Details")), None, 0);
+    ///
+    /// let left = tree.lookup_authority::<Selection>(list).unwrap();
+    /// let right = tree.lookup_authority::<Selection>(inspector).unwrap();
+    ///
+    /// assert!(std::ptr::eq(left.get(), right.get()));
     /// ```
     fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
         None
