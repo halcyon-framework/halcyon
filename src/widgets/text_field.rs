@@ -374,6 +374,13 @@ impl Default for TextFieldState {
 /// under framework keyboard Capture; Focus and pointer routing remain framework-owned.
 /// The tree installs any protected composite editor and qualifies its host delegation.
 ///
+/// For a model-owned draft, declare a field with
+/// [`ViewFormBuilder::text_field`](crate::core::composition::ViewFormBuilder::text_field)
+/// in [`View::form`](crate::core::composition::View::form).
+/// Add a submit command with [`ViewTextField::on_submit`](crate::core::composition::ViewTextField::on_submit).
+/// For an explicit mount, project text with
+/// [`WidgetTree::set_text_field_text`](crate::core::widget_tree::WidgetTree::set_text_field_text).
+///
 /// [`Self::set_text`] and text builders are silent programmatic replacements.
 /// [`Self::set_on_change`] observes logical user edits instead. Qualified caret and
 /// edit presentation is enabled by default and can be disabled per instance; visual
@@ -3394,6 +3401,11 @@ impl TextField {
     /// The cursor and selection collapse to the resulting end and cache/layout become
     /// dirty, even for equal text. The input filter and user change callback are not
     /// called. This operation does not promise to reset undo history or IME state.
+    ///
+    /// Applying direct replacement on every projection can discard a live selection
+    /// even when the effective text matches. Use
+    /// [`WidgetTree::set_text_field_text`](crate::core::widget_tree::WidgetTree::set_text_field_text)
+    /// to preserve selection on equal mounted updates.
     pub fn set_text(&mut self, text: &str) {
         let text = self.clamp_text_to_max_len(text);
         self.replace_programmatic_text(text);
@@ -3401,10 +3413,14 @@ impl TextField {
 
     /// Skips an equal retained projection; public set_text deliberately does not use this shortcut.
     pub(crate) fn set_text_if_changed(&mut self, text: &str) -> bool {
+        // SPEC-HAL-407 INV-407-PROPERTY-EFFECTIVE. Use the same byte cap as direct replacement.
         let text = self.clamp_text_to_max_len(text);
+
+        // SPEC-HAL-407 INV-407-PROPERTY-QUIET. Skipping replacement preserves editing state and cached layout.
         if self.state.document.text() == text {
             return false;
         }
+
         self.replace_programmatic_text(text);
         true
     }

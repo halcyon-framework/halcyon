@@ -605,23 +605,70 @@ impl WidgetTree {
         result
     }
 
-    /// Project a value into this exact ordinary TextField (HAL-407 section 14).
+    /// Projects a value into this exact ordinary TextField (HAL-407 section 14).
     ///
-    /// Uses the normal checked update, including phase, lifetime, lease and owner
-    /// role admission even for equal text. A protected composite editor still
-    /// requires its owning context; this grants no focus or interaction authority.
-    /// After admission, compare the field's borrowed UTF-8 prefix within its byte
-    /// limit. Equal document bytes return false without replacement or effects,
-    /// preserving caret, selection, editing state and caches. Changed bytes use
-    /// the existing programmatic replacement, report local layout and return true.
-    /// Neither path emits user-edit callbacks or requests a frame. Disabled,
-    /// read-only and unfocused ordinary fields retain programmatic eligibility.
+    /// The normal checked update checks the exact mount even for equal text.
+    /// After admission it compares the borrowed UTF-8 prefix within the
+    /// field's byte limit.
+    ///
+    /// `Ok(false)` preserves the document, caret, selection, editing state,
+    /// caches and existing dirty work without adding invalidation. `Ok(true)`
+    /// installs the changed prefix once through the same replacement as
+    /// [`TextField::set_text`] and requests local layout. The direct setter
+    /// replaces even equal text.
+    ///
+    /// Neither result emits user-edit callbacks, requests a frame or grants
+    /// focus or interaction authority. Disabled, read-only and unfocused
+    /// ordinary fields remain eligible for programmatic updates.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WidgetAccessError`] if the phase, tree, mount, lease, owner-role
+    /// or type check refuses access. Refusal precedes comparison, mutation and
+    /// invalidation. Protected composite editors require their owning context
+    /// ([`WidgetAccessError::OwnerContextRequired`]).
+    ///
+    /// # Example
+    ///
+    /// A three-byte cap admits the first two-byte scalar and cannot split the
+    /// second. Read-only handoff snapshots let the example observe selection.
+    ///
+    /// ```
+    /// use halcyon::core::widget_tree::{WidgetAccessError, WidgetTree};
+    /// use halcyon::widgets::text_field::TextField;
+    ///
+    /// let mut field = TextField::new().with_max_len(Some(3)).with_text("é");
+    /// field.select_all();
+    /// field.set_text("éλ");
+    /// let replaced = field.capture_edit_handoff().expect("no active composition");
+    /// assert_eq!(replaced.text(), "é");
+    /// assert_eq!((replaced.selection_anchor_byte(), replaced.selection_head_byte()), (2, 2));
+    ///
+    /// field.select_all();
+    /// let mut tree = WidgetTree::new();
+    /// let node = tree.create_root(Box::new(field), None, 0);
+    /// let handle = tree.widget_handle::<TextField>(node)?;
+    ///
+    /// assert!(!tree.set_text_field_text(&handle, "éλ")?);
+    /// let kept = tree.read_widget(&handle, TextField::capture_edit_handoff)?.expect("no active composition");
+    /// assert_eq!((kept.selection_anchor_byte(), kept.selection_head_byte()), (0, 2));
+    ///
+    /// assert!(tree.set_text_field_text(&handle, "Ωλ")?);
+    /// let changed = tree.read_widget(&handle, TextField::capture_edit_handoff)?.expect("no active composition");
+    /// assert_eq!(changed.text(), "Ω");
+    /// assert_eq!((changed.selection_anchor_byte(), changed.selection_head_byte()), (2, 2));
+    /// # Ok::<(), WidgetAccessError>(())
+    /// ```
     pub fn set_text_field_text(&mut self, handle: &WidgetHandle<TextField>, text: &str) -> Result<bool, WidgetAccessError> {
+        // SPEC-HAL-407 INV-407-PROPERTY-ADMISSION. Check the exact mount before touching the document.
         let result = self.update_widget(handle, |field, effects| {
             let changed = field.set_text_if_changed(text);
+
+            // SPEC-HAL-407 INV-407-PROPERTY-EFFECT. Only changed text makes local measurement stale.
             if changed {
                 effects.invalidate_layout();
             }
+
             changed
         });
         #[cfg(feature = "inspector")]

@@ -98,8 +98,14 @@ impl<M> ViewFormBuilder<M> {
     /// No application handler runs inside a widget callback.
     /// The edit handler owns validation and may retain the prior draft instead.
     ///
-    /// Checked projection preserves equal document bytes, caret and selection.
-    /// Changed projection silently replaces text through the existing owner.
+    /// Required projection reads the model's current draft after a rejected edit
+    /// or a value-only transfer as well as after a command. It uses
+    /// [`WidgetTree::set_text_field_text`](crate::core::widget_tree::WidgetTree::set_text_field_text)
+    /// to preserve caret and selection when the effective bytes match and
+    /// silently replace changed text.
+    ///
+    /// Use [`ViewTextField::on_submit`] to attach a submit command and
+    /// [`Self::on_field_error()`] to observe refused field writes.
     pub fn text_field(&mut self, source: impl for<'a> Fn(&'a M) -> &'a str + 'static, edit: impl Fn(&mut M, String) + 'static) -> ViewTextField<'_, M> {
         self.inner.children.push(Declaration::Field(Field {
             source: Box::new(source),
@@ -116,7 +122,10 @@ impl<M> ViewFormBuilder<M> {
     /// Observes each refused field write instead of its default diagnostic.
     ///
     /// The last registration wins. The observer has no mutable model or UI
-    /// capability. Missing tree and other View failures still use `View::on_error`.
+    /// capability. The [`ViewFieldError`] index counts editable fields from zero
+    /// in declaration order. Label and progress outputs have separate indices.
+    /// Missing tree and other View failures still use
+    /// [`View::on_error`](super::View::on_error).
     pub fn on_field_error(&mut self, observer: impl Fn(&ViewFieldError) + 'static) {
         self.on_field_error = Some(Box::new(observer));
     }
@@ -134,8 +143,10 @@ impl<M> ViewTextField<'_, M> {
     /// Maps the TextField's ordinary submit hook to a deferred application handler.
     ///
     /// Captured Enter retains the existing single-line editing policy. Pending
-    /// owned edits settle before this handler; the hook's text is not a second
-    /// value channel. Omitting this mapping retains ordinary field behavior.
+    /// owned edits settle before this handler. The submit hook forwards command
+    /// intent without sending its text as another edit. Recovery from a refused
+    /// write projects the current draft without replaying the submit handler.
+    /// Omitting this mapping retains ordinary field behavior.
     pub fn on_submit(self, handler: impl Fn(&mut M) + 'static) {
         self.field.submit = Some(Box::new(handler));
     }
