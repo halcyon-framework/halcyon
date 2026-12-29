@@ -1322,19 +1322,58 @@ thread_local! {
 ///
 /// # Example
 ///
-/// ```ignore
-/// fn my_denial_hook(frame_epoch: u64, denials: &[UnifiedDenialRecord]) {
+/// With debug assertions, use [`get_denial_telemetry_hook`] to save the optional
+/// thread-local hook and [`set_denial_telemetry_hook`] to install and restore it.
+/// In this standalone check [`resolve_layout_transition_candidates`] denies the
+/// proposal because the store has no previous geometry. The callback reports the
+/// supplied epoch and each widget's typed authorization or conflict reason.
+///
+/// ```
+/// use halcyon::core::layout_transition::{
+///     AuthorizationContext, DenialReason, DenialTelemetryHook, LayoutTransitionCandidate,
+///     LayoutTransitionStore, UnifiedDenialRecord, get_denial_telemetry_hook,
+///     resolve_layout_transition_candidates, set_denial_telemetry_hook,
+/// };
+/// use halcyon::prelude::{Label, RectF, WidgetTree};
+/// use std::collections::HashMap;
+///
+/// fn report(epoch: u64, denials: &[UnifiedDenialRecord]) {
 ///     for denial in denials {
 ///         match denial {
 ///             UnifiedDenialRecord::Authorization { widget_id, reason } => {
-///                 tracing::warn!("Frame {}: {:?} denied by 078A: {:?}", frame_epoch, widget_id, reason);
+///                 eprintln!("Frame {epoch}, {widget_id:?} failed authorization with {reason:?}");
 ///             }
 ///             UnifiedDenialRecord::Conflict { widget_id, reason } => {
-///                 tracing::warn!("Frame {}: {:?} denied by 078B: {:?}", frame_epoch, widget_id, reason);
+///                 eprintln!("Frame {epoch}, {widget_id:?} had a conflict with {reason:?}");
 ///             }
 ///         }
 ///     }
 /// }
+///
+/// let mut tree = WidgetTree::new();
+/// let root = tree.create_root(Box::new(Label::new("Details")), None, 0);
+/// let id = tree.widget_id_for_node(root).unwrap();
+/// let candidate = LayoutTransitionCandidate {
+///     id,
+///     from: RectF::new(0.0, 0.0, 80.0, 20.0),
+///     to: RectF::new(0.0, 0.0, 120.0, 20.0),
+/// };
+///
+/// let store = LayoutTransitionStore::new();
+/// let context = AuthorizationContext::minimal(&store);
+/// let previous = get_denial_telemetry_hook();
+/// let hook: DenialTelemetryHook = report;
+///
+/// set_denial_telemetry_hook(Some(hook));
+/// let result = resolve_layout_transition_candidates(vec![candidate], &context, &tree, &HashMap::new(), 7);
+/// set_denial_telemetry_hook(previous);
+///
+/// assert!(result.candidates().is_empty());
+/// assert!(matches!(
+///     result.denial_records(),
+///     [UnifiedDenialRecord::Authorization { widget_id, reason: DenialReason::IdentityNotInPrevious }]
+///         if *widget_id == id
+/// ));
 /// ```
 #[cfg(debug_assertions)]
 pub type DenialTelemetryHook = fn(frame_epoch: u64, denials: &[UnifiedDenialRecord]);

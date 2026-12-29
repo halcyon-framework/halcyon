@@ -214,10 +214,21 @@ pub fn assert_rect_interpolation_authorized(context: &str) {
 ///
 /// # Example
 ///
-/// ```ignore
-/// let _guard = LayoutAuthorityGuard::enter();
-/// // ... layout code that mutates rects ...
-/// // guard dropped, authority exits
+/// This isolated engine check uses [`current_authority`] to observe entry and
+/// drop. [`assert_rect_mutation_authorized`] checks for Layout authority.
+///
+/// ```
+/// use halcyon::core::rect_authority::{
+///     LayoutAuthorityGuard, RectAuthority, assert_rect_mutation_authorized, current_authority,
+/// };
+///
+/// assert_eq!(current_authority(), RectAuthority::None);
+/// {
+///     let _layout = LayoutAuthorityGuard::enter();
+///     assert_eq!(current_authority(), RectAuthority::Layout);
+///     assert_rect_mutation_authorized("layout scope");
+/// }
+/// assert_eq!(current_authority(), RectAuthority::None);
 /// ```
 ///
 /// # Panics
@@ -258,11 +269,22 @@ impl Drop for LayoutAuthorityGuard {
 ///
 /// # Example
 ///
-/// ```ignore
-/// let _guard = TransitionAuthorityGuard::enter();
-/// // ... transition interpolation code ...
-/// let visual_rect = lerp_rect(from_rect, to_rect, progress);
-/// // guard dropped, authority exits
+/// This isolated engine check uses [`current_authority`] and
+/// [`assert_rect_interpolation_authorized`] to verify the scope.
+/// Interpolation still requires layout-authored endpoints and a declared interval.
+///
+/// ```
+/// use halcyon::core::rect_authority::{
+///     RectAuthority, TransitionAuthorityGuard, assert_rect_interpolation_authorized, current_authority,
+/// };
+///
+/// assert_eq!(current_authority(), RectAuthority::None);
+/// {
+///     let _transition = TransitionAuthorityGuard::enter();
+///     assert_eq!(current_authority(), RectAuthority::Transition);
+///     assert_rect_interpolation_authorized("transition scope");
+/// }
+/// assert_eq!(current_authority(), RectAuthority::None);
 /// ```
 ///
 /// # Panics
@@ -391,10 +413,21 @@ pub fn assert_update_mutation_authorized(context: &str) {
 ///
 /// # Example
 ///
-/// ```ignore
-/// let _guard = UpdateAuthorityGuard::enter();
-/// // ... widget update code that mutates visual state ...
-/// // guard dropped, authority exits
+/// In this isolated engine check, [`is_update_authority_active`] observes the
+/// scope and [`assert_update_mutation_authorized`] checks it. Without debug
+/// assertions, the compatibility query returns `true` independently of traversal.
+///
+/// ```
+/// use halcyon::core::rect_authority::{
+///     UpdateAuthorityGuard, assert_update_mutation_authorized, is_update_authority_active,
+/// };
+///
+/// {
+///     let _update = UpdateAuthorityGuard::enter();
+///     assert!(is_update_authority_active());
+///     assert_update_mutation_authorized("widget visual update");
+/// }
+/// assert_eq!(is_update_authority_active(), !cfg!(debug_assertions));
 /// ```
 ///
 /// # Panics
@@ -561,10 +594,18 @@ pub fn assert_paint_mutation_authorized(context: &str) {
 ///
 /// # Example
 ///
-/// ```ignore
-/// let _guard = PaintAuthorityGuard::enter();
-/// // ... paint code that may read animations / update caret blink ...
-/// // guard dropped, authority exits
+/// This isolated engine check uses [`is_paint_authority_active`] to observe
+/// Paint activity. Without debug assertions the compatibility query returns
+/// `true` independently of traversal.
+///
+/// ```
+/// use halcyon::core::rect_authority::{PaintAuthorityGuard, is_paint_authority_active};
+///
+/// {
+///     let _paint = PaintAuthorityGuard::enter();
+///     assert!(is_paint_authority_active());
+/// }
+/// assert_eq!(is_paint_authority_active(), !cfg!(debug_assertions));
 /// ```
 ///
 /// # Panics
@@ -607,11 +648,26 @@ impl Drop for PaintAuthorityGuard {
 ///
 /// # Example
 ///
-/// ```ignore
-/// // Inside paint(), before mutating:
-/// let _allow = AllowPaintMutationGuard::enter();
-/// self.some_cell.set(value);  // Now allowed
-/// // guard dropped, mutation disallowed again
+/// This isolated engine check uses [`assert_paint_mutation_authorized`] for a
+/// permitted widget-local visual update. End the allowance inside Paint to
+/// restore the restriction on later Paint work.
+///
+/// ```
+/// use halcyon::core::rect_authority::{
+///     AllowPaintMutationGuard, PaintAuthorityGuard, assert_paint_mutation_authorized,
+/// };
+/// use std::cell::Cell;
+///
+/// let blink_visible: Cell<bool> = Cell::new(false);
+/// {
+///     let _paint = PaintAuthorityGuard::enter();
+///     {
+///         let _allow = AllowPaintMutationGuard::enter();
+///         assert_paint_mutation_authorized("update local blink visibility");
+///         blink_visible.set(true);
+///     }
+///     assert!(blink_visible.get());
+/// }
 /// ```
 ///
 /// # Panics
