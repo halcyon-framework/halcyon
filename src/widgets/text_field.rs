@@ -1290,18 +1290,25 @@ impl TextField {
         self.active_caret_destination()
     }
 
-    /// Resolves a unique finite cursor boundary from current cache and optional mask geometry.
-    fn active_caret_destination(&self) -> Option<SmoothCaretDestination> {
+    /// Qualifies the current cache before any motion geometry, including alignment.
+    fn caret_geometry_fresh(&self) -> bool {
         let doc = &self.state.document;
         let cache = &self.state.layout_cache;
-        if self.layout_dirty.get()
-            || cache.needs_rebuild(doc.version(), self.last_layout_width)
-            || !cache.is_fresh_for_doc_len(doc.len())
-            || self.state.is_composing()
-        {
+
+        !self.layout_dirty.get()
+            && !cache.needs_rebuild(doc.version(), self.last_layout_width)
+            && cache.is_fresh_for_doc_len(doc.len())
+            && !self.state.is_composing()
+    }
+
+    /// Resolves a unique finite cursor boundary from current cache and optional mask geometry.
+    fn active_caret_destination(&self) -> Option<SmoothCaretDestination> {
+        if !self.caret_geometry_fresh() {
             return None;
         }
 
+        let doc = &self.state.document;
+        let cache = &self.state.layout_cache;
         let cursor = self.state.cursor.pos;
         let mut matching = cache.boundaries().iter().enumerate().filter(|(_, b)| b.byte_start == cursor);
         let (index, boundary) = matching.next()?;
@@ -1395,7 +1402,7 @@ impl TextField {
         theme: &crate::core::theme::Theme,
     ) -> Option<SmoothCaretSpace> {
         // Qualify input ownership before metric and geometry compatibility.
-        if !self.motion_eligible(Some(facts)) {
+        if !self.motion_eligible(Some(facts)) || !self.caret_geometry_fresh() {
             return None;
         }
 
@@ -1476,11 +1483,12 @@ impl TextField {
         }
 
         let destination = self.smooth_destination();
-        let space = cx
-            .own_presentation_geometry()
-            .zip(cx.appearance_facts())
-            .zip(cx.theme())
-            .and_then(|((geometry, facts), theme)| self.smooth_space(geometry, facts, theme));
+        let space = destination.and_then(|_| {
+            cx.own_presentation_geometry()
+                .zip(cx.appearance_facts())
+                .zip(cx.theme())
+                .and_then(|((geometry, facts), theme)| self.smooth_space(geometry, facts, theme))
+        });
         let old = self.smooth_caret.projection;
 
         // Reconcile the current edit intent before considering ordinary navigation.
@@ -6053,6 +6061,7 @@ mod tests {
 #[cfg(test)]
 mod smooth_caret_tests {
     use super::*;
+    mod aligned_undo;
     use crate::{
         core::{
             app::RetainedSceneTestHarness,
@@ -7292,9 +7301,11 @@ mod smooth_caret_tests {
         use std::collections::HashMap;
 
         struct Draw {
-            text:   String,
-            origin: Point,
-            clip:   RectF,
+            text:      String,
+            binding:   Option<crate::core::text_engine::TextBinding>,
+            font_size: f32,
+            origin:    Point,
+            clip:      RectF,
         }
 
         struct Sample {
@@ -7370,10 +7381,18 @@ mod smooth_caret_tests {
                     .primitives
                     .iter()
                     .filter_map(|primitive| match &primitive.data {
-                        PrimitiveData::Text { position, text, .. } if !text.is_empty() && text != "Unchanged peer" => Some(Draw {
-                            text:   text.clone(),
-                            origin: *position,
-                            clip:   primitive.clip_state.rect,
+                        PrimitiveData::Text {
+                            position,
+                            text,
+                            binding,
+                            font_size,
+                            ..
+                        } if !text.is_empty() && text != "Unchanged peer" => Some(Draw {
+                            text:      text.clone(),
+                            binding:   binding.clone(),
+                            font_size: *font_size,
+                            origin:    *position,
+                            clip:      primitive.clip_state.rect,
                         }),
                         _ => None,
                     })
@@ -7443,7 +7462,7 @@ mod smooth_caret_tests {
                 Sample { pixels, caret, draws }
             };
             let mut f = Fixture::with_field(TextField::new().with_text("dev@y"));
-            // These exact terminal pairs qualify the established default face's kerning.
+            // These terminal pairs also qualify the mounted desktop face's real kerning.
             f.theme = Theme::light();
             f.text.set_scale(scale);
             f.theme.typography.input_font_size = 16.0;
@@ -7452,15 +7471,31 @@ mod smooth_caret_tests {
             let mut before = frame(&mut f, 0.006);
             for (start, append, expected) in [(0.010, "f", "dev@yf"), (0.100, "r", "dev@yfr"), (0.190, "o", "dev@yfro")] {
                 let original = f.field().text().to_owned();
-                let old = f.text.shape(&original, 16.0);
+                let font = f.theme.ui_text(f.theme.typography.input_font_size, f.field().editor_font);
+                let old = font.shape(&mut f.text, &original);
                 f.insert(append);
                 assert_eq!(f.field().text(), expected);
-                let new = f.text.shape(expected, 16.0);
+                let new = font.shape(&mut f.text, expected);
+                let catalog = f.text.face_catalog();
+                let binding = font.binding(&catalog).expect("the current desktop face is registered");
+                assert_eq!(old.binding.as_ref(), Some(&binding));
+                assert_eq!(new.binding.as_ref(), Some(&binding));
+                let face = catalog.get(binding.face().font_id()).unwrap();
+                println!(
+                    "U1 mounted {scale}x size={} face={} postscript={} id={} {original}→{expected} width {}→{}",
+                    font.size,
+                    binding.face().family_name(),
+                    face.resolved.postscript_name,
+                    binding.face().font_id(),
+                    old.width,
+                    new.width,
+                );
+
                 if append != "r" {
                     let source_start = original.char_indices().next_back().unwrap().0;
                     let source = source_start..original.len();
                     let [prior, current] = [&old, &new].map(|run| {
-                        let ranges = glyph_source_ranges(run, f.text.shaper(), scale).unwrap();
+                        let ranges = glyph_source_ranges(run, Some(&face.shaper), scale).unwrap();
                         let mut glyphs = run.glyphs.iter().zip(ranges).filter(|(_, range)| range == &source);
                         let (glyph, _) = glyphs.next().expect("the same source cluster");
                         assert!(glyphs.next().is_none());
@@ -7477,6 +7512,14 @@ mod smooth_caret_tests {
                 for dt in [0.0, 0.003555555, 0.010666666, 0.021333332, 0.035555553] {
                     let image = frame(&mut f, start + dt);
                     assert_eq!(f.field().text(), expected);
+                    assert!(!image.draws.is_empty());
+                    assert!(
+                        image
+                            .draws
+                            .iter()
+                            .all(|draw| draw.binding.as_ref() == Some(&binding) && draw.font_size == font.size)
+                    );
+
                     if append != "r" {
                         let [draw] = image.draws.as_slice() else {
                             panic!("{original}→{expected} {scale}x at {dt}s requires a single source draw");

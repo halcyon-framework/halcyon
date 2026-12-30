@@ -12,6 +12,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.314.1-beta] - 2026-12-30
+
+- Qualify TextField caret-motion geometry before reading aligned text boundaries after Undo, Redo or a silent text projection. Retire stale motion until the ordinary Layout rebuilds, preserving history, selection, notifications and subsequent smooth navigation.
+
 ## [0.314.0-beta] - 2026-12-30
 
 - Add prepared List items with stable row identities, checked content replacement, silent single-selection projection and identity-bound notifications on the existing virtualized List.
