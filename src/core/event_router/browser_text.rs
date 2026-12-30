@@ -13,7 +13,7 @@ use crate::{
         widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree},
     },
     utils::id::TreeWidgetId,
-    widgets::{combo_box::ComboBox, text_area::TextArea, text_field::TextField},
+    widgets::{combo_box::ComboBox, spin_box::SpinBox, text_area::TextArea, text_field::TextField},
 };
 use std::rc::Rc;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -341,6 +341,7 @@ impl BrowserTextTarget {
         let owner = state.focus_manager.focused()?;
         let node = tree.node(tree.find_by_id(owner)?)?;
         if !tree.is_descendant_of_node(owner, root)
+            || !tree.focus_branch_visible(tree.find_by_id(owner)?)
             || !node.widget.capture_eligible()
             || node.widget.physical_keyboard_capture()
             || !tree.composite_choice_input_ready(node)
@@ -360,8 +361,9 @@ impl BrowserTextTarget {
         } else if let Some(area) = node.widget.as_any().downcast_ref::<TextArea>() {
             area.browser_text_projection()?
         } else {
-            let combo = node.widget.as_any().downcast_ref::<ComboBox>()?;
-            if !combo.composite_active() {
+            let active = node.widget.as_any().downcast_ref::<ComboBox>().is_some_and(ComboBox::composite_active)
+                || node.widget.as_any().downcast_ref::<SpinBox>().is_some_and(SpinBox::composite_active);
+            if !active {
                 return None;
             }
             let (id, session) = tree.active_composite_text_session(owner)?;
@@ -517,10 +519,13 @@ pub(super) fn dispatch_text(widget: &mut dyn Widget, cx: &mut EventContext, acti
     if let Some(area) = widget.as_any_mut().downcast_mut::<TextArea>() {
         return area.handle_browser_text(cx, action);
     }
+    if let Some(combo) = widget.as_any_mut().downcast_mut::<ComboBox>() {
+        return combo.handle_browser_text(cx, action);
+    }
     widget
         .as_any_mut()
-        .downcast_mut::<ComboBox>()
-        .is_some_and(|combo| combo.handle_browser_text(cx, action))
+        .downcast_mut::<SpinBox>()
+        .is_some_and(|spin| spin.handle_browser_text(cx, action))
 }
 
 #[cfg(test)]

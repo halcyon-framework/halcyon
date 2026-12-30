@@ -394,6 +394,7 @@ pub struct CellMechanicsSubstrate {
 
     // Explicit row/column projection; a missing entry and a stored None remain distinct internally.
     realized_cell_values: HashMap<(u64, ColumnId), Option<Cell>>,
+    realized_bool_cells:  bool,
 
     // Bool membership follows cached visible Bool cells; enablement does not select pool membership.
     always_mounted_editors: HashMap<(u64, ColumnId), NodeId>,
@@ -434,6 +435,7 @@ impl CellMechanicsSubstrate {
             content_width_cache_font: None,
             content_width_cache_geometry: None,
             realized_cell_values: HashMap::new(),
+            realized_bool_cells: false,
             always_mounted_editors: HashMap::new(),
             always_mounted_combo_box_editors: HashMap::new(),
             composite_choice_desired: HashMap::new(),
@@ -636,6 +638,7 @@ impl CellMechanicsSubstrate {
     /// incompatible HTS/provider borrow is held.
     pub fn realize_cell_values(&mut self, visible_rows: &[VisibleRow]) {
         self.realized_cell_values.clear();
+        self.realized_bool_cells = false;
 
         let Some(source_rc) = self.cell_source.clone() else {
             return;
@@ -647,6 +650,7 @@ impl CellMechanicsSubstrate {
         for vr in visible_rows {
             for col_id in &column_ids {
                 let cell_opt = source.cell(vr.node_id, *col_id);
+                self.realized_bool_cells |= cell_opt.as_ref().is_some_and(|cell| matches!(cell.value, PropertyValue::Bool(_)));
                 self.realized_cell_values.insert((vr.node_id, *col_id), cell_opt);
             }
         }
@@ -666,12 +670,14 @@ impl CellMechanicsSubstrate {
         F: FnMut(u64, ColumnId) -> Option<Cell>,
     {
         self.realized_cell_values.clear();
+        self.realized_bool_cells = false;
 
         let column_ids: Vec<ColumnId> = self.hts.borrow().column_layout().body_slots().map(|s| s.column_id).collect();
 
         for vr in visible_rows {
             for col_id in &column_ids {
                 let cell_opt = resolve(vr.node_id, *col_id);
+                self.realized_bool_cells |= cell_opt.as_ref().is_some_and(|cell| matches!(cell.value, PropertyValue::Bool(_)));
                 self.realized_cell_values.insert((vr.node_id, *col_id), cell_opt);
             }
         }
@@ -683,6 +689,10 @@ impl CellMechanicsSubstrate {
     /// the source nor validates that the supplied identities are currently visible.
     pub fn realized_cell_value(&self, node_id: u64, column_id: ColumnId) -> Option<&Cell> {
         self.realized_cell_values.get(&(node_id, column_id)).and_then(|opt| opt.as_ref())
+    }
+
+    pub(crate) fn has_realized_bool_cells(&self) -> bool {
+        self.realized_bool_cells
     }
 
     /// Paints the supplied cell inside the full local `cell_rect` clip.
@@ -941,13 +951,20 @@ impl CellMechanicsSubstrate {
         cx: &mut LayoutContext<'_>,
         self_node_id: NodeId,
         visible_rows: &[VisibleRow],
-        is_bool_editor_enabled: P,
+        mut is_bool_editor_enabled: P,
         on_bool_toggle: F,
     ) where
         F: Fn(u64, ColumnId, bool) + Clone + 'static,
         P: FnMut(u64, ColumnId, usize, &Cell) -> bool,
     {
-        self.reconcile_bool_editors(cx, self_node_id, visible_rows, None, is_bool_editor_enabled, on_bool_toggle);
+        self.reconcile_bool_editors(
+            cx,
+            self_node_id,
+            visible_rows,
+            None,
+            move |_, row, column, ordinal, cell| Some((is_bool_editor_enabled(row, column, ordinal, cell), None)),
+            move |row, column, value, _| on_bool_toggle(row, column, value),
+        );
     }
 
     pub(crate) fn reconcile_listview_bool_editors_with<F, P>(
@@ -956,13 +973,36 @@ impl CellMechanicsSubstrate {
         self_node_id: NodeId,
         visible_rows: &[VisibleRow],
         cell_rect: &dyn Fn(usize, f32, f32) -> RectF,
-        is_bool_editor_enabled: P,
+        mut is_bool_editor_enabled: P,
         on_bool_toggle: F,
     ) where
         F: Fn(u64, ColumnId, bool) + Clone + 'static,
         P: FnMut(u64, ColumnId, usize, &Cell) -> bool,
     {
-        self.reconcile_bool_editors(cx, self_node_id, visible_rows, Some(cell_rect), is_bool_editor_enabled, on_bool_toggle);
+        self.reconcile_bool_editors(
+            cx,
+            self_node_id,
+            visible_rows,
+            Some(cell_rect),
+            move |_, row, column, ordinal, cell| Some((is_bool_editor_enabled(row, column, ordinal, cell), None)),
+            move |row, column, value, _| on_bool_toggle(row, column, value),
+        );
+    }
+
+    // The embedding owns eligibility and its real viewport allocation. The weak
+    // lease expires with the factory callback, so deferred work cannot outlive it.
+    pub(crate) fn reconcile_qualified_bool_editors<F, P>(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        self_node_id: NodeId,
+        visible_rows: &[VisibleRow],
+        classify: P,
+        on_bool_toggle: F,
+    ) where
+        F: Fn(u64, ColumnId, bool, std::rc::Weak<()>) + Clone + 'static,
+        P: FnMut(usize, u64, ColumnId, usize, &Cell) -> Option<(bool, Option<RectF>)>,
+    {
+        self.reconcile_bool_editors(cx, self_node_id, visible_rows, None, classify, on_bool_toggle);
     }
 
     fn reconcile_bool_editors<F, P>(
@@ -971,11 +1011,11 @@ impl CellMechanicsSubstrate {
         self_node_id: NodeId,
         visible_rows: &[VisibleRow],
         listview_cell_rect: Option<&dyn Fn(usize, f32, f32) -> RectF>,
-        mut is_bool_editor_enabled: P,
+        mut classify: P,
         on_bool_toggle: F,
     ) where
-        F: Fn(u64, ColumnId, bool) + Clone + 'static,
-        P: FnMut(u64, ColumnId, usize, &Cell) -> bool,
+        F: Fn(u64, ColumnId, bool, std::rc::Weak<()>) + Clone + 'static,
+        P: FnMut(usize, u64, ColumnId, usize, &Cell) -> Option<(bool, Option<RectF>)>,
     {
         // An empty measure window is not retirement evidence.
         // Keep child identities and their existing capture lifetimes until a nonempty projection.
@@ -987,21 +1027,12 @@ impl CellMechanicsSubstrate {
             return;
         };
 
-        let intrinsic_rows = listview_cell_rect.is_none().then(|| {
-            let hts = self.hts.borrow();
-            let row_height = hts.row_height();
-            // SPEC-PM-017: f32 shim for the existing intrinsic allocation.
-            let scroll_offset = hts.scroll_offset() as f32;
-            let first_sorted = if row_height > 0.0 { (scroll_offset / row_height).floor() as usize } else { 0 };
-            (row_height, first_sorted)
-        });
-
         // Permission column_index uses the body-slot ordinal, not the physical model index.
         let body_slot_ids: Vec<ColumnId> = self.hts.borrow().column_layout().body_slots().map(|s| s.column_id).collect();
 
         // Collect every cached Bool in the supplied window.
         // The factory owns the widget type; the gate supplies disabled-state policy.
-        let mut mounted: Vec<(usize, u64, ColumnId, usize, bool, bool)> = Vec::new();
+        let mut mounted: Vec<(usize, u64, ColumnId, usize, bool, bool, Option<RectF>)> = Vec::new();
         for (vi, vr) in visible_rows.iter().enumerate() {
             for (slot_idx, col_id) in body_slot_ids.iter().enumerate() {
                 let cell = match self.realized_cell_values.get(&(vr.node_id, *col_id)).and_then(|opt| opt.as_ref()) {
@@ -1014,12 +1045,23 @@ impl CellMechanicsSubstrate {
                     _ => continue,
                 };
 
-                let enabled = is_bool_editor_enabled(vr.node_id, *col_id, slot_idx, cell);
-                mounted.push((vi, vr.node_id, *col_id, slot_idx, current_bool, enabled));
+                let Some((enabled, allocation)) = classify(vi, vr.node_id, *col_id, slot_idx, cell) else {
+                    continue;
+                };
+                mounted.push((vi, vr.node_id, *col_id, slot_idx, current_bool, enabled, allocation));
             }
         }
 
-        let mounted_keys: HashSet<(u64, ColumnId)> = mounted.iter().map(|(_, n, c, _, _, _)| (*n, *c)).collect();
+        let mounted_keys: HashSet<(u64, ColumnId)> = mounted.iter().map(|(_, n, c, _, _, _, _)| (*n, *c)).collect();
+
+        let intrinsic_rows = (listview_cell_rect.is_none() && mounted.iter().any(|entry| entry.6.is_none())).then(|| {
+            let hts = self.hts.borrow();
+            let row_height = hts.row_height();
+            // Preserve the established intrinsic path only for its consumers.
+            let scroll_offset = hts.scroll_offset() as f32;
+            let first_sorted = if row_height > 0.0 { (scroll_offset / row_height).floor() as usize } else { 0 };
+            (row_height, first_sorted)
+        });
 
         // Stale removal: cells in the pool that are no longer mounted bool cells.
         let stale: Vec<(u64, ColumnId)> = self.always_mounted_editors.keys().filter(|key| !mounted_keys.contains(key)).copied().collect();
@@ -1037,7 +1079,7 @@ impl CellMechanicsSubstrate {
         // since the earlier borrow released).
         let slot_geom: HashMap<ColumnId, (f32, f32)> = self.hts.borrow().column_layout().body_slots().map(|s| (s.column_id, (s.x, s.width))).collect();
 
-        for (vi, node_id, col_id, slot_idx, current_bool, enabled) in mounted {
+        for (vi, node_id, col_id, slot_idx, current_bool, enabled, allocation) in mounted {
             let key_pair = (node_id, col_id);
             // SPEC-HAL-189 INV-189-RECREATION and INV-189-FORBIDDEN preserve the mounted editor for the same cell.
             let child_node = if let Some(&existing) = self.always_mounted_editors.get(&key_pair) {
@@ -1049,12 +1091,13 @@ impl CellMechanicsSubstrate {
             } else {
                 let toggle_handler = on_bool_toggle.clone();
                 let captured_col_id = col_id;
+                let lease = Rc::new(());
                 let editor = editor_factory.create_bool_editor(
                     current_bool,
                     !enabled,
                     (node_id, captured_col_id),
                     Box::new(move |new_val| {
-                        toggle_handler(node_id, captured_col_id, new_val);
+                        toggle_handler(node_id, captured_col_id, new_val, Rc::downgrade(&lease));
                     }),
                 );
                 // The key masks row identity to 48 bits and body-slot ordinal to 15 bits.
@@ -1081,6 +1124,11 @@ impl CellMechanicsSubstrate {
             }
 
             if let Some((slot_x, slot_width)) = slot_geom.get(&col_id) {
+                if let Some(rect) = allocation {
+                    cx.layout_child(child_node, Constraints::tight(rect.size()));
+                    cx.set_child_rect(child_node, rect);
+                    continue;
+                }
                 if let Some(cell_rect) = listview_cell_rect {
                     let rect = cell_rect(vi, *slot_x, *slot_width);
                     cx.layout_child(child_node, Constraints::tight(Size::new(rect.width, rect.height)));

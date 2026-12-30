@@ -944,6 +944,20 @@ impl WidgetTree {
         self.split_pane_participation_revision(node).is_some() && crate::core::app::anchored_popover::branch_participates(self, node)
     }
 
+    /// Direct focus admission checks the entire current ancestry. Traversals
+    /// check this once at entry, then prune each owner's own branch read.
+    pub(crate) fn focus_branch_visible(&self, node: NodeId) -> bool {
+        let mut current = Some(node);
+        while let Some(id) = current {
+            let Some(node) = self.node(id) else { return false };
+            if !node.widget.focus_branch_visible() {
+                return false;
+            }
+            current = node.parent;
+        }
+        true
+    }
+
     pub(crate) fn retire_split_pane_child_exposures(&mut self, auxiliary: NodeId) {
         use crate::runtime::actions::ActionOwner;
 

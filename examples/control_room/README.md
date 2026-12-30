@@ -1,0 +1,123 @@
+# Control Room
+
+An independent Halcyon desktop application with five sheets of local, fictitious
+sample data. It does not connect to equipment, people, clinical systems or a feed.
+The original Showcase remains a separate example.
+
+Run the native application:
+
+```sh
+cargo run --locked --example control_room
+cargo run --locked --example control_room -- --page 1
+```
+
+The normal launch opens **04 Complex composition**. The two-digit title opens the
+sheet chooser. The quiet caption at the right changes Light/Dark through the
+ordinary application Theme. The footer reports the current control, row, radius
+and text measurements. The preferred native client is 1920×1080. All five sheets
+fit a 1440×960 laptop client and use a larger viewport in both dimensions, retaining
+the same controls, input and selection. Tables and inspector bodies keep their
+ordinary inner scrolling; genuinely smaller windows can scroll the working board.
+The five-state matrix and menu specimens on 01, joined vector rows on 02, paired
+worksheet on 03 and grouping comparison on 05 keep readable natural widths inside
+ordinary horizontal viewports when their docked panes are narrower. Their controls
+remain mounted during resize.
+
+Forms share measured caption columns with a 10px gap. Additional window width
+belongs to their editor regions; choices, numeric units and joined fields keep
+the same outer edges. Inspector columns remain stable while filtering or folding.
+
+**Ctrl+Shift+1–5** also choose a sheet. Bare digits always remain ordinary input.
+These Normal bindings avoid the framework's Ctrl+Alt proximity-scroll gesture.
+The title and palette actions
+have keyboard focus and ordinary tooltips. The chooser opens at the actual title
+button; use its ordinary arrow-key selection and Enter, or point to a sheet.
+Escape or a click outside dismisses it without changing the current sheet.
+
+- **01 Widget anatomy** places working controls beside explicitly comparative
+  hover, focus, active and disabled presentations. Only the live controls acquire
+  real focus or Capture. The side-by-side menus and tooltips illustrate their
+  placement; the menu trigger opens an ordinary interactive overlay.
+  Pressure control uses the same ordered menu offer in its pinned sample and
+  actual popup, including codes, the divider and unavailable Override. The check
+  follows the accepted value independently of hover; either presentation can
+  choose the next value, which is retained when the popup reopens.
+  Equipment inclusion checks toggle independently of the adjacent leaf names.
+  A name opens that asset in the console; disclosure and filtering keep their
+  ordinary TreeView behavior and tracing.
+- **02 Fields and rows** retains text and numeric drafts, linked sliders and
+  validation. Distinct error, warning, local-address and pending rows retain
+  their own feedback. Gateway validation is offline. Save and Cancel operate
+  on the local permit draft.
+  The three offset inputs convert between cm and mm without changing their
+  physical values. Link applies the edited axis's delta to the other two;
+  an incomplete offset refuses a unit conversion and keeps its input.
+- **03 Forms** includes an editable loop, planning worksheet and two inline
+  dialog examples. Their confirmation buttons open one real modal at a time.
+  Invalid values refuse application without losing the draft. The PIC-2041
+  setpoint is independent of the console's PT-2102 point; Cancel keeps its
+  committed value.
+  The five alarm rows use real numeric Value and Delay fields and independent
+  enable checkboxes. Values accept 0–100; delays accept 0–3600 seconds. The
+  eight goal Limit fields accept 0–100 Gy and update the existing sample
+  comparison. These retained fields preserve partial input across palette
+  changes. Loop Apply/Revert and plan Save plan/Cancel validate, commit or
+  restore their own group. Read-only tabular projections share the same limits.
+- **04 Complex composition** uses ordinary retained TextFields for Low, High
+  and applicable Setpoint in an aligned point form, with real selection checks,
+  Mode choices and one ordinary row ScrollArea. Its Columns menu shares the
+  heading and row measurements; Tag always remains visible. The inspector's
+  ordinary fields, choices and output slider bind the same point properties.
+  Raw numeric input, including a partial number, survives palette changes,
+  ticks, filtering, column changes and selection. Enter validates and stages
+  it once. Escape restores that field's staged value; merely leaving the
+  field keeps its draft. Apply validates all retained input, including hidden
+  rows, before committing anything. Invalid input refuses Apply and remains
+  available to correct. Revert deliberately drops all drafts. Apply/Revert
+  settle local drafts; Add, Duplicate, Remove and filtering affect the actual
+  64-point sample. Acknowledgment records history while retaining a true alarm.
+  Telemetry has two hours of bounded time-based history, a real clock, pause and
+  three ranges. Independent display domains make each irregular local signal
+  readable without changing its operating limits. The four matching point rows
+  share those exact timed samples; other rows use independent stable point paths.
+  Range wells show the admitted interval and a current-value marker. The list
+  shows real alarm/edited counts and equipment-specific readouts. Low-flow cut-off
+  is a Boolean inspector setting.
+- **05 Density and nesting** keeps three comparisons visible together. Select
+  Compact, Standard or Relaxed to change the application's live density while
+  retaining the same values. All three sliders are live. Numeric and profile
+  input is live in the selected preset; the other two columns show explicitly
+  comparative presentations of those same values. The tables use the preset's
+  actual row and text sizes. The crossed-out nested-card specimen is intentionally
+  the rejected pattern, rather than the application shell.
+
+Application intents settle after routing. Palette changes do not reconstruct a
+sheet. Sheet navigation retires its live controls and timer; authored drafts stay
+in the shared model. There is no network, persistence or equipment command.
+
+PI-2151's Low field starts focused, and ordinary Capture selects its `1.80`.
+This is independent of the selected FI-2102 row. Live process values are
+read-only. Properties, Alarms and History have separate inspector content;
+the property filter hides unmatched rows. A stale inspector command cannot
+edit a newly selected or removed point. Other sheets retain their real
+ListView and integrated PropertyEditor paths; no framework editor is replaced.
+
+Build the same composition for the browser:
+
+```sh
+cargo build --locked --target wasm32-unknown-unknown --example web_control_room
+wasm-bindgen --target web --out-dir target/control-room-web target/wasm32-unknown-unknown/debug/examples/web_control_room.wasm
+cp examples/control_room/web/index.html target/control-room-web/index.html
+python3 -m http.server 8765 --bind 127.0.0.1 --directory target/control-room-web
+```
+
+Open `http://127.0.0.1:8765` in a browser with WebGPU. The browser entry uses the
+same model, widgets and Screen as native. The page adds no web-only toolbar.
+Its client follows the browser host size; a larger host does not leave an
+unused fixed-size region beside the board.
+
+Run the example-local checks:
+
+```sh
+cargo test --locked --example control_room
+```

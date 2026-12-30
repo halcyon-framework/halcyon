@@ -12,6 +12,16 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.309.0-beta] - 2026-12-29
+
+- Add the independent native and browser Control Room example with five desktop sheets, shared editable sample records, retained numeric point, inspector, alarm and goal-limit fields, palette-safe drafts, local validation, interactive retained equipment checks with independent leaf activation and tracing, comparative control/cell states and irregular time-based telemetry shared with point histories.
+- Add `SpinBox::with_unit` for a measured display unit inside the numeric assembly, with allocated width, stable editing and shared desktop step geometry under HAL-212.
+- Fit all five Control Room sheets to laptop and maximized viewports with retained controls, elastic docked panes, compact specimens, trigger-width choices and page shortcuts independent of proximity scrolling. Measure shared form caption tracks with a stable 10px gap and aligned editor regions across worksheet, dialog, inspector and density compositions.
+- Keep menu triggers, samples and shadows on one measured allocation, selected asset captions complete, five-minute time labels distinct and inline dialog frames continuous. Collapse hidden Inspector row geometry without remounting its editors.
+- Expose read-only ComboBox popup presentation and a distinct current-choice cue; withhold competing Control Room menu samples while their real menus present. Route active SpinBox browser drafts through the existing resident editor, including explicit commit and cancellation.
+- Exclude structurally hidden retained branches from keyboard focus and retire hidden Capture through the ordinary lifecycle, preserving Control Room drafts and restoring traversal eligibility when shown.
+- Present standalone desktop choices as separated outlined menus with an independent current-value check. Add copied `ChoiceMenuRow` projections for details, unavailable rows and dividers, and mounted ComboBox selection synchronization by OptionId; Control Room derives both menu presentations from one ordered offer.
+
 ## [0.308.0-beta] - 2026-12-29
 
 - Apply shared desktop roles to stock instruments, plot chrome, readouts, logs and notices while retaining authored series, status and ANSI colors. Use registered readout typography and flat notification surfaces.

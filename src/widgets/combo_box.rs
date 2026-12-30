@@ -53,8 +53,14 @@ use crate::{
     },
 };
 
+mod choice_menu;
 mod choice_presentation;
+mod desktop_menu;
+#[cfg(test)]
+mod menu_tests;
 mod option_groups;
+use choice_menu::MenuProjection;
+pub use choice_menu::{ChoiceMenuError, ChoiceMenuRow};
 pub use choice_presentation::{ChoiceItemPresentation, ChoiceMark, ChoiceMarkPayload, ChoiceMarkPlacement, ChoicePresentationError};
 use choice_presentation::{ChoiceMarkSlots, ChoicePresentations, MeasuredChoiceItem};
 pub(crate) use option_groups::{ChoiceDisplayRow, ChoiceGroups};
@@ -92,7 +98,15 @@ impl GroupedPopupColors {
     fn from_theme(theme: &Theme) -> Self {
         let colors = &theme.colors;
         let rule = colors.borders.strong.with_alpha(1.0);
-        let (heading, footer, text) = (colors.list.header_background.lerp(rule, 0.44), colors.surfaces.chrome, colors.typography.primary);
+        // The desktop header and rule are closer in Light. Keep the grouped
+        // band distinct from its well without changing either authored input.
+        let stock = theme.stock_material_colors();
+        let mix = if colors.list.header_background == stock.list.header_background && colors.borders.strong == stock.borders.strong {
+            0.5
+        } else {
+            0.44
+        };
+        let (heading, footer, text) = (colors.list.header_background.lerp(rule, mix), colors.surfaces.chrome, colors.typography.primary);
         Self {
             heading: heading.with_alpha(1.0),
             footer: footer.with_alpha(1.0),
@@ -798,6 +812,9 @@ struct OptionSnapshot {
     /// Optional passive marks indexed within this same accepted projection.
     presentations: Option<ChoicePresentations>,
 
+    /// Popup-only menu slots, independent of grouped/native row types.
+    menu: Option<MenuProjection>,
+
     /// Match byte ranges indexed by real-item position; empty means no match fills.
     match_ranges: Vec<(usize, usize)>,
 
@@ -818,6 +835,7 @@ impl OptionSnapshot {
             items:            Vec::new(),
             groups:           None,
             presentations:    None,
+            menu:             None,
             match_ranges:     Vec::new(),
             highlight_hint:   None,
             min_visible_rows: 0,
@@ -842,6 +860,7 @@ impl OptionSnapshot {
             items: items.iter().map(|(id, label)| (*id, (*label).to_owned())).collect(),
             groups,
             presentations: None,
+            menu: None,
             match_ranges: Vec::new(),
             highlight_hint,
             min_visible_rows,
@@ -857,11 +876,16 @@ impl OptionSnapshot {
 
     /// Count presentation rows while retaining real-item identity separately.
     fn display_len(&self) -> usize {
-        self.groups.as_ref().map_or(self.items.len(), |groups| groups.row_count())
+        self.menu
+            .as_ref()
+            .map_or_else(|| self.groups.as_ref().map_or(self.items.len(), |groups| groups.row_count()), MenuProjection::row_count)
     }
 
     /// Resolve one display row without giving headers a choice identity.
     fn display_row(&self, row: usize) -> Option<ChoiceDisplayRow> {
+        if let Some(menu) = &self.menu {
+            return menu.row(row);
+        }
         if let Some(groups) = &self.groups {
             groups.row(row)
         } else {
@@ -871,7 +895,9 @@ impl OptionSnapshot {
 
     /// Translate a real-item index into the current display-row window.
     fn display_row_for_item(&self, item: usize) -> usize {
-        self.groups.as_ref().map_or(item, |groups| groups.item_row(item))
+        self.menu
+            .as_ref()
+            .map_or_else(|| self.groups.as_ref().map_or(item, |groups| groups.item_row(item)), |menu| menu.item_row(item))
     }
 }
 
@@ -1029,8 +1055,12 @@ pub struct ComboBox {
     /// First visible display-row index, including headings when grouped.
     popup_scroll_row: usize,
 
-    /// Effective body capacity from the latest grouped overlay publication.
-    grouped_popup_rows: Cell<Option<usize>>,
+    /// One prepared first-row/capacity publication shared by paint and input.
+    popup_rows: Cell<Option<desktop_menu::PopupRowWindow>>,
+
+    /// Reveal the existing highlighted identity on navigation/resize; manual
+    /// scrolling instead follows `popup_scroll_row` without changing the choice.
+    menu_reveal_highlight: bool,
 
     /// Existing vertical scrollbar geometry and drag owner.
     scrollbar_v: ScrollbarV,
@@ -1070,6 +1100,10 @@ pub struct ComboBox {
 
     /// Layout-measured preferred option/heading width in logical pixels.
     widest_option_px: Cell<f32>,
+
+    /// Derived in Layout from the actual standalone selector configuration.
+    desktop_menu_layout: bool,
+    menu_content_width:  Cell<f32>,
 
     /// Current layout measurements for passive option marks.
     measured_presentations: Option<Vec<Option<MeasuredChoiceItem>>>,
@@ -1528,7 +1562,8 @@ impl ComboBox {
     fn set_popup_open(&mut self, open: bool, animated: bool) {
         let open = open && self.enabled;
         if self.popup_open.replace(open) != open {
-            self.grouped_popup_rows.set(None);
+            self.popup_rows.set(None);
+            self.menu_reveal_highlight = false;
             if !open {
                 self.popup_touch_pan = None;
             }
@@ -1550,7 +1585,15 @@ impl ComboBox {
 
     /// Keep closing non-frosted visual samples in their existing window contribution.
     pub(crate) fn window_popup_visible(&self) -> bool {
-        self.frosted_glass.is_none() && self.visible_rows() > 0 && (self.popup_open.get() || self.popup_presentation.reveal > 0.0)
+        self.frosted_glass.is_none() && self.is_popup_visible()
+    }
+
+    /// Observe the Halcyon popup's nonempty opening or closing presentation.
+    ///
+    /// This is the same pre-placement condition used by popup painting. It
+    /// grants no input or reopening authority and does not report a native picker.
+    pub fn is_popup_visible(&self) -> bool {
+        self.visible_rows() > 0 && (self.popup_open.get() || self.popup_presentation.reveal > 0.0)
     }
 
     /// Retire the cell popup's press/drag and advance its qualified input revision.
@@ -1570,6 +1613,15 @@ impl ComboBox {
     fn paint_visible_rows(&self, cx: &PaintContext, visual_rect: RectF) -> usize {
         let mut rows = self.visible_rows();
 
+        if self.menu_active() {
+            let scroll = cx.cumulative_scroll_offset_for_paint();
+            let mut available = f32::INFINITY;
+            for anchor in [cx.authoritative_rect_for_paint().unwrap_or(visual_rect), visual_rect] {
+                available = available.min(Self::menu_available(anchor.translate(-scroll.0, -scroll.1), cx.viewport_size().1));
+            }
+            return self.publish_menu_window(available);
+        }
+
         if self.snapshot.groups.is_some() {
             let (x, y) = cx.cumulative_scroll_offset_for_paint();
             let height = cx.viewport_size().1;
@@ -1585,6 +1637,9 @@ impl ComboBox {
 
     /// Resolve popup placement in the existing scroll and root-viewport basis.
     fn popup_geometry(&self, cx: &PaintContext, rect: RectF, rows: usize) -> PopupGeometry {
+        if self.menu_active() {
+            return self.menu_geometry(cx, rect, rows);
+        }
         let progress = self.popup_presentation.reveal;
         let preferred_width = (cx.theme.geometry.text_field.padding_x * 2.0 + self.widest_option_px.get()).max(150.0);
         let width = self.interaction_policy.resolve_width(rect.width, preferred_width);
@@ -1659,7 +1714,8 @@ impl ComboBox {
             text_input_enabled: true,
             type_to_select_matcher: None,
             popup_scroll_row: 0,
-            grouped_popup_rows: Cell::new(None),
+            popup_rows: Cell::new(None),
+            menu_reveal_highlight: false,
             scrollbar_v: ScrollbarV::new(),
             scrollbar_interaction: PopupScrollbarInteractionPolicy::default(),
             scrollbar_appearance: PopupScrollbarAppearance::default(),
@@ -1673,6 +1729,8 @@ impl ComboBox {
             loading: false,
             popup_presentation: PopupPresentation::default(),
             widest_option_px: Cell::new(0.0),
+            desktop_menu_layout: false,
+            menu_content_width: Cell::new(0.0),
             measured_presentations: None,
             selected_mark_layout: None,
             option_values: Vec::new(),
@@ -1962,6 +2020,7 @@ impl ComboBox {
             items:            output.items,
             groups:           None,
             presentations:    None,
+            menu:             None,
             match_ranges:     output.match_ranges,
             highlight_hint:   output.highlight_hint,
             min_visible_rows: output.min_visible_rows,
@@ -1981,12 +2040,21 @@ impl ComboBox {
         let hint = snapshot.highlight_hint;
 
         // A grouped/rich offer replacement retires its previous held option press.
-        if self.snapshot.groups.is_some() || snapshot.groups.is_some() || self.snapshot.presentations.is_some() || snapshot.presentations.is_some() {
+        if self.snapshot.groups.is_some()
+            || snapshot.groups.is_some()
+            || self.snapshot.presentations.is_some()
+            || snapshot.presentations.is_some()
+            || self.snapshot.menu.is_some()
+            || snapshot.menu.is_some()
+        {
             self.option_press_active = false;
         }
 
         self.prefix_preview.replace_options(&snapshot.items);
         self.snapshot = snapshot;
+        if self.snapshot.groups.is_some() || self.snapshot.presentations.is_some() {
+            self.desktop_menu_layout = false;
+        }
         self.measured_presentations = None;
         self.selected_mark_layout = None;
         self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
@@ -1995,7 +2063,8 @@ impl ComboBox {
         self.highlighted_id = None;
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
-        self.grouped_popup_rows.set(None);
+        self.popup_rows.set(None);
+        self.menu_reveal_highlight = false;
         self.reset_popup_scrollbar();
         self.set_ghost_completion(None);
 
@@ -2218,6 +2287,7 @@ impl ComboBox {
                 items:            output.items,
                 groups:           None,
                 presentations:    None,
+                menu:             None,
                 match_ranges:     output.match_ranges,
                 highlight_hint:   if self.type_to_search { output.highlight_hint } else { None },
                 min_visible_rows: output.min_visible_rows,
@@ -2480,12 +2550,15 @@ impl ComboBox {
 
     /// Use the latest grouped publication capacity when it is available.
     fn effective_visible_rows(&self) -> usize {
-        self.grouped_popup_rows.get().unwrap_or_else(|| self.visible_rows())
+        self.popup_rows.get().map_or_else(|| self.visible_rows(), |window| window.count)
     }
 
     /// Use published input capacity or the current qualified viewport fallback.
     fn input_visible_rows(&self, cx: &EventContext) -> usize {
-        if self.snapshot.groups.is_none() {
+        if self.menu_active() {
+            return self.publish_menu_window(self.menu_event_available(cx));
+        }
+        if self.snapshot.groups.is_none() && !self.menu_active() {
             return self.visible_rows();
         }
 
@@ -2503,10 +2576,24 @@ impl ComboBox {
 
     /// Clamp the first grouped display row to the admitted body window.
     fn first_popup_row(&self, visible_rows: usize) -> usize {
-        if self.snapshot.groups.is_some() {
+        if self.menu_active()
+            && let Some(window) = self.popup_rows.get().filter(|window| window.count == visible_rows)
+        {
+            return window.first;
+        }
+        if self.snapshot.groups.is_some() || self.menu_active() {
             self.popup_scroll_row.min(self.snapshot.display_len().saturating_sub(visible_rows))
         } else {
             self.popup_scroll_row
+        }
+    }
+
+    fn max_popup_scroll_row(&self, cx: &EventContext, visible_rows: usize) -> usize {
+        if self.menu_active() {
+            let last = self.snapshot.display_len().saturating_sub(1);
+            self.menu_window(last, self.menu_event_available(cx), None).first
+        } else {
+            self.snapshot.display_len().saturating_sub(visible_rows)
         }
     }
 
@@ -2527,9 +2614,16 @@ impl ComboBox {
     /// Move only enough display rows to bring a real item into the body window.
     fn ensure_popup_item_visible(&mut self, item_index: usize, cx: &mut EventContext) {
         let idx = self.snapshot.display_row_for_item(item_index);
+        if self.menu_active() {
+            let window = self.menu_window(self.popup_scroll_row, self.menu_event_available(cx), Some(idx));
+            self.scroll_popup_to(window.first, cx);
+            self.menu_reveal_highlight = true;
+            self.input_visible_rows(cx);
+            return;
+        }
         let visible_rows = self.input_visible_rows(cx);
 
-        if visible_rows == 0 && self.snapshot.groups.is_some() {
+        if visible_rows == 0 && (self.snapshot.groups.is_some() || self.menu_active()) {
             return;
         }
 
@@ -2544,7 +2638,7 @@ impl ComboBox {
     /// Detect overflow in the currently admitted display-row capacity.
     fn needs_scrollbar(&self) -> bool {
         let visible = self.effective_visible_rows();
-        (self.snapshot.groups.is_none() || visible > 0) && self.snapshot.display_len() > visible
+        ((self.snapshot.groups.is_none() && !self.menu_active()) || visible > 0) && self.snapshot.display_len() > visible
     }
 
     /// Reset auto-hide transients or restore the existing ordinary scrollbar model.
@@ -2579,14 +2673,21 @@ impl ComboBox {
             return None;
         }
 
+        let rows = self.effective_visible_rows();
+        let first = self.first_popup_row(rows);
+        let (content, visible, offset) = if self.menu_active() {
+            ((self.menu_height(0, self.snapshot.display_len()) - 8.0).max(0.0), (self.menu_height(first, rows) - 8.0).max(0.0), self.popup_scroll_offset(first))
+        } else {
+            (self.snapshot.display_len() as f32 * ROW_HEIGHT, rows as f32 * ROW_HEIGHT, first as f32 * ROW_HEIGHT)
+        };
         Some(
             self.scrollbar_v
                 .layout(
                     RectF::new(0.0, 0.0, width, height),
                     height,
-                    self.snapshot.display_len() as f32 * ROW_HEIGHT,
-                    self.effective_visible_rows() as f32 * ROW_HEIGHT,
-                    self.first_popup_row(self.effective_visible_rows()) as f32 * ROW_HEIGHT,
+                    content,
+                    visible,
+                    offset,
                 )
                 .translated(popup.x, popup.y + BORDER),
         )
@@ -2611,7 +2712,7 @@ impl ComboBox {
         if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && self.popup_open.get()
             && self.visible_rows() > 0
-            && (self.needs_scrollbar() || (self.snapshot.groups.is_some() && self.grouped_popup_rows.get().is_none()))
+            && (self.needs_scrollbar() || (self.snapshot.groups.is_some() && self.popup_rows.get().is_none()))
         {
             self.scrollbar_hold_remaining = self.scrollbar_interaction.hold_seconds;
             self.scrollbar_fade_alpha = 1.0;
@@ -2631,16 +2732,22 @@ impl ComboBox {
 
     /// Clamp the requested display row and refresh only actual scroll changes.
     fn scroll_popup_to(&mut self, row: usize, cx: &mut EventContext) {
-        let row = if self.snapshot.groups.is_some() {
+        let previous_window = self.popup_rows.get();
+        let row = if self.menu_active() {
+            let window = self.menu_window(row, self.menu_event_available(cx), None);
+            self.menu_reveal_highlight = false;
+            self.popup_rows.set(Some(window));
+            window.first
+        } else if self.snapshot.groups.is_some() {
             row.min(self.snapshot.display_len().saturating_sub(self.input_visible_rows(cx)))
         } else {
             row
         };
 
-        if self.popup_scroll_row != row {
+        if self.popup_scroll_row != row || (self.menu_active() && previous_window != self.popup_rows.get()) {
             self.popup_scroll_row = row;
             self.hold_popup_scrollbar(cx);
-            if self.snapshot.groups.is_some() {
+            if self.snapshot.groups.is_some() || self.menu_active() {
                 cx.invalidate_paint();
             }
         }
@@ -2687,18 +2794,22 @@ impl ComboBox {
         }
 
         let visible = popup.visible_rows;
-        let first = if self.snapshot.groups.is_some() { popup.first_row } else { self.popup_scroll_row };
-        let max_scroll_rows = self.snapshot.display_len().saturating_sub(visible);
+        let first = if self.snapshot.groups.is_some() || self.menu_active() {
+            popup.first_row
+        } else {
+            self.popup_scroll_row
+        };
+        let max_scroll_rows = self.max_popup_scroll_row(cx, visible);
 
         if layout.thumb.contains(point) {
             let scroll_y = popup.scroll_offset.1;
             self.scrollbar_v.begin_drag(
                 pe.global_pos.1,
-                first as f32 * ROW_HEIGHT,
+                self.popup_scroll_offset(first),
                 layout.track.y - scroll_y,
                 layout.track.bottom() - scroll_y,
                 layout.thumb.height,
-                max_scroll_rows as f32 * ROW_HEIGHT,
+                self.popup_scroll_offset(max_scroll_rows),
             );
             cx.capture_pointer(PointerButton::Primary);
             self.hold_popup_scrollbar(cx);
@@ -2721,6 +2832,18 @@ impl ComboBox {
 
     /// Shield the inert footer and headings without arming a selectable item.
     pub(crate) fn popup_inert_press_at(&self, popup: Option<ComboPopupInputGeometry>, local: (f32, f32), global: (f32, f32)) -> bool {
+        if self.menu_active()
+            && let Some(geometry) = popup
+        {
+            if geometry.rows.contains_point(local.0, local.1)
+                && !geometry
+                    .drawn_scrollbar()
+                    .is_some_and(|rail| rail.hit_rect.contains(geometry.scrollbar_point(global)))
+                && self.popup_row_at(popup, local, global).is_none()
+            {
+                return true;
+            }
+        }
         popup.is_some_and(|popup| popup.footer.is_some_and(|footer| footer.contains_point(local.0, local.1)))
             || (self.snapshot.groups.is_some() && matches!(self.popup_row_at(popup, local, global), Some(ChoiceDisplayRow::Header(_))))
     }
@@ -2736,6 +2859,16 @@ impl ComboBox {
             return None;
         }
 
+        if self.menu_active() {
+            let row = self.menu_row_at_offset(popup.first_row, popup.visible_rows, local_y - popup_rect.y, popup_rect.height)?;
+            if popup
+                .drawn_scrollbar()
+                .is_some_and(|rail| rail.hit_rect.contains(popup.scrollbar_point(global)))
+            {
+                return None;
+            }
+            return Some(row);
+        }
         let local_row = ((local_y - popup_rect.y) / ROW_HEIGHT) as usize;
         // Partial or out-of-window rows cannot become selectable options.
         if local_row >= popup.visible_rows {
@@ -2854,7 +2987,7 @@ impl ComboBox {
 
     /// Keep one joined glass body while the popup is open or visually closing.
     fn frosted_popup_visible(&self) -> bool {
-        self.frosted_glass.is_some() && (self.popup_open.get() || self.popup_presentation.reveal > 0.0) && self.visible_rows() > 0
+        self.frosted_glass.is_some() && self.is_popup_visible()
     }
 
     /// Request admitted same-surface glass before this shell's display foreground.
@@ -2952,7 +3085,7 @@ impl ComboBox {
             one_px
         };
 
-        let joined = popup_visible
+        let joined = (popup_visible && !self.desktop_menu_layout)
             .then(|| {
                 let geometry = self.popup_geometry(cx, rect, self.paint_visible_rows(cx, rect));
                 if self.snapshot.groups.is_none() { geometry.snapped(scale) } else { geometry }
@@ -2990,7 +3123,10 @@ impl ComboBox {
             && input_background == InputBgState::Default)
             .then(|| t.integrated_input_affordance(&style))
             .flatten();
-        let content_layer = layer_offset + LAYER_CONTENT + 2 + 4 * u32::from(surface_recipe.is_some());
+        // Browsing can omit the recipe while retaining the separate full-height
+        // shell. Its real paint branch, rather than popup admission, owns the
+        // caption's foreground layer in both the open and closed states.
+        let content_layer = layer_offset + LAYER_CONTENT + 2 + 4 * u32::from(surface_recipe.is_some() || (ordinary && joined.is_none()));
         if cell_integrated {
             cx.scene.push_rect(snapped, bg_color, layer_offset + 4, None);
         } else if let Some(value) = selected {
@@ -3097,10 +3233,15 @@ impl ComboBox {
             }
             cx.scene.end_clip();
         } else if physical {
-            let chrome = crate::core::theme::ControlChromeSpec {
+            let mut chrome = crate::core::theme::ControlChromeSpec {
                 fill: Some(bg_color),
                 ..chrome
             };
+            if self.desktop_menu_layout && popup_visible && emphasized && t.ordinary_control_focus() {
+                // Browsing keeps the stock focus ink inside the independent
+                // Capture perimeter; neither focus nor Capture ownership moves.
+                chrome.focus_color = t.control_focus_color(false);
+            }
             crate::widgets::text_field::paint_desktop_input_shell(cx, snapped, radius, chrome, emphasized, layer_offset);
         } else if let Some(recipe) = &surface_recipe {
             if let Some((offset, blur, color)) = t.control_contact_shadow() {
@@ -3325,7 +3466,7 @@ impl ComboBox {
 
 impl Widget for ComboBox {
     fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
-        !previous.same_control_metrics(next)
+        !previous.same_control_metrics(next) || (self.permits_desktop_menu() && previous.desktop_menu() != next.desktop_menu())
     }
 
     /// Measure the shell, real child and passive marks under current parent constraints.
@@ -3334,6 +3475,7 @@ impl Widget for ComboBox {
     /// widths. Caches child allocation and existing scrollbar geometry during Layout;
     /// painting does not replace those measurements.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        self.prepare_menu_layout(cx);
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
         let geom = cx.theme.geometry.text_field;
         let text_padding = if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
@@ -3502,11 +3644,12 @@ impl Widget for ComboBox {
     /// popup input authority.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         // Logical opening and a closing reveal may paint, but an empty body may not.
-        if !self.popup_open.get() && self.popup_presentation.reveal == 0.0 {
+        if !self.is_popup_visible() {
             return;
         }
 
-        if self.visible_rows() == 0 {
+        if self.menu_active() {
+            self.paint_choice_menu_overlay(cx, rect, tree_widget_id);
             return;
         }
 
@@ -3518,7 +3661,10 @@ impl Widget for ComboBox {
         let visible_rows = self.paint_visible_rows(cx, visual_rect);
 
         if grouped {
-            self.grouped_popup_rows.set(Some(visible_rows));
+            self.popup_rows.set(Some(desktop_menu::PopupRowWindow {
+                first: self.popup_scroll_row.min(self.snapshot.display_len().saturating_sub(visible_rows)),
+                count: visible_rows,
+            }));
         }
 
         let first_row = self.first_popup_row(visible_rows);
@@ -3618,6 +3764,7 @@ impl Widget for ComboBox {
         let default_highlight = if desktop_popup { cx.theme.colors.list.row_selected } else { style.affordance };
         let popup_surface = selected.map_or(default_surface, InputSurfaceAppearance::popup_surface);
         let popup_highlight = selected.map_or(default_highlight, InputSurfaceAppearance::popup_highlight);
+        let current_choice = if desktop_popup && !self.text_input_enabled { self.selected_option() } else { None };
         let border = selected.map_or(chrome.border_color, |value| selected_border(value, chrome_state, chrome.border_color));
         let edge = if selected.is_none()
             && self.frosted_glass.is_none()
@@ -3723,7 +3870,9 @@ impl Widget for ComboBox {
             // path, with explicit strict ordering below the original text.
             let bg_color = if heading.is_some() {
                 group_colors.as_ref().unwrap().heading
-            } else if item_index.is_some_and(|item| self.highlighted_id == Some(self.snapshot.items[item].0)) {
+            } else if item_index
+                .is_some_and(|item| self.highlighted_id == Some(self.snapshot.items[item].0) || current_choice == Some(self.snapshot.items[item].0))
+            {
                 if joined_fill_clip.is_some() {
                     // Compose the common tint and its highlight in linear RGBA
                     // before applying the exterior coverage exactly once.
@@ -3742,6 +3891,17 @@ impl Widget for ComboBox {
 
             cx.scene
                 .push_rect(RectF::new(popup_rect.x, row_y, popup_rect.width, row_bg_height), bg_color, POPUP_ROW_LAYER, None);
+
+            // Current accepted identity is independent of the highlight. Its
+            // neutral mark fits the existing leading padding without moving text.
+            if item_index.is_some_and(|item| current_choice == Some(self.snapshot.items[item].0)) && row_bg_height > 8.0 {
+                cx.scene.push_rect(
+                    RectF::new(popup_rect.x + 2.0, row_y + 4.0, 3.0_f32.min((text_padding - 2.0).max(0.0)), row_bg_height - 8.0),
+                    cx.theme.colors.typography.secondary,
+                    POPUP_MATCH_LAYER,
+                    None,
+                );
+            }
 
             if let (Some(heading), Some(colors)) = (heading, &group_colors) {
                 let top = row_y.max(popup_rect.y + edge);
@@ -3859,8 +4019,8 @@ impl Widget for ComboBox {
                     PointerEventKind::Move => {
                         let (_, global_y) = pe.global_pos;
                         let scroll_px = self.scrollbar_v.update_drag(global_y);
-                        let max_scroll_rows = self.snapshot.display_len().saturating_sub(self.input_visible_rows(cx));
-                        let row = (scroll_px / ROW_HEIGHT).round().max(0.0).min(max_scroll_rows as f32) as usize;
+                        let max_scroll_rows = self.max_popup_scroll_row(cx, self.input_visible_rows(cx));
+                        let row = self.popup_scroll_row_at(scroll_px, max_scroll_rows);
                         self.scroll_popup_to(row, cx);
                         return true;
                     }
@@ -4204,6 +4364,7 @@ impl Widget for ComboBox {
                         if self.highlighted_id != Some(new_id) {
                             self.highlighted_id = Some(new_id);
                             self.highlight_from_hover = true;
+                            self.menu_reveal_highlight = true;
                             self.focus_zone = PopupFocusZone::OptionList;
                         }
                         true
@@ -4220,11 +4381,11 @@ impl Widget for ComboBox {
                         return false;
                     }
                     let visible_rows = self.input_visible_rows(cx);
-                    if visible_rows == 0 && self.snapshot.groups.is_some() {
+                    if visible_rows == 0 && (self.snapshot.groups.is_some() || self.menu_active()) {
                         return false;
                     }
 
-                    let max_scroll = self.snapshot.display_len().saturating_sub(visible_rows);
+                    let max_scroll = self.max_popup_scroll_row(cx, visible_rows);
                     let rows = (-delta_y / ROW_HEIGHT).round() as isize;
                     let rows = if rows == 0 && delta_y != 0.0 { if delta_y > 0.0 { -1 } else { 1 } } else { rows };
                     let previous = self.first_popup_row(visible_rows);
@@ -4401,7 +4562,7 @@ impl Widget for ComboBox {
             && let Some(motion) = cx.touch_scroll_motion()
         {
             let first = self.first_popup_row(self.input_visible_rows(cx));
-            self.popup_touch_pan = Some((motion.press, first as f32 * ROW_HEIGHT));
+            self.popup_touch_pan = Some((motion.press, self.popup_scroll_offset(first)));
             self.on_touch_scroll_motion(cx);
         }
     }
@@ -4434,9 +4595,9 @@ impl Widget for ComboBox {
             return;
         }
 
-        let max = self.snapshot.display_len().saturating_sub(rows);
-        let offset = (offset - motion.delta.y).clamp(0.0, max as f32 * ROW_HEIGHT);
-        self.scroll_popup_to((offset / ROW_HEIGHT).round() as usize, cx);
+        let max = self.max_popup_scroll_row(cx, rows);
+        let offset = (offset - motion.delta.y).clamp(0.0, self.popup_scroll_offset(max));
+        self.scroll_popup_to(self.popup_scroll_row_at(offset, max), cx);
         self.popup_touch_pan = (!motion.is_release).then_some((press, offset));
     }
 
@@ -6924,6 +7085,88 @@ mod text_z_order_tests {
     }
 
     #[test]
+    fn hal201_desktop_popup_observation_and_current_choice_survive_independent_highlight() {
+        use crate::core::event::{Modifiers, WindowId};
+        for theme in [Theme::dark(), Theme::light()] {
+            let mut f = MountedHostChoice::new(false);
+            f.router.set_host_choice_offer(None);
+            let accepted = OptionId::from_raw(1);
+            let commits = std::rc::Rc::new(std::cell::Cell::new(0));
+            let committed = commits.clone();
+            let mut combo = ComboBox::simple(vec!["Same".into(), "Same".into(), "Other".into()]);
+            combo.set_text_input_enabled(false);
+            combo.set_display_selection(Some(accepted), "Same".into()).unwrap();
+            combo.set_on_committed(move |_| committed.set(committed.get() + 1));
+            f.tree.replace_widget_only(f.combo, Box::new(combo));
+            let size = Size::new(390.0, 280.0);
+            let frame = |f: &mut MountedHostChoice| {
+                f.frame.frame_with_appearance(
+                    &mut f.tree,
+                    f.root,
+                    Constraints::tight(size),
+                    &theme,
+                    &mut f.text,
+                    &crate::core::icons::builtin_registry(),
+                    &f.domains,
+                    WindowId::PRIMARY,
+                )
+            };
+            frame(&mut f);
+            assert!(!f.combo().is_popup_visible());
+            assert_eq!(f.combo().selected_option(), Some(accepted));
+            let point = f.center();
+            click_grouped_popup(&mut f, point);
+            frame(&mut f);
+            f.frame.advance_transition_time(0.025);
+            frame(&mut f);
+            assert!(f.combo().is_popup_visible());
+            // The identical caption of another ID cannot replace the accepted
+            // identity. Pointer highlight is an independent current row fact.
+            let other = grouped_popup_row(&mut f, 2);
+            f.route_raw(crate::core::event::RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time:      web_time::Instant::now(),
+                position:  other,
+                device:    crate::core::event::PointerDevice::Mouse,
+                delta:     (0.0, 0.0),
+            });
+            frame(&mut f);
+            assert_eq!(f.combo().highlighted_id, Some(OptionId::from_raw(2)));
+            assert_eq!(f.combo().selected_option(), Some(accepted));
+            let owner = f.tree.node(f.combo).unwrap().id;
+            let fragment = f.frame.overlay_fragment(owner).unwrap();
+            let marks: Vec<_> = surface_nodes(&fragment)
+                .into_iter()
+                .filter_map(|node| match node {
+                    crate::core::scene::SceneNode::Path(path) if path.z_index == POPUP_MATCH_LAYER => Some(path.path.bounds()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(marks.len(), 1, "one actual check independently identifies the accepted current choice");
+            let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
+            let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
+            let slot = RectF::new(trigger.x + popup.rows.x + 5.0, trigger.y + popup.rows.y + 4.0 + ROW_HEIGHT + 5.0, 14.0, 14.0);
+            assert!(marks[0].x >= slot.x && marks[0].y >= slot.y && marks[0].right() <= slot.right() && marks[0].bottom() <= slot.bottom());
+            hal421_key(&mut f, KeyCode::Escape, Modifiers::default());
+            assert!(f.combo().is_popup_visible(), "closing reveal is still presentation");
+            assert!(f.combo().popup_input_revision().is_none());
+            assert_eq!(f.combo().selected_option(), Some(accepted));
+            frame(&mut f);
+            f.frame.advance_transition_time(0.100);
+            frame(&mut f);
+            assert!(!f.combo().is_popup_visible());
+            assert_eq!(commits.get(), 0, "highlight and Escape do not commit");
+
+            // The public opening request cannot admit an empty projection,
+            // independently of the already-qualified routed dismissal above.
+            f.combo_mut().set_options(&[]);
+            f.combo_mut().open_popup();
+            assert!(!f.combo().popup_open.get(), "an empty body also refuses logical opening");
+            assert!(!f.combo().is_popup_visible(), "an empty display body never presents");
+        }
+    }
+
+    #[test]
     fn hal421_mounted_rich_marks_duplicate_identity_reorder_and_actual_fresh_paint() {
         use crate::{
             core::event::{Modifiers, WindowId},
@@ -8021,6 +8264,23 @@ mod text_z_order_tests {
             assert!(contrast(colors.text, colors.heading) >= 4.5);
             assert!(contrast(colors.text, colors.footer) >= 4.5);
             assert!(contrast(colors.heading, theme.colors.surfaces.content) >= 1.7);
+            assert_eq!(colors.heading.a, 1.0);
+
+            // Either authored band input keeps the established blend and roles.
+            for header in [true, false] {
+                let mut authored = theme.clone();
+                if header {
+                    authored.colors.list.header_background = Color::from_hex(0x69757d);
+                } else {
+                    authored.colors.borders.strong = Color::from_hex(0x56606a);
+                }
+                let actual = GroupedPopupColors::from_theme(&authored);
+                let rule = authored.colors.borders.strong.with_alpha(1.0);
+                assert_eq!(actual.heading, authored.colors.list.header_background.lerp(rule, 0.44).with_alpha(1.0));
+                assert_eq!(actual.footer, authored.colors.surfaces.chrome.with_alpha(1.0));
+                assert_eq!(actual.text, authored.colors.typography.primary.with_alpha(1.0));
+                assert_eq!(actual.rule, rule);
+            }
         }
 
         let (mut f, options) = mounted_grouped_choice();
@@ -8077,7 +8337,7 @@ mod text_z_order_tests {
                     && r.color == colors.heading.into()
                     && r.rect.y == row_top && r.rect.height == ROW_HEIGHT)));
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::Rect(r)
-                if r.z_index == POPUP_ROW_LAYER && r.color == theme.colors.surfaces.content.into()
+                if r.z_index == POPUP_ROW_LAYER && r.color == Color::from_hex(0xf5f5f5).into()
                     && r.rect.y == row_top + ROW_HEIGHT)));
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::Rect(r)
                 if r.z_index == POPUP_MATCH_LAYER && r.color == colors.rule.into()
@@ -8136,7 +8396,7 @@ mod text_z_order_tests {
             .unwrap();
         let prefix = header.text.strip_suffix('…').unwrap();
         assert!("Outside EU / EEA".starts_with(prefix));
-        assert!(header.position.x + f.text.shape(&header.text, header.font_size).width <= clip.rect.right());
+        assert!(header.position.x + theme.ui_text(header.font_size, DesktopFont::SemiBold).shape(&mut f.text, &header.text).width <= clip.rect.right());
         assert!(clip.rect.right() <= scrollbar.hit_rect.x);
     }
 

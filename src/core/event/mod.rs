@@ -1944,12 +1944,14 @@ impl FocusManager {
         let effective_root = self.active_scope().unwrap_or(root);
 
         self.focus_chain.clear();
-        if tree.participates_in_frame(effective_root) {
+        if tree.participates_in_frame(effective_root) && tree.focus_branch_visible(effective_root) {
             Self::collect_focusables_dfs(tree, effective_root, None, &mut self.focus_chain);
         }
 
         if let Some(focused_id) = self.focused {
-            if !self.focus_chain.contains(&focused_id) {
+            if !self.focus_chain.contains(&focused_id)
+                && !tree.find_node_by_widget_id(focused_id).is_some_and(|node| !tree.focus_branch_visible(node))
+            {
                 self.clear_focus();
             }
         }
@@ -1962,13 +1964,17 @@ impl FocusManager {
         previous: TreeWidgetId,
     ) -> Option<TreeWidgetId> {
         let mut chain = Vec::new();
-        Self::collect_focusables_dfs(tree, self.active_scope().unwrap_or(root), Some(previous), &mut chain);
+        let root = self.active_scope().unwrap_or(root);
+        if !tree.focus_branch_visible(root) {
+            return None;
+        }
+        Self::collect_focusables_dfs(tree, root, Some(previous), &mut chain);
         let index = chain.iter().position(|owner| *owner == previous)?;
         chain.get(index + 1).copied()
     }
 
     fn collect_focusables_dfs(tree: &crate::core::widget_tree::WidgetTree, node_id: NodeId, previous: Option<TreeWidgetId>, chain: &mut Vec<TreeWidgetId>) {
-        if tree.is_collapsed_split_child(node_id) {
+        if tree.is_collapsed_split_child(node_id) || tree.node(node_id).is_none_or(|node| !node.widget.focus_branch_visible()) {
             return;
         }
 
@@ -2098,7 +2104,18 @@ impl FocusManager {
         viewport: RectF,
         result: &mut Vec<(TreeWidgetId, RectF, NodeId)>,
     ) {
-        if tree.is_collapsed_split_child(node_id) {
+        if tree.focus_branch_visible(node_id) {
+            Self::collect_visible_focusables_dfs(tree, node_id, viewport, result);
+        }
+    }
+
+    fn collect_visible_focusables_dfs(
+        tree: &crate::core::widget_tree::WidgetTree,
+        node_id: NodeId,
+        viewport: RectF,
+        result: &mut Vec<(TreeWidgetId, RectF, NodeId)>,
+    ) {
+        if tree.is_collapsed_split_child(node_id) || tree.node(node_id).is_none_or(|node| !node.widget.focus_branch_visible()) {
             return;
         }
 
@@ -2114,7 +2131,7 @@ impl FocusManager {
 
             let children = tree.children(node_id);
             for child_id in children {
-                Self::collect_visible_focusables_screen_space(tree, child_id, viewport, result);
+                Self::collect_visible_focusables_dfs(tree, child_id, viewport, result);
             }
         }
     }

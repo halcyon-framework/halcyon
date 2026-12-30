@@ -1,0 +1,179 @@
+//! Per-point inspector drafts share the point table's typed fields and subject.
+
+use super::{Edit, Model, PointField, PointId, Value};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Setting {
+    Master,
+    Output,
+    OnDelay,
+    OffDelay,
+    RawLow,
+    RawHigh,
+    ScaledLow,
+    ScaledHigh,
+    Damping,
+    Cutoff,
+    P,
+    I,
+    D,
+    Totaliser,
+    Unit,
+}
+
+impl Setting {
+    pub fn initial(self) -> Value {
+        match self {
+            Self::Master | Self::Unit => Value::Choice(0),
+            Self::Totaliser => Value::Flag(true),
+            Self::Cutoff => Value::Flag(false),
+            other => Value::Number(match other {
+                Self::Output => 48.0,
+                Self::OnDelay => 2.0,
+                Self::OffDelay => 5.0,
+                Self::RawLow => 4.0,
+                Self::RawHigh => 20.0,
+                Self::ScaledHigh => 600.0,
+                Self::Damping => 1.0,
+                Self::P => 1.5,
+                Self::I => 144.0,
+                _ => 0.0,
+            }),
+        }
+    }
+
+    fn admits(self, value: &Value) -> bool {
+        match (self, value) {
+            (Self::Master, Value::Choice(i)) => *i < 2,
+            (Self::Unit, Value::Choice(i)) => *i < 3,
+            (Self::Totaliser | Self::Cutoff, Value::Flag(_)) => true,
+            (Self::Master | Self::Unit | Self::Totaliser | Self::Cutoff, _) => false,
+            (Self::Output, Value::Number(n)) => n.is_finite() && (0.0..=100.0).contains(n),
+            (_, Value::Number(n)) => n.is_finite() && (0.0..=1_000_000.0).contains(n),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum InspectorProperty {
+    Point(PointField),
+    Setting(Setting),
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InspectorState {
+    pub raw:           BTreeMap<(PointId, InspectorProperty), String>,
+    values:            BTreeMap<(PointId, Setting), Value>,
+    committed:         BTreeMap<(PointId, Setting), Value>,
+    pub(super) errors: BTreeMap<(PointId, InspectorProperty), String>,
+}
+
+impl InspectorState {
+    pub fn value(&self, id: PointId, setting: Setting) -> Value {
+        self.values.get(&(id, setting)).cloned().unwrap_or_else(|| setting.initial())
+    }
+
+    pub fn dirty(&self, id: PointId) -> bool {
+        self.values
+            .iter()
+            .any(|(&(subject, setting), value)| subject == id && *value != self.committed.get(&(id, setting)).cloned().unwrap_or_else(|| setting.initial()))
+            || self.errors.keys().any(|(subject, _)| *subject == id)
+            || self.raw.keys().any(|(subject, _)| *subject == id)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(error) = self.errors.values().next() {
+            return Err(error.clone());
+        }
+
+        Ok(())
+    }
+
+    pub fn apply(&mut self) {
+        self.committed = self.values.clone();
+        self.raw.clear();
+    }
+
+    pub fn revert(&mut self) {
+        self.values = self.committed.clone();
+        self.raw.clear();
+        self.errors.clear();
+    }
+
+    pub fn remove(&mut self, id: PointId) {
+        self.raw.retain(|(subject, _), _| *subject != id);
+        self.values.retain(|(subject, _), _| *subject != id);
+        self.committed.retain(|(subject, _), _| *subject != id);
+        self.errors.retain(|(subject, _), _| *subject != id);
+    }
+}
+
+impl Model {
+    pub fn inspector_text(&self, id: PointId, property: InspectorProperty) -> String {
+        if let Some(raw) = self.inspector.raw.get(&(id, property)) {
+            return raw.clone();
+        }
+
+        let Some(point) = self.point(id) else { return String::new() };
+        let value = match property {
+            InspectorProperty::Point(PointField::Mode) => return point.mode().into(),
+            InspectorProperty::Point(PointField::Setpoint) if !point.has_setpoint() => return "—".into(),
+            InspectorProperty::Point(field) => point.number(field),
+            InspectorProperty::Setting(setting) => {
+                return match self.inspector.value(id, setting) {
+                    Value::Number(number) => format!("{number:.1}"),
+                    _ => String::new(),
+                };
+            }
+        };
+        format!("{value:.2}")
+    }
+
+    pub fn edit_inspector_value(&mut self, subject: PointId, property: InspectorProperty, value: Value) -> Result<(), String> {
+        if self.selected_point != Some(subject) || self.point(subject).is_none() {
+            return Err("The inspected point changed".into());
+        }
+
+        self.stage_property(subject, property, value)
+    }
+
+    pub(super) fn stage_property(&mut self, subject: PointId, property: InspectorProperty, value: Value) -> Result<(), String> {
+        if self.point(subject).is_none() {
+            return Err("This point was removed".into());
+        }
+
+        match property {
+            InspectorProperty::Point(field) => {
+                let edit = match (field, value) {
+                    (PointField::Mode, Value::Choice(i)) => Edit::Choice(super::MODES.get(i).ok_or("Choose an offered mode")?.to_string()),
+                    (_, Value::Number(n)) => Edit::Number(n),
+                    _ => return Err("The point property requires its declared type".into()),
+                };
+                self.edit_point(subject, field, edit)?;
+            }
+
+            InspectorProperty::Setting(setting) => {
+                if !setting.admits(&value) {
+                    return Err("The setting is outside its admitted type or range".into());
+                }
+
+                let mut candidate = self.inspector.clone();
+                candidate.values.insert((subject, setting), value);
+                for (low, high) in [(Setting::RawLow, Setting::RawHigh), (Setting::ScaledLow, Setting::ScaledHigh)] {
+                    if candidate.value(subject, low).number() >= candidate.value(subject, high).number() {
+                        return Err("The lower scaling limit must be below the upper limit".into());
+                    }
+                }
+
+                self.inspector = candidate;
+                self.data_changed();
+            }
+        }
+
+        self.inspector.raw.remove(&(subject, property));
+        self.inspector.errors.remove(&(subject, property));
+        Ok(())
+    }
+}

@@ -1,0 +1,166 @@
+use super::{
+    super::super::super::model::{GOALS, Model, Page},
+    *,
+};
+use halcyon::{
+    core::{
+        app::{EngineTicker, layout_tree},
+        layout::Constraints,
+        math::Size,
+        rect_authority::LayoutAuthorityGuard,
+        theme::Theme,
+        widget_tree::WidgetTree,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{checkbox::Checkbox, flex::Flex, text_field::TextField},
+};
+use std::rc::Rc;
+
+fn mounted() -> (Shared, WidgetTree, Ui, halcyon::core::widget_tree::NodeId) {
+    let shared = Model::shared(Page::Forms);
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let actions: Actions = Rc::new(|_| {});
+    let mut ui = Ui::default();
+    let mut grid = GridBuilder::new(&mut tree, root, 1400.0, 240.0, Surface::Pane);
+    alarms(
+        &mut grid,
+        rect(0.0, 0.0, 536.0, 160.0),
+        &mut Fields {
+            shared:  &shared,
+            actions: &actions,
+            ui:      &mut ui,
+            group:   Group::Loop,
+        },
+    );
+    goals(
+        &mut grid,
+        rect(560.0, 0.0, 786.0, 218.0),
+        &mut Fields {
+            shared:  &shared,
+            actions: &actions,
+            ui:      &mut ui,
+            group:   Group::Plan,
+        },
+    );
+    grid.finish();
+    (shared, tree, ui, root)
+}
+
+#[test]
+fn control_room_sheet03_all_numeric_rows_retain_input_geometry_and_identity_across_palettes() {
+    let (shared, mut tree, mut ui, root) = mounted();
+    let fields: Vec<_> = tree
+        .iter_nodes()
+        .filter_map(|(id, node)| node.widget().as_any().is::<TextField>().then_some((id, tree.widget_id_for_node(id))))
+        .collect();
+    assert_eq!(fields.len(), 18, "five Values, five Delays and eight Limits are actual fields");
+    assert_eq!(tree.iter_nodes().filter(|(_, node)| node.widget().as_any().is::<Checkbox>()).count(), 5);
+    let mut inputs = Vec::new();
+    for (index, &(_, _, _, value, _, delay)) in ALARMS.iter().enumerate() {
+        inputs.push((FieldKey(value), format!("{}.{index}", 73 - index * 6)));
+        inputs.push((FieldKey(delay), format!("3.{index}")));
+    }
+
+    for (index, goal) in GOALS.iter().enumerate() {
+        inputs.push((FieldKey(goal.limit_key), format!("{}.{index}1", 51 + index)));
+    }
+
+    for (key, raw) in &inputs {
+        shared.lock().unwrap().edit_text(*key, raw.clone()).unwrap();
+    }
+
+    let mut ticker = EngineTicker::new(web_time::Instant::now());
+    let mut text = FontManagerTextEngine::new();
+    let mut initial = Vec::new();
+    for theme in [Theme::dark(), Theme::light(), Theme::dark()] {
+        let model = shared.lock().unwrap().clone();
+        ui.project(&mut tree, &model);
+        ui.project_theme(&mut tree, &theme, &model);
+        ticker.begin_frame();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(&mut tree, root, Constraints::tight(Size::new(1400.0, 240.0)), &theme, &mut text, None);
+        }
+
+        for (_, raw) in &inputs {
+            assert!(
+                tree.iter_nodes()
+                    .any(|(_, node)| node.widget().as_any().downcast_ref::<TextField>().is_some_and(|field| field.text() == raw))
+            );
+        }
+
+        let geometry: Vec<_> = fields
+            .iter()
+            .map(|(id, identity)| {
+                assert_eq!(tree.widget_id_for_node(*id), *identity);
+                let rect = tree.get_rect(*id).unwrap();
+                let content = tree.get_content_size(*id).unwrap();
+                assert!(rect.width > 0.0 && rect.height > 0.0 && content.width.is_finite() && content.height.is_finite());
+                assert_eq!(rect.height, 24.0, "the actual form row allocation");
+                rect
+            })
+            .collect();
+        if initial.is_empty() {
+            initial = geometry;
+        } else {
+            assert_eq!(geometry, initial);
+        }
+    }
+}
+
+#[test]
+fn control_room_sheet03_apply_revert_and_plan_save_cancel_validate_independent_drafts() {
+    let (shared, _, _, _) = mounted();
+    let mut model = shared.lock().unwrap();
+    assert_eq!(
+        ["alarm.hh.delay", "alarm.h.delay", "alarm.l.delay", "alarm.ll.delay", "alarm.dev.delay"].map(|key| model.fields[&FieldKey(key)].value.number()),
+        [0.0, 5.0, 5.0, 0.0, 30.0]
+    );
+    assert!(!model.fields[&FieldKey("alarm.dev.on")].value.flag());
+    assert_eq!(
+        GOALS.map(|goal| (goal.structure, goal.limit, goal.current)),
+        [
+            ("PTV 60", 57.0, 57.6),
+            ("Spinal cord", 45.0, 38.2),
+            ("Parotid L", 26.0, 27.4),
+            ("Parotid R", 26.0, 22.9),
+            ("Brainstem", 54.0, 41.6),
+            ("Mandible", 70.0, 51.3),
+            ("Larynx", 40.0, 31.6),
+            ("Oral cavity", 35.0, 29.8)
+        ]
+    );
+    let value = FieldKey("alarm.hh");
+    let delay = FieldKey("alarm.hh.delay");
+    let enabled = FieldKey("alarm.hh.on");
+    let goal = &GOALS[2];
+    let limit = FieldKey(goal.limit_key);
+    assert!(!goal.met(&model));
+    model.edit_text(value, "73.1".into()).unwrap();
+    model.edit_text(delay, "-1".into()).unwrap();
+    model.set_value(enabled, Value::Flag(false)).unwrap();
+    assert!(model.apply_group(Group::Loop).is_err());
+    assert_eq!(model.fields[&value].committed.number(), 72.0);
+    assert!(model.fields[&enabled].committed.flag());
+    assert_eq!(model.fields[&delay].raw, "-1");
+    model.edit_text(delay, "3.1".into()).unwrap();
+    assert_eq!(model.apply_group(Group::Loop).unwrap(), 3);
+    model.edit_text(limit, "28.30".into()).unwrap();
+    assert!(goal.met(&model), "same comparison uses the edited limit");
+    model.apply_group(Group::Plan).unwrap();
+    model.edit_text(value, "74.0".into()).unwrap();
+    model.edit_text(delay, "4e".into()).unwrap();
+    model.edit_text(limit, "200".into()).unwrap();
+    assert!(model.apply_group(Group::Plan).is_err());
+    assert_eq!(model.fields[&limit].committed.number(), 28.3);
+    model.revert_group(Group::Loop);
+    assert_eq!(model.fields[&value].raw, "73.1");
+    assert_eq!(model.fields[&delay].raw, "3.1");
+    assert!(!model.fields[&enabled].value.flag());
+    assert_eq!(model.fields[&limit].raw, "200", "Loop Revert preserves the independent plan draft");
+    model.revert_group(Group::Plan);
+    assert_eq!(model.fields[&limit].raw, "28.30");
+    assert_eq!(model.pending(Group::Loop), 0);
+    assert_eq!(model.pending(Group::Plan), 0);
+}

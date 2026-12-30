@@ -338,3 +338,15 @@ keyboard steps, clamp, cancellation and exactly-once emission.
 The ordinary desktop stepper, right-aligned resident editor, measured
 fit and matching hit regions apply to Light as in Dark. Preserve the
 separate Intermediate30, explicit-width and integrated allocations.
+
+## Numeric units and the standalone desktop allocation (2026-12-30)
+
+**Status: Adopted / Binding.** This extension implements the numeric unit slot in HAL-012 INV-012-DESKTOP-CONTROLS and its Light counterpart. It preserves INV-A4, INV-C1 through INV-C3, all existing label behavior and the three actions under INV-D1 through INV-D3.
+
+**INV-212-UNIT.** The application may supply a single-line unit of measure through `SpinBox::with_unit`. The last supplied text replaces the previous unit. Empty text clears it. The unit is display content of the same SpinBox. It never becomes part of the numeric string, selection, clipboard value, domain, keyboard input, commit payload or step operation. No conversion or parsing of units occurs. Keep `with_label` as an independent, external, noninteractive caption. The two can coexist. An existing SpinBox without a unit keeps its behavior and presentation.
+
+**INV-212-UNIT-FIT.** Layout owns the numeric and unit extents, the resident editor allocation and the matching pointer regions. Inside a standalone desktop SpinBox with a unit, place the unit immediately after the right-aligned numeric text and before the trailing step column. At Regular allocate a stable slot of about 28 logical pixels for a short unit using measured 12 px subdued text and the shared baseline. Use the existing disabled ink and respect explicit typography. The unit belongs inside the continuous input face. It has no border, step, separate action or edit target. Neither value text nor its real active editor may cover the unit or extend over a step. Keep the existing stepper seam, midpoint and hit ownership.
+
+Reserve the separate external caption when present. For this numeric assembly use the ordinary intrinsic numeric and step extents plus the measured unit slot, growing the numeric region to honor a finite lower width bound left after the caption, bounded by the actual available width. A tight 150 by 26 Regular standalone desktop allocation for 1450 with rpm and no external caption fills all 150 pixels and ends in a 16 pixel step column. A loose maximum alone never requests expansion. Preserve the existing narrow-step policy and numeric usability when constrained. Reduce and clip the unit before displacing necessary numeric or step content. Never extend across the available clip. Other existing geometries keep their step arrangement and the same separation of display content from editing. There is one layout and interaction path for both palettes. Changing theme cannot replace the retained editor or discard a draft.
+
+**REQ-212-UNIT.** Verify the measured mark, numeric and unit extents, rightmost step hits and editor on an actual SpinBox, including constrained and ordinary layouts, both palettes, retained editing and the existing label and no-unit paths. Qualify the real Control Room consumer in native and browser presentation.

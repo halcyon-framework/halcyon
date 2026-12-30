@@ -280,6 +280,10 @@ impl TreeView {
                 row_widget_factory: None,
                 cell_source: None,
                 topology_intents: Vec::new(),
+                bool_proposals: Vec::new(),
+                bool_source_epoch: 0,
+                bool_reset: false,
+                bool_refresh_requested: false,
             })),
             hts,
             ownership,
@@ -547,9 +551,20 @@ impl TreeView {
     ///
     /// Body Layout realizes cell values through the current cache. For an explicit
     /// value-only refresh, use [`Self::refresh_visible_cells`]. This setter supplies
-    /// no mounting, automatic refresh or tree invalidation.
+    /// no immediate mounting. Resident Boolean bindings reconcile at the next
+    /// ordinary Update/Layout boundary; other refresh obligations are unchanged.
     pub fn set_cell_source(&mut self, source: Option<Rc<RefCell<dyn CellSource>>>) {
         let mut core = self.core.borrow_mut();
+        let changed = match (&core.cell_source, &source) {
+            (Some(before), Some(after)) => !Rc::ptr_eq(before, after),
+            (None, None) => false,
+            _ => true,
+        };
+        if changed {
+            core.bool_source_epoch = core.bool_source_epoch.checked_add(1).expect("TreeView source epoch exhausted");
+            core.bool_reset = true;
+            core.bool_refresh_requested = true;
+        }
         core.cms.set_cell_source(source.clone());
         core.cell_source = source;
     }
@@ -558,7 +573,9 @@ impl TreeView {
     ///
     /// Returns immediately while that layout is unresolved. Otherwise refreshes the
     /// existing visible-value cache without rebuilding topology/column geometry or
-    /// invalidating a WidgetTree; the caller owns lawful scheduling.
+    /// invalidating a WidgetTree; the caller owns lawful scheduling. Boolean
+    /// projection changes additionally request resident reconciliation through
+    /// the body's next ordinary Update/Layout boundary.
     pub fn refresh_visible_cells(&mut self) {
         let mut core = self.core.borrow_mut();
 
@@ -567,7 +584,9 @@ impl TreeView {
         }
 
         let (visible, _total_count, _engine_first) = core.cms.hts_mut().visible_rows_with_total();
+        let had_bool = core.cms.has_realized_bool_cells();
         core.cms.realize_cell_values(&visible);
+        core.bool_refresh_requested |= had_bool || core.cms.has_realized_bool_cells();
     }
 
     #[cfg(test)]

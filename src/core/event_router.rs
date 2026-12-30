@@ -140,7 +140,8 @@ impl CapturedAppKeyTarget {
         let owner = state.focus_manager.focused()?;
         let node = tree.find_node_by_widget_id(owner)?;
         let widget = &tree.node(node)?.widget;
-        (widget.capture_eligible() && !widget.physical_keyboard_capture() && tree.is_descendant_of_node(owner, root)).then_some(owner)
+        (widget.capture_eligible() && !widget.physical_keyboard_capture() && tree.is_descendant_of_node(owner, root) && tree.focus_branch_visible(node))
+            .then_some(owner)
     }
 
     pub(crate) fn qualify(tree: &WidgetTree, state: &InteractionDomainState, input: &crate::core::event::SessionQualifiedInput, root: NodeId) -> Option<Self> {
@@ -228,7 +229,7 @@ impl ProjectedKeyboardTarget {
                 return None;
             }
             tree.find_node_by_widget_id(mount.owner())
-                .filter(|&node| root.is_none_or(|root| tree.is_descendant_or_same(node, root)) && tree.participates_in_frame(node))
+                .filter(|&node| root.is_none_or(|root| tree.is_descendant_or_same(node, root)) && tree.participates_in_frame(node) && tree.focus_branch_visible(node))
         };
         let owner = participating_node(&self.projection_owner)?;
         if let Some(recipient) = &self.recipient {
@@ -1030,6 +1031,7 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) {
+        self.retire_hidden_focus(tree, domain_state, None);
         if let Some(focused_id) = domain_state.focus_manager.focused() {
             self.route_to_widget(tree, focused_id, &Event::Key(event), None, domain_state, animation);
         }
@@ -3866,6 +3868,9 @@ impl EventRouter {
         mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
         if tree.find_node_by_widget_id(widget_id).is_some_and(|node| {
+            if !tree.focus_branch_visible(node) {
+                return true;
+            }
             if crate::core::app::anchored_popover::contains(tree, node) && !crate::core::app::anchored_popover::focus_admissible(tree, node) {
                 return true;
             }
@@ -4031,6 +4036,7 @@ impl EventRouter {
         mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
         if !tree.participates_in_frame(node_id)
+            || !tree.focus_branch_visible(node_id)
             || !tree
                 .node(node_id)
                 .is_some_and(|node| node.id == widget_id && node.widget.capture_eligible() && tree.composite_choice_input_ready(node))
@@ -4107,6 +4113,29 @@ impl EventRouter {
         }
     }
 
+    /// Retire the existing focus through its ordinary lifecycle, before any
+    /// chain rebuild or focused delivery can silently discard the owner.
+    pub(crate) fn retire_hidden_focus(
+        &mut self,
+        tree: &mut WidgetTree,
+        state: &mut InteractionDomainState,
+        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+    ) -> bool {
+        let hidden = state
+            .focus_manager
+            .focused()
+            .and_then(|owner| tree.find_node_by_widget_id(owner))
+            .is_some_and(|node| !tree.focus_branch_visible(node));
+        if !hidden {
+            return false;
+        }
+
+        self.clear_focus_with_text_engine(tree, state, text_engine);
+        self.projected_keyboard_target = None;
+        self.continuous_frames_requested = true;
+        true
+    }
+
     /// Clears focus outside the supplied `modal_root`.
     ///
     /// The modal root itself counts as inside. The caller chooses any
@@ -4154,12 +4183,27 @@ impl EventRouter {
     /// The focus wrappers used here supply no text engine. A lifecycle callback
     /// that calls `EventContext::text_engine()` panics on this path.
     pub fn ensure_focus_within_active_scope(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) {
+        self.ensure_focus_within_active_scope_with_text_engine(tree, domain_state, None);
+    }
+
+    pub(crate) fn ensure_focus_within_active_scope_with_text_engine(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+    ) {
+        if self.retire_hidden_focus(tree, domain_state, text_engine) {
+            return;
+        }
         if domain_state.focus_manager.availability_keeps_focus_empty() {
             return;
         }
         let Some(scope_root) = domain_state.focus_manager.active_scope() else {
             return;
         };
+        if !tree.focus_branch_visible(scope_root) {
+            return;
+        }
 
         if let Some(focused_id) = domain_state.focus_manager.focused() {
             if tree.is_descendant_of_node(focused_id, scope_root) {
@@ -4206,7 +4250,7 @@ impl EventRouter {
         }
         let owner = state.focus_manager.focused()?;
         let node_id = tree.find_node_by_widget_id(owner)?;
-        if !tree.participates_in_frame(node_id) {
+        if !tree.participates_in_frame(node_id) || !tree.focus_branch_visible(node_id) {
             return None;
         }
         let node = tree.node(node_id)?;
@@ -4247,7 +4291,10 @@ impl EventRouter {
 
     // Require a participating target before checking its widget's focusability.
     fn is_widget_focusable(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
-        if let Some(node_id) = tree.find_node_by_widget_id(widget_id).filter(|node| tree.participates_in_frame(*node)) {
+        if let Some(node_id) = tree
+            .find_node_by_widget_id(widget_id)
+            .filter(|node| tree.participates_in_frame(*node) && tree.focus_branch_visible(*node))
+        {
             if let Some(node) = tree.node(node_id) {
                 return node.widget.focusable();
             }
@@ -4258,6 +4305,9 @@ impl EventRouter {
     // Check the hit widget itself before walking its parents.
     fn find_focusable_ancestor(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> Option<TreeWidgetId> {
         let mut node_id = tree.find_node_by_widget_id(widget_id)?;
+        if !tree.focus_branch_visible(node_id) {
+            return None;
+        }
 
         loop {
             let node = tree.node(node_id)?;
@@ -4321,6 +4371,7 @@ impl EventRouter {
         reverse: bool,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
+        self.retire_hidden_focus(tree, domain_state, None);
         // SPEC-HAL-038 Stage 3: Use active scope as effective root if present
         let effective_root = domain_state.focus_manager.active_scope().unwrap_or(root);
 
@@ -4579,6 +4630,7 @@ impl EventRouter {
         };
         if !mount.is_live()
             || !tree.is_descendant_of_node(owner, root)
+            || !tree.focus_branch_visible(node_id)
             || !tree.composite_presentation_visible(node_id)
             || !tree.node(node_id).is_some_and(|node| {
                 node.widget.focusable()
@@ -4633,6 +4685,7 @@ impl EventRouter {
         direction: Direction,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
+        self.retire_hidden_focus(tree, domain_state, None);
         // Rebuild focus chain (respects active scope)
         domain_state.focus_manager.rebuild_focus_chain(tree, root);
 
@@ -4814,6 +4867,8 @@ impl EventRouter {
     ) -> bool {
         use crate::core::widget::EventContext;
 
+        self.retire_hidden_focus(tree, domain_state, None);
+
         // Get currently focused widget
         let Some(focused_id) = domain_state.focus_manager.focused() else {
             return false;
@@ -4910,6 +4965,7 @@ impl EventRouter {
     ) -> bool {
         use crate::{core::event::KeyboardAuthorityMode, runtime::actions::ActionId};
 
+        self.retire_hidden_focus(tree, domain_state, Some(&mut *text_engine));
         let focused_id = domain_state.focus_manager.focused();
 
         // HAL-420: only the actual qualified vertical selector yields the
@@ -5323,7 +5379,14 @@ fn first_focusable_in_subtree(
     root_id: NodeId,
     first: bool, // true = first (DFS forward), false = last (DFS reverse)
 ) -> Option<TreeWidgetId> {
-    if tree.is_collapsed_split_child(root_id) {
+    if !tree.focus_branch_visible(root_id) {
+        return None;
+    }
+    first_focusable_dfs(tree, root_id, first)
+}
+
+fn first_focusable_dfs(tree: &WidgetTree, root_id: NodeId, first: bool) -> Option<TreeWidgetId> {
+    if tree.is_collapsed_split_child(root_id) || tree.node(root_id).is_none_or(|node| !node.widget.focus_branch_visible()) {
         return None;
     }
     let node = tree.node(root_id)?;
@@ -5338,7 +5401,7 @@ fn first_focusable_in_subtree(
     let iter: Box<dyn Iterator<Item = &NodeId>> = if first { Box::new(children.iter()) } else { Box::new(children.iter().rev()) };
 
     for &child_id in iter {
-        if let Some(target) = first_focusable_in_subtree(tree, child_id, first) {
+        if let Some(target) = first_focusable_dfs(tree, child_id, first) {
             return Some(target);
         }
     }
@@ -5394,7 +5457,13 @@ fn nearest_focusable_in_subtree_by_spatial_proximity(tree: &WidgetTree, root_id:
 /// Collect every focusable descendant of `node_id` with its absolute
 /// paint rect. Used by spatial scoring in `nearest_focusable_in_subtree_by_spatial_proximity`.
 fn collect_focusable_descendants_with_rect(tree: &WidgetTree, node_id: NodeId, out: &mut Vec<(TreeWidgetId, RectF)>) {
-    if tree.is_collapsed_split_child(node_id) {
+    if tree.focus_branch_visible(node_id) {
+        collect_focusable_rects_dfs(tree, node_id, out);
+    }
+}
+
+fn collect_focusable_rects_dfs(tree: &WidgetTree, node_id: NodeId, out: &mut Vec<(TreeWidgetId, RectF)>) {
+    if tree.is_collapsed_split_child(node_id) || tree.node(node_id).is_none_or(|node| !node.widget.focus_branch_visible()) {
         return;
     }
     let Some(node) = tree.node(node_id) else {
@@ -5408,7 +5477,7 @@ fn collect_focusable_descendants_with_rect(tree: &WidgetTree, node_id: NodeId, o
 
     let mut child = node.first_child;
     while let Some(child_id) = child {
-        collect_focusable_descendants_with_rect(tree, child_id, out);
+        collect_focusable_rects_dfs(tree, child_id, out);
         if let Some(c) = tree.node(child_id) {
             child = c.next_sibling;
         } else {
@@ -5821,6 +5890,7 @@ impl EventRouter {
         touch_motion: Option<QualifiedTouchMotion>,
         mut captured_app: Option<(&CapturedAppKeyTarget, &mut CapturedAppKeyOutcome)>,
     ) {
+        self.retire_hidden_focus(tree, domain_state, Some(&mut *text_engine));
         if matches!(&event, FusedInputEvent::KeyDown { .. }) {
             crate::core::widget_availability::observe_keyboard_boundary(tree, domain_state, &event, false);
         }
@@ -8915,6 +8985,10 @@ mod tests {
 #[cfg(test)]
 #[path = "event_router/availability_atomic_tests.rs"]
 mod availability_atomic_tests;
+
+#[cfg(test)]
+#[path = "event_router/hal126_branch_tests.rs"]
+mod hal126_branch_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32"), not(target_os = "ios")))]
 #[path = "event_router/eventlog_selection_tests.rs"]

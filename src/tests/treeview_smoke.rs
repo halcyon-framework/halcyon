@@ -8,6 +8,8 @@
 
 #![cfg(test)]
 
+mod bool_cells;
+
 use crate::{
     core::{
         app::{layout_tree, pre_layout_sync_scroll_to_lists, test_begin_frame_layout_tracking},

@@ -10,6 +10,8 @@ use crate::{
     widgets::combo_box::ComboBox,
 };
 
+mod combo_selection;
+
 /// Opaque identity for one exact composite editor association.
 ///
 /// Captures the tree, host and child mounts, and relation generation.

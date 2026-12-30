@@ -567,3 +567,25 @@ choice, DateTime, capture or read-only behavior.
 **Status: Adopted / Binding under HAL-012 INV-012-DESKTOP-PARITY.**
 Apply the same integrated boundaries, body and editor state rules from
 §25 in Light. Keep the independent consumer-specific seam contract.
+
+## 25. Resident Boolean controls in TreeView cells (2026-12-30)
+
+**Status: Binding scoped extension.** An editable Boolean in a non-tree data column of a TreeView is an interactive cell. This section admits that specific embedding under §2.1. The existing TreeView session path continues to own all its current editor families. ListView and PropertyEditor retain their existing contracts.
+
+### 25.1 Mount and lifetime
+
+TreeViewBody supplies the currently realized visible rows, resolved body slots and authoritative viewport-relative cell allocation. For a current editable `CellSource` value of `PropertyValue::Bool` outside the tree column, use the existing CMS resident Boolean pool and ordinary factory Checkbox. A Boolean is never an on-demand edit session. Disclosure, tree-column labeling, tracing, read-only projections, missing cells and non-Boolean cells keep their existing owners. No editor may be mounted over a disclosure, separator or another editor.
+
+Use the current source identity, stable node and column identity and live mount. Reconcile the current projection in Layout from realized values. Preserve each surviving resident across scrolling while visible, reordering, value refresh, palette and geometry changes under HAL-189. Retire a dead binding, including source replacement, a confirmed empty projection, removed nodes and loss of the editable Boolean role. A numeric key reused in a new source cannot inherit a pending write. An unresolved allocation cannot qualify a new target. A value change must not require topology replacement. A refresh that changes mount eligibility or effective editor state must reach the corresponding reconciliation before relying on the new presentation.
+
+Use the existing HTS geometry and PM-017 viewport arithmetic, including fractional scroll. The cell, its hit target, its child clip and the prepared edge must agree. Keep the intrinsic checkbox mark within the available slot and preserve the cell cue under §13.4. No overflow or target survives a collapsed allocation. Include current real mounts in the existing child clip without displacing another column, session, disclosure or guide. Paint consumes the prepared cell facts once and performs no source query, mutation or mounting.
+
+### 25.2 Input and writes
+
+The resident Checkbox owns activation under HAL-111 and HAL-397. A press on the control is already excluded from row activation by HAL-371 §4. It must not also select or open a leaf, toggle a branch, enter an edit session or start a range gesture. Ordinary input outside the control retains its existing ownership. Disabled controls cannot fall through to activate a leaf. Preserve ordinary keyboard, focus, cancellation and pointer routing.
+
+Gate interaction by current source, membership, editable Boolean value, availability and an explicit `PermissionAction::Edit` permit for the current body-slot ordinal. At delivery revalidate the original binding and proposed value against the authoritative current cell. Submit one qualified change through `CellSource::validate` and, on success, at most one `commit_cell` at that address. Never resolve a deferred proposal by visible row number, current selection or a replacement source. Source rejection, stale delivery and unchanged values publish no successful change. Synchronize the actual checked and enabled states from the authoritative source after settlement, including refusal. Synchronization emits no toggle. Use the existing owner invalidation path. No second write owner, input interceptor, application overlay or periodic rebuild is admitted.
+
+### 25.3 Acceptance
+
+Exercise ordinary routed input on the real mounted control and independently on the adjacent leaf and disclosure. Verify a single write, rejection and resynchronization, permission and disabled behavior, visibility and identity changes, source replacement, empty and narrow slots, scrolling, retained theme changes, and unchanged activation, tracing and editor cues. The native and browser example must demonstrate an interactive check and independent leaf activation.

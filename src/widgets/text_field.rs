@@ -6108,6 +6108,80 @@ mod smooth_caret_tests {
         }
     }
 
+    #[test]
+    fn hal398_spin_browser_draft_commit_cancel_and_stale_session_use_the_resident_owner() {
+        use crate::{
+            core::event_router::browser_text::{BrowserTextSession, BrowserTextTarget},
+            widgets::spin_box::SpinBox,
+        };
+        use std::{cell::RefCell, rc::Rc};
+
+        for theme in [Theme::dark(), Theme::light()] {
+            let changes = Rc::new(RefCell::new(Vec::new()));
+            let changed = changes.clone();
+            let spin = SpinBox::new()
+                .with_value(1450)
+                .with_unit("rpm")
+                .on_value_changed(move |value| changed.borrow_mut().push(value));
+            let mut f = Fixture::with_widget(Box::new(spin));
+            f.theme = theme;
+            f.tick(0.010);
+            let (target, projection) = BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).unwrap();
+            assert_eq!(projection.value, "1450", "unit and caption are not browser document text");
+            let editor = f.tree.active_composite_text_session(f.owner).unwrap().0.child();
+            let mut session = BrowserTextSession::new(target, projection);
+            let replace = session.after_input("1460", "insertText", false, None).unwrap();
+            let after = f
+                .router
+                .route_browser_text(&mut f.tree, &mut f.domains, f.root, &session.target, &session.projection, &replace, &mut f.text)
+                .unwrap();
+            assert_eq!(after.value, "1460");
+            assert_eq!(f.tree.node(f.field).unwrap().widget.as_any().downcast_ref::<SpinBox>().unwrap().value(), 1450);
+            assert!(changes.borrow().is_empty(), "draft transport does not commit");
+
+            f.key(KeyCode::Enter, Modifiers::default());
+            f.tick(0.020);
+            assert_eq!(&*changes.borrow(), &[1460]);
+            assert!(BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).is_none());
+            assert!(
+                f.router
+                    .route_browser_text(&mut f.tree, &mut f.domains, f.root, &session.target, &session.projection, &replace, &mut f.text)
+                    .is_none()
+            );
+
+            assert!(
+                f.router
+                    .handle_engine_action(&mut f.tree, ActionId::ENTER_WIDGET, Some(f.root), f.domains.primary_state_mut(), &mut f.text, None)
+            );
+            f.tick(0.030);
+            let (target, projection) = BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).unwrap();
+            assert_eq!(projection.value, "1460");
+            assert_eq!(f.tree.active_composite_text_session(f.owner).unwrap().0.child(), editor);
+            assert!(session.target.current_projection(&f.tree, &f.domains, f.root).is_none(), "re-entry retires the old delegation lease");
+            assert!(
+                f.router
+                    .route_browser_text(&mut f.tree, &mut f.domains, f.root, &session.target, &session.projection, &replace, &mut f.text)
+                    .is_none()
+            );
+
+            let mut next = BrowserTextSession::new(target, projection);
+            let replace = next.after_input("1470", "insertText", false, None).unwrap();
+            let after = f
+                .router
+                .route_browser_text(&mut f.tree, &mut f.domains, f.root, &next.target, &next.projection, &replace, &mut f.text)
+                .unwrap();
+            assert_eq!(after.value, "1470");
+            f.key(KeyCode::Escape, Modifiers::default());
+            f.tick(0.040);
+            assert_eq!(f.tree.node(f.field).unwrap().widget.as_any().downcast_ref::<SpinBox>().unwrap().value(), 1460);
+            assert_eq!(&*changes.borrow(), &[1460]);
+            assert!(BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).is_none());
+            f.tree.request_widget_enabled(f.field, false).unwrap();
+            f.tick(0.050);
+            assert!(BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).is_none());
+        }
+    }
+
     struct Fixture {
         tree:    WidgetTree,
         root:    NodeId,
@@ -6988,7 +7062,9 @@ mod smooth_caret_tests {
                 nodes
                     .iter()
                     .find_map(|node| match node {
-                        SceneNode::Text(t) if t.text == "abc" => Some((t.text.clone(), t.position, t.font_size, t.binding.as_ref().map(|b| b.face().font_id()))),
+                        SceneNode::Text(t) if t.text == "abc" => {
+                            Some((t.text.clone(), t.position, t.font_size, t.binding.as_ref().map(|b| b.face().font_id())))
+                        }
                         _ => None,
                     })
                     .unwrap()

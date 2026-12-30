@@ -1498,3 +1498,11 @@ All other §14 conditions remain binding.
 40 ms as the final unified duration. The qualified timing trial is
 closed; 40 ms is the binding value. The separate pre-existing
 rejected-input failure is not resolved by this change.
+
+## Mounted ComboBox display selection by identity (2026-12-30)
+
+**Status.** Adopted as a scoped extension to §2.5.5. The existing scoped CompositeEditorOwnerContext may synchronize the current value of a mounted selection-only ComboBox by explicit OptionId through `sync_combo_box_selection_handle` taking its typed host handle and that identity. Preserve the existing outer WidgetAccessError and inner CompositeEditReply contract, validation order, owner-property origin, operation bound and separate borrows.
+
+**INV-101-CHOICE-SYNC.** Require the same valid relation, a nonediting selector and exactly one offered item with that ID. A missing or ambiguous identity or editable host returns Unavailable before mutation. Derive the caption from that item. Never recover the ID from text, index or highlight. Reuse the current observation for equal text, otherwise perform the existing synchronous programmatic reset once. After success validate the relation and bind the actual accepted host identity to the applied editor observation revision, including when two identities have equal captions. Preserve the offer and its presentation. Report Applied and invalidate host layout for a changed value or observation affecting presentation, Unchanged for a genuine no-op. No commit, latch, resolver call, selection event, focus or Capture change. Refusal cannot publish the requested identity. Existing synchronization operations remain unchanged.
+
+**REQ-101-CHOICE-SYNC.** Check duplicate captions with different identities, no-op, missing identity, retired handle, retained presentation and absence of callback.

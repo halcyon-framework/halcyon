@@ -326,3 +326,13 @@ If Tab behaves unpredictably even once,
 users stop trusting the entire interface.
 
 There is no such thing as a “mostly correct” focus system.
+
+## Structural focus visibility of retained branches (2026-12-30)
+
+**Status.** Adopted, binding scoped execution of §3, INV-F3 and INV-F11. The existing interaction domain, FocusManager, router and widget lifecycle remain the only focus and keyboard authorities.
+
+**INV-126-BRANCH.** Add the provided object-safe method `Widget::focus_branch_visible(&self) -> bool`, defaulting to true. A retained composition owner may return false for its structurally hidden branch. The method is a pure, synchronous read of the owner's existing visibility decision. It supplies no focusability, focus request, hit, paint, enabled-state or layout authority. A false result excludes the mount and all its descendants from focus. A true result cannot admit a hidden descendant or override any other restriction. Participation is independent of geometry, scrolling, clipping, paint, density and palette. Existing widgets default to their existing behavior.
+
+**INV-126-ROUTE.** Respect the entire current ancestry, including ancestors of a search or scope root. Prune excluded branches in ordered and viewport entry, traversal, directional searches and eligibility recovery. Reject hidden explicit or restored targets before focus side effects. If the current focus becomes structurally hidden, the existing router releases its keyboard Capture where applicable and blurs it once through the ordinary lifecycle before subsequent focus-directed delivery or silent chain clearing. Keep existing modal, scope, domain, availability and cancellation rules. Showing a branch grants no automatic focus, Capture or replay. No new traversal order or fallback target is defined.
+
+**REQ-126-BRANCH.** Prove exclusion of a visible-sized hidden subtree and retention of an offscreen eligible sibling, including reverse traversal, hidden search roots and explicit requests. Verify retirement of an existing focus and restoration of eligibility without remount or resurrection. Prove the actual filtered Inspector ComboBox leaves and re-enters the chain.

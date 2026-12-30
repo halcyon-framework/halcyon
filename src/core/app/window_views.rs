@@ -2251,7 +2251,7 @@ pub(super) fn rebuild_retained_window_views(
                     }
                 }
                 view.router.sync_focus_scopes(tree, &root.modal_mounted_nodes(), state);
-                view.router.ensure_focus_within_active_scope(tree, state);
+                view.router.ensure_focus_within_active_scope_with_text_engine(tree, state, Some(renderer.text_engine_mut()));
             });
         });
         apply_window_cursor(child.window.as_ref(), &mut view.router, false, EventRouter::relative_ingress_gate(state).is_some());

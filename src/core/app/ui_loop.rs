@@ -656,7 +656,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         {
             let domain_state = interaction_domains.primary_state_mut();
             event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes, domain_state);
-            event_router.ensure_focus_within_active_scope(&mut widget_tree, domain_state);
+            event_router.ensure_focus_within_active_scope_with_text_engine(&mut widget_tree, domain_state, Some(text_engine.as_mut()));
         }
 
         // Settle the one current scroll sample before the existing resident cut.

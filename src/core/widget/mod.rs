@@ -3976,6 +3976,17 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// Reads this composition owner's structural focus visibility.
+    ///
+    /// Returning false excludes this mount and its descendants from focus;
+    /// returning true preserves all other eligibility restrictions. Read the
+    /// existing branch decision synchronously, independently of geometry,
+    /// scrolling, clipping, paint, enabled state, density and palette. This
+    /// hook grants no focus request, hit, paint or layout authority.
+    fn focus_branch_visible(&self) -> bool {
+        true
+    }
+
     /// Reports the spatial ordering axis of this container's children, if any.
     /// The default is `None`. Tree focus navigation uses this observation; the hook does
     /// not arrange children or introduce another geometry owner.

@@ -56,3 +56,13 @@ Owner: existing Halcyon browser/window input transport, Focus/KeyboardAuthority,
 1. Native route tests: one tap on TextField requests matching keyboard lease; pan on same field does not; blur/unmount clears it; stale session cannot edit another field. TextArea newlines, backspace, Unicode/emoji, combining characters, IME preedit/commit/cancel, autocorrect replacement, selection, password, composition ordering, no duplicate key events.
 2. Real browser test at 320/390 CSS logical widths on iPhone Safari and iPhone Brave: field activates at FIRST tap, keyboard visibly appears, user types/deletes into the same Halcyon TextField, Email draft remains across language/navigation; HAL-400 native picker handles genuine Touch selection-only ComboBox, original Halcyon popup remains for Mouse/Pen/physical keyboard; Escape and physical keyboard still behave correctly.
 3. Browser keyboard occlusion/reveal checked with focus and scrolling, including device rotation. No JS/DOM hidden proxy visual artifacts. WASM release and ordinary native widget tests remain green.
+
+## Active SpinBox editor on desktop Web (2026-12-30)
+
+**Status.** Adopted, binding for the existing browser text transport.
+
+**INV-398-SPIN.** An enabled SpinBox in actual editing Capture with a current delegated tree-owned TextField is a text-enabled composite under this contract. Qualify its projection through the same active window, domain, root, owner and editor mounts, focus epoch, readiness, delegation session, revision, selection and editing policy as other admitted text-enabled composite input. Only the numeric draft enters the transport. The unit, caption and step controls are outside the document.
+
+Deliver each admitted browser text action once through the existing SpinBox host and composite operation to that exact child. The normal host continuation consumes its qualified reply. Only the existing HAL-212 commit and cancellation rules can change or discard the draft. Neither a step press nor displaying a value grants an editor lease. A stale, disabled, retired, replaced or inactive target cannot edit the current document. Existing clipboard, touch activation, native input, choice and other widget contracts are unchanged.
+
+**REQ-398-SPIN.** Demonstrate real desktop browser replacement, explicit commit and cancellation, and a routed rejection of an old session after exit and re-entry. No additional device keyboard, activation or viewport behavior is introduced by this extension.

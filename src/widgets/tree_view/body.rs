@@ -131,6 +131,14 @@ pub(super) struct ActivationPress {
     pub(super) body:              TreeWidgetId,
 }
 
+pub(super) struct BoolProposal {
+    epoch:  u64,
+    row:    u64,
+    column: ColumnId,
+    value:  bool,
+    lease:  std::rc::Weak<()>,
+}
+
 pub(crate) struct TreeViewCore {
     pub(super) activation_callback: Option<Box<dyn FnMut(u64)>>,
     pub(super) activation_press:    Option<ActivationPress>,
@@ -159,9 +167,66 @@ pub(crate) struct TreeViewCore {
 
     // The factory is stored only. CellSource supplies realized reads and edit commits;
     // queued topology data is drained by the facade, not by Paint.
-    pub(crate) row_widget_factory: Option<Box<dyn Fn(RowId) -> Box<dyn crate::core::widget::Widget>>>,
-    pub(crate) cell_source:        Option<Rc<RefCell<dyn CellSource>>>,
-    pub(crate) topology_intents:   Vec<TreeTopologyIntent>,
+    pub(crate) row_widget_factory:     Option<Box<dyn Fn(RowId) -> Box<dyn crate::core::widget::Widget>>>,
+    pub(crate) cell_source:            Option<Rc<RefCell<dyn CellSource>>>,
+    pub(crate) topology_intents:       Vec<TreeTopologyIntent>,
+    pub(super) bool_proposals:         Vec<BoolProposal>,
+    pub(super) bool_source_epoch:      u64,
+    pub(super) bool_reset:             bool,
+    pub(super) bool_refresh_requested: bool,
+}
+
+impl TreeViewCore {
+    // Delivery uses the original source epoch and mount lease, then current
+    // membership, slot ordinal and source facts. No visible-index rebinding.
+    fn settle_bool_proposals(&mut self, visible: &[VisibleRow], minimum_size: f32) {
+        use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionResult, PropertyValue};
+        for proposal in std::mem::take(&mut self.bool_proposals) {
+            if proposal.epoch != self.bool_source_epoch
+                || proposal.lease.upgrade().is_none()
+                || self.tree_column_id == Some(proposal.column)
+                || !visible.iter().any(|row| row.node_id == proposal.row)
+            {
+                continue;
+            }
+
+            let allocation = self
+                .cms
+                .hts()
+                .column_layout()
+                .body_slots()
+                .enumerate()
+                .find(|(_, slot)| slot.column_id == proposal.column)
+                .map(|(ordinal, slot)| (ordinal, slot.width));
+            let Some((ordinal, width)) = allocation else { continue };
+            if width - 1.0 < minimum_size || self.cms.hts().row_height() < minimum_size {
+                continue;
+            }
+
+            let Some(source) = self.cell_source.as_ref() else { continue };
+            let mut source = source.borrow_mut();
+            let Some(cell) = source.cell(proposal.row, proposal.column) else { continue };
+            let PropertyValue::Bool(current) = cell.value else { continue };
+            if !cell.editable
+                || current == proposal.value
+                || !matches!(
+                    source.permission_check(PermissionQuery {
+                        row_id:       proposal.row,
+                        column_index: Some(ordinal),
+                        action:       PermissionAction::Edit,
+                    }),
+                    PermissionResult::Permit
+                )
+            {
+                continue;
+            }
+
+            let candidate = PropertyValue::Bool(proposal.value);
+            if source.validate(proposal.row, proposal.column, &candidate).is_ok() {
+                source.commit_cell(proposal.row, proposal.column, candidate);
+            }
+        }
+    }
 }
 
 // Take the callback out before invoking consumer code; qualification borrows
@@ -546,6 +611,12 @@ impl TreeViewBody {
 }
 
 impl Widget for TreeViewBody {
+    fn update(&mut self, _dt: f32, cx: &mut crate::core::widget::UpdateContext) {
+        if self.core.borrow().bool_refresh_requested {
+            cx.invalidate_layout();
+        }
+    }
+
     /// Lays out the current HTS window and the body's existing editor/disclosure children.
     ///
     /// Publishes viewport height and obtains visible rows/count/first index together.
@@ -596,6 +667,22 @@ impl Widget for TreeViewBody {
         let content_height = (total_count as f64 * row_height as f64) as f32;
         self.content_height = content_height;
 
+        let self_node_id = cx.current_node().expect("TreeViewBody must have current_node during layout");
+        // A measure pass is not the final viewport and cannot retire a binding
+        // or consume its pending input. Confirmed empty topology is conclusive.
+        let admitted_bool_window = available_width.is_finite() && available_width > 0.0 && available_height.is_finite() && available_height > 0.0;
+        {
+            let mut core = self.core.borrow_mut();
+            if std::mem::take(&mut core.bool_reset) || total_count == 0 {
+                core.cms.retire_always_mounted_editors(cx.tree);
+            }
+
+            if admitted_bool_window || total_count == 0 {
+                core.settle_bool_proposals(&self.visible_rows, cx.theme.geometry.checkbox.size);
+                core.bool_refresh_requested = false;
+            }
+        }
+
         // Apply current editor outcomes before value realization: only Commit or
         // CommitAndAdvance reaches CellSource; every drained batch ends the session.
         let outcomes = self.core.borrow_mut().cms.drain_edit_outcomes();
@@ -618,11 +705,63 @@ impl Widget for TreeViewBody {
         self.core.borrow_mut().cms.realize_cell_values(&self.visible_rows);
 
         // Existing retained child reconciliation (INV-UI-IDENTITY-STABLE).
-        let self_node_id = cx.current_node().expect("TreeViewBody must have current_node during layout");
-
         // CMS owns the actual edit-session mount/lifetime and reads the realized
         // initial value. Preserve this existing reconciliation call and its readiness.
         self.core.borrow_mut().cms.reconcile_edit_session_owned(cx, self_node_id, &self.visible_rows);
+
+        // Only this admitted embedding supplies viewport-relative row geometry.
+        // Noneditable projections and the hierarchy column retain their painters.
+        if admitted_bool_window {
+            use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionResult};
+            let mut core = self.core.borrow_mut();
+            let tree_column = core.tree_column_id;
+            let source = core.cell_source.clone();
+            let epoch = core.bool_source_epoch;
+            let weak = Rc::downgrade(&self.core);
+            let slots: Vec<_> = core.cms.hts().column_layout().body_slots().map(|slot| (slot.x, slot.width)).collect();
+            let size = cx.theme.geometry.checkbox.size;
+            let first = self.first_sorted;
+            core.cms.reconcile_qualified_bool_editors(
+                cx,
+                self_node_id,
+                &self.visible_rows,
+                |vi, row, column, ordinal, cell| {
+                    if tree_column == Some(column) || !cell.editable {
+                        return None;
+                    }
+                    let (x, width) = *slots.get(ordinal)?;
+                    let y = ((first + vi) as f64 * row_height as f64 - scroll_y) as f32;
+                    let rect = RectF::new(x, y, (width - 1.0).max(0.0), row_height);
+                    if rect.width < size || rect.height < size || available_height <= 0.0 || rect.bottom() <= 0.0 || rect.y >= available_height {
+                        return None;
+                    }
+                    let enabled = source.as_ref().is_some_and(|source| {
+                        matches!(
+                            source.borrow().permission_check(PermissionQuery {
+                                row_id:       row,
+                                column_index: Some(ordinal),
+                                action:       PermissionAction::Edit,
+                            }),
+                            PermissionResult::Permit
+                        )
+                    });
+                    Some((enabled, Some(rect)))
+                },
+                move |row, column, value, lease| {
+                    if let Some(core) = weak.upgrade() {
+                        let mut core = core.borrow_mut();
+                        core.bool_proposals.push(BoolProposal {
+                            epoch,
+                            row,
+                            column,
+                            value,
+                            lease,
+                        });
+                        core.bool_refresh_requested = true;
+                    }
+                },
+            );
+        }
 
         // Resolve current tree-column allocation before reconciling disclosure children.
         let has_tree_col = self.core.borrow().tree_column_id.is_some();
@@ -744,6 +883,22 @@ impl Widget for TreeViewBody {
                     allocation.y = ((self.first_sorted + vi) as f64 * row_height as f64 - scroll_y) as f32;
                     cx.set_child_rect(editor, allocation);
 
+                    let left = self.tree_col_clip.map_or(allocation.x, |clip| clip.x.min(allocation.x));
+                    let right = self.tree_col_clip.map_or(allocation.right(), |clip| clip.right().max(allocation.right()));
+                    self.tree_col_clip = Some(RectF::new(left, 0.0, right - left, available_height));
+                }
+            }
+        }
+
+        // Resident Boolean cells use that same prepared allocation for child
+        // clipping and their integrated edge, independently of the tree column.
+        for child in cx.tree.children(self_node_id) {
+            if cx
+                .tree
+                .node(child)
+                .is_some_and(|node| node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated)
+            {
+                if let Some(allocation) = cx.tree.get_rect(child).filter(|rect| rect.width > 0.0 && rect.height > 0.0) {
                     let left = self.tree_col_clip.map_or(allocation.x, |clip| clip.x.min(allocation.x));
                     let right = self.tree_col_clip.map_or(allocation.right(), |clip| clip.right().max(allocation.right()));
                     self.tree_col_clip = Some(RectF::new(left, 0.0, right - left, available_height));

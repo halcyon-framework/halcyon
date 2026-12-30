@@ -1,0 +1,466 @@
+use super::*;
+use halcyon::{
+    core::{
+        app::{EngineTicker, compute_absolute_paint_rects, compute_absolute_positions, layout_tree},
+        math::Point,
+        rect_authority::LayoutAuthorityGuard,
+        theme::{DensityMode, Theme},
+        widget::{LayoutContext, Widget},
+        widget_tree::NodeId,
+    },
+    platform::font_manager_text_engine::FontManagerTextEngine,
+    widgets::{combo_box::ComboBox, text_field::TextField},
+};
+
+fn close(a: f32, b: f32) {
+    assert!((a - b).abs() < 0.03, "{a} differs from {b}");
+}
+
+fn abs(tree: &WidgetTree, node: NodeId) -> RectF {
+    tree.get_absolute_paint_rect(node).unwrap()
+}
+
+fn label(tree: &WidgetTree, text: &str) -> NodeId {
+    tree.iter_nodes()
+        .find_map(|(id, node)| node.widget().as_any().downcast_ref::<Label>().filter(|label| label.text == text).map(|_| id))
+        .unwrap_or_else(|| panic!("missing {text}"))
+}
+
+fn field(tree: &WidgetTree, text: &str) -> NodeId {
+    tree.iter_nodes()
+        .find_map(|(id, node)| {
+            node.widget()
+                .as_any()
+                .downcast_ref::<TextField>()
+                .filter(|field| field.text() == text)
+                .map(|_| id)
+        })
+        .unwrap_or_else(|| panic!("missing field {text}"))
+}
+
+fn row_editors(tree: &WidgetTree, parent: NodeId, caption: NodeId) -> Vec<RectF> {
+    let c = abs(tree, caption);
+    let mut fields: Vec<_> = tree
+        .children(parent)
+        .into_iter()
+        .filter(|&node| !tree.node(node).unwrap().widget().as_any().is::<Label>() && node != caption)
+        .map(|node| abs(tree, node))
+        .filter(|r| r.width > 0.0 && r.height <= 40.0 && (r.center().y - c.center().y).abs() < 0.1)
+        .collect();
+    fields.sort_by(|a, b| a.x.total_cmp(&b.x));
+    fields
+}
+
+fn measure(theme: &Theme, text: &mut FontManagerTextEngine, names: &[&str], size: f32) -> f32 {
+    let mut tree = WidgetTree::new();
+    let _layout = LayoutAuthorityGuard::enter();
+    let mut cx = LayoutContext::new(&mut tree, text, theme);
+    names
+        .iter()
+        .map(|name| {
+            Label::new(*name)
+                .with_size(size)
+                .layout(&mut cx, Constraints::new(0.0, f32::INFINITY, 0.0, f32::INFINITY), &[])
+                .size
+                .width
+        })
+        .fold(0.0, f32::max)
+}
+
+fn paired_plan(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
+    let patient = field(tree, "RT-26-08814");
+    let parent = tree.parent(patient).unwrap();
+    let left_names = [
+        "Patient ID",
+        "Plan name",
+        "Treatment site",
+        "Target",
+        "Total dose",
+        "Fractions",
+        "Machine",
+        "Energy",
+        "Technique",
+    ];
+    let right_names = [
+        "Intent",
+        "Physician",
+        "Planner",
+        "Prescribe to",
+        "Dose per fraction",
+        "Schedule",
+        "Dose engine",
+        "Dose grid",
+        "Isocenter",
+    ];
+    let names: Vec<_> = left_names.into_iter().chain(right_names).collect();
+    let width = measure(theme, text, &names, ui::CAPTION_SIZE);
+    let columns = [left_names, right_names];
+    let mut edges = Vec::new();
+    let right_caption = abs(tree, label(tree, "Intent")).x;
+    for (index, column) in columns.into_iter().enumerate() {
+        let mut expected = None;
+        let mut caption_left = None;
+        for name in column {
+            let caption = tree
+                .children(parent)
+                .into_iter()
+                .find(|&node| {
+                    tree.node(node)
+                        .unwrap()
+                        .widget()
+                        .as_any()
+                        .downcast_ref::<Label>()
+                        .is_some_and(|label| label.text == name)
+                })
+                .unwrap();
+            let c = abs(tree, caption);
+            if let Some(left) = caption_left {
+                close(c.x, left);
+            } else {
+                caption_left = Some(c.x);
+            }
+            let fields: Vec<_> = row_editors(tree, parent, caption)
+                .into_iter()
+                .filter(|r| if index == 0 { r.right() <= right_caption } else { r.x >= right_caption })
+                .collect();
+            assert!(!fields.is_empty(), "{name} has a real editor region");
+            let edge = (fields[0].x, fields.last().unwrap().right());
+            close(edge.0 - c.x - width, 10.0);
+            if let Some((left, right)) = expected {
+                close(edge.0, left);
+                close(edge.1, right);
+            } else {
+                expected = Some(edge);
+            }
+        }
+        edges.push(expected.unwrap());
+    }
+    close(edges[0].1 - edges[0].0, edges[1].1 - edges[1].0);
+    close(abs(tree, label(tree, "Intent")).x - edges[0].1, 29.0);
+
+    for names in [["Lateral", "Vertical", "Longitudinal"], ["Protocol", "Match to", "Tolerance"]] {
+        let width = measure(theme, text, &["Lateral", "Vertical", "Longitudinal", "Protocol", "Match to", "Tolerance"], ui::CAPTION_SIZE);
+        let mut edge = None;
+        for name in names {
+            let caption = label(tree, name);
+            let c = abs(tree, caption);
+            let candidates = row_editors(tree, parent, caption);
+            let right = name == "Protocol" || name == "Match to" || name == "Tolerance";
+            let candidates: Vec<_> = candidates
+                .into_iter()
+                .filter(|r| {
+                    if right {
+                        r.x > abs(tree, label(tree, "Protocol")).x
+                    } else {
+                        r.right() < abs(tree, label(tree, "Protocol")).x
+                    }
+                })
+                .collect();
+            let first = candidates.first().unwrap_or_else(|| panic!("missing framed editor for {name}"));
+            let last = candidates.last().unwrap();
+            close(first.x - c.x - width, 10.0);
+            if let Some((left, right)) = edge {
+                close(first.x, left);
+                close(last.right(), right);
+            } else {
+                edge = Some((first.x, last.right()));
+            }
+        }
+    }
+}
+
+fn dialogs(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
+    let names = ["Equipment", "Loop", "New setpoint", "Ramp rate", "Reason", "Approver"];
+    let width = measure(theme, text, &names, ui::CAPTION_SIZE);
+    let parent = tree.parent(label(tree, "New setpoint")).unwrap();
+    let mut edge = None;
+    for name in names {
+        let caption = label(tree, name);
+        let c = abs(tree, caption);
+        let editors: Vec<_> = tree
+            .children(parent)
+            .into_iter()
+            .filter(|&node| node != caption)
+            .map(|node| abs(tree, node))
+            .filter(|r| r.width > 0.0 && r.x > c.x + width && (r.center().y - c.center().y).abs() < 0.1)
+            .collect();
+        assert_eq!(editors.len(), 1, "one shared outer field for {name}");
+        let r = editors[0];
+        close(r.x - c.x - width, 10.0);
+        if let Some((left, right)) = edge {
+            close(r.x, left);
+            close(r.right(), right);
+        } else {
+            edge = Some((r.x, r.right()));
+        }
+    }
+    let caption = label(tree, "Type tag to confirm");
+    let editors = row_editors(tree, tree.parent(caption).unwrap(), caption);
+    assert_eq!(editors.len(), 1);
+    close(editors[0].x - abs(tree, caption).x - measure(theme, text, &["Type tag to confirm"], ui::CAPTION_SIZE), 10.0);
+}
+
+fn grouped_form(tree: &WidgetTree) {
+    for value in ["PIC-2041", "K-2101 discharge pressure", "AI-04.12"] {
+        let input = field(tree, value);
+        let parent = tree.parent(input).unwrap();
+        close(abs(tree, input).right(), abs(tree, parent).right() - 12.0);
+        let mut section = parent;
+        while tree.node(section).unwrap().widget().debug_type_name() != "ControlRoomRetainedSection" {
+            section = tree.parent(section).unwrap();
+        }
+        close(abs(tree, parent).width, abs(tree, section).width);
+    }
+}
+
+fn inspector(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) -> f32 {
+    let names = [
+        "Tag",
+        "Type",
+        "I/O address",
+        "Area",
+        "Mode",
+        "Setpoint",
+        "Master",
+        "Output",
+        "High",
+        "Low",
+        "On delay",
+        "Off delay",
+        "Raw",
+        "Scaled",
+        "Damping",
+        "Low-flow cut-off",
+        "P / I / D",
+        "Enabled",
+        "Unit",
+    ];
+    let width = measure(theme, text, &names, ui::CAPTION_SIZE);
+    let mut root = label(tree, "I/O address");
+    while tree.node(root).unwrap().widget().debug_type_name() != "ControlRoomInspectorRows" {
+        root = tree.parent(root).unwrap();
+    }
+    let mut expected = None;
+    for name in names {
+        let caption = tree
+            .iter_nodes()
+            .find_map(|(id, node)| {
+                if !node.widget().as_any().downcast_ref::<Label>().is_some_and(|label| label.text == name) {
+                    return None;
+                }
+                let mut current = Some(id);
+                while let Some(node) = current {
+                    if node == root {
+                        return Some(id);
+                    }
+                    current = tree.parent(node);
+                }
+                None
+            })
+            .unwrap();
+        let c = abs(tree, caption);
+        if c.width == 0.0 || c.height == 0.0 {
+            continue;
+        }
+        let parent = tree.parent(caption).unwrap();
+        let mut fields: Vec<_> = tree
+            .children(parent)
+            .into_iter()
+            .filter(|&node| node != caption)
+            .map(|node| abs(tree, node))
+            .filter(|r| r.width > 0.0 && r.height > 0.0)
+            .collect();
+        fields.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let start = fields[0].x;
+        close(start - c.x - width, 10.0);
+        if let Some((left, caption_left, end)) = expected {
+            close(start, left);
+            close(c.x, caption_left);
+            close(fields.last().unwrap().right(), end);
+        } else {
+            expected = Some((start, c.x, fields.last().unwrap().right()));
+        }
+    }
+    let unit = label(tree, "rpm/min");
+    assert!(abs(tree, unit).width >= measure(theme, text, &["rpm/min"], 12.0));
+    expected.unwrap().0
+}
+
+fn density(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
+    let mut patients: Vec<_> = tree
+        .iter_nodes()
+        .filter_map(|(node, widget)| {
+            widget
+                .widget()
+                .as_any()
+                .downcast_ref::<Label>()
+                .filter(|label| label.text == "Patient")
+                .map(|_| node)
+        })
+        .collect();
+    patients.sort_by(|&a, &b| abs(tree, a).x.total_cmp(&abs(tree, b).x));
+    assert_eq!(patients.len(), 3);
+    for (index, patient) in patients.into_iter().enumerate() {
+        let preset = [DensityMode::Compact, DensityMode::Regular, DensityMode::Comfortable][index];
+        let size = Theme::dark_with_density(preset).typography.font_size - 1.0;
+        let width = measure(theme, text, &["Patient", "Profile", "Volume"], size);
+        let parent = tree.parent(patient).unwrap();
+        let mut expected = None;
+        for name in ["Patient", "Profile", "Volume"] {
+            let caption = tree
+                .children(parent)
+                .into_iter()
+                .find(|&node| {
+                    tree.node(node)
+                        .unwrap()
+                        .widget()
+                        .as_any()
+                        .downcast_ref::<Label>()
+                        .is_some_and(|label| label.text == name)
+                })
+                .unwrap();
+            let c = abs(tree, caption);
+            let fields = row_editors(tree, parent, caption);
+            assert_eq!(fields.len(), 1, "one bounded {name} assembly in {preset:?}");
+            close(fields[0].x - c.x - width, 10.0);
+            if name == "Profile" {
+                let assembly = tree.children(parent).into_iter().find(|&node| abs(tree, node) == fields[0]).unwrap();
+                let suffix = tree
+                    .children(assembly)
+                    .into_iter()
+                    .find(|&node| tree.node(node).unwrap().widget().as_any().is::<Label>())
+                    .unwrap();
+                let choice = tree
+                    .iter_nodes()
+                    .find_map(|(id, node)| {
+                        let widget = node.widget().as_any();
+                        let choice = widget.is::<ComboBox>()
+                            || widget
+                                .downcast_ref::<super::super::specimens::Specimen>()
+                                .is_some_and(|s| matches!(s.kind, super::super::specimens::Kind::Dropdown));
+                        if !choice || abs(tree, id).width <= 0.0 {
+                            return None;
+                        }
+                        let mut ancestor = tree.parent(id);
+                        while let Some(node) = ancestor {
+                            if node == assembly {
+                                return Some(id);
+                            }
+                            ancestor = tree.parent(node);
+                        }
+                        None
+                    })
+                    .expect("actual density profile face");
+                close(abs(tree, choice).x, fields[0].x);
+                close(abs(tree, choice).right() + 8.0, abs(tree, suffix).x);
+            }
+            if let Some((left, right)) = expected {
+                close(fields[0].x, left);
+                close(fields[0].right(), right);
+            } else {
+                expected = Some((fields[0].x, fields[0].right()));
+            }
+        }
+    }
+    let width = measure(theme, text, &["Setpoint", "Mode", "High", "Low"], ui::CAPTION_SIZE);
+    for (node, widget) in tree.iter_nodes() {
+        let Some(caption) = widget
+            .widget()
+            .as_any()
+            .downcast_ref::<Label>()
+            .filter(|label| ["Setpoint", "Mode", "High", "Low"].contains(&label.text.as_str()))
+        else {
+            continue;
+        };
+        let parent = tree.parent(node).unwrap();
+        let fields = row_editors(tree, parent, node);
+        if fields.is_empty() {
+            continue;
+        }
+        close(fields[0].x - abs(tree, node).x - width, 10.0);
+        let mode = tree
+            .children(parent)
+            .into_iter()
+            .find(|&node| tree.node(node).unwrap().widget().as_any().is::<ComboBox>());
+        if caption.text == "Setpoint"
+            && let Some(mode) = mode
+        {
+            close(fields.last().unwrap().right(), abs(tree, mode).right());
+        }
+    }
+}
+
+#[test]
+fn control_room_window_fit_caption_columns_measure_once_and_share_retained_edges() {
+    let mut text = FontManagerTextEngine::new();
+    let mut ticker = EngineTicker::new(web_time::Instant::now());
+    for page in [Page::Forms, Page::Console, Page::Density] {
+        let shared = Model::shared(page);
+        let actions: Actions = Rc::new(|_| {});
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(layout::Shell::new()), None, 0);
+        layout::GridBuilder::new(&mut tree, root, 1920.0, 40.0, layout::Surface::Chrome).finish();
+        let board = mount(&mut tree, root, scroll_area(widget(layout::Grid::board()).capture()).with_horizontal_scrollbar(true)).unwrap();
+        let mut ui = sheets::mount_board(&mut tree, board, &shared, &actions);
+        layout::GridBuilder::new(&mut tree, root, 1920.0, 24.0, layout::Surface::Chrome).finish();
+        let mut stable = None;
+        for theme in [Theme::dark(), Theme::light()] {
+            for size in [
+                Size::new(1920.0, 1080.0),
+                Size::new(3008.0, 1630.0),
+                Size::new(1440.0, 960.0),
+                Size::new(3008.0, 1630.0),
+            ] {
+                for tab in if page == Page::Console { vec![0, 1, 0] } else { vec![0] } {
+                    if page == Page::Console {
+                        shared
+                            .lock()
+                            .unwrap()
+                            .set_value(model::FieldKey("inspector.tab"), model::Value::Choice(tab))
+                            .unwrap();
+                    }
+                    let snapshot = shared.lock().unwrap().clone();
+                    ui.project(&mut tree, &snapshot);
+                    ui.project_theme(&mut tree, &theme, &snapshot);
+                    tree.mark_subtree_dirty(root);
+                    ticker.begin_frame();
+                    {
+                        let _layout = LayoutAuthorityGuard::enter();
+                        layout_tree(&mut tree, root, Constraints::tight(size), &theme, &mut text, None);
+                        compute_absolute_positions(&mut tree, root, Point::zero());
+                        compute_absolute_paint_rects(&mut tree, root, Point::zero());
+                        tree.compute_viewports(root);
+                    }
+                    match page {
+                        Page::Forms => {
+                            paired_plan(&tree, &theme, &mut text);
+                            dialogs(&tree, &theme, &mut text);
+                            grouped_form(&tree);
+                        }
+                        Page::Console => {
+                            inspector(&tree, &theme, &mut text);
+                        }
+                        Page::Density => density(&tree, &theme, &mut text),
+                        _ => unreachable!(),
+                    }
+                    let node = label(
+                        &tree,
+                        if page == Page::Forms {
+                            "Patient ID"
+                        } else if page == Page::Console {
+                            "I/O address"
+                        } else {
+                            "Patient"
+                        },
+                    );
+                    let id = tree.widget_id_for_node(node).unwrap();
+                    if let Some(previous) = stable {
+                        assert_eq!(id, previous);
+                    } else {
+                        stable = Some(id);
+                    }
+                }
+            }
+        }
+    }
+}

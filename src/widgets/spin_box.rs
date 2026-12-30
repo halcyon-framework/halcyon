@@ -183,6 +183,7 @@ struct SpinBoxLayout {
     width:            f32,
     control:          RectF,
     value:            RectF,
+    unit:             RectF,
     increment:        RectF,
     decrement:        RectF,
     trailing_stepper: bool,
@@ -234,6 +235,9 @@ pub struct SpinBox {
 
     /// SPEC-HAL-208: owned, noninteractive caption outside the numeric control.
     label: Option<String>,
+
+    /// Authored display content inside the numeric body, never editor text.
+    unit: Option<String>,
 
     /// Decimal host display cache, rewritten on host value projection changes.
     value_text: String,
@@ -325,6 +329,9 @@ impl SpinBox {
         let mut seed = self.editing_field.construction_seed();
         seed.text = self.value_text.clone();
         seed.stepper_align = Some(TextAlign::Right);
+        if self.unit.is_some() {
+            seed.align = TextAlign::Right;
+        }
         seed.palette = crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
         seed
     }
@@ -359,6 +366,16 @@ impl SpinBox {
     fn forward_edit(&self, cx: &mut EventContext) -> bool {
         cx.request_composite_edit(CompositeEditOperation::ForwardCurrentInput, CompositeHostContinuation::Spin(CompositeSpinContinuation::Input))
             .is_ok()
+    }
+
+    /// Delegate an admitted browser draft action to the same active resident
+    /// editor and consume its reply through ordinary SpinBox input settlement.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn handle_browser_text(&self, cx: &mut EventContext, action: crate::core::event_router::browser_text::BrowserTextAction) -> bool {
+        self.composite_active()
+            && cx
+                .request_composite_edit(CompositeEditOperation::BrowserText(action), CompositeHostContinuation::Spin(CompositeSpinContinuation::Input))
+                .is_ok()
     }
 
     pub(crate) fn resume_composite(&mut self, cx: &mut EventContext, continuation: CompositeSpinContinuation, reply: CompositeEditReply) -> CompositeHostStep {
@@ -417,6 +434,7 @@ impl SpinBox {
                 step: 1,
             },
             label:                       None,
+            unit:                        None,
             value_text:                  String::new(),
             on_value_changed:            None,
             binding:                     None,
@@ -488,6 +506,26 @@ impl SpinBox {
     /// Its label area is excluded from step/value hit regions (INV-D2).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
+        self
+    }
+
+    /// Display a single-line unit inside the numeric body before the stepper.
+    ///
+    /// The last supplied text replaces the previous unit; empty text clears it.
+    /// Units are subdued display content, independent of the external
+    /// [`Self::with_label`] caption. They never enter numeric editing, selection,
+    /// clipboard values, parsing, callbacks or step operations. Under constraints
+    /// the unit clips before reducing the necessary numeric and step allocations.
+    /// A finite minimum width grows this unit-bearing assembly; a loose maximum
+    /// alone keeps its natural size. The existing no-unit layout is unchanged.
+    ///
+    /// ```
+    /// use halcyon::widgets::spin_box::SpinBox;
+    /// let speed = SpinBox::new().with_value(1450).with_unit("rpm");
+    /// ```
+    pub fn with_unit(mut self, unit: impl Into<String>) -> Self {
+        let unit = unit.into();
+        self.unit = (!unit.is_empty()).then_some(unit);
         self
     }
 
@@ -813,8 +851,26 @@ impl Widget for SpinBox {
         let widest_text_w = if widest_value_text.is_empty() { 0.0 } else { font.measure(cx.text_engine, &widest_value_text).0 };
         let floor_w = font.measure(cx.text_engine, "999").0;
         let natural_value_width = (widest_text_w + padding_x * 2.0).max(floor_w + padding_x * 2.0).max(geom.value_width);
-        let (control_width, value, increment, decrement) = if let Some(stepper_width) = stepper_width {
-            let width = (natural_value_width + stepper_width).min(constraints.max_width);
+        let natural_unit_width = self.unit.as_ref().map_or(0.0, |unit| {
+            let font = cx.theme.ui_body((font_size - 1.0).max(1.0));
+            (font.measure(cx.text_engine, unit).0 + padding_x).max(28.0)
+        });
+        // Only the additive unit path honors the lower allocation after reserving
+        // the independent caption. A loose maximum does not request expansion.
+        let unit_control_width = self.unit.as_ref().map(|_| {
+            let maximum = (constraints.max_width - label_extent).max(0.0);
+            let minimum = if constraints.min_width.is_finite() {
+                (constraints.min_width - label_extent).max(0.0).min(maximum)
+            } else {
+                0.0
+            };
+            let steps = stepper_width.unwrap_or(2.0 * geom.button_width);
+            control_budget
+                .unwrap_or((natural_value_width + natural_unit_width + steps).max(minimum))
+                .min(maximum)
+        });
+        let (control_width, mut value, increment, decrement) = if let Some(stepper_width) = stepper_width {
+            let width = unit_control_width.unwrap_or_else(|| (natural_value_width + stepper_width).min(constraints.max_width));
             // A narrow allocation still gives both the editor and stepper a share.
             let stepper = stepper_width.min(width * 0.5);
             let value_width = width - stepper;
@@ -826,8 +882,9 @@ impl Widget for SpinBox {
                 RectF::new(value_width, midpoint, stepper, height - midpoint),
             )
         } else {
-            let button_width = control_budget.map_or(geom.button_width, |width| geom.button_width.min(width * 0.5));
-            let value_width = control_budget.map_or(natural_value_width, |width| (width - 2.0 * button_width).max(0.0));
+            let budget = unit_control_width.or(control_budget);
+            let button_width = budget.map_or(geom.button_width, |width| geom.button_width.min(width * 0.5));
+            let value_width = budget.map_or(natural_value_width, |width| (width - 2.0 * button_width).max(0.0));
             let increment_x = button_width + value_width;
             (
                 increment_x + button_width,
@@ -836,6 +893,9 @@ impl Widget for SpinBox {
                 RectF::new(0.0, 0.0, button_width, height),
             )
         };
+        let unit_width = natural_unit_width.min((value.width - natural_value_width).max(0.0));
+        let unit = RectF::new(value.right() - unit_width, value.y, unit_width, value.height);
+        value.width -= unit_width;
         let size = Size::new((control_width + label_extent).min(constraints.max_width), height);
         if self.regions.trailing_stepper != stepper_width.is_some() {
             self.hovered_step = None;
@@ -845,6 +905,7 @@ impl Widget for SpinBox {
             width: size.width,
             control: RectF::new(0.0, 0.0, control_width, height),
             value,
+            unit,
             increment,
             decrement,
             trailing_stepper: stepper_width.is_some(),
@@ -875,7 +936,9 @@ impl Widget for SpinBox {
 
         // SPEC-PM-009: derive physical edges from the laid-out regions.
         let control = self.regions.control.translate(rect.x, rect.y);
-        let field_rect = self.regions.value.translate(rect.x, rect.y);
+        let numeric_rect = self.regions.value.translate(rect.x, rect.y);
+        let unit_rect = self.regions.unit.translate(rect.x, rect.y);
+        let field_rect = RectF::new(numeric_rect.x, numeric_rect.y, numeric_rect.width + unit_rect.width, numeric_rect.height);
         let increment = self.regions.increment.translate(rect.x, rect.y);
         let decrement = self.regions.decrement.translate(rect.x, rect.y);
 
@@ -1106,6 +1169,7 @@ impl Widget for SpinBox {
         }
 
         // While the editor is inactive the host paints its cached value.
+        let field_rect = numeric_rect;
         let font_size = theme.typography.input_font_size;
         let font = theme.ui_value(font_size);
         let metrics = font.metrics(cx.text_engine);
@@ -1115,7 +1179,7 @@ impl Widget for SpinBox {
             let run = font.shape(cx.text_engine, &self.value_text);
             let text_y = baseline_y - metrics.ascent;
             let value_color = if disabled { theme.disabled_control_ink() } else { theme.colors.typography.primary };
-            if self.regions.trailing_stepper {
+            if self.regions.trailing_stepper || self.unit.is_some() {
                 let padding = self.cached_text_field_padding_x;
                 let viewport = RectF::new(field_rect.x + padding, field_rect.y, field_rect.width - 2.0 * padding, field_rect.height);
                 if viewport.width > 0.0 && viewport.height > 0.0 {
@@ -1133,6 +1197,20 @@ impl Widget for SpinBox {
                 };
                 cx.text_engine.draw(&run, text_x, text_y, value_color, SPIN_BOX_TEXT_LAYER, cx.scene);
             }
+        }
+
+        if let Some(unit) = &self.unit
+            && unit_rect.width > 0.0
+            && unit_rect.height > 0.0
+        {
+            let unit_font = theme.ui_body((font_size - 1.0).max(1.0));
+            let run = unit_font.shape(cx.text_engine, unit);
+            let metrics = unit_font.run_metrics(cx.text_engine, &run, None).expect("SpinBox unit metrics");
+            let ink = if disabled { theme.disabled_control_ink() } else { theme.colors.typography.muted };
+            cx.scene.begin_clip(unit_rect, None);
+            cx.text_engine
+                .draw(&run, unit_rect.x, baseline_y - metrics.ascent, ink, SPIN_BOX_TEXT_LAYER, cx.scene);
+            cx.scene.end_clip();
         }
 
         // SPEC-HAL-208: Paint label text after control
@@ -1244,11 +1322,7 @@ impl Widget for SpinBox {
                 if self.regions.trailing_stepper && pe.kind == PointerEventKind::Move && pe.pointer_type != PointerType::Touch {
                     self.set_step_hover(cx, region);
                 }
-                if self.pressed_region.is_none()
-                    && region == Some(HitRegion::Value)
-                    && local_y < self.regions.control.height
-                    && local_x < self.regions.width
-                {
+                if self.pressed_region.is_none() && region == Some(HitRegion::Value) && local_y < self.regions.control.height && local_x < self.regions.width {
                     cx.request_cursor(crate::core::event::CursorIcon::Text);
                 }
 
@@ -1557,6 +1631,230 @@ mod tests {
     };
 
     #[test]
+    fn spin_box_unit_fits_the_real_body_and_clips_before_numeric_or_step_content() {
+        fn unit_text(nodes: &[SceneNode]) -> Option<(&crate::core::scene::TextNode, RectF)> {
+            for node in nodes {
+                if let SceneNode::Clip(clip) = node {
+                    for child in &clip.children {
+                        if let SceneNode::Text(text) = child
+                            && text.text == "rpm"
+                        {
+                            return Some((text, clip.rect));
+                        }
+                    }
+                    if let Some(found) = unit_text(&clip.children) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+
+        let icons = crate::core::icons::builtin_registry();
+        let mut text = FontManagerTextEngine::new();
+        for theme in [Theme::dark(), Theme::light()] {
+            let mut tree = WidgetTree::new();
+            let spin = tree.create_root(Box::new(SpinBox::new().with_value(1450).with_unit("bar").with_unit("rpm")), None, 0);
+            let owner = tree.widget_id_for_node(spin).unwrap();
+            let mut harness = RetainedSceneTestHarness::new();
+            harness.frame(&mut tree, spin, Constraints::tight(Size::new(150.0, 26.0)), &theme, &mut text, &icons);
+            let widget = tree.node(spin).unwrap().widget().as_any().downcast_ref::<SpinBox>().unwrap();
+            assert_eq!(widget.value_text, "1450");
+            assert!(widget.label.is_none());
+            assert_eq!(widget.regions.control, RectF::new(0.0, 0.0, 150.0, 26.0));
+            let measured_unit = (theme.ui_body(12.0).measure(&mut text, "rpm").0 + theme.geometry.text_field.padding_x).max(28.0);
+            assert_eq!(widget.regions.value, RectF::new(0.0, 0.0, 134.0 - measured_unit, 26.0));
+            assert_eq!(widget.regions.unit, RectF::new(134.0 - measured_unit, 0.0, measured_unit, 26.0));
+            assert_eq!(widget.regions.increment, RectF::new(134.0, 0.0, 16.0, 13.0));
+            assert_eq!(widget.regions.hit_region(120.0, 13.0), None);
+            let fragment = harness.local_fragment(owner).unwrap();
+            let (unit, clip) = unit_text(&fragment).expect("actual clipped unit run");
+            assert_eq!(clip, widget.regions.unit);
+            assert_eq!(unit.font_size, 12.0);
+            assert_eq!(unit.color, theme.colors.typography.muted.into());
+            let metrics = theme.ui_body(12.0).metrics(&mut text);
+            let numeric = theme.ui_value(13.0).metrics(&mut text);
+            let baseline = compute_control_text_baseline_y(26.0, numeric.ascent, numeric.descent, theme.typography.baseline_offset);
+            assert!((unit.position.y + metrics.ascent - baseline).abs() < 0.001);
+
+            for (width, expected_unit) in [(80.0, 16.0), (34.0, 0.0), (12.0, 0.0)] {
+                tree.mark_layout_dirty(spin);
+                harness.frame(&mut tree, spin, Constraints::tight(Size::new(width, 26.0)), &theme, &mut text, &icons);
+                let widget = tree.node(spin).unwrap().widget().as_any().downcast_ref::<SpinBox>().unwrap();
+                assert_eq!(widget.regions.control.width, width);
+                assert_eq!(widget.regions.unit.width, expected_unit);
+                assert_eq!(widget.regions.unit.right(), widget.regions.increment.x);
+                assert_eq!(widget.regions.value.right(), widget.regions.unit.x);
+                assert!(widget.regions.value.width >= (width - 16.0).min(48.0));
+            }
+
+            let mut tree = WidgetTree::new();
+            let spin = tree.create_root(Box::new(SpinBox::new().with_value(1450).with_unit("rpm").with_label("Speed")), None, 0);
+            harness.frame(&mut tree, spin, Constraints::tight(Size::new(150.0, 26.0)), &theme, &mut text, &icons);
+            let label_extent = theme.ui_body(theme.typography.font_size).measure(&mut text, "Speed").0 + theme.geometry.spin_box.label_gap;
+            let widget = tree.node(spin).unwrap().widget().as_any().downcast_ref::<SpinBox>().unwrap();
+            assert!((widget.regions.control.width + label_extent - 150.0).abs() < 0.001);
+            assert_eq!(widget.regions.hit_region(widget.regions.control.right() + 1.0, 13.0), None);
+
+            for unit in [Some("rpm"), None] {
+                let mut widget = SpinBox::new().with_value(1450).with_unit("rpm");
+                if unit.is_none() {
+                    widget = widget.with_unit("");
+                }
+                let mut tree = WidgetTree::new();
+                let spin = tree.create_root(Box::new(widget), None, 0);
+                harness.frame(&mut tree, spin, Constraints::loose(Size::new(300.0, 26.0)), &theme, &mut text, &icons);
+                let widget = tree.node(spin).unwrap().widget().as_any().downcast_ref::<SpinBox>().unwrap();
+                assert_eq!(widget.regions.control.width, if unit.is_some() { 64.0 + measured_unit } else { 64.0 });
+            }
+        }
+    }
+
+    #[test]
+    fn spin_box_unit_alternatives_keep_split_steps_and_disabled_ink() {
+        use crate::core::theme::DensityMode;
+        let mut explicit = Theme::dark();
+        explicit.geometry.spin_box.button_width = 18.0;
+        let icons = crate::core::icons::builtin_registry();
+        let mut text = FontManagerTextEngine::new();
+        for theme in [
+            Theme::dark_with_density(DensityMode::Intermediate30),
+            Theme::light_with_density(DensityMode::Intermediate30),
+            explicit,
+        ] {
+            let mut widget = SpinBox::new().with_value(1450).with_unit("rpm");
+            widget.set_disabled(true);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(widget), None, 0);
+            let owner = tree.widget_id_for_node(root).unwrap();
+            let mut harness = RetainedSceneTestHarness::new();
+            harness.frame(&mut tree, root, Constraints::tight(Size::new(150.0, 30.0)), &theme, &mut text, &icons);
+            let widget = tree.node(root).unwrap().widget().as_any().downcast_ref::<SpinBox>().unwrap();
+            assert!(!widget.regions.trailing_stepper);
+            assert_eq!(widget.regions.decrement.x, 0.0);
+            assert_eq!(widget.regions.decrement.width, theme.geometry.spin_box.button_width);
+            assert_eq!(widget.regions.increment.width, theme.geometry.spin_box.button_width);
+            assert_eq!(widget.regions.increment.right(), 150.0);
+            assert_eq!(widget.regions.value.right(), widget.regions.unit.x);
+            assert_eq!(widget.regions.unit.right(), widget.regions.increment.x);
+            assert_eq!(widget.regions.hit_region(widget.regions.unit.center().x, 15.0), None);
+            let fragment = harness.local_fragment(owner).unwrap();
+            assert!(
+                fragment
+                    .iter()
+                    .any(|node| matches!(node, SceneNode::Clip(clip) if clip.children.iter().any(|child|
+                        matches!(child, SceneNode::Text(run) if run.text == "rpm" && run.color == theme.disabled_control_ink().into())
+                    )))
+            );
+        }
+    }
+
+    #[test]
+    fn spin_box_unit_routed_steps_and_retained_editor_keep_independent_content() {
+        use crate::{
+            core::{
+                app::{
+                    AppConfig, AppContext, AppRoot,
+                    app_root_overlay_input_tests::{RecordingInputScreen, dispatch_physical_raw},
+                },
+                event::{Modifiers, PointerDevice, RawButtonState, RawInputEvent, UiInteractionPolicy, WindowId},
+                event_router::EventRouter,
+                input_fusion::InputFusion,
+            },
+            runtime::actions::ActionId,
+            widgets::{screen_host::ScreenHost, text_field::TextField},
+        };
+        use std::{cell::RefCell, rc::Rc};
+        for theme in [Theme::dark(), Theme::light()] {
+            let changes = Rc::new(RefCell::new(Vec::new()));
+            let output = changes.clone();
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(
+                    SpinBox::new()
+                        .with_value(1450)
+                        .with_unit("rpm")
+                        .on_value_changed(move |v| output.borrow_mut().push(v)),
+                ),
+                None,
+                0,
+            );
+            let spin = root;
+            let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+            app.push_screen(Box::new(RecordingInputScreen {
+                host:   ScreenHost::new(),
+                events: Rc::new(RefCell::new(Vec::new())),
+            }));
+            let mut domains = AppConfig::default()
+                .with_ui_interaction_policy(UiInteractionPolicy::NavigationAndCapture)
+                .interaction_domains();
+            let mut router = EventRouter::new();
+            let mut fusion = InputFusion::new();
+            let mut text = FontManagerTextEngine::new();
+            let mut harness = RetainedSceneTestHarness::new();
+            let icons = crate::core::icons::builtin_registry();
+            harness.frame_with_appearance(&mut tree, root, Constraints::tight(Size::new(150.0, 26.0)), &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            macro_rules! raw {
+                ($event:expr) => {
+                    dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(), &mut fusion, &mut text, $event)
+                };
+            }
+            for down in [true, false] {
+                raw!(RawInputEvent::PointerButton {
+                    window_id: WindowId::PRIMARY,
+                    time:      std::time::Instant::now(),
+                    device:    PointerDevice::Mouse,
+                    button:    PointerButton::Primary,
+                    state:     if down { RawButtonState::Pressed } else { RawButtonState::Released },
+                    position:  Point::new(142.0, 6.0),
+                });
+                assert_eq!(&*changes.borrow(), &[1451]);
+            }
+            for down in [true, false] {
+                raw!(RawInputEvent::PointerButton {
+                    window_id: WindowId::PRIMARY,
+                    time:      std::time::Instant::now(),
+                    device:    PointerDevice::Mouse,
+                    button:    PointerButton::Primary,
+                    state:     if down { RawButtonState::Pressed } else { RawButtonState::Released },
+                    position:  Point::new(120.0, 13.0),
+                });
+            }
+            assert_eq!(&*changes.borrow(), &[1451], "unit presses perform no numeric action");
+            assert!(router.handle_engine_action(&mut tree, ActionId::FOCUS_NEXT, Some(root), domains.primary_state_mut(), &mut text, None));
+            assert!(router.handle_engine_action(&mut tree, ActionId::ENTER_WIDGET, Some(root), domains.primary_state_mut(), &mut text, None));
+            raw!(RawInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time:      std::time::Instant::now(),
+                text:      "-".into(),
+                modifiers: Modifiers::default(),
+            });
+            let owner = tree.widget_id_for_node(spin).unwrap();
+            let editor = tree.composite_child(&tree.composite_editor_id(owner).unwrap()).unwrap();
+            let identity = tree.widget_id_for_node(editor);
+            for palette in [Theme::light(), Theme::dark()] {
+                tree.mark_layout_dirty(spin);
+                harness.frame_with_appearance(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(150.0, 26.0)),
+                    &palette,
+                    &mut text,
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                );
+                assert_eq!(tree.widget_id_for_node(editor), identity);
+                assert_eq!(tree.node(editor).unwrap().widget().as_any().downcast_ref::<TextField>().unwrap().text(), "-");
+                let widget = tree.node(spin).unwrap().widget().as_any().downcast_ref::<SpinBox>().unwrap();
+                assert_eq!(widget.value(), 1451);
+                assert!(tree.get_rect(editor).unwrap().right() <= widget.regions.unit.x);
+            }
+            assert_eq!(&*changes.borrow(), &[1451]);
+        }
+    }
+
+    #[test]
     fn spin_box_stock_stepper_respects_narrow_and_explicit_allocations() {
         fn arrow_bounds(nodes: &[SceneNode], out: &mut Vec<RectF>) {
             for node in nodes {
@@ -1618,9 +1916,13 @@ mod tests {
             assert!(regions.control.width <= bounds.width && regions.control.height <= bounds.height);
             let fragment = harness.local_fragment(owner).unwrap();
             if std::ptr::eq(theme, &recolored) {
-                assert!(fragment.iter().any(|node| matches!(node, SceneNode::Clip(clip) if clip.children.iter().any(|node| matches!(
-                    node, SceneNode::Rect(face) if face.z_index == LAYER_CONTENT + 4 && face.color == recolored.colors.controls.background.into()
-                )))));
+                assert!(
+                    fragment
+                        .iter()
+                        .any(|node| matches!(node, SceneNode::Clip(clip) if clip.children.iter().any(|node| matches!(
+                            node, SceneNode::Rect(face) if face.z_index == LAYER_CONTENT + 4 && face.color == recolored.colors.controls.background.into()
+                        ))))
+                );
             }
             let mut arrows = Vec::new();
             arrow_bounds(&fragment, &mut arrows);
@@ -1642,7 +1944,7 @@ mod tests {
         let theme = Theme::light();
         let icons = crate::core::icons::builtin_registry();
         let mut text = FontManagerTextEngine::new();
-        let caption_width = text.measure(CAPTION, theme.typography.font_size).0;
+        let caption_width = theme.ui_body(theme.typography.font_size).measure(&mut text, CAPTION).0;
         let padding = 7.0;
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(padding))), None, 0);

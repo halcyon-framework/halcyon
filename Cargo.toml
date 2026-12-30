@@ -1,6 +1,6 @@
 [package]
 name = "halcyon-rs"
-version = "0.308.0-beta"
+version = "0.309.0-beta"
 edition = "2024"
 license = "MIT"
 description = "A retained-mode, GPU-accelerated UI framework for building feature-rich applications in Rust."
@@ -107,6 +107,15 @@ crate-type = ["cdylib"]
 [[example]]
 name = "web_showcase"
 path = "examples/web_showcase.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "control_room"
+path = "examples/control_room/main.rs"
+
+[[example]]
+name = "web_control_room"
+path = "examples/web_control_room.rs"
 crate-type = ["cdylib"]
 
 [[example]]

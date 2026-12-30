@@ -119,8 +119,9 @@ pub(crate) fn hal421_render_witness(theme: Theme, width: f32, height: f32, full_
         let mut paths = Vec::new();
         path_bounds(&fragment, &mut paths);
         let registry = crate::core::icons::builtin_registry();
-        let icon = registry.get(crate::core::icon::IconId::CLOSE).unwrap();
-        let scale = s.f.app.context.theme.geometry.text_field.icon_size / icon.viewbox_width;
+        let size = s.f.app.context.theme.geometry.text_field.icon_size;
+        let icon = registry.get_for_size(crate::core::icon::IconId::CLOSE, size).unwrap();
+        let scale = size / icon.viewbox_width;
         let source = icon.layers[0].path.bounds();
         let actual = paths.iter().find(|bounds| {
             bounds.x > combo_bounds.center().x && bounds.right() < combo_bounds.right()

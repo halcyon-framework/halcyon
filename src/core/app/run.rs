@@ -2318,7 +2318,7 @@ impl App {
                     {
                         let domain_state = interaction_domains.primary_state_mut();
                         event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes, domain_state);
-                        event_router.ensure_focus_within_active_scope(&mut widget_tree, domain_state);
+                        event_router.ensure_focus_within_active_scope_with_text_engine(&mut widget_tree, domain_state, Some(renderer.text_engine_mut()));
                     }
 
                     #[cfg(not(target_arch = "wasm32"))]

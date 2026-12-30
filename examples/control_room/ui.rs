@@ -1,0 +1,832 @@
+//! Shared ordinary controls and checked retained projections for the five sheets.
+
+use halcyon::{
+    core::{
+        appearance::ButtonTone,
+        math::RectF,
+        paragraph::TextAlign,
+        widget_tree::{WidgetHandle, WidgetTree},
+    },
+    model::{
+        default_selection_resolver::DefaultSelectionResolver,
+        selection_resolver::{CommittedValue, OptionId, ResolverHandle},
+    },
+    widgets::{
+        button::Button,
+        checkbox::Checkbox,
+        combo_box::ComboBox,
+        label::{Label, LabelColorRole},
+        segmented_control::{Segment, SegmentedControl},
+        slider::Slider,
+        spin_box::SpinBox,
+        switch::Switch,
+        text_area::TextArea,
+        text_field::TextField,
+    },
+};
+
+use super::{
+    commands::{Actions, Command, click},
+    layout::{Fit, GridBuilder},
+    model::{FieldKey, Group, Model, Rule, Shared, Value},
+};
+
+pub(super) type Projection = Box<dyn FnMut(&mut WidgetTree, &Model)>;
+pub(super) type ChoiceRequest = (WidgetHandle<ComboBox>, halcyon::engines::cell_source::ComboBoxCellEditorSpec);
+pub(super) type ChoiceProjection = Box<dyn Fn(&WidgetTree, &Model) -> Option<ChoiceRequest>>;
+pub(super) type ChoiceSelectionProjection = Box<dyn Fn(&WidgetTree, &Model) -> Option<(WidgetHandle<ComboBox>, OptionId)>>;
+pub(super) type ThemeProjection = Box<dyn FnMut(&mut WidgetTree, &halcyon::core::theme::Theme, &Model)>;
+
+pub(super) fn choice_policy() -> halcyon::core::popup::PopupInteractionPolicy {
+    halcyon::core::popup::PopupInteractionPolicy {
+        width: halcyon::core::popup::PopupWidthPolicy::MatchTrigger,
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Ui {
+    pub projections:          Vec<Projection>,
+    presentations:            Vec<Box<dyn FnMut(&mut WidgetTree)>>,
+    pub menus:                Vec<(halcyon::model::dropdown_menu::SelectionSink, Vec<Command>)>,
+    pub point_form:           Option<super::point_form::PointForm>,
+    pub normal_numeric_leave: bool,
+    pub column_menu:          Option<WidgetHandle<halcyon::widgets::dropdown_menu::DropdownMenu>>,
+    pub columns:              Vec<(halcyon::widgets::tabular_view::column::ColumnId, String)>,
+    pub choices:              Vec<ChoiceProjection>,
+    pub choice_selections:    Vec<ChoiceSelectionProjection>,
+    pub theme:                Vec<ThemeProjection>,
+}
+
+impl Ui {
+    /// Retire the entire competing sample, including its shadow and controls,
+    /// through the ordinary retained page owner while the real menu presents.
+    pub fn menu_specimen<'a>(&mut self, grid: &'a mut GridBuilder<'_>, bounds: RectF, visible: impl Fn(&WidgetTree) -> bool + 'static) -> GridBuilder<'a> {
+        let active = std::rc::Rc::new(std::cell::Cell::new(0));
+        let switcher = grid.add(bounds, Fit::Fill, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()));
+        let root = grid.tree.resolve_widget(&switcher).expect("menu specimen pages");
+        let mut pages = Vec::new();
+        for index in 0..2 {
+            let selected = active.clone();
+            let page = halcyon::core::composition::mount(
+                grid.tree,
+                root,
+                halcyon::core::composition::widget(super::layout::Slot::new().with_focus_visibility(move || selected.get() == index)).capture(),
+            )
+            .expect("retained menu specimen page");
+            pages.push(grid.tree.resolve_widget(&page).expect("menu specimen page identity"));
+        }
+        GridBuilder::new(grid.tree, pages[1], bounds.width, bounds.height, super::layout::Surface::None).finish();
+
+        self.presentations.push(Box::new(move |tree| {
+            let next = usize::from(visible(tree));
+            if active.replace(next) != next {
+                tree.update_widget(&switcher, |_, effects| effects.invalidate_layout())
+                    .expect("menu presentation settlement");
+            }
+        }));
+        GridBuilder::new(grid.tree, pages[0], bounds.width, bounds.height, super::layout::Surface::None).with_offset(-bounds.x, -bounds.y)
+    }
+
+    pub fn observe_presentations(&mut self, tree: &mut WidgetTree) {
+        for observe in &mut self.presentations {
+            observe(tree);
+        }
+    }
+
+    pub fn tabs(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, key: FieldKey, count: usize) -> Vec<halcyon::core::widget_tree::NodeId> {
+        let active = std::rc::Rc::new(std::cell::Cell::new(0));
+        let handle = grid.add(bounds, Fit::Fill, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()));
+        let root = grid.tree.resolve_widget(&handle).expect("retained tab content");
+        let mut pages = Vec::new();
+        for index in 0..count {
+            let selected = active.clone();
+            let page = halcyon::core::composition::mount(
+                grid.tree,
+                root,
+                halcyon::core::composition::widget(super::layout::Slot::new().with_focus_visibility(move || selected.get() == index)).capture(),
+            )
+            .expect("tab content root");
+            pages.push(grid.tree.resolve_widget(&page).expect("tab page identity"));
+        }
+
+        self.projections.push(Box::new(move |tree, model| {
+            let next = model.fields[&key].value.choice();
+            if active.get() != next {
+                active.set(next);
+                tree.update_widget(&handle, |_, effects| effects.invalidate_layout())
+                    .expect("retained tab choice");
+            }
+        }));
+        pages
+    }
+
+    pub fn project(&mut self, tree: &mut WidgetTree, model: &Model) {
+        for project in &mut self.projections {
+            project(tree, model);
+        }
+
+        if let Some(form) = self.point_form.as_mut() {
+            form.project(tree, model);
+        }
+    }
+
+    pub fn choice_requests(&self, tree: &WidgetTree, model: &Model) -> Vec<ChoiceRequest> {
+        let mut requests: Vec<_> = self.choices.iter().filter_map(|project| project(tree, model)).collect();
+        if let Some(form) = &self.point_form {
+            requests.extend(form.choice_requests(tree, model));
+        }
+
+        requests
+    }
+
+    pub fn choice_selection_requests(&self, tree: &WidgetTree, model: &Model) -> Vec<(WidgetHandle<ComboBox>, OptionId)> {
+        self.choice_selections.iter().filter_map(|project| project(tree, model)).collect()
+    }
+
+    pub fn project_theme(&mut self, tree: &mut WidgetTree, theme: &halcyon::core::theme::Theme, model: &Model) {
+        for project in &mut self.theme {
+            project(tree, theme, model);
+        }
+
+        if let Some(form) = self.point_form.as_mut() {
+            form.project_theme(tree, theme, model);
+        }
+    }
+
+    pub fn take_menu_commands(&mut self) -> Vec<Command> {
+        self.menus
+            .iter()
+            .filter_map(|(sink, actions)| sink.take().and_then(|id| id.checked_sub(1)).and_then(|id| actions.get(id as usize)).cloned())
+            .collect()
+    }
+
+    pub fn dynamic(&mut self, handle: WidgetHandle<Label>, text: impl Fn(&Model) -> String + 'static) {
+        self.projections.push(Box::new(move |tree, model| {
+            tree.set_label_text(&handle, text(model)).expect("the current sheet retains this label");
+        }));
+    }
+}
+
+pub(super) fn rect(x: f32, y: f32, width: f32, height: f32) -> RectF {
+    RectF::new(x, y, width, height)
+}
+
+pub(super) fn label(grid: &mut GridBuilder<'_>, bounds: RectF, text: impl Into<String>) -> WidgetHandle<Label> {
+    grid.add(bounds, Fit::Center, Label::new(text))
+}
+
+pub(super) fn muted(grid: &mut GridBuilder<'_>, bounds: RectF, text: impl Into<String>) -> WidgetHandle<Label> {
+    grid.add(bounds, Fit::Center, Label::new(text).with_size(12.0).with_color_role(LabelColorRole::Secondary))
+}
+
+pub(super) fn caption(grid: &mut GridBuilder<'_>, bounds: RectF, text: impl Into<String>) -> WidgetHandle<Label> {
+    grid.add(bounds, Fit::Caption, Label::new(text).with_size(CAPTION_SIZE).with_color_role(LabelColorRole::Secondary))
+}
+
+pub(super) const CAPTION_SIZE: f32 = 12.0;
+
+pub(super) fn header(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str, subtitle: &str) -> WidgetHandle<Label> {
+    header_with_title_width(grid, y, width, text, subtitle, width)
+}
+
+struct HeaderContents {
+    id:          halcyon::utils::id::WidgetInternalId,
+    title_limit: f32,
+    size:        halcyon::core::math::Size,
+}
+
+impl halcyon::core::widget::WidgetDowncast for HeaderContents {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl halcyon::core::widget::Widget for HeaderContents {
+    fn id(&self) -> halcyon::utils::id::WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn paint(&self, _: &mut halcyon::core::widget::PaintContext, _: RectF, _: &[halcyon::core::widget_tree::NodeId]) {}
+    fn layout(
+        &mut self,
+        cx: &mut halcyon::core::widget::LayoutContext,
+        constraints: halcyon::core::layout::Constraints,
+        children: &[halcyon::core::widget_tree::NodeId],
+    ) -> halcyon::core::layout::LayoutResult {
+        use halcyon::core::{
+            layout::{Constraints, LayoutResult},
+            math::Size,
+        };
+        assert!(children.len() == 2 || children.len() == 3);
+        let size = constraints.constrain(Size::new(constraints.max_width, 30.0));
+        self.size = size;
+        let content_width = (size.width - if children.len() == 3 { 50.0 } else { 0.0 }).max(0.0);
+        let title = cx.layout_child(children[0], Constraints::new(0.0, self.title_limit.min(content_width), 0.0, size.height));
+        cx.set_child_rect(children[0], rect(0.0, 0.0, title.width, size.height));
+        // Keep the descriptor outside the complete measured Panel allocation,
+        // including its trailing inset and resident clip.
+        let start = title.width + 4.0;
+        let available = (content_width - start - 12.0).max(0.0);
+        let subtitle = cx.layout_child(children[1], Constraints::new(available, available, 0.0, size.height));
+        cx.set_child_rect(children[1], rect(start, (size.height - subtitle.height) * 0.5, available, subtitle.height));
+        if children.len() == 3 {
+            let extent = 26.0_f32.min(size.width).min(size.height);
+            cx.layout_child(children[2], Constraints::tight(Size::new(extent, extent)));
+            cx.set_child_rect(children[2], rect((size.width - 12.0 - extent).max(0.0), (size.height - extent) * 0.5, extent, extent));
+        }
+        LayoutResult::fit(size)
+    }
+
+    fn clip_bounds(&self) -> Option<RectF> {
+        Some(rect(0.0, 0.0, self.size.width, self.size.height))
+    }
+}
+
+pub(super) fn header_with_title_width(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str, subtitle: &str, title_width: f32) -> WidgetHandle<Label> {
+    header_contents(grid, y, width, text, subtitle, title_width, None)
+}
+
+pub(super) fn header_with_button(grid: &mut GridBuilder<'_>, width: f32, text: &str, button: Button) {
+    header_contents(grid, 0.0, width, text, "", width, Some(button));
+}
+
+fn header_contents(
+    grid: &mut GridBuilder<'_>,
+    y: f32,
+    width: f32,
+    text: &str,
+    subtitle: &str,
+    title_width: f32,
+    button: Option<Button>,
+) -> WidgetHandle<Label> {
+    let parent = grid.reserve(rect(0.0, y, width, 30.0), Fit::Fill);
+    let mut band = GridBuilder::new(grid.tree, parent, width, 30.0, super::layout::Surface::Header);
+    // The title's actual Panel allocation ends before the header's live commands.
+    // Its empty content Flex must not cover those sibling hit targets.
+    let flow = band.add(
+        rect(0.0, 0.0, width, 29.0),
+        Fit::Fill,
+        HeaderContents {
+            id:          halcyon::utils::id::WidgetInternalId::new(),
+            title_limit: title_width,
+            size:        halcyon::core::math::Size::zero(),
+        },
+    );
+    let panel_slot = band.tree.resolve_widget(&flow).expect("measured header contents");
+    let (panel, ()) = halcyon::core::composition::mount(
+        band.tree,
+        panel_slot,
+        halcyon::core::composition::panel(halcyon::core::composition::widget(halcyon::widgets::flex::Flex::column()))
+            .with_padding(halcyon::core::layout::Padding::all(0.0))
+            .with_border(halcyon::core::paint::Color::TRANSPARENT, 0.0)
+            .with_flex(halcyon::core::layout::FlexParams::flexible(1.0)),
+    )
+    .expect("ordinary titled header Panel");
+    band.tree
+        .update_widget(&panel, |panel, effects| {
+            panel.title = Some(text.to_owned());
+            effects.invalidate_layout();
+        })
+        .expect("stock pane title role");
+    let descriptor = halcyon::core::composition::mount(
+        band.tree,
+        panel_slot,
+        halcyon::core::composition::widget(Label::new(subtitle).with_size(12.0).with_color_role(LabelColorRole::Secondary)).capture(),
+    )
+    .expect("measured pane descriptor");
+    if let Some(button) = button {
+        halcyon::core::composition::mount(band.tree, panel_slot, halcyon::core::composition::widget(button)).expect("measured heading command");
+    }
+    band.seam(0.0, 29.0, width, 1.0);
+    band.finish();
+    descriptor
+}
+
+pub(super) fn band(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str) {
+    grid.add(rect(0.0, y, width, 24.0), Fit::Fill, halcyon::widgets::SectionBandHeader::new(text));
+}
+
+pub(super) fn rule(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str) {
+    grid.add(rect(12.0, y, width - 24.0, 18.0), Fit::Fill, halcyon::widgets::section_header::SectionHeader::new(text));
+}
+
+pub(super) fn button(grid: &mut GridBuilder<'_>, bounds: RectF, text: &str, actions: &Actions, command: Command) -> WidgetHandle<Button> {
+    grid.add(bounds, Fit::Action, Button::with_text(text).on_click(click(actions, command)))
+}
+
+pub(super) fn tone(grid: &mut GridBuilder<'_>, bounds: RectF, text: &str, appearance: ButtonTone, actions: &Actions, command: Command) {
+    grid.add(bounds, Fit::Action, Button::with_text(text).with_tone(appearance).on_click(click(actions, command)));
+}
+
+pub(super) fn icon_button(grid: &mut GridBuilder<'_>, bounds: RectF, icon: super::icons::CommandIcon, name: &str, actions: &Actions, command: Command) {
+    use halcyon::core::composition::{button, mount, widget};
+    let host = grid.add(bounds, Fit::Compact, halcyon::widgets::tooltip_host::TooltipHost::new(name));
+    let parent = grid.tree.resolve_widget(&host).expect("command tooltip");
+    let caption =
+        mount(grid.tree, parent, button(widget(super::icons::Caption::new(icon)).capture()).on_click(click(actions, command))).expect("ordinary icon Button");
+    let caption = grid.tree.resolve_widget(&caption).expect("command symbol identity");
+    let button = grid
+        .tree
+        .widget_handle::<Button>(grid.tree.parent(caption).expect("command Button host"))
+        .expect("command Button type");
+    grid.tree
+        .update_widget(&button, |button, effects| {
+            // A 26px square reserves the real 16px symbol instead of applying the
+            // ordinary 12px text-caption inset on both sides.
+            button.padding = Some(halcyon::core::layout::Padding::all(5.0));
+            effects.invalidate_layout();
+        })
+        .expect("command symbol allocation");
+}
+
+pub(super) fn toolbar<C: halcyon::core::composition::Children>(grid: &mut GridBuilder<'_>, bounds: RectF, children: C) -> C::Output {
+    let parent = grid.reserve(bounds, Fit::Fill);
+    halcyon::core::composition::mount(
+        grid.tree,
+        parent,
+        halcyon::core::composition::toolbar(
+            halcyon::widgets::toolbar::Toolbar::new().with_padding(halcyon::core::layout::EdgeInsets {
+                left:   12.0,
+                right:  12.0,
+                top:    5.0,
+                bottom: 5.0,
+            }),
+            children,
+        )
+        .with_flex(halcyon::core::layout::FlexParams::flexible(1.0)),
+    )
+    .expect("ordinary toolbar assembly")
+}
+
+pub(super) struct Fields<'a> {
+    pub shared:  &'a Shared,
+    pub actions: &'a Actions,
+    pub ui:      &'a mut Ui,
+    pub group:   Group,
+}
+
+impl Fields<'_> {
+    pub fn unit_number(
+        &mut self,
+        grid: &mut GridBuilder<'_>,
+        bounds: RectF,
+        name: &'static str,
+        initial: f64,
+        min: f64,
+        max: f64,
+        decimals: usize,
+        prefix: &str,
+        unit: &str,
+    ) -> WidgetHandle<TextField> {
+        self.unit_number_parts(grid, bounds, name, initial, min, max, decimals, prefix, unit).0
+    }
+
+    pub fn unit_number_parts(
+        &mut self,
+        grid: &mut GridBuilder<'_>,
+        bounds: RectF,
+        name: &'static str,
+        initial: f64,
+        min: f64,
+        max: f64,
+        decimals: usize,
+        prefix: &str,
+        unit: &str,
+    ) -> (WidgetHandle<TextField>, WidgetHandle<Label>) {
+        use halcyon::core::composition::{mount, widget};
+        let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
+        let value = self.shared.lock().expect("joined input model").fields[&key].raw.clone();
+        let sender = self.actions.clone();
+        let mut field = TextField::new()
+            .with_text(value)
+            .with_text_align(TextAlign::Right)
+            .with_max_len(Some(16384))
+            .with_input_surface_appearance(super::presentation::transparent_input());
+        field.set_on_change(move |text| sender(Command::Text(key, text.to_owned())));
+
+        // One shell owns the measured prefix/editor/unit allocation. The three
+        // ordinary children stay together when the value or palette changes.
+        let shell = grid.add(bounds, Fit::Control, super::presentation::UnitParts::new(bounds.width, bounds.height));
+        let parent = grid.tree.resolve_widget(&shell).expect("joined field root");
+        let handle = mount(grid.tree, parent, widget(field).capture()).expect("joined real editor");
+        mount(grid.tree, parent, widget(Label::new(prefix).with_size(12.0).with_color_role(LabelColorRole::Secondary))).expect("axis prefix");
+        let unit =
+            mount(grid.tree, parent, widget(Label::new(unit).with_size(12.0).with_color_role(LabelColorRole::Secondary)).capture()).expect("numeric unit");
+
+        let retained = handle.clone();
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.set_text_field_text(&retained, &model.fields[&key].raw).expect("retained joined editor");
+        }));
+
+        (handle, unit)
+    }
+
+    pub fn radios(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
+        use halcyon::widgets::{
+            radio_group::RadioId,
+            radio_group_widget::{RadioGroup, RadioGroupId},
+        };
+        let key = self.register(name, Value::Choice(initial), Rule::Choice(options.len()));
+        let width = bounds.width / options.len() as f32;
+        for (index, caption) in options.iter().enumerate() {
+            let id = RadioId(index as u32);
+            let sender = self.actions.clone();
+            let mut radio = RadioGroup::with_labeled_options(RadioGroupId(index as u32), &[(id, *caption)]).on_selection_changed(move |_, selected| {
+                if selected.is_some() {
+                    sender(Command::Value(key, Value::Choice(index)));
+                }
+            });
+            radio.set_selected((self.shared.lock().expect("radio choice").fields[&key].value.choice() == index).then_some(id));
+            let handle = grid.add(rect(bounds.x + index as f32 * width, bounds.y, width, bounds.height), Fit::Control, radio);
+            self.ui.projections.push(Box::new(move |tree, model| {
+                tree.update_widget(&handle, |radio, effects| {
+                    let selected = (model.fields[&key].value.choice() == index).then_some(id);
+                    if radio.selected() != selected {
+                        radio.set_selected(selected);
+                        effects.invalidate_paint();
+                    }
+                })
+                .expect("retained radio choice");
+            }));
+        }
+    }
+
+    pub fn recipients(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF) {
+        use halcyon::widgets::tag_input::{TagEntry, TagInput, TagItem};
+        let options = ["Operator 1", "Shift lead", "Maintenance"];
+        let key = self.register("choice.recipients", Value::Text("Operator 1,Shift lead".into()), Rule::Text { required: false });
+        let ids = move |raw: &str| {
+            options
+                .iter()
+                .enumerate()
+                .filter_map(|(i, label)| raw.split(',').any(|value| value.trim() == *label).then_some(i as u64))
+                .collect::<Vec<_>>()
+        };
+        let selected = ids(&self.shared.lock().expect("recipients").fields[&key].raw);
+        let sender = self.actions.clone();
+        let control = TagInput::new()
+            .with_items(
+                options
+                    .iter()
+                    .enumerate()
+                    .map(|(i, text)| TagItem {
+                        id:      i as u64,
+                        label:   (*text).into(),
+                        group:   None,
+                        enabled: true,
+                    })
+                    .collect(),
+            )
+            .with_selection(&selected)
+            .on_change(move |entries| {
+                let labels = entries
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        TagEntry::Item(id) => options.get(*id as usize).copied(),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                sender(Command::Text(key, labels.join(",")));
+            });
+        let handle = grid.add(bounds, Fit::Control, control);
+        self.ui.projections.push(Box::new(move |tree, model| {
+            let selected = ids(&model.fields[&key].raw);
+            tree.update_widget(&handle, |tags, effects| {
+                tags.set_selection(&selected, effects);
+            })
+            .expect("retained recipient chips");
+        }));
+    }
+
+    pub fn stacked_text(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, caption: &str, name: &'static str, initial: &str) {
+        use halcyon::core::composition::{form_field, mount, widget};
+        let key = self.register(name, Value::Text(initial.into()), Rule::Text { required: false });
+        let mut input = TextField::new()
+            .with_text(&self.shared.lock().expect("stacked field").fields[&key].raw)
+            .with_max_len(Some(16384));
+        let sender = self.actions.clone();
+        input.set_on_change(move |text| sender(Command::Text(key, text.into())));
+        let parent = grid.reserve(bounds, Fit::Fill);
+        let input = mount(grid.tree, parent, form_field(caption, widget(input).capture())).expect("ordinary stacked form field");
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.set_text_field_text(&input, &model.fields[&key].raw).expect("retained stacked input");
+        }));
+    }
+
+    pub fn session_segments(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
+        let group = self.group;
+        self.group = Group::Session;
+        self.segments(grid, bounds, name, options, initial);
+        self.group = group;
+    }
+
+    fn register(&self, name: &'static str, initial: Value, rule: Rule) -> FieldKey {
+        let key = FieldKey(name);
+        self.shared.lock().expect("UI model owner").register(key, self.group, initial, rule);
+        key
+    }
+
+    pub fn text(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: &str, required: bool) -> WidgetHandle<TextField> {
+        let key = self.register(name, Value::Text(initial.into()), Rule::Text { required });
+        self.text_control(grid, bounds, key, false, Fit::Control)
+    }
+
+    pub fn number(
+        &mut self,
+        grid: &mut GridBuilder<'_>,
+        bounds: RectF,
+        name: &'static str,
+        initial: f64,
+        min: f64,
+        max: f64,
+        decimals: usize,
+    ) -> WidgetHandle<TextField> {
+        let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
+        self.text_control(grid, bounds, key, true, Fit::Control)
+    }
+
+    pub fn row_number(
+        &mut self,
+        grid: &mut GridBuilder<'_>,
+        bounds: RectF,
+        name: &'static str,
+        initial: f64,
+        min: f64,
+        max: f64,
+        decimals: usize,
+    ) -> WidgetHandle<TextField> {
+        let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
+        self.text_control(grid, bounds, key, true, Fit::Fill)
+    }
+
+    fn text_control(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, key: FieldKey, numeric: bool, fit: Fit) -> WidgetHandle<TextField> {
+        let text = self.shared.lock().expect("UI model owner").fields[&key].raw.clone();
+        let actions = self.actions.clone();
+        let mut input = TextField::new().with_text(text).with_max_len(Some(16384));
+        if numeric {
+            input = input.with_text_align(TextAlign::Right);
+        }
+
+        input.set_on_change(move |text| actions(Command::Text(key, text.to_owned())));
+        let handle = grid.add(bounds, fit, input);
+        let retained = handle.clone();
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.set_text_field_text(&retained, &model.fields[&key].raw).expect("retained field");
+        }));
+        handle
+    }
+
+    pub fn area(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: &str) {
+        let key = self.register(name, Value::Text(initial.into()), Rule::Text { required: false });
+        let text = self.shared.lock().expect("UI model owner").fields[&key].raw.clone();
+        let actions = self.actions.clone();
+        let mut area = TextArea::new().with_text(text).with_fixed_height(bounds.height);
+        area.set_on_change(move |text| actions(Command::Text(key, text.to_owned())));
+        let handle = grid.add(bounds, Fit::Fill, area);
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.update_widget(&handle, |area, effects| area.replace_text(&model.fields[&key].raw, effects))
+                .expect("retained multiline field");
+        }));
+    }
+
+    pub fn check(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool) {
+        self.check_control(grid, bounds, name, caption, initial, Fit::Control);
+    }
+
+    pub fn row_check(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: bool) {
+        self.check_control(grid, bounds, name, "", initial, Fit::Fill);
+    }
+
+    fn check_control(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool, fit: Fit) {
+        let key = self.register(name, Value::Flag(initial), Rule::Flag);
+        let value = self.shared.lock().expect("UI model owner").fields[&key].value.flag();
+        let actions = self.actions.clone();
+        let handle = grid.add(
+            bounds,
+            fit,
+            Checkbox::checked(value)
+                .with_label(caption)
+                .on_toggle_changed(move |value| actions(Command::Value(key, Value::Flag(value)))),
+        );
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.update_widget(&handle, |widget, effects| {
+                let value = model.fields[&key].value.flag();
+                if widget.is_checked() != value {
+                    widget.set_checked(value);
+                    effects.invalidate_paint();
+                }
+            })
+            .expect("retained checkbox");
+        }));
+    }
+
+    pub fn switch(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool) {
+        // These switches are immediate session choices (sync, notifications and
+        // unlock), rather than values in an Apply/Revert transaction.
+        let key = FieldKey(name);
+        self.shared
+            .lock()
+            .expect("UI model owner")
+            .register(key, Group::Session, Value::Flag(initial), Rule::Flag);
+        let value = self.shared.lock().expect("UI model owner").fields[&key].value.flag();
+        let actions = self.actions.clone();
+        grid.add(
+            bounds,
+            Fit::Control,
+            Switch::on(value)
+                .with_label(caption)
+                .on_toggle_changed(move |value| actions(Command::Value(key, Value::Flag(value)))),
+        );
+    }
+
+    pub fn choice(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) -> WidgetHandle<ComboBox> {
+        let key = self.register(name, Value::Choice(initial), Rule::Choice(options.len()));
+        let selected = self.shared.lock().expect("UI model owner").fields[&key].value.choice();
+        let mut combo = ComboBox::new(ResolverHandle::new(DefaultSelectionResolver::strict())).with_interaction_policy(choice_policy());
+        let entries: Vec<_> = options
+            .iter()
+            .enumerate()
+            .map(|(index, text)| (OptionId::from_raw(index as u64), *text))
+            .collect();
+        combo.set_options(&entries);
+        combo.set_text_input_enabled(false);
+        combo
+            .set_display_selection(Some(OptionId::from_raw(selected as u64)), options[selected].to_owned())
+            .expect("the selected option belongs to this fixed choice");
+        let actions = self.actions.clone();
+        combo.set_on_committed(move |value| {
+            if let CommittedValue::ExistingOption(id) = value {
+                actions(Command::Value(key, Value::Choice(id.raw() as usize)));
+            }
+        });
+        let handle = grid.add(bounds, Fit::Choice, combo);
+        let control = handle.clone();
+        let options: Vec<_> = options.iter().map(|text| (*text).to_owned()).collect();
+        self.ui.choices.push(Box::new(move |tree, model| {
+            let selected = model.fields[&key].value.choice();
+            let caption = &options[selected];
+            let changed = tree
+                .read_widget(&handle, |combo| combo.input_text() != caption)
+                .expect("retained choice identity");
+            changed.then(|| {
+                (
+                    handle.clone(),
+                    halcyon::engines::cell_source::ComboBoxCellEditorSpec {
+                        current_value: caption.clone(),
+                        options:       options.iter().map(|label| (label.clone(), label.clone())).collect(),
+                    },
+                )
+            })
+        }));
+        control
+    }
+
+    pub fn menu_choice(
+        &mut self,
+        grid: &mut GridBuilder<'_>,
+        bounds: RectF,
+        name: &'static str,
+        rows: &[halcyon::widgets::combo_box::ChoiceMenuRow<'_>],
+        initial: OptionId,
+    ) -> WidgetHandle<ComboBox> {
+        use halcyon::widgets::combo_box::ChoiceMenuRow;
+        let offered: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                ChoiceMenuRow::Item { id, label, .. } => Some((*id, (*label).to_owned())),
+                _ => None,
+            })
+            .collect();
+        let key = self.register(name, Value::Choice(initial.raw() as usize), Rule::Choice(offered.len()));
+        let selected = OptionId::from_raw(self.shared.lock().expect("menu value").fields[&key].value.choice() as u64);
+        let caption = offered.iter().find(|(id, _)| *id == selected).expect("authored menu identity").1.clone();
+        let mut combo = ComboBox::new(ResolverHandle::new(DefaultSelectionResolver::strict())).with_interaction_policy(choice_policy());
+        combo.set_text_input_enabled(false);
+        combo.set_menu_projection(rows, 7).expect("authored choice menu");
+        combo.set_display_selection(Some(selected), caption).expect("offered initial menu value");
+        let sender = self.actions.clone();
+        combo.set_on_committed(move |value| {
+            if let CommittedValue::ExistingOption(id) = value {
+                sender(Command::Value(key, Value::Choice(id.raw() as usize)));
+            }
+        });
+        let handle = grid.add(bounds, Fit::Choice, combo);
+        let retained = handle.clone();
+        self.ui.choice_selections.push(Box::new(move |tree, model| {
+            let selected = OptionId::from_raw(model.fields[&key].value.choice() as u64);
+            let caption = &offered.iter().find(|(id, _)| *id == selected).expect("menu value remains offered").1;
+            tree.read_widget(&retained, |combo| combo.selected_option() != Some(selected) || combo.input_text() != caption)
+                .expect("retained menu observation")
+                .then(|| (retained.clone(), selected))
+        }));
+        handle
+    }
+
+    pub fn segments(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
+        let key = self.register(name, Value::Choice(initial), Rule::Choice(options.len()));
+        let selected = self.shared.lock().expect("UI model owner").fields[&key].value.choice();
+        let actions = self.actions.clone();
+        let handle = grid.add(
+            bounds,
+            Fit::Control,
+            SegmentedControl::new(options.iter().map(|text| Segment::new(*text)).collect(), selected)
+                .with_equal_width(true)
+                .with_fill_width(true)
+                .on_change(move |index| actions(Command::Value(key, Value::Choice(index)))),
+        );
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.update_widget(&handle, |widget, effects| {
+                let value = model.fields[&key].value.choice();
+                if widget.selected() != value {
+                    widget.set_selected(value);
+                    effects.invalidate_paint();
+                }
+            })
+            .expect("retained segments");
+        }));
+    }
+
+    pub fn slider(
+        &mut self,
+        grid: &mut GridBuilder<'_>,
+        bounds: RectF,
+        name: &'static str,
+        initial: f64,
+        min: f64,
+        max: f64,
+        decimals: usize,
+    ) -> WidgetHandle<Slider> {
+        let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
+        let value = self.shared.lock().expect("UI model owner").fields[&key].value.number();
+        let actions = self.actions.clone();
+        let handle = grid.add(
+            bounds,
+            Fit::Control,
+            Slider::new(min as f32, max as f32)
+                .with_value(value as f32)
+                .on_value_changed(move |value| actions(Command::Value(key, Value::Number(value as f64)))),
+        );
+        let output = handle.clone();
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.update_widget(&handle, |widget, effects| {
+                let value = model.fields[&key].value.number() as f32;
+                if widget.value() != value {
+                    widget.set_value(value);
+                    effects.invalidate_paint();
+                }
+            })
+            .expect("retained slider");
+        }));
+        output
+    }
+
+    pub fn spin(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: i64, min: i64, max: i64, unit: &str) {
+        let key = self.register(
+            name,
+            Value::Number(initial as f64),
+            Rule::Number {
+                min:      min as f64,
+                max:      max as f64,
+                decimals: 0,
+            },
+        );
+        let value = self.shared.lock().expect("UI model owner").fields[&key].value.number() as i64;
+        let actions = self.actions.clone();
+        let handle = grid.add(
+            bounds,
+            Fit::Control,
+            SpinBox::new()
+                .with_min(min)
+                .with_max(max)
+                .with_value(value)
+                .with_unit(unit)
+                .on_value_changed(move |value| actions(Command::Value(key, Value::Number(value as f64)))),
+        );
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.update_widget(&handle, |widget, effects| {
+                let value = model.fields[&key].value.number() as i64;
+                if widget.value() != value {
+                    widget.set_value(value);
+                    effects.invalidate_paint();
+                }
+            })
+            .expect("retained spin");
+        }));
+    }
+
+    pub fn feedback(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, hint: &str) {
+        let key = FieldKey(name);
+        let hint = hint.to_owned();
+        let handle = muted(grid, bounds, "");
+        self.ui
+            .dynamic(handle, move |model| model.fields[&key].error.clone().unwrap_or_else(|| hint.clone()));
+    }
+}

@@ -335,6 +335,26 @@ pub(crate) fn finish_combo_sync(widget: &mut dyn Widget) -> Result<bool, Composi
     Ok(host.composite_disable_input())
 }
 
+pub(crate) fn combo_selection_caption(widget: &dyn Widget, id: crate::model::selection_resolver::OptionId) -> Result<String, CompositeEditOutcome> {
+    widget
+        .as_any()
+        .downcast_ref::<super::combo_box::ComboBox>()
+        .ok_or(CompositeEditOutcome::Unavailable)?
+        .composite_selection_caption(id)
+}
+
+pub(crate) fn bind_combo_selection(
+    widget: &mut dyn Widget,
+    id: crate::model::selection_resolver::OptionId,
+    reply: &crate::core::composite_text_edit::CompositeEditReply,
+) -> Result<bool, CompositeEditOutcome> {
+    widget
+        .as_any_mut()
+        .downcast_mut::<super::combo_box::ComboBox>()
+        .ok_or(CompositeEditOutcome::Unavailable)?
+        .composite_bind_selection(id, reply)
+}
+
 pub(crate) fn apply_tag_items(widget: &mut dyn Widget, items: Vec<super::tag_input::TagItem>) -> Result<(), CompositeEditOutcome> {
     let host = widget
         .as_any_mut()
