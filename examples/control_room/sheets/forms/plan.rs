@@ -15,8 +15,8 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         ui,
         group: Group::Plan,
     };
-    f.session_segments(&mut frame, rect(0.0, 30.0, 820.0, 28.0), "plan.tab", &["Plan setup", "Beams", "Optimisation", "Evaluation"], 0);
-    let pages = f.ui.tabs(&mut frame, rect(0.0, 58.0, 820.0, 958.0), FieldKey("plan.tab"), 4);
+    let selected = f.tabs(&mut frame, rect(0.0, 30.0, 820.0, 28.0), "plan.tab", &["Plan setup", "Beams", "Optimisation", "Evaluation"], 0, Group::Session);
+    let pages = f.ui.tabs(&mut frame, rect(0.0, 58.0, 820.0, 958.0), FieldKey("plan.tab"), 4, selected);
     // The title strip, pane heading and tabs end at global y=98. Every y below
     // is a global board coordinate; apply that translation exactly once.
     let mut body = GridBuilder::scrolling_child(frame.tree, pages[0], 820.0, 958.0, 820.0, Surface::Pane).with_offset(0.0, -98.0);

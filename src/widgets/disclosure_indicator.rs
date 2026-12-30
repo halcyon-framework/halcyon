@@ -74,3 +74,23 @@ pub fn paint_disclosure_indicator(cx: &mut PaintContext, rect: RectF, expanded: 
         paint_bar(cx, start_x + bar_width + BAR_GAP, y);
     }
 }
+
+/// Paints the passive filled-triangle treatment admitted by HAL-351.
+///
+/// Uses registered structural icon geometry and the theme's small icon extent.
+/// The caller supplies the complete allocation and expansion projection; this
+/// primitive adds no input, focus or expansion owner.
+pub fn paint_disclosure_triangle(cx: &mut PaintContext, rect: RectF, expanded: bool, layer: u32) {
+    use crate::core::icon::IconId;
+
+    let size = cx.theme.geometry.icon.size_small.min(rect.width).min(rect.height).max(0.0);
+    if size <= 0.0 {
+        return;
+    }
+
+    let id = if expanded { IconId::DISCLOSURE_EXPANDED } else { IconId::DISCLOSURE_COLLAPSED };
+    if let Some(definition) = cx.icon_registry.get_for_size(id, size) {
+        cx.scene
+            .push_icon(definition, rect.x + (rect.width - size) * 0.5, rect.y + (rect.height - size) * 0.5, size, cx.theme.colors.icons.primary, layer);
+    }
+}

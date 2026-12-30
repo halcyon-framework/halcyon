@@ -255,7 +255,7 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
     ];
     for &(section, key, captions) in sections {
         let slot = row_slot(properties.tree, root, visible.clone(), specs.len());
-        super::fold::mount_heading(properties.tree, slot, key, section, shared, actions, binding.ui);
+        super::fold::bind(properties.tree, slot, key, section, super::model::Group::Session, true, false, shared, actions, binding.ui);
         specs.push(Row {
             section,
             caption: section,
@@ -396,7 +396,8 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
         let slot = row_slot(properties.tree, root, visible.clone(), specs.len());
         let parent = mount(properties.tree, slot, widget(Flex::column()).capture()).expect("inspector disclosure row");
         let parent = properties.tree.resolve_widget(&parent).expect("inspector disclosure identity");
-        let content = super::fold::mount_section(properties.tree, parent, key, title, false, shared, actions, binding.ui);
+        let content = super::fold::bind(properties.tree, parent, key, title, super::model::Group::Session, false, true, shared, actions, binding.ui)
+            .expect("inspector section content");
         let mut body = GridBuilder::new(properties.tree, content, 380.0, 28.0, Surface::None);
         ui::muted(
             &mut body,
@@ -509,8 +510,11 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
 }
 
 fn row_slot(tree: &mut halcyon::core::widget_tree::WidgetTree, parent: NodeId, visible: Rc<RefCell<Vec<bool>>>, index: usize) -> NodeId {
-    let slot =
-        mount(tree, parent, widget(super::layout::Slot::new().with_focus_visibility(move || visible.borrow().get(index).copied().unwrap_or(true))).capture())
-            .expect("retained Inspector row visibility");
+    let slot = mount(
+        tree,
+        parent,
+        widget(halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || visible.borrow().get(index).copied().unwrap_or(true))).capture(),
+    )
+    .expect("retained Inspector row visibility");
     tree.resolve_widget(&slot).expect("Inspector row slot")
 }

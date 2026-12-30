@@ -213,7 +213,13 @@ fn grouped_form(tree: &WidgetTree) {
         let parent = tree.parent(input).unwrap();
         close(abs(tree, input).right(), abs(tree, parent).right() - 12.0);
         let mut section = parent;
-        while tree.node(section).unwrap().widget().debug_type_name() != "ControlRoomRetainedSection" {
+        while !tree
+            .node(section)
+            .unwrap()
+            .widget()
+            .as_any()
+            .is::<halcyon::widgets::retained_slot::RetainedSlot>()
+        {
             section = tree.parent(section).unwrap();
         }
         close(abs(tree, parent).width, abs(tree, section).width);

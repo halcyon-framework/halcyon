@@ -77,6 +77,8 @@ pub mod radio_group;
 pub mod radio_group_widget;
 pub mod range_slider;
 pub mod readout;
+pub mod retained_slot;
+pub use retained_slot::RetainedSlot;
 pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;

@@ -107,7 +107,9 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     ui::header(grid, 0.0, 888.0, "Master–detail", "");
     let mut master = super::super::pane(grid, rect(0.0, 30.0, 249.0, 522.0), Surface::Well);
     let sender = actions.clone();
-    let mut search = TextField::new().with_placeholder("Find asset");
+    let mut search = TextField::new()
+        .with_placeholder("Find asset")
+        .with_leading_icon(halcyon::core::icon::IconId::SEARCH);
     search.set_on_change(move |text| sender(Command::AssetSearch(text.to_owned())));
     master.add(rect(12.0, 8.0, 225.0, 26.0), Fit::Control, search);
     super::super::super::master::mount_rows(&mut master, shared, actions, ui);

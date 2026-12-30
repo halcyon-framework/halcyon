@@ -21,17 +21,20 @@ use std::cell::Cell;
 use crate::{
     core::{
         animation::{Animation, Easing, TransitionHandle},
-        event::{Event, EventPhase, PointerButton, PointerEventKind},
+        event::{Event, EventPhase},
         layout::{Constraints, LayoutResult},
         math::{RectF, Size, snap_to_physical},
         paint::{Color, LAYER_CONTENT, RoundedCorners},
         text_engine::UiText,
         theme::Theme,
-        widget::{EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget::{
+            DiscreteActivationRetirement, DiscreteActivationState, DiscretePointerTransition, EventContext, FocusIndicatorGeometry, LayoutContext,
+            PaintContext, Widget, WidgetDowncast,
+        },
         widget_tree::NodeId,
     },
     utils::id::WidgetInternalId,
-    widgets::disclosure_indicator::paint_disclosure_indicator,
+    widgets::disclosure_indicator::{paint_disclosure_indicator, paint_disclosure_triangle},
 };
 
 // Existing logical recipe used by this file's layout and paint paths.
@@ -308,12 +311,9 @@ impl SectionMetaHeader {
 /// visibility and any viewport-preservation transaction remain externally owned.
 /// The label is stored verbatim and displayed with ASCII uppercasing.
 ///
-/// Target primary Up inside the whole header requests a toggle without checking
-/// a previous Pressed phase; this path makes no explicit capture-release call.
-/// Keyboard activation arms a visual pulse. While armed, a Target key-up of
-/// Enter, Space or lowercase 'i' consumes it and requests a toggle, without
-/// retaining which original key armed it. Blur clears the arm and fades pressed
-/// progress; mount resets local state, handles, samples and the arm.
+/// A request requires the original qualified pointer or activation-key press
+/// and release under HAL-425B. First exit or cancellation disarms the press.
+/// Neither input nor a projection flips the externally owned expanded value.
 ///
 /// Pointer ownership covers the header, while normal focus geometry targets the
 /// compact inset control, not the passive indicator mark. [`SectionBandMarker`]
@@ -328,6 +328,12 @@ pub struct DisclosureSectionHeader {
 
     /// External expansion projection; visual interaction never changes it.
     expanded: bool,
+
+    /// Inline bands use a passive triangle and the whole-band focus perimeter.
+    inline: bool,
+
+    /// Theme-resolved leading slot shared by measurement and painting.
+    control_width: f32,
 
     /// Caller-supplied edge treatment, distinct from normal focus projection.
     marker: SectionBandMarker,
@@ -356,8 +362,8 @@ pub struct DisclosureSectionHeader {
     /// Existing pressed handle, independent of the expansion projection.
     pressed_anim: Cell<Option<TransitionHandle>>,
 
-    /// Armed visual pulse; stores no identity of the originating activation key.
-    keyboard_pulse_active: Cell<bool>,
+    /// Shared press qualification; the header owns only its visual response.
+    activation: DiscreteActivationState,
 }
 
 impl DisclosureSectionHeader {
@@ -372,6 +378,8 @@ impl DisclosureSectionHeader {
             id: WidgetInternalId::new(),
             label: label.into(),
             expanded,
+            inline: false,
+            control_width: DISCLOSURE_CONTROL_WIDTH,
             marker: SectionBandMarker::None,
             on_toggle: None,
             typography: SectionSurfaceTypography::default(),
@@ -381,7 +389,7 @@ impl DisclosureSectionHeader {
             hover_anim: Cell::new(None),
             pressed_t: Cell::new(0.0),
             pressed_anim: Cell::new(None),
-            keyboard_pulse_active: Cell::new(false),
+            activation: DiscreteActivationState::new(),
         }
     }
 
@@ -392,6 +400,23 @@ impl DisclosureSectionHeader {
     /// directly changes content visibility or viewport anchoring.
     pub fn on_toggle<F: FnMut() + 'static>(mut self, f: F) -> Self {
         self.on_toggle = Some(Box::new(f));
+        self
+    }
+
+    /// Uses the entire compact band as the cue surface with a passive triangle.
+    ///
+    /// Expansion and content remain externally controlled, exactly as with the
+    /// default inset-control presentation (SPEC-HAL-351).
+    ///
+    /// ```
+    /// use halcyon::widgets::section_surfaces::DisclosureSectionHeader;
+    /// let header = DisclosureSectionHeader::new("Details", false)
+    ///     .with_inline_presentation()
+    ///     .on_toggle(|| println!("Toggle details requested"));
+    /// ```
+    pub fn with_inline_presentation(mut self) -> Self {
+        self.inline = true;
+
         self
     }
 
@@ -436,10 +461,10 @@ impl DisclosureSectionHeader {
         }
     }
 
-    /// Tests inclusive local header bounds, without qualifying a prior press.
+    /// Tests the current half-open header allocation.
     fn pointer_inside(&self, local_pos: (f32, f32)) -> bool {
         let (local_x, local_y) = local_pos;
-        local_x >= 0.0 && local_x <= self.layout_bounds.width && local_y >= 0.0 && local_y <= self.layout_bounds.height
+        local_x >= 0.0 && local_x < self.layout_bounds.width && local_y >= 0.0 && local_y < self.layout_bounds.height
     }
 
     /// Starts from cached hover progress, or stores the target if no handle is given.
@@ -772,7 +797,8 @@ impl Widget for DisclosureSectionHeader {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.typography = SectionSurfaceTypography::for_theme(cx.theme);
         let run = self.typography.label.shape(cx.text_engine, &label_text(&self.label));
-        let natural_width = H_PADDING * 2.0 + DISCLOSURE_CONTROL_WIDTH + DISCLOSURE_CONTROL_GAP + run.width;
+        self.control_width = if self.inline { cx.theme.geometry.icon.size_small } else { DISCLOSURE_CONTROL_WIDTH };
+        let natural_width = H_PADDING * 2.0 + self.control_width + DISCLOSURE_CONTROL_GAP + run.width;
 
         let size = constrained_size(constraints, natural_width, DISCLOSURE_HEIGHT);
         self.layout_bounds = size;
@@ -790,92 +816,105 @@ impl Widget for DisclosureSectionHeader {
         paint_hairline(cx, rect);
         paint_marker(cx, rect, self.marker);
 
-        let control_rect = disclosure_control_slot_rect(rect);
-        paint_disclosure_control(cx, control_rect, self.expanded, hover_t, pressed_t);
+        cx.scene.begin_clip(rect, None);
+        if self.inline {
+            let glyph = RectF::new(rect.x + H_PADDING, rect.y, self.control_width, rect.height);
+            paint_disclosure_triangle(cx, glyph, self.expanded, LAYER_CONTENT + 2);
+        } else {
+            paint_disclosure_control(cx, disclosure_control_slot_rect(rect), self.expanded, hover_t, pressed_t);
+        }
 
         let text_rect = RectF::new(
-            rect.x + H_PADDING + DISCLOSURE_CONTROL_WIDTH + DISCLOSURE_CONTROL_GAP,
+            rect.x + H_PADDING + self.control_width + DISCLOSURE_CONTROL_GAP,
             rect.y,
-            (rect.width - H_PADDING * 2.0 - DISCLOSURE_CONTROL_WIDTH - DISCLOSURE_CONTROL_GAP).max(0.0),
+            (rect.width - H_PADDING * 2.0 - self.control_width - DISCLOSURE_CONTROL_GAP).max(0.0),
             rect.height,
         );
-
+        cx.scene.begin_clip(text_rect, None);
         paint_label_at(cx, text_rect, &self.label, self.typography);
+        cx.scene.end_clip();
+        cx.scene.end_clip();
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // Only the routed Target phase enters this header's local input handling.
         if phase != EventPhase::Target {
             return false;
         }
 
-        match event {
-            Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
-                    if pe.button != Some(PointerButton::Primary) {
-                        return false;
-                    }
-
-                    self.state = DisclosureHeaderState::Pressed;
-                    if let Some(button) = pe.button {
-                        cx.capture_pointer(button);
-                    }
-
-                    self.animate_pressed_to(cx, 1.0, 0.035, Easing::EaseOut);
-
-                    true
-                }
-                PointerEventKind::Move => {
-                    if self.state == DisclosureHeaderState::Pressed {
-                        if self.pointer_inside(pe.local_pos) {
-                            self.state = DisclosureHeaderState::Pressed;
-                            self.animate_pressed_to(cx, 1.0, 0.035, Easing::EaseOut);
-                        } else {
-                            self.state = DisclosureHeaderState::Idle;
-                            self.animate_pressed_to(cx, 0.0, 0.06, Easing::EaseIn);
-                        }
-
-                        return true;
-                    }
-
-                    false
-                }
-                PointerEventKind::Up => {
-                    if pe.button != Some(PointerButton::Primary) {
-                        return false;
-                    }
-
-                    let inside = self.pointer_inside(pe.local_pos);
-
-                    // This existing request path does not require prior Pressed state.
-                    if inside {
-                        self.request_toggle(cx);
-                    }
-
-                    self.state = if inside { DisclosureHeaderState::Hovered } else { DisclosureHeaderState::Idle };
-                    self.animate_pressed_to(cx, 0.0, 0.07, Easing::EaseIn);
-
-                    true
-                }
-                _ => false,
-            },
-            Event::Key(ke) if !ke.is_down => {
-                use crate::core::event::KeyCode;
-
-                // The pulse records only an arm, not which activation key began it.
-                let is_activation_key = matches!(ke.key_code, KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'));
-
-                if !is_activation_key || !self.keyboard_pulse_active.get() {
-                    return false;
-                }
-
-                self.keyboard_pulse_active.set(false);
-                self.animate_pressed_to(cx, 0.0, 0.07, Easing::EaseIn);
+        if let Event::Key(key) = event
+            && !key.is_down
+        {
+            let Some(activated) = self.activation.release_keyboard_with_context(cx, key, phase, true) else {
+                return false;
+            };
+            self.state = DisclosureHeaderState::Idle;
+            self.animate_pressed_to(cx, 0.0, 0.07, Easing::EaseIn);
+            if activated {
                 self.request_toggle(cx);
+            }
+
+            return true;
+        }
+
+        let Event::Pointer(pointer) = event else {
+            return false;
+        };
+        let inside = self.pointer_inside(pointer.local_pos);
+        match self.activation.pointer_event(cx, pointer, phase, true, inside) {
+            DiscretePointerTransition::Armed => {
+                self.state = DisclosureHeaderState::Pressed;
+                self.animate_pressed_to(cx, 1.0, 0.035, Easing::EaseOut);
+                cx.invalidate_paint();
+                true
+            }
+            DiscretePointerTransition::OwnedMotion => true,
+            DiscretePointerTransition::Disarmed => {
+                self.state = DisclosureHeaderState::Idle;
+                self.animate_pressed_to(cx, 0.0, 0.06, Easing::EaseIn);
+                cx.invalidate_paint();
+                true
+            }
+            DiscretePointerTransition::Released { activated } => {
+                self.state = if inside { DisclosureHeaderState::Hovered } else { DisclosureHeaderState::Idle };
+                self.animate_pressed_to(cx, 0.0, 0.07, Easing::EaseIn);
+                cx.invalidate_paint();
+                if activated {
+                    self.request_toggle(cx);
+                }
 
                 true
             }
-            _ => false,
+            DiscretePointerTransition::DisarmedMotion | DiscretePointerTransition::Unrelated => false,
+        }
+    }
+
+    fn accepts_touch_pointer_input(&self) -> bool {
+        true
+    }
+
+    fn has_unfinished_touch_press(&self, pointer: crate::core::event::PointerId) -> bool {
+        self.activation.owns_pointer(pointer)
+    }
+
+    fn discrete_activation_state(&self) -> Option<&DiscreteActivationState> {
+        Some(&self.activation)
+    }
+
+    fn discrete_activation_state_mut(&mut self) -> Option<&mut DiscreteActivationState> {
+        Some(&mut self.activation)
+    }
+
+    fn on_discrete_activation_retired(&mut self, _: DiscreteActivationRetirement) {
+        self.state = DisclosureHeaderState::Idle;
+        self.pressed_t.set(0.0);
+        self.pressed_anim.set(None);
+    }
+
+    fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, pointer: crate::core::event::PointerId, _: crate::core::event::CancellationReason) {
+        if self.activation.cancel_pointer(pointer).is_some() && !self.activation.keyboard_armed() {
+            self.state = DisclosureHeaderState::Idle;
+            self.animate_pressed_to(cx, 0.0, 0.07, Easing::EaseIn);
+            cx.invalidate_paint();
         }
     }
 
@@ -893,11 +932,10 @@ impl Widget for DisclosureSectionHeader {
 
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         // Do not replace an already armed local visual pulse.
-        if self.keyboard_pulse_active.get() {
+        if !self.activation.arm_keyboard(cx, true) {
             return;
         }
 
-        self.keyboard_pulse_active.set(true);
         self.state = DisclosureHeaderState::Pressed;
         self.animate_pressed_to(cx, 1.0, 0.035, Easing::EaseOut);
 
@@ -922,8 +960,9 @@ impl Widget for DisclosureSectionHeader {
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
-        // Clear only the keyboard arm and fade pressed progress; keep expansion external.
-        self.keyboard_pulse_active.set(false);
+        // Retire unfinished interaction without changing external expansion.
+        self.activation.retire();
+        self.state = DisclosureHeaderState::Idle;
         self.animate_pressed_to(cx, 0.0, 0.07, Easing::EaseIn);
     }
 
@@ -934,7 +973,7 @@ impl Widget for DisclosureSectionHeader {
         self.hover_anim.set(None);
         self.pressed_t.set(0.0);
         self.pressed_anim.set(None);
-        self.keyboard_pulse_active.set(false);
+        self.activation.retire();
     }
 
     fn needs_animation(&self) -> bool {
@@ -942,10 +981,13 @@ impl Widget for DisclosureSectionHeader {
     }
 
     fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
-        // Normal focus projection targets the compact control, not the whole hit row.
-        FocusIndicatorGeometry {
-            rect:   disclosure_control_button_rect(disclosure_control_slot_rect(own_rect)),
-            radius: DISCLOSURE_CONTROL_RADIUS,
+        if self.inline {
+            FocusIndicatorGeometry { rect: own_rect, radius: 0.0 }
+        } else {
+            FocusIndicatorGeometry {
+                rect:   disclosure_control_button_rect(disclosure_control_slot_rect(own_rect)),
+                radius: DISCLOSURE_CONTROL_RADIUS,
+            }
         }
     }
 
@@ -964,3 +1006,6 @@ fn paint_label_at(cx: &mut PaintContext, rect: RectF, label: &str, typography: S
     cx.scene
         .push_text_with_backgrounds(&run, rect.x, rect.y + TEXT_TOP, cx.theme.colors.typography.primary, vec![], LAYER_CONTENT + 2, None);
 }
+
+#[cfg(test)]
+mod tests;

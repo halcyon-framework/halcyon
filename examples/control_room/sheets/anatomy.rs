@@ -109,7 +109,7 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                     fields.choice(&mut pane, bounds, "anatomy.mode", &["Manual", "Auto", "Cascade"], 2);
                 }
                 Kind::Search => {
-                    fields.text(&mut pane, bounds, "anatomy.search", text, false);
+                    fields.search(&mut pane, bounds, "anatomy.search", text);
                 }
 
                 Kind::Slider => {
@@ -160,32 +160,7 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                 }
 
                 Kind::Tabs => {
-                    use halcyon::{
-                        model::tab_bar::tab_bar_sink,
-                        widgets::tab_bar::{TabBar, TabId},
-                    };
-                    let key = FieldKey("anatomy.tabs");
-                    shared
-                        .lock()
-                        .expect("anatomy tabs")
-                        .register(key, Group::Anatomy, Value::Choice(0), super::super::model::Rule::Choice(2));
-                    let sink = tab_bar_sink();
-                    let mut bar = TabBar::new(sink.clone());
-                    bar.set_tabs(&[(TabId(1), "Trends", true), (TabId(2), "Log", true)]);
-                    bar.set_active_tab(Some(TabId(1)));
-                    let handle = pane.add(bounds, Fit::Fill, bar);
-                    let sender = actions.clone();
-                    fields.ui.projections.push(Box::new(move |tree, model| {
-                        if let Some(tab) = sink.take() {
-                            sender(Command::Value(key, Value::Choice(usize::from(tab == TabId(2)))));
-                        }
-
-                        tree.update_widget(&handle, |bar, effects| {
-                            bar.set_active_tab(Some(TabId(model.fields[&key].value.choice() as u32 + 1)));
-                            effects.invalidate_paint();
-                        })
-                        .expect("ordinary live tab specimen");
-                    }));
+                    fields.tabs(&mut pane, bounds, "anatomy.tabs", &["Trends", "Log"], 0, Group::Anatomy);
                 }
 
                 Kind::List => {
@@ -198,53 +173,8 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                 }
 
                 Kind::Section => {
-                    use halcyon::core::{
-                        composition::{button, mount, widget},
-                        icon::IconId,
-                    };
-                    let key = FieldKey("anatomy.limits");
-                    shared
-                        .lock()
-                        .expect("disclosure state")
-                        .register(key, Group::Anatomy, Value::Flag(true), super::super::model::Rule::Flag);
-                    let sender = actions.clone();
-                    let model = shared.clone();
                     let host = pane.reserve(bounds, Fit::Fill);
-                    let content = mount(
-                        pane.tree,
-                        host,
-                        button(widget(super::super::layout::Grid::new(150.0, 26.0, Surface::Band)).capture()).on_click(move || {
-                            let expanded = model.lock().expect("disclosure command").fields[&key].value.flag();
-                            sender(Command::Value(key, Value::Flag(!expanded)));
-                        }),
-                    )
-                    .expect("ordinary limits disclosure Button");
-                    let node = pane.tree.resolve_widget(&content).expect("limits caption identity");
-                    let handle = pane
-                        .tree
-                        .widget_handle::<Button>(pane.tree.parent(node).expect("limits Button owner"))
-                        .expect("limits Button");
-                    pane.tree
-                        .update_widget(&handle, |button, effects| {
-                            button.padding = Some(halcyon::core::layout::Padding::all(0.0));
-                            button.set_toolbar_chrome(halcyon::core::appearance::ToolbarButtonTone::Neutral, None);
-                            effects.invalidate_layout();
-                        })
-                        .expect("limits Button allocation");
-                    let mut content = GridBuilder::from_handle(pane.tree, content);
-                    let arrow = content.add(rect(2.0, 6.0, 14.0, 14.0), Fit::Fill, super::super::signals::Symbol::new(IconId::CHEVRON_DOWN));
-                    content.add(rect(22.0, 4.0, 128.0, 18.0), Fit::Fill, halcyon::widgets::section_header::SectionHeader::new("LIMITS"));
-                    content.finish();
-                    fields.ui.projections.push(Box::new(move |tree, model| {
-                        let icon = if model.fields[&key].value.flag() { IconId::CHEVRON_DOWN } else { IconId::CHEVRON_RIGHT };
-                        tree.update_widget(&arrow, |arrow, effects| {
-                            if arrow.icon != icon {
-                                arrow.icon = icon;
-                                effects.invalidate_paint();
-                            }
-                        })
-                        .expect("live limits disclosure");
-                    }));
+                    super::super::fold::bind(pane.tree, host, "anatomy.limits", "LIMITS", Group::Anatomy, true, false, shared, actions, fields.ui);
                 }
             }
             pane.finish();

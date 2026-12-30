@@ -2,6 +2,7 @@ use super::*;
 use halcyon::core::widget_tree::WidgetTree;
 
 mod form_columns;
+mod groups;
 mod window_fit;
 
 #[test]

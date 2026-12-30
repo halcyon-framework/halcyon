@@ -38,6 +38,7 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     let search_actions = actions.clone();
     let mut search = TextField::new()
         .with_placeholder("Find equipment")
+        .with_leading_icon(halcyon::core::icon::IconId::SEARCH)
         .with_text(&shared.lock().expect("equipment query").fields[&search_key].raw);
     search.set_on_change(move |text| search_actions(Command::Text(search_key, text.into())));
     ui::toolbar(
@@ -58,14 +59,14 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
             Ok(())
         }),
     );
-    Fields {
+    let selected = Fields {
         shared,
         actions,
         ui,
         group: Group::Session,
     }
-    .segments(&mut pane, rect(0.0, 66.0, 820.0, 28.0), "workbench.tab", &["Equipment", "Alarms", "Trends", "History"], 0);
-    let pages = ui.tabs(&mut pane, rect(0.0, 94.0, 820.0, 370.0), FieldKey("workbench.tab"), 4);
+    .tabs(&mut pane, rect(0.0, 66.0, 820.0, 28.0), "workbench.tab", &["Equipment", "Alarms", "Trends", "History"], 0, Group::Session);
+    let pages = ui.tabs(&mut pane, rect(0.0, 94.0, 820.0, 370.0), FieldKey("workbench.tab"), 4, selected);
     {
         let mut equipment = GridBuilder::new(pane.tree, pages[0], 820.0, 370.0, Surface::Pane);
         equipment::mount(&mut equipment, shared, actions, ui);

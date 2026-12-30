@@ -1,5 +1,7 @@
 //! Shared ordinary controls and checked retained projections for the five sheets.
 
+mod tabs;
+
 use halcyon::{
     core::{
         appearance::ButtonTone,
@@ -110,6 +112,8 @@ pub(super) fn choice_policy() -> halcyon::core::popup::PopupInteractionPolicy {
 pub(super) struct Ui {
     pub projections:         Vec<Projection>,
     presentations:           Vec<Box<dyn FnMut(&mut WidgetTree)>>,
+    tab_bindings:            Vec<tabs::TabBinding>,
+    next_radio_group:        u32,
     pub menus:               Vec<(halcyon::model::dropdown_menu::SelectionSink, Vec<Command>)>,
     pub point_table:         Option<std::rc::Rc<halcyon::core::composition::ListViewMount<super::data::PointSource>>>,
     pub point_presentations: Option<std::rc::Rc<std::cell::RefCell<super::data::paint::Prepared>>>,
@@ -128,21 +132,28 @@ impl Ui {
         let switcher = grid.add(bounds, Fit::Fill, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()));
         let root = grid.tree.resolve_widget(&switcher).expect("retained list pages");
         let mut pages = Vec::new();
+        let mut slots = Vec::new();
         for index in 0..2 {
             let selected = active.clone();
             let page = halcyon::core::composition::mount(
                 grid.tree,
                 root,
-                halcyon::core::composition::widget(super::layout::Slot::new().with_focus_visibility(move || selected.get() == index)).capture(),
+                halcyon::core::composition::widget(halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || selected.get() == index))
+                    .capture(),
             )
             .expect("retained list page");
             pages.push(grid.tree.resolve_widget(&page).expect("retained list page identity"));
+            slots.push(page);
         }
         GridBuilder::new(grid.tree, pages[1], bounds.width, bounds.height, super::layout::Surface::None).finish();
 
         self.presentations.push(Box::new(move |tree| {
             let next = usize::from(visible(tree));
             if active.replace(next) != next {
+                for slot in &slots {
+                    tree.update_widget(slot, |_, effects| effects.invalidate_layout())
+                        .expect("list branch visibility");
+                }
                 tree.update_widget(&switcher, |_, effects| effects.invalidate_layout())
                     .expect("retained presentation settlement");
             }
@@ -156,26 +167,33 @@ impl Ui {
         }
     }
 
-    pub fn tabs(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, key: FieldKey, count: usize) -> Vec<halcyon::core::widget_tree::NodeId> {
-        let active = std::rc::Rc::new(std::cell::Cell::new(0));
+    pub fn tabs(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, key: FieldKey, count: usize, initial: usize) -> Vec<halcyon::core::widget_tree::NodeId> {
+        let active = std::rc::Rc::new(std::cell::Cell::new(initial));
         let handle = grid.add(bounds, Fit::Fill, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()));
         let root = grid.tree.resolve_widget(&handle).expect("retained tab content");
         let mut pages = Vec::new();
+        let mut slots = Vec::new();
         for index in 0..count {
             let selected = active.clone();
             let page = halcyon::core::composition::mount(
                 grid.tree,
                 root,
-                halcyon::core::composition::widget(super::layout::Slot::new().with_focus_visibility(move || selected.get() == index)).capture(),
+                halcyon::core::composition::widget(halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || selected.get() == index))
+                    .capture(),
             )
             .expect("tab content root");
             pages.push(grid.tree.resolve_widget(&page).expect("tab page identity"));
+            slots.push(page);
         }
 
         self.projections.push(Box::new(move |tree, model| {
             let next = model.fields[&key].value.choice();
             if active.get() != next {
                 active.set(next);
+                for slot in &slots {
+                    tree.update_widget(slot, |_, effects| effects.invalidate_layout())
+                        .expect("tab branch visibility");
+                }
                 tree.update_widget(&handle, |_, effects| effects.invalidate_layout())
                     .expect("retained tab choice");
             }
@@ -187,7 +205,6 @@ impl Ui {
         for project in &mut self.projections {
             project(tree, model);
         }
-
     }
 
     pub fn choice_requests(&self, tree: &WidgetTree, model: &Model) -> Vec<ChoiceRequest> {
@@ -202,7 +219,6 @@ impl Ui {
         for project in &mut self.theme {
             project(tree, theme, model);
         }
-
     }
 
     pub fn take_menu_commands(&mut self) -> Vec<Command> {
@@ -486,29 +502,32 @@ impl Fields<'_> {
             radio_group::RadioId,
             radio_group_widget::{RadioGroup, RadioGroupId},
         };
+
         let key = self.register(name, Value::Choice(initial), Rule::Choice(options.len()));
-        let width = bounds.width / options.len() as f32;
-        for (index, caption) in options.iter().enumerate() {
-            let id = RadioId(index as u32);
-            let sender = self.actions.clone();
-            let mut radio = RadioGroup::with_labeled_options(RadioGroupId(index as u32), &[(id, *caption)]).on_selection_changed(move |_, selected| {
-                if selected.is_some() {
+        let ids: Vec<_> = (0..options.len()).map(|index| RadioId(index as u32)).collect();
+        let members: Vec<_> = ids.iter().zip(options).map(|(&id, &caption)| (id, caption)).collect();
+        let offered = ids.clone();
+        let sender = self.actions.clone();
+        self.ui.next_radio_group += 1;
+        let mut radio = RadioGroup::with_labeled_options(RadioGroupId(self.ui.next_radio_group), &members)
+            .with_horizontal_layout()
+            .on_selection_changed(move |_, selected| {
+                if let Some(index) = selected.and_then(|id| offered.iter().position(|member| *member == id)) {
                     sender(Command::Value(key, Value::Choice(index)));
                 }
             });
-            radio.set_selected((self.shared.lock().expect("radio choice").fields[&key].value.choice() == index).then_some(id));
-            let handle = grid.add(rect(bounds.x + index as f32 * width, bounds.y, width, bounds.height), Fit::Control, radio);
-            self.ui.projections.push(Box::new(move |tree, model| {
-                tree.update_widget(&handle, |radio, effects| {
-                    let selected = (model.fields[&key].value.choice() == index).then_some(id);
-                    if radio.selected() != selected {
-                        radio.set_selected(selected);
-                        effects.invalidate_paint();
-                    }
-                })
-                .expect("retained radio choice");
-            }));
-        }
+        radio.set_selected(ids.get(self.shared.lock().expect("radio choice").fields[&key].value.choice()).copied());
+        let handle = grid.add(bounds, Fit::Control, radio);
+        self.ui.projections.push(Box::new(move |tree, model| {
+            tree.update_widget(&handle, |radio, effects| {
+                let selected = ids.get(model.fields[&key].value.choice()).copied();
+                if radio.selected() != selected {
+                    radio.set_selected(selected);
+                    effects.invalidate_paint();
+                }
+            })
+            .expect("retained radio group");
+        }));
     }
 
     pub fn recipients(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF) {
@@ -573,13 +592,6 @@ impl Fields<'_> {
         }));
     }
 
-    pub fn session_segments(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
-        let group = self.group;
-        self.group = Group::Session;
-        self.segments(grid, bounds, name, options, initial);
-        self.group = group;
-    }
-
     fn register(&self, name: &'static str, initial: Value, rule: Rule) -> FieldKey {
         let key = FieldKey(name);
         self.shared.lock().expect("UI model owner").register(key, self.group, initial, rule);
@@ -589,6 +601,11 @@ impl Fields<'_> {
     pub fn text(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: &str, required: bool) -> WidgetHandle<TextField> {
         let key = self.register(name, Value::Text(initial.into()), Rule::Text { required });
         self.text_control(grid, bounds, key, false, Fit::Control)
+    }
+
+    pub fn search(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: &str) -> WidgetHandle<TextField> {
+        let key = self.register(name, Value::Text(initial.into()), Rule::Text { required: false });
+        self.text_control_with_icon(grid, bounds, key, false, Fit::Control, Some(halcyon::core::icon::IconId::SEARCH))
     }
 
     pub fn number(
@@ -620,11 +637,27 @@ impl Fields<'_> {
     }
 
     fn text_control(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, key: FieldKey, numeric: bool, fit: Fit) -> WidgetHandle<TextField> {
+        self.text_control_with_icon(grid, bounds, key, numeric, fit, None)
+    }
+
+    fn text_control_with_icon(
+        &mut self,
+        grid: &mut GridBuilder<'_>,
+        bounds: RectF,
+        key: FieldKey,
+        numeric: bool,
+        fit: Fit,
+        icon: Option<halcyon::core::icon::IconId>,
+    ) -> WidgetHandle<TextField> {
         let text = self.shared.lock().expect("UI model owner").fields[&key].raw.clone();
         let actions = self.actions.clone();
         let mut input = TextField::new().with_text(text).with_max_len(Some(16384));
         if numeric {
             input = input.with_text_align(TextAlign::Right);
+        }
+
+        if let Some(icon) = icon {
+            input = input.with_leading_icon(icon);
         }
 
         input.set_on_change(move |text| actions(Command::Text(key, text.to_owned())));

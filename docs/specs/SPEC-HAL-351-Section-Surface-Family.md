@@ -68,3 +68,15 @@ Mechanical tests must prove:
 4. `DisclosureSectionHeader` reports the externally supplied expanded state without owning a controller;
 5. `SectionHeader` remains separate from the new surfaces.
 6. the disclosure demo requests SPEC-HAL-352 anchoring before applying externally owned expanded state.
+
+## Disclosure request qualification — scoped binding adoption, 2026-12-30
+
+DisclosureSectionHeader participates in the existing ordinary discrete activation contract of HAL-425B, including the established primary touch transport. Keep the existing public toggle request, externally projected expanded state, marker, band, cue, hover and press animation. Do not mount an inner Button or create an independent tap or activation machine.
+
+A primary pointer must originate and finish inside the same eligible header under the same retained identity. First exit disarms the unfinished press even on re-entry. No unrelated release, capture loss, scroll transfer, unrelated pointer, repeat, cancellation, stale input or unpaired key release may request a toggle. A single qualified activation requests exactly one toggle. Use the existing keyboard activation path including its mapped key identity, release and cancellation rules. The controller still owns the body and its visibility. Focus, press or an external expansion projection alone never toggles a header.
+
+Cover ordinary mouse, keyboard and touch, cancellation on exit, eligibility and interrupted presses, repeat suppression, externally accepted state, both palettes, retained identity and a real scrolling composition with more than one disclosure.
+
+### Inline disclosure in a band
+
+Add an explicit inline presentation to DisclosureSectionHeader alongside its unchanged default inset-control presentation. Apply the same activation, marker, caption, hierarchy, callback and external expansion contract. This is the only extension to INV-351-DISCLOSURE-3. In the inline presentation the whole band supplies the ordinary visual and keyboard cue surface. There is no separate button face. The leading glyph is the passive HAL-224 DisclosureIndicator, with a theme-derived right-facing filled triangle for collapsed, down-facing for expanded. Use the existing icon geometry and scene owners. Add a reusable passive glyph treatment to the primitive where needed. Never embed interactive icons or create private indicator identities in the application. Preserve the existing bar treatment and all unchanged primitive consumers. Regular stock band height is 24 logical pixels. Use the band's established leading inset, compact mark, caption gap and typography, same positions in both desktop palettes. Ensure agreement between measured and painted caption bounds under clipping. Whole-band activation and focus remain on the actual header. The passive glyph has neither input nor a cue of its own.

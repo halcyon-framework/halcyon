@@ -113,7 +113,7 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                         for child in tree.children(id) {
                             let widget = tree.node(child).unwrap().widget().as_any();
                             let control = widget.is::<layout::Grid>()
-                                || widget.is::<layout::Slot>()
+                                || widget.is::<halcyon::widgets::retained_slot::RetainedSlot>()
                                 || widget.is::<Button>()
                                 || widget.is::<TextField>()
                                 || widget.is::<halcyon::widgets::combo_box::ComboBox>()

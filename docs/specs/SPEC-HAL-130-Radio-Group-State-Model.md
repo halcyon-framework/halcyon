@@ -481,3 +481,13 @@ This stage defines **only** the emission contract and finalizes the hard ban lis
 **SPEC-HAL-130 RadioGroup contract is now closed.**
 
 ---
+
+## Horizontal RadioGroup presentation — binding extension, 2026-12-30
+
+This limited extension is binding. It leaves the rest of HAL-130 at its existing status.
+
+**INV-130-HORIZONTAL.** A horizontal group is one ordinary RadioGroup with the same ordered membership, group identity, focus, selection, activation, availability, binding, touch, intent and cancellation rules. Offer a public horizontal layout option on the existing widget. Existing vertical callers are unchanged. Mount no per-option widget. In horizontal layout arrange member runs in declaration order, using the stock indicator, caption and label gap. Include a natural, density-appropriate gap between options. Centre each run on the cross axis. An empty label occupies only its indicator. Accept the measured natural width under an unbounded offer. Under a bounded offer, use only actual available space. Clip overflow within the owning member and group allocation. Never distort indicators or grow a dead interval into another member's target. Layout produces one set of local extents shared by paint, pointer, touch, and focused member treatment, including nonzero origins. A gap cannot select either neighbor.
+
+**INV-130-HORIZONTAL-NAVIGATION.** Use the HAL-328 §11.2 Category S focus contract. In horizontal groups, Left and Right do the work of Up and Down in a vertical group, respectively. Directional entry from the leading edge focuses the first member and from the trailing edge the last. Orthogonal or nondirectional entry uses the existing selected-or-first policy. Orthogonal keys and boundary arrows remain available to ordinary routing. Movement changes the internal focus alone. Only explicit activation or the pointer/touch selection contract changes the selected member. Existing vertical key and entry behavior stays intact. The direct and routed paths agree.
+
+**REQ-130-HORIZONTAL.** Prove single-group membership and identity, natural and constrained geometry, empty and labeled options, gaps, nonzero origins, palette changes, disabled treatment, pointer and touch target agreement, direction-aware entry, boundary fallthrough and explicit activation. A projected value never emits a new user selection.

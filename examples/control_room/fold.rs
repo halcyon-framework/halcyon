@@ -1,4 +1,4 @@
-//! Application content visibility paired with the ordinary disclosure header.
+//! Explicit application expansion binding to stock headers and retained content.
 
 use super::{
     commands::{Actions, Command},
@@ -7,243 +7,89 @@ use super::{
 };
 use halcyon::{
     core::{
-        composition::{button, mount, widget},
-        layout::{Constraints, LayoutResult},
-        math::{RectF, Size},
-        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        composition::{mount, widget},
+        layout::Alignment,
         widget_tree::{NodeId, WidgetTree},
     },
-    utils::id::WidgetInternalId,
-    widgets::{SectionBandHeader, flex::Flex},
+    widgets::{flex::Flex, retained_slot::RetainedSlot, section_surfaces::DisclosureSectionHeader},
 };
-use std::{cell::Cell, rc::Rc};
 
-struct FoldHeader {
-    id:      WidgetInternalId,
-    open:    Rc<Cell<bool>>,
-    caption: SectionBandHeader,
-    marks:   [halcyon::core::icon::IconDefinition; 2],
-}
-
-impl FoldHeader {
-    fn new(caption: &str, open: Rc<Cell<bool>>) -> Self {
-        let marks = [[(5.0, 3.0), (12.0, 8.0), (5.0, 13.0)], [(3.0, 5.0), (13.0, 5.0), (8.0, 12.0)]];
-        Self {
-            id: WidgetInternalId::new(),
-            open,
-            caption: SectionBandHeader::new(caption),
-            marks: std::array::from_fn(|i| {
-                halcyon::core::icon_builder::IconBuilder::new(16.0).polygon(&marks[i]).build(
-                    halcyon::core::icon::IconId(21310 + i as u32),
-                    "control-room-disclosure",
-                    halcyon::core::icon::IconRole::Action,
-                    halcyon::core::icon::IconRenderMode::Fill,
-                )
-            }),
-        }
-    }
-}
-
-/// A normal disclosure Button; its enclosing row owner decides body visibility.
-pub(super) fn mount_heading(tree: &mut WidgetTree, parent: NodeId, key: &'static str, caption: &str, model: &Shared, actions: &Actions, ui: &mut Ui) {
-    let key = FieldKey(key);
-    model
-        .lock()
-        .expect("inspector section state")
-        .register(key, Group::Session, Value::Flag(true), Rule::Flag);
-    let open = Rc::new(Cell::new(model.lock().expect("inspector section state").fields[&key].value.flag()));
-    let value = open.clone();
-    let sender = actions.clone();
-    let caption = mount(
-        tree,
-        parent,
-        button(widget(FoldHeader::new(caption, open.clone())).capture()).on_click(move || sender(Command::Value(key, Value::Flag(!value.get())))),
-    )
-    .expect("ordinary inspector disclosure");
-    let node = tree.resolve_widget(&caption).expect("inspector heading identity");
-    let button = tree
-        .widget_handle::<halcyon::widgets::button::Button>(tree.parent(node).expect("inspector heading Button"))
-        .expect("inspector heading type");
-    tree.update_widget(&button, |button, effects| {
-        button.padding = Some(halcyon::core::layout::Padding::all(0.0));
-        button.set_toolbar_chrome(halcyon::core::appearance::ToolbarButtonTone::Neutral, None);
-        effects.invalidate_layout();
-    })
-    .expect("inspector heading allocation");
-    ui.projections.push(Box::new(move |tree, model| {
-        let next = model.fields[&key].value.flag();
-        if open.replace(next) != next {
-            tree.update_widget(&caption, |_, effects| effects.invalidate_paint())
-                .expect("oriented inspector disclosure");
-        }
-    }));
-}
-
-impl WidgetDowncast for FoldHeader {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for FoldHeader {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
-        let size = constraints.constrain(Size::new(constraints.max_width, 24.0));
-        self.caption
-            .layout(cx, Constraints::tight(Size::new((size.width - 24.0).max(0.0), size.height)), &[]);
-        LayoutResult::fit(size)
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        if rect.width <= 0.0 || rect.height <= 0.0 {
-            return;
-        }
-
-        cx.scene.push_rect(rect, cx.theme.colors.surfaces.level2, 0, None);
-        self.caption
-            .paint(cx, RectF::new(rect.x + 24.0, rect.y, (rect.width - 24.0).max(0.0), rect.height), &[]);
-        cx.scene
-            .push_icon(&self.marks[usize::from(self.open.get())], rect.x + 8.0, rect.center().y - 6.0, 12.0, cx.theme.colors.typography.secondary, 2);
-    }
-}
-
-struct Fold {
-    id:   WidgetInternalId,
-    open: Rc<Cell<bool>>,
-    size: Size,
-}
-
-impl WidgetDowncast for Fold {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for Fold {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        assert_eq!(children.len(), 2, "disclosure header and retained body");
-        if constraints.max_width <= 0.0 || constraints.max_height <= 0.0 {
-            for &child in children {
-                cx.layout_child(child, Constraints::tight(Size::zero()));
-                cx.set_child_rect(child, RectF::new(0.0, 0.0, 0.0, 0.0));
-            }
-
-            self.size = Size::zero();
-            return LayoutResult::fit(self.size);
-        }
-
-        let width = constraints.max_width;
-        cx.layout_child(children[0], Constraints::tight(Size::new(width, 24.0)));
-        cx.set_child_rect(children[0], RectF::new(0.0, 0.0, width, 24.0));
-        let body = if self.open.get() {
-            cx.layout_child(children[1], Constraints::new(width, width, 0.0, f32::INFINITY))
-        } else {
-            cx.layout_child(children[1], Constraints::tight(Size::zero()));
-            Size::zero()
-        };
-        cx.set_child_rect(children[1], RectF::new(0.0, if self.open.get() { 24.0 } else { 0.0 }, body.width, body.height));
-        self.size = constraints.constrain(Size::new(width, 24.0 + body.height));
-        LayoutResult::fit(self.size)
-    }
-
-    fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
-    fn clip_bounds(&self) -> Option<RectF> {
-        Some(RectF::new(0.0, 0.0, self.size.width, self.size.height))
-    }
-
-    fn debug_type_name(&self) -> &'static str {
-        "ControlRoomRetainedSection"
-    }
-}
-
-pub(super) fn mount_section(
+/// Bind one actual header to the model's expansion decision. Optional content
+/// is an ordinary Flex column behind a retained slot, not a second controller.
+pub(super) fn bind(
     tree: &mut WidgetTree,
     parent: NodeId,
-    key: &'static str,
+    name: &'static str,
     caption: &str,
-    expanded: bool,
-    model: &Shared,
+    group: Group,
+    initial: bool,
+    with_body: bool,
+    shared: &Shared,
     actions: &Actions,
     ui: &mut Ui,
-) -> NodeId {
-    let key = FieldKey(key);
-    model
-        .lock()
-        .expect("section state")
-        .register(key, Group::Session, Value::Flag(expanded), Rule::Flag);
-    let open = Rc::new(Cell::new(model.lock().expect("section state").fields[&key].value.flag()));
-    let root = mount(
-        tree,
-        parent,
-        widget(Fold {
-            id:   WidgetInternalId::new(),
-            open: open.clone(),
-            size: Size::zero(),
-        })
-        .capture(),
-    )
-    .expect("retained section");
-    let root_node = tree.resolve_widget(&root).expect("section identity");
-    let value = open.clone();
+) -> Option<NodeId> {
+    let key = FieldKey(name);
+    let expanded = {
+        let mut model = shared.lock().expect("disclosure model");
+        model.register(key, group, Value::Flag(initial), Rule::Flag);
+        model.fields[&key].value.flag()
+    };
+    let root = if with_body {
+        let column = mount(tree, parent, widget(Flex::column().with_spacing(0.0).with_align_items(Alignment::Stretch)).capture()).expect("section column");
+        tree.resolve_widget(&column).expect("section column identity")
+    } else {
+        parent
+    };
+    let model = shared.clone();
     let sender = actions.clone();
     let header = mount(
         tree,
-        root_node,
-        button(widget(FoldHeader::new(caption, open.clone())).capture()).on_click(move || sender(Command::Value(key, Value::Flag(!value.get())))),
+        root,
+        widget(DisclosureSectionHeader::new(caption, expanded).with_inline_presentation().on_toggle(move || {
+            let expanded = model.lock().expect("disclosure command").fields[&key].value.flag();
+            sender(Command::Value(key, Value::Flag(!expanded)));
+        }))
+        .capture(),
     )
     .expect("ordinary disclosure header");
-    let header_node = tree.resolve_widget(&header).expect("section caption identity");
-    let button = tree
-        .widget_handle::<halcyon::widgets::button::Button>(tree.parent(header_node).expect("section Button owner"))
-        .expect("section Button");
-    tree.update_widget(&button, |button, effects| {
-        button.padding = Some(halcyon::core::layout::Padding::all(0.0));
-        button.set_toolbar_chrome(halcyon::core::appearance::ToolbarButtonTone::Neutral, None);
-        effects.invalidate_layout();
-    })
-    .expect("section allocation");
-    let visible = open.clone();
-    let slot =
-        mount(tree, root_node, widget(super::layout::Slot::new().with_focus_visibility(move || visible.get())).capture()).expect("retained section visibility");
-    let slot = tree.resolve_widget(&slot).expect("section body slot");
-    let body = mount(tree, slot, widget(Flex::column()).capture()).expect("retained section body");
-    let body_node = tree.resolve_widget(&body).expect("section content identity");
-    ui.projections.push(Box::new(move |tree, model| {
-        let expanded = model.fields[&key].value.flag();
-        if open.get() == expanded {
-            return;
-        }
 
-        open.set(expanded);
-        tree.update_widget(&header, |_, effects| {
-            effects.invalidate_paint();
-        })
-        .expect("disclosure projection");
-        tree.update_widget(&root, |_, effects| effects.invalidate_layout())
-            .expect("content visibility projection");
+    let slot = if with_body {
+        let model = shared.clone();
+        Some(
+            mount(
+                tree,
+                root,
+                widget(RetainedSlot::new().with_visibility(move || model.lock().expect("section visibility").fields[&key].value.flag())).capture(),
+            )
+            .expect("section retained content"),
+        )
+    } else {
+        None
+    };
+    let body = slot.as_ref().map(|slot| {
+        let parent = tree.resolve_widget(slot).expect("section slot identity");
+        let body = mount(tree, parent, widget(Flex::column().with_spacing(0.0).with_align_items(Alignment::Stretch)).capture()).expect("section body");
+        tree.resolve_widget(&body).expect("section body identity")
+    });
+
+    ui.projections.push(Box::new(move |tree, model| {
+        let next = model.fields[&key].value.flag();
+        let changed = tree
+            .update_widget(&header, |header, effects| {
+                if header.expanded() == next {
+                    return false;
+                }
+
+                header.set_expanded(next);
+                effects.invalidate_paint();
+                true
+            })
+            .expect("disclosure projection");
+        if changed && let Some(slot) = &slot {
+            tree.update_widget(slot, |_, effects| effects.invalidate_layout())
+                .expect("section visibility projection");
+        }
     }));
-    body_node
+
+    body
 }

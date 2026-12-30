@@ -122,7 +122,7 @@ fn grouped(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &
         ("section.access", "Access rights", false),
         ("section.revisions", "Revision history", false),
     ] {
-        bodies.push(super::super::fold::mount_section(frame.tree, parent, key, title, expanded, shared, actions, ui));
+        bodies.push(super::super::fold::bind(frame.tree, parent, key, title, Group::Session, expanded, true, shared, actions, ui).expect("section content"));
     }
 
     let caption_width = frame.caption_track(

@@ -2258,15 +2258,16 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let old_x = (caption.x - 2.0 - 3.0).round();
-        assert!(old_x < clip.rect.x + 2.0, "this Compact allocation rejected the old dot");
         assert_eq!(marks.len(), 1);
         let mark = marks[0];
         assert_eq!((mark.rect.width, mark.rect.height), (2.0, 2.0));
         assert_eq!(mark.color, theme.tab_focus_color().into());
         assert!(mark.rect.x >= clip.rect.x + 1.0);
+        assert!(mark.rect.right() <= clip.rect.right() - 1.0);
+        assert!(mark.rect.y >= clip.rect.y && mark.rect.bottom() <= clip.rect.bottom());
         assert!(mark.rect.right() + 1.0 <= caption.x);
-        assert_eq!(mark.rect.center().y, clip.rect.center().y);
+        let cell = tree.node(root).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap().tab_rects[0];
+        assert_eq!(mark.rect.center().y, cell.center().y);
 
         // The same placement keeps the cue visible if scrolling crops the leading reserve,
         // and if the viewport is too narrow to expose a side reserve at all.

@@ -333,7 +333,7 @@ fn def_trash(width: Option<f32>) -> IconDefinition {
 /// Construct the registry of built-in icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
-    let factories: [fn(Option<f32>) -> IconDefinition; 24] = [
+    let factories: [fn(Option<f32>) -> IconDefinition; 26] = [
         def_close,
         def_chevron_right,
         def_chevron_down,
@@ -358,6 +358,8 @@ pub fn builtin_registry() -> IconRegistry {
         def_sun,
         def_moon,
         def_trash,
+        def_disclosure_collapsed,
+        def_disclosure_expanded,
     ];
     let definitions: &'static [IconDefinition] = Box::leak(factories.iter().map(|make| make(None)).collect::<Vec<_>>().into_boxed_slice());
     // HAL-265: prepare the 1.8 logical-pixel outlines once, alongside the exact
@@ -375,6 +377,24 @@ pub fn builtin_registry() -> IconRegistry {
     );
 
     IconRegistry::with_builtin_outlines(definitions, outlines)
+}
+
+fn def_disclosure_collapsed(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width).polygon(&[(7.0, 4.0), (18.0, 12.0), (7.0, 20.0)]).build(
+        IconId::DISCLOSURE_COLLAPSED,
+        "disclosure-collapsed",
+        IconRole::Structural,
+        IconRenderMode::Fill,
+    )
+}
+
+fn def_disclosure_expanded(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width).polygon(&[(4.0, 7.0), (20.0, 7.0), (12.0, 18.0)]).build(
+        IconId::DISCLOSURE_EXPANDED,
+        "disclosure-expanded",
+        IconRole::Structural,
+        IconRenderMode::Fill,
+    )
 }
 
 #[cfg(test)]

@@ -23,6 +23,9 @@ const OPTION_GAP: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RadioRowLayout {
+    /// Member origin from the group's leading edge.
+    left: f32,
+
     /// Row origin below the group's top edge, in logical units.
     top: f32,
 
@@ -75,6 +78,9 @@ pub struct RadioGroup {
     /// Layout-owned member geometry, read by paint and pointer input.
     rows: Vec<RadioRowLayout>,
 
+    /// Horizontal member runs; the existing vertical arrangement is the default.
+    horizontal: bool,
+
     /// Pointer presentation only; never a reducer or keyboard-focus target.
     hovered: Option<RadioId>,
 
@@ -114,6 +120,7 @@ impl RadioGroup {
             members: members.to_vec(),
             labels: vec![None; members.len()],
             rows: Vec::new(),
+            horizontal: false,
             hovered: None,
             paint_dirty: false,
             layout_bounds: Size::zero(),
@@ -138,12 +145,32 @@ impl RadioGroup {
             members,
             labels,
             rows: Vec::new(),
+            horizontal: false,
             hovered: None,
             paint_dirty: false,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
         }
+    }
+
+    /// Arrange this one group's members horizontally in declaration order.
+    ///
+    /// HAL-130's horizontal extension preserves selection, membership and input
+    /// ownership. Left/Right move member focus; explicit activation selects.
+    /// Options keep their natural widths and density spacing without stretching.
+    ///
+    /// ```
+    /// use halcyon::widgets::{radio_group::RadioId, radio_group_widget::{RadioGroup, RadioGroupId}};
+    /// let mut direction = RadioGroup::with_labeled_options(
+    ///     RadioGroupId(17), &[(RadioId(10), "Inbound"), (RadioId(30), "Outbound")],
+    /// ).with_horizontal_layout();
+    /// direction.set_selected(Some(RadioId(30)));
+    /// assert_eq!(direction.members(), &[RadioId(10), RadioId(30)]);
+    /// ```
+    pub fn with_horizontal_layout(mut self) -> Self {
+        self.horizontal = true;
+        self
     }
 
     /// Return the stored caller-supplied group value used in callbacks.
@@ -298,6 +325,11 @@ impl RadioGroup {
         }
 
         self.rows.iter().enumerate().find_map(|(index, row)| {
+            if self.horizontal {
+                return (x >= row.left && x < (row.left + row.content_width).min(width) && y >= row.top && y < (row.top + row.height).min(height))
+                    .then(|| self.members[index]);
+            }
+
             // Preserve the preceding row's ownership of the inter-row gap.
             let bottom = self.rows.get(index + 1).map_or(row.top + row.height, |next| next.top);
 
@@ -370,7 +402,7 @@ impl RadioGroup {
         }
 
         match event.key_code {
-            KeyCode::Up => {
+            KeyCode::Up if !self.horizontal => {
                 if let Some(next) = self.prev_member() {
                     self.on_semantic_event(RadioGroupEvent::FocusGain(next));
                     true
@@ -378,7 +410,7 @@ impl RadioGroup {
                     false
                 }
             }
-            KeyCode::Down => {
+            KeyCode::Down if !self.horizontal => {
                 if let Some(next) = self.next_member() {
                     self.on_semantic_event(RadioGroupEvent::FocusGain(next));
                     true
@@ -386,6 +418,8 @@ impl RadioGroup {
                     false
                 }
             }
+            KeyCode::Left if self.horizontal => self.move_member_focus(false),
+            KeyCode::Right if self.horizontal => self.move_member_focus(true),
             KeyCode::Space | KeyCode::Enter => {
                 if let Some(focused) = self.state.focused {
                     self.on_semantic_event(RadioGroupEvent::Activate(focused));
@@ -403,6 +437,16 @@ impl RadioGroup {
                 }
             }
             _ => false,
+        }
+    }
+
+    fn move_member_focus(&mut self, forward: bool) -> bool {
+        let next = if forward { self.next_member() } else { self.prev_member() };
+        if let Some(next) = next {
+            self.on_semantic_event(RadioGroupEvent::FocusGain(next));
+            true
+        } else {
+            false
         }
     }
 
@@ -470,9 +514,11 @@ impl Widget for RadioGroup {
         self.rows.clear();
         let mut max_content_w: f32 = 0.0;
         let mut total_height = 0.0;
+        let mut total_width = 0.0;
+        let mut max_height: f32 = 0.0;
 
         for label in &self.labels {
-            let (content_width, row_height) = if let Some(label) = label {
+            let (content_width, row_height) = if let Some(label) = label.as_ref().filter(|label| !self.horizontal || !label.is_empty()) {
                 let run = font.shape(cx.text_engine, label);
                 let line_height = font.run_metrics(cx.text_engine, &run, None).expect("radio group caption metrics").line_height;
                 (indicator_size + label_gap + run.width, indicator_size.max(run.height).max(line_height))
@@ -482,24 +528,33 @@ impl Widget for RadioGroup {
 
             if !self.rows.is_empty() {
                 total_height += OPTION_GAP;
+                total_width += cx.theme.spacing.m;
             }
 
             self.rows.push(RadioRowLayout {
+                left: if self.horizontal { total_width } else { 0.0 },
                 top: total_height,
                 height: row_height,
                 content_width,
             });
             total_height += row_height;
             max_content_w = max_content_w.max(content_width);
+            total_width += content_width;
+            max_height = max_height.max(row_height);
         }
 
-        let height = total_height.clamp(constraints.min_height, constraints.max_height);
+        let height = (if self.horizontal { max_height } else { total_height }).clamp(constraints.min_height, constraints.max_height);
 
         // Flex measures non-growing row children with an unbounded main axis.
         // Returning that unbounded width leaves a painted label with a zero-sized
         // hit-test rect after Flex normalizes the measurement. The labeled group
         // has a finite natural width; each row retains its own content target.
-        let width = max_content_w.clamp(constraints.min_width, constraints.max_width);
+        let width = (if self.horizontal { total_width } else { max_content_w }).clamp(constraints.min_width, constraints.max_width);
+        if self.horizontal {
+            for row in &mut self.rows {
+                row.top = ((height - row.height) * 0.5).max(0.0);
+            }
+        }
 
         // Cache bounds for hit-testing
         self.layout_bounds = Size::new(width, height);
@@ -510,7 +565,13 @@ impl Widget for RadioGroup {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Project member values without allocating widget identity or lifecycle.
         for ((&id, label), row) in self.members.iter().zip(&self.labels).zip(&self.rows) {
-            let button_rect = RectF::new(rect.x, rect.y + row.top, row.content_width, row.height);
+            let button_rect = RectF::new(rect.x + row.left, rect.y + row.top, row.content_width, row.height);
+            if self.horizontal {
+                let Some(clip) = button_rect.intersection(&rect).filter(|clip| clip.width > 0.0 && clip.height > 0.0) else {
+                    continue;
+                };
+                cx.scene.begin_clip(clip, None);
+            }
             paint_radio_button(
                 cx,
                 button_rect,
@@ -519,6 +580,9 @@ impl Widget for RadioGroup {
                 if self.hovered == Some(id) && !self.state.disabled { 1.0 } else { 0.0 },
                 0.0,
             );
+            if self.horizontal {
+                cx.scene.end_clip();
+            }
         }
     }
 
@@ -585,7 +649,7 @@ impl Widget for RadioGroup {
                 }
             }
             Event::Key(ke) if ke.is_down => match ke.key_code {
-                KeyCode::Up => {
+                KeyCode::Up if !self.horizontal => {
                     if let Some(next) = self.prev_member() {
                         self.on_semantic_event(RadioGroupEvent::FocusGain(next));
                         cx.request_continuous_frames();
@@ -594,7 +658,7 @@ impl Widget for RadioGroup {
                         false
                     }
                 }
-                KeyCode::Down => {
+                KeyCode::Down if !self.horizontal => {
                     if let Some(next) = self.next_member() {
                         self.on_semantic_event(RadioGroupEvent::FocusGain(next));
                         cx.request_continuous_frames();
@@ -602,6 +666,13 @@ impl Widget for RadioGroup {
                     } else {
                         false
                     }
+                }
+                KeyCode::Left | KeyCode::Right if self.horizontal => {
+                    let moved = self.move_member_focus(ke.key_code == KeyCode::Right);
+                    if moved {
+                        cx.invalidate_paint();
+                    }
+                    moved
                 }
                 KeyCode::Escape => {
                     // Category B: never consume Escape.
@@ -636,23 +707,13 @@ impl Widget for RadioGroup {
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
-        // SPEC-HAL-326 §12.x INV-F9: Directional focus entry.
-        // When the framework hands us focus via directional keyboard
-        // navigation, pick the internal member by entry direction:
-        //   - Up   (entering from below) → bottommost member.
-        //   - Down (entering from above) → topmost member.
-        //   - Left/Right or non-directional (Tab/click/programmatic)
-        //     → selected member if any, else first.
-        //
-        // Members are stored in display order (top-to-bottom for the
-        // current single-column RadioGroup layout). Left/Right falls
-        // back to the default because multi-column layout does not
-        // yet exist; when it does, this match expands.
+        // Directional entry follows declaration order on the group's axis.
+        // Orthogonal and nondirectional entry retain selected-or-first.
         use crate::core::event::Direction;
-        let target = match cx.focus_entry_direction() {
-            Some(Direction::Up) => self.members.last().copied(),
-            Some(Direction::Down) => self.members.first().copied(),
-            Some(Direction::Left) | Some(Direction::Right) | None => self.state.selected.or_else(|| self.members.first().copied()),
+        let target = match (self.horizontal, cx.focus_entry_direction()) {
+            (false, Some(Direction::Up)) | (true, Some(Direction::Left)) => self.members.last().copied(),
+            (false, Some(Direction::Down)) | (true, Some(Direction::Right)) => self.members.first().copied(),
+            _ => self.state.selected.or_else(|| self.members.first().copied()),
         };
 
         if let Some(id) = target {
@@ -762,9 +823,13 @@ mod tests {
         let mut tree = WidgetTree::new();
         let mut text = FontManagerTextEngine::new();
         let font_size = theme.typography.font_size;
-        let line_height = text.font_metrics(font_size).line_height;
-        let first_height = theme.geometry.checkbox.size.max(text.measure("Owned choice", font_size).1).max(line_height);
-        let empty_height = theme.geometry.checkbox.size.max(text.measure("", font_size).1).max(line_height);
+        let font = theme.ui_body(font_size);
+        let first_run = font.shape(&mut text, "Owned choice");
+        let empty_run = font.shape(&mut text, "");
+        let first_metrics = font.run_metrics(&mut text, &first_run, None).unwrap();
+        let empty_metrics = font.run_metrics(&mut text, &empty_run, None).unwrap();
+        let first_height = theme.geometry.checkbox.size.max(first_run.height).max(first_metrics.line_height);
+        let empty_height = theme.geometry.checkbox.size.max(empty_run.height).max(empty_metrics.line_height);
         let mut cx = LayoutContext::new(&mut tree, &mut text, &theme);
         let size = group.layout(&mut cx, Constraints::unbounded(), &[]).size;
         let no_label = unlabeled.layout(&mut cx, Constraints::unbounded(), &[]).size;
@@ -818,6 +883,171 @@ mod tests {
     }
 
     #[test]
+    fn radio_group_horizontal_keeps_natural_runs_gaps_and_routed_selection() {
+        use crate::{
+            core::{
+                app::RetainedSceneTestHarness,
+                event::{FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, WindowId},
+                event_router::EventRouter,
+            },
+            runtime::binding_registry::BindingRegistry,
+            widgets::flex::Flex,
+        };
+        use std::{cell::Cell, rc::Rc};
+
+        for theme in [Theme::dark(), Theme::light()] {
+            let changed = Rc::new(Cell::new(0));
+            let observed = changed.clone();
+            let mut group = RadioGroup::with_labeled_options(RadioGroupId(17), &[(RadioId(40), ""), (RadioId(7), "Local"), (RadioId(91), "Remote")])
+                .with_horizontal_layout()
+                .on_selection_changed(move |group, _| {
+                    assert_eq!(group, RadioGroupId(17));
+                    observed.set(observed.get() + 1);
+                });
+            group.set_selected(Some(RadioId(7)));
+            let mut text = FontManagerTextEngine::new();
+            let mut tree = WidgetTree::new();
+            let natural = group
+                .layout(&mut LayoutContext::new(&mut tree, &mut text, &theme), Constraints::unbounded(), &[])
+                .size;
+            assert_eq!(group.rows[0].content_width, theme.geometry.checkbox.size);
+            assert!(natural.width.is_finite() && natural.height < 30.0);
+            let first_end = group.rows[0].content_width;
+            let second_start = group.rows[1].left;
+            assert_eq!(second_start - first_end, theme.spacing.m);
+            assert_eq!(
+                group.hit_test_member(
+                    (31.0 + first_end + theme.spacing.m / 2.0, 47.0 + natural.height / 2.0),
+                    RectF::new(31.0, 47.0, natural.width, natural.height)
+                ),
+                None
+            );
+            assert_eq!(
+                group.hit_test_member((31.0 + second_start + 1.0, 47.0 + natural.height / 2.0), RectF::new(31.0, 47.0, natural.width, natural.height)),
+                Some(RadioId(7))
+            );
+
+            let narrow = group
+                .layout(&mut LayoutContext::new(&mut tree, &mut text, &theme), Constraints::tight(Size::new(first_end + 1.0, 26.0)), &[])
+                .size;
+            assert_eq!(narrow.width, first_end + 1.0);
+            assert_eq!(group.hit_test_member((second_start, 13.0), RectF::new(0.0, 0.0, narrow.width, narrow.height)), None);
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let node = tree.add_child(root, Box::new(group), None, 0);
+            let identity = tree.widget_id_for_node(node).unwrap();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut bindings = BindingRegistry::new();
+            let icons = crate::core::icons::builtin_registry();
+            let mut harness = RetainedSceneTestHarness::new();
+            harness.frame_with_appearance(&mut tree, root, Constraints::tight(Size::new(360.0, 100.0)), &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            router.request_focus_for_widget(&mut tree, identity, domains.primary_state_mut());
+            for key_code in [KeyCode::Right, KeyCode::Enter] {
+                for is_down in [true, false] {
+                    let event = if is_down {
+                        FusedInputEvent::KeyDown {
+                            window_id: WindowId::PRIMARY,
+                            time: web_time::Instant::now(),
+                            key_code,
+                            physical_key: PhysicalKeyCode::Unknown,
+                            reservation: None,
+                            modifiers: Modifiers::default(),
+                            repeat: false,
+                        }
+                    } else {
+                        FusedInputEvent::KeyUp {
+                            window_id: WindowId::PRIMARY,
+                            time: web_time::Instant::now(),
+                            key_code,
+                            physical_key: PhysicalKeyCode::Unknown,
+                            reservation: None,
+                            modifiers: Modifiers::default(),
+                        }
+                    };
+                    router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+                }
+
+                let radio = tree.node(node).unwrap().widget().as_any().downcast_ref::<RadioGroup>().unwrap();
+                assert_eq!(radio.state().focused, Some(RadioId(91)));
+                assert_eq!(radio.selected(), Some(if key_code == KeyCode::Right { RadioId(7) } else { RadioId(91) }));
+                assert_eq!(changed.get(), usize::from(key_code == KeyCode::Enter));
+            }
+
+            let rect = tree.get_absolute_paint_rect(node).unwrap();
+            let first = crate::core::math::Point::new(rect.x + 2.0, rect.center().y);
+            for event in [
+                FusedInputEvent::PointerDown {
+                    window_id:   WindowId::PRIMARY,
+                    time:        web_time::Instant::now(),
+                    pos:         first,
+                    device:      crate::core::event::PointerDevice::Mouse,
+                    button:      PointerButton::Primary,
+                    click_count: 1,
+                },
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time:      web_time::Instant::now(),
+                    pos:       first,
+                    device:    crate::core::event::PointerDevice::Mouse,
+                    button:    PointerButton::Primary,
+                },
+            ] {
+                router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+            }
+            assert_eq!(changed.get(), 2);
+            let second = crate::core::math::Point::new(rect.x + second_start + 2.0, rect.center().y);
+            let mut fusion = crate::core::input_fusion::InputFusion::new();
+            let mut now = web_time::Instant::now();
+            crate::core::app::test_begin_frame_layout_tracking();
+            harness.frame_with_gesture_sessions(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(360.0, 100.0)),
+                &theme,
+                &mut text,
+                &icons,
+                &crate::core::app::FrameTime {
+                    now,
+                    dt: std::time::Duration::from_millis(16),
+                    frame_index: 2,
+                    reason: crate::core::app::FrameReason::Input,
+                },
+                None,
+                &mut domains,
+                WindowId::PRIMARY,
+                &mut router,
+                &mut fusion,
+            );
+            for phase in [crate::core::event::TouchPhase::Started, crate::core::event::TouchPhase::Ended] {
+                now += std::time::Duration::from_millis(30);
+                let state = domains.primary_state_mut();
+                let mut events = Vec::new();
+                fusion.process_raw_with_gesture_sessions(
+                    crate::core::event::RawInputEvent::Touch {
+                        window_id: WindowId::PRIMARY,
+                        time: now,
+                        contact_id: 31,
+                        phase,
+                        pos: second,
+                    },
+                    state.focus_manager.interaction_domain_id(),
+                    &mut state.gesture_registry,
+                    &tree,
+                    None,
+                    &mut events,
+                );
+                fusion.flush_with_gesture_sessions(&mut events);
+                for event in events {
+                    router.route_session_input_event(&mut tree, event, Some(root), &mut text, Some(harness.animation_context()), state, &mut bindings);
+                }
+            }
+            let radio = tree.node(node).unwrap().widget().as_any().downcast_ref::<RadioGroup>().unwrap();
+            assert_eq!(radio.selected(), Some(RadioId(7)));
+            assert_eq!(changed.get(), 3);
+        }
+    }
+
+    #[test]
     fn radio_group_rows_measure_and_paint_mixed_owned_labels() {
         use crate::core::{math::snap_to_physical, paint::LAYER_CONTENT, scene::SceneNode};
 
@@ -832,24 +1062,31 @@ mod tests {
         let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
         group.labels = vec![None, Some(String::new()), Some(long_label.to_owned())];
         let mut text = FontManagerTextEngine::new();
-        let metrics = text.font_metrics(font_size);
-        let (empty_width, empty_height) = text.measure("", font_size);
-        let (long_width, long_height) = text.measure(long_label, font_size);
-        let empty_height = indicator.max(empty_height).max(metrics.line_height);
-        let long_height = indicator.max(long_height).max(metrics.line_height);
+        let font = theme.ui_body(font_size);
+        let empty_run = font.shape(&mut text, "");
+        let long_run = font.shape(&mut text, long_label);
+        let empty_metrics = font.run_metrics(&mut text, &empty_run, None).unwrap();
+        let metrics = font.run_metrics(&mut text, &long_run, None).unwrap();
+        let empty_width = empty_run.width;
+        let long_width = long_run.width;
+        let empty_height = indicator.max(empty_run.height).max(empty_metrics.line_height);
+        let long_height = indicator.max(long_run.height).max(metrics.line_height);
         assert!(empty_height > indicator);
         let expected = vec![
             RadioRowLayout {
+                left:          0.0,
                 top:           0.0,
                 height:        indicator,
                 content_width: indicator,
             },
             RadioRowLayout {
+                left:          0.0,
                 top:           indicator + OPTION_GAP,
                 height:        empty_height,
                 content_width: indicator + label_gap + empty_width,
             },
             RadioRowLayout {
+                left:          0.0,
                 top:           indicator + OPTION_GAP + empty_height + OPTION_GAP,
                 height:        long_height,
                 content_width: indicator + label_gap + long_width,
@@ -1251,7 +1488,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(disabled_labels, vec![crate::core::scene::Color::from(theme.colors.typography.muted); 2]);
+        assert_eq!(disabled_labels, vec![crate::core::scene::Color::from(theme.disabled_control_ink()); 2]);
 
         router.route_input_event(
             &mut tree,
@@ -1309,7 +1546,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(enabled_labels, vec![crate::core::scene::Color::from(theme.colors.typography.primary); 2]);
+        assert_eq!(enabled_labels, vec![crate::core::scene::Color::from(theme.field_caption_color(false)); 2]);
         assert!(Arc::ptr_eq(&harness.local_fragment(sibling_id).unwrap(), &sibling_fragment));
         assert!(Arc::ptr_eq(&harness.local_fragment(root_id).unwrap(), &root_fragment));
         let node = tree.node(group_node).unwrap();

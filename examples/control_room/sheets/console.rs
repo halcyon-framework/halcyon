@@ -225,6 +225,7 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     let mut filter = TextField::new()
         .with_text(&shared.lock().expect("point search").point_search)
         .with_placeholder("Filter points")
+        .with_leading_icon(halcyon::core::icon::IconId::SEARCH)
         .with_max_len(Some(4096));
     let sender = actions.clone();
     filter.set_on_change(move |text| sender(Command::PointSearch(text.to_owned())));
@@ -385,8 +386,8 @@ fn inspector(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         ui,
         group: Group::Console,
     };
-    fields.session_segments(&mut pane, rect(0.0, 76.0, 380.0, 28.0), "inspector.tab", &["Properties", "Alarms", "History"], 0);
-    let filter = fields.text(&mut pane, rect(12.0, 110.0, 356.0, 26.0), "inspector.filter", "", false);
+    fields.tabs(&mut pane, rect(0.0, 76.0, 380.0, 28.0), "inspector.tab", &["Properties", "Alarms", "History"], 0, Group::Session);
+    let filter = fields.search(&mut pane, rect(12.0, 110.0, 356.0, 26.0), "inspector.filter", "");
     pane.tree
         .update_widget(&filter, |field, effects| {
             field.set_placeholder("Filter properties");

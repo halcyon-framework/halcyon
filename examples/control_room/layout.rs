@@ -166,8 +166,12 @@ impl Grid {
 // ScrollArea and data widgets stop this walk and retain their own overflow.
 fn minimum_grid_height(tree: &WidgetTree, node: NodeId) -> Option<f32> {
     let widget = tree.node(node)?.widget();
+    if !widget.focus_branch_visible() {
+        return None;
+    }
+
     let children = tree.children(node);
-    if widget.as_any().is::<Slot>() {
+    if widget.as_any().is::<halcyon::widgets::retained_slot::RetainedSlot>() {
         return children.first().and_then(|&child| minimum_grid_height(tree, child));
     }
     let grid = widget.as_any().downcast_ref::<Grid>()?;
@@ -637,7 +641,7 @@ impl<'a> GridBuilder<'a> {
     }
 
     pub fn reserve(&mut self, rect: RectF, fit: Fit) -> NodeId {
-        let handle = self.add(rect, fit, Slot::new());
+        let handle = self.add(rect, fit, halcyon::widgets::retained_slot::RetainedSlot::new());
         self.tree.resolve_widget(&handle).expect("new child slot")
     }
 
@@ -646,7 +650,7 @@ impl<'a> GridBuilder<'a> {
         let parent = self.tree.resolve_widget(&handle).expect("retained editor parts");
         let mut slots = Vec::new();
         for _ in widths {
-            let slot = mount(self.tree, parent, widget(Slot::new()).capture()).expect("editor part allocation");
+            let slot = mount(self.tree, parent, widget(halcyon::widgets::retained_slot::RetainedSlot::new()).capture()).expect("editor part allocation");
             slots.push(self.tree.resolve_widget(&slot).expect("editor part identity"));
         }
         mount(self.tree, parent, widget(suffix)).expect("measured passive suffix");
@@ -684,74 +688,6 @@ impl<'a> GridBuilder<'a> {
             })
             .expect("new grid qualification");
         self.handle
-    }
-}
-
-/// A passive single-child allocation. An empty Flex is itself a hit target;
-/// using one as an underlay could intercept a later header command.
-pub(super) struct Slot {
-    id:               WidgetInternalId,
-    size:             Size,
-    focus_visibility: Option<Box<dyn Fn() -> bool>>,
-}
-
-impl Slot {
-    pub fn new() -> Self {
-        Self {
-            id:               WidgetInternalId::new(),
-            size:             Size::zero(),
-            focus_visibility: None,
-        }
-    }
-
-    pub fn with_focus_visibility(mut self, read: impl Fn() -> bool + 'static) -> Self {
-        self.focus_visibility = Some(Box::new(read));
-        self
-    }
-}
-
-impl WidgetDowncast for Slot {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for Slot {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn focus_branch_visible(&self) -> bool {
-        self.focus_visibility.as_ref().is_none_or(|read| read())
-    }
-
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        assert_eq!(children.len(), 1, "one installed child per application slot");
-        let size = cx.layout_child(children[0], constraints);
-        self.size = if constraints.max_width <= 0.0 || constraints.max_height <= 0.0 { Size::zero() } else { size };
-        cx.set_child_rect(children[0], RectF::new(0.0, 0.0, self.size.width, self.size.height));
-        LayoutResult::new(
-            self.size,
-            if self.size.width > 0.0 && self.size.height > 0.0 {
-                cx.tree.get_content_size(children[0]).unwrap_or(size)
-            } else {
-                Size::zero()
-            },
-        )
-    }
-
-    fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
-
-    fn clip_bounds(&self) -> Option<RectF> {
-        (self.size.width <= 0.0 || self.size.height <= 0.0).then_some(RectF::zero())
     }
 }
 

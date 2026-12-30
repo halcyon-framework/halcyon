@@ -88,6 +88,12 @@ impl IconId {
 
     /// ID for the trash symbol.
     pub const TRASH: IconId = IconId(24);
+
+    /// Filled structural disclosure pointing toward collapsed content.
+    pub const DISCLOSURE_COLLAPSED: IconId = IconId(25);
+
+    /// Filled structural disclosure pointing toward expanded content.
+    pub const DISCLOSURE_EXPANDED: IconId = IconId(26);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.

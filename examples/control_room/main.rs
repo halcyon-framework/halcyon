@@ -633,7 +633,7 @@ impl Screen for ControlRoom {
             actions(Command::Page(page));
         }
 
-        for command in workspace.ui.take_menu_commands() {
+        for command in workspace.ui.take_menu_commands().into_iter().chain(workspace.ui.take_tab_commands()) {
             actions(command);
         }
 

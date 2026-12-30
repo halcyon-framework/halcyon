@@ -87,8 +87,9 @@ pub(super) fn mount_rows(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
     let root = grid.tree.resolve_widget(&rows).expect("master rows identity");
     for (index, asset) in assets.into_iter().enumerate() {
         let shown = visible.clone();
-        let slot = mount(grid.tree, root, widget(super::layout::Slot::new().with_focus_visibility(move || shown.borrow()[index])).capture())
-            .expect("retained asset visibility");
+        let slot =
+            mount(grid.tree, root, widget(halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || shown.borrow()[index])).capture())
+                .expect("retained asset visibility");
         let slot = grid.tree.resolve_widget(&slot).expect("asset row slot");
         let content = mount(
             grid.tree,

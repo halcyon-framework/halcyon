@@ -12,6 +12,13 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.313.0-beta] - 2026-12-30
+
+- Add horizontal presentation and axis-aware navigation to the existing RadioGroup, preserving single-group selection and ordinary pointer and touch input.
+- Qualify DisclosureSectionHeader presses through the shared discrete activation owner and add an inline band with passive structural triangles.
+- Add RetainedSlot for explicitly hidden retained content, sharing structural focus visibility and ordinary layout without losing child state.
+- Compose Control Room radio choices, disclosures and all four tab strips from the reusable controls. Take tab requests at command intake and show stock search adornments.
+
 ## [0.312.0-beta] - 2026-12-30
 
 - Add provider-owned text drafts to ListView through optional `TextCellEditorSpec` and ordered `TextCellEdit` requests. Real resident TextFields share bounded realization, current cell qualification and factory ownership with existing cell controls; partial input survives virtualization without implicit submission.

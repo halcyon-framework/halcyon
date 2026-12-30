@@ -27,6 +27,14 @@ Forms share measured caption columns with a 10px gap. Additional window width
 belongs to their editor regions; choices, numeric units and joined fields keep
 the same outer edges. Inspector columns remain stable while filtering or folding.
 
+Each set of radio choices is one horizontal `RadioGroup`: Left/Right moves its
+keyboard target and explicit activation chooses that member. Section bands use
+`DisclosureSectionHeader`; the application projects expansion into a public
+`RetainedSlot`, preserving child drafts while excluding hidden content from input
+and focus. The four `TabBar` strips deliver selection at normal command intake,
+including the first action on a quiet sheet. Arrow navigation alone does not
+switch content. Search and filter fields use the stock leading search adornment.
+
 Both point tables use the stock numeric `ValuePresentation`: flow and temperature
 keep one decimal, ordinary pressure keeps two, and unavailable readings show a dash.
 Committed limit excursions have a solid warning face and an up/down triangle;
