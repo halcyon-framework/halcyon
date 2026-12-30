@@ -448,51 +448,9 @@ impl Widget for PriorityBadge {
         }
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        let size = 16.0_f32.min(rect.width).min(rect.height).max(0.0);
-        if size <= 0.0 {
-            return;
-        }
-
-        let area = RectF::new(rect.center().x - size / 2.0, rect.center().y - size / 2.0, size, size);
-        let (figure, tone) = match self.priority {
-            Priority::Critical => ("1", cx.theme.colors.semantic.error),
-            Priority::Warning => ("2", cx.theme.colors.semantic.warning),
-            Priority::Advisory => ("3", cx.theme.colors.semantic.info),
-        };
-        let fill = if self.solid {
-            crate::core::appearance::contrasted_color(Color::WHITE, tone, cx.theme.is_dark())
-        } else {
-            tone
-        };
-        cx.scene.begin_clip(rect, None);
-        let icon = match self.priority {
-            Priority::Critical => crate::core::icon::IconId::PRIORITY_CRITICAL,
-            Priority::Warning => crate::core::icon::IconId::PRIORITY_WARNING,
-            Priority::Advisory => crate::core::icon::IconId::PRIORITY_ADVISORY,
-        };
-        if let Some(definition) = cx.icon_registry.get_for_size(icon, size) {
-            cx.scene.push_icon(definition, area.x, area.y, size, fill, 1);
-        }
-
-        let ink = if self.solid && self.priority == Priority::Advisory {
-            // The ring is open: its numeral sits on the enclosing solid tone.
-            fill
-        } else if self.solid {
-            crate::core::appearance::contrasted_color(tone, fill, cx.theme.is_dark())
-        } else {
-            match self.priority {
-                Priority::Critical => Color::WHITE,
-                Priority::Warning => Color::BLACK,
-                Priority::Advisory => tone,
-            }
-        };
-        let font = UiText::new((cx.theme.typography.font_size - 2.0).max(9.0), Some(DesktopFont::Bold));
-        let run = font.shape(cx.text_engine, figure);
-        let metrics = font.run_metrics(cx.text_engine, &run, None).unwrap_or_else(|_| run.metrics());
-        let baseline = area.y + compute_control_text_baseline_y(area.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
-        cx.scene
-            .push_text_with_backgrounds(&run, area.center().x - run.width / 2.0, baseline - run.ascent, ink, vec![], 2, None);
-        cx.scene.end_clip();
+        let presentation = super::PriorityPresentation::new(self.priority);
+        let presentation = if self.solid { presentation.on_solid() } else { presentation };
+        presentation.paint(cx, rect, 1);
     }
 }
 

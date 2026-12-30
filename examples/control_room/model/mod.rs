@@ -4,7 +4,7 @@ mod inspector;
 mod offsets;
 mod points;
 mod telemetry;
-pub(super) use goals::GOALS;
+pub(super) use goals::{GOALS, GoalComparison, compare_goal};
 
 pub(super) use inspector::{InspectorProperty, InspectorState, Setting};
 pub(super) use points::{Edit, MODES, Point, PointField, PointId};
@@ -365,6 +365,26 @@ impl Model {
                 error,
             },
         );
+    }
+
+    /// Validate only this subject's current raw draft; never apply its group.
+    pub fn submit_field_text(&mut self, key: FieldKey, raw: String) -> Result<(), String> {
+        self.edit_text(key, raw)?;
+        self.fields.get(&key).ok_or("The field is no longer available")?.validate()
+    }
+
+    /// Explicit cancellation restores this field's accepted spelling and value only.
+    pub fn cancel_field_text(&mut self, key: FieldKey) -> Result<(), String> {
+        let field = self.fields.get_mut(&key).ok_or("The field is no longer available")?;
+        if !field.dirty() && field.error.is_none() {
+            return Ok(());
+        }
+
+        field.raw = field.committed_raw.clone();
+        field.value = field.committed.clone();
+        field.error = None;
+        self.changed();
+        Ok(())
     }
 
     pub fn edit_text(&mut self, key: FieldKey, raw: String) -> Result<bool, String> {

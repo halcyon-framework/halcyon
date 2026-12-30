@@ -122,11 +122,13 @@ pub(super) fn bind_axis(ui: &mut Ui, handle: WidgetHandle<AxisLabels>) {
 
 #[cfg(test)]
 mod axis_tests {
-    use super::*;
-    use crate::{
-        commands::Actions,
-        model::{Model, Page},
-        sheets,
+    use super::{
+        super::{
+            commands::Actions,
+            model::{Model, Page},
+            sheets,
+        },
+        *,
     };
     use halcyon::{
         core::{

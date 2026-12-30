@@ -1234,6 +1234,49 @@ impl WidgetTree {
                 }
 
                 let settlement = match work {
+                    Work::SyncBool {
+                        binding,
+                        revision,
+                        facts,
+                        factory,
+                    } => {
+                        // HAL391 §29: retain the original concrete binding. A saved
+                        // node slot must never qualify a replacement as this editor.
+                        let current = binding.consumer == mount
+                            && binding.editor.is_live()
+                            && self.concrete_mount(binding.editor.owner()).as_ref() == Some(&binding.editor)
+                            && self
+                                .node_mut(owner_node)
+                                .and_then(|node| node.widget.composite_choice_owner_mut())
+                                .is_some_and(|mut source| source.owner_mut().bool_editor_binding_current(&binding, revision));
+                        if !current {
+                            continue;
+                        }
+
+                        let Some(child) = self.find_by_id(binding.editor.owner()) else { continue };
+                        if !self.node(child).is_some_and(|node| {
+                            node.parent == Some(owner_node)
+                                && !node.composite_editor_child
+                                && node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated
+                        }) {
+                            continue;
+                        }
+
+                        let changed = facts.and_then(|(checked, disabled)| {
+                            crate::widgets::cell_editor_factory::sync_listview_bool_editor(
+                                factory.as_ref(),
+                                self.node_mut(child).unwrap().widget.as_mut(),
+                                checked,
+                                disabled,
+                            )
+                        });
+                        match changed {
+                            Some(true) => self.mark_paint_dirty(child),
+                            Some(false) => {}
+                            None => self.mark_layout_dirty(owner_node),
+                        }
+                        continue;
+                    }
                     Work::Mount { role, key, mut widget, family, text_binding } => {
                         if family == ResidentCellFamily::Text && domain.focus_manager.focused().is_some()
                             && let Some(field) = widget.as_any_mut().downcast_mut::<crate::widgets::text_field::TextField>()

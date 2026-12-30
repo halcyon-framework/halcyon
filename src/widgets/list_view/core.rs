@@ -164,6 +164,10 @@ impl<S: DataSource> OrderedIndex<RowId> for ListViewSelectionIndex<'_, S> {
 
 pub(super) const DEFAULT_ITEM_HEIGHT: f32 = 24.0;
 
+fn bool_editor_enabled(policy: crate::widgets::tabular_view::data_adapter::CellCapabilities) -> bool {
+    policy.visible && policy.readable && !policy.redacted && policy.editable && policy.committable
+}
+
 /// Shared retained state for the ListView facade, body and footer.
 ///
 /// HAL-192/HAL-193 describe the closed composite; HAL-347 separates row
@@ -211,6 +215,7 @@ pub struct ListViewCore<S: DataSource> {
     // resulting allocations, including any mounted expansion.
     pub(super) explicit_row_heights:   HashMap<usize, f32>,
     pub(crate) choice_source_revision: u64,
+    realized_preparation:              Option<(u64, ChoiceWindowBasis, f64)>,
 
     /// The existing reducer-owned row selection, anchor and row-axis focus.
     ///
@@ -340,6 +345,9 @@ pub struct ListViewCore<S: DataSource> {
     /// This value does not define selection, focus or the contextual command set.
     pub context_row: Option<RowId>,
 
+    /// Application-owned subject presentation, independent of all interaction state.
+    pub subject_row: Option<RowId>,
+
     /// Stored scale used for physical-pixel snapping.
     pub scale_factor: f32,
 
@@ -410,6 +418,7 @@ impl<S: DataSource> ListViewCore<S> {
             cell_painter: Box::new(DefaultCellPainter),
             custom_cell_painter: false,
             realized_cell_values: HashMap::new(),
+            realized_preparation: None,
             realized_date_presentations: HashMap::new(),
             realized_readonly_dates: HashSet::new(),
             realized_row_presentations: HashMap::new(),
@@ -421,6 +430,7 @@ impl<S: DataSource> ListViewCore<S> {
             focused_row_callback: None,
             row_context_callback: None,
             context_row: None,
+            subject_row: None,
             scale_factor: 1.0,
             pointer_in_expansion_region: false,
             row_widget_factory: None,
@@ -1328,11 +1338,20 @@ impl<S: DataSource> ListViewCore<S> {
     // Reuse is unavailable while reveal, resize/reorder, expansion or geometry
     // changes prevent an unchanged current window basis.
     pub(crate) fn choice_window_basis(&self) -> Option<ChoiceWindowBasis> {
+        if self.cms.hts().expansion().expanded_count() != 0 {
+            return None;
+        }
+
+        self.resident_layout_basis()
+    }
+
+    // Current resident data can use an unchanged expanded layout; accelerated
+    // scrolling keeps its separate, stricter admission above.
+    pub(crate) fn resident_layout_basis(&self) -> Option<ChoiceWindowBasis> {
         let hts = self.cms.hts();
         if self.requested_scroll_y.is_some()
             || self.dragged_column_id.is_some()
             || self.active_resize_separator.is_some()
-            || hts.expansion().expanded_count() != 0
             || !hts.geometry().is_resolved()
             || hts.geometry().model_version() != hts.column_model().version()
         {
@@ -1497,12 +1516,66 @@ impl<S: DataSource> ListViewCore<S> {
                 }
 
                 self.realized_cell_values.insert((row.node_id, *column_id), value.clone());
-                cells.insert((row.node_id, *column_id), self.cell_from_value_state(value));
+                let mut cell = self.cell_from_value_state(value);
+                if let Some(cell) = &mut cell
+                    && matches!(cell.value, PropertyValue::Bool(_))
+                {
+                    cell.editable = bool_editor_enabled(policy);
+                }
+                cells.insert((row.node_id, *column_id), cell);
             }
         }
 
         self.cms
             .realize_cell_values_with(visible_rows, |row_id, column_id| cells.remove(&(row_id, column_id)).unwrap_or(None));
+        self.realized_preparation = (self.adapter.source().order_revision() == self.adapter.order_revision())
+            .then(|| {
+                self.resident_layout_basis()
+                    .map(|basis| (self.choice_source_revision, basis, self.cms.hts().scroll_offset()))
+            })
+            .flatten();
+    }
+
+    // Reuse the shared prepared cell maps after source refresh, including a
+    // refresh already consumed by the facade. Only existing Bool mounts are visited.
+    pub(crate) fn collect_current_bool_work(&mut self, layout: Option<(ChoiceWindowBasis, f64)>) -> Vec<CompositeChoiceWork> {
+        let revision = self.choice_source_revision;
+        let current = self.resident_layout_basis().map(|basis| (basis, self.cms.hts().scroll_offset()));
+        let current_basis = layout.is_some() && layout == current;
+        let refresh = !current_basis || current.map(|(basis, y)| (revision, basis, y)) != self.realized_preparation;
+        let order = self.adapter.order_revision();
+        let adapter = &self.adapter;
+        let values = &mut self.realized_cell_values;
+        self.cms.collect_bool_sync_work(revision, refresh, |row, column| {
+            if !current_basis || adapter.source().order_revision() != order {
+                return Err(CompositeChoiceReadiness::Stale);
+            }
+
+            let id = RowId::from_raw(row);
+            let policy = adapter.capabilities(id, column);
+            if adapter.source().order_revision() != order {
+                return Err(CompositeChoiceReadiness::Stale);
+            }
+
+            let value = if !policy.visible {
+                ValueState::Missing
+            } else if !policy.readable || policy.redacted {
+                ValueState::Denied { reason: None }
+            } else {
+                adapter.read_cell(id, column)
+            };
+            if adapter.source().order_revision() != order {
+                return Err(CompositeChoiceReadiness::Stale);
+            }
+
+            let cell = match &value {
+                ValueState::Ready(CellValue::Bool(checked)) => Some(DataCell::new(PropertyValue::Bool(*checked), bool_editor_enabled(policy))),
+                _ => None,
+            };
+            values.insert((row, column), value);
+
+            Ok(cell)
+        })
     }
 
     // Prepare owned resident work at the existing deferred boundary before Layout.

@@ -455,19 +455,65 @@ fn control_room_reference_density_frames_and_table_rows_end_at_their_measured_bo
             assert!(xy.y + 40.0 + rect.height < 372.0);
         }
 
+        use halcyon::core::{
+            event::KeyboardAuthorityMode,
+            icons::builtin_registry,
+            scene::{SceneBuilder, SceneNode},
+            widget::PaintContext,
+        };
+        let mut scene = SceneBuilder::new();
+        let icons = builtin_registry();
+        let timeline = Default::default();
+        let values = Default::default();
+        let mut overlays = Vec::new();
+        let mut tooltips = Vec::new();
+        let mut cx = PaintContext::new(
+            &tree,
+            &mut scene,
+            &theme,
+            &mut text,
+            &icons,
+            0,
+            &timeline,
+            &values,
+            &mut overlays,
+            &mut tooltips,
+            1.0,
+            None,
+            KeyboardAuthorityMode::Navigation,
+        );
+        let tables: Vec<_> = tree
+            .iter_nodes()
+            .filter_map(|(id, node)| {
+                node.widget()
+                    .as_any()
+                    .downcast_ref::<halcyon::widgets::readout::ReadoutTable>()
+                    .map(|table| (id, table))
+            })
+            .collect();
+        assert_eq!(tables.len(), 3);
+        for (id, table) in tables {
+            let xy = tree.get_absolute_xy(id).unwrap();
+            let rect = tree.get_rect(id).unwrap();
+            table.paint_table(&mut cx, RectF::new(xy.x, xy.y + 40.0, rect.width, rect.height));
+        }
+        fn emitted_rows(nodes: &[SceneNode], clip: Option<RectF>, output: &mut Vec<(String, RectF)>) {
+            for node in nodes {
+                match node {
+                    SceneNode::Text(text) => output.push((text.text.clone(), clip.expect("actual table text clip"))),
+                    SceneNode::Clip(node) => emitted_rows(&node.children, clip.map_or(Some(node.rect), |clip| clip.intersection(&node.rect)), output),
+                    _ => {}
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        emitted_rows(&scene.build().root, None, &mut rows);
         for (name, left, right, bottom) in [("CVP", 0.0, 638.0, 1030.0), ("T1", 638.0, 1276.0, 1043.0), ("ABP S", 1276.0, 1920.0, 1030.0)] {
-            let id = tree
-                .iter_nodes()
-                .find_map(|(id, node)| {
-                    let label = node.widget().as_any().downcast_ref::<Label>()?;
-                    let xy = tree.get_absolute_xy(id)?;
-                    (label.text == name && xy.x >= left && xy.x < right).then_some(id)
-                })
-                .expect("actual comparison row label");
-            let cell = tree.parent(id).unwrap();
-            let xy = tree.get_absolute_xy(cell).unwrap();
-            let rect = tree.get_rect(cell).unwrap();
-            assert_eq!(xy.y + 40.0 + rect.height, bottom);
+            let (_, clip) = rows
+                .iter()
+                .find(|(text, clip)| text == name && clip.x >= left && clip.x < right)
+                .expect("actual emitted final table caption");
+            assert_eq!(clip.bottom(), bottom);
         }
     }
 }

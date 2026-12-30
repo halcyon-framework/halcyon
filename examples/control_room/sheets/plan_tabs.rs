@@ -90,6 +90,7 @@ pub(super) fn mount(tree: &mut WidgetTree, pages: &[NodeId], shared: &Shared, ac
             shared,
             &[("Beam", 220.0), ("Energy", 180.0), ("Angle °", 190.0), ("Weight %", 196.0)],
             rows,
+            ui,
         );
         let total = ui::label(&mut pane, rect(17.0, 260.0, 786.0, 32.0), "");
         ui.dynamic(total, |model| {

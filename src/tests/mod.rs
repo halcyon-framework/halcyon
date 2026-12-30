@@ -121,6 +121,8 @@ mod button_4e_sdf_prototype;
 mod checkbox;
 mod combo_box_input;
 mod console_retained_scroll;
+#[cfg(all(not(target_arch = "wasm32"), feature = "test-harness"))]
+mod control_room_sheet_tables;
 mod custom_render_pass;
 mod custom_render_preparation;
 mod desktop_instruments;

@@ -9,6 +9,7 @@ use crate::{
         event_router::EventRouter,
         icons::builtin_registry,
         math::Point,
+        paint::Color,
         rect_authority::UpdateAuthorityGuard,
         scene::SceneNode,
         theme::Theme,
@@ -29,6 +30,72 @@ use std::time::Instant;
 struct HeaderSource {
     rows:     Vec<RowId>,
     requests: Rc<Cell<usize>>,
+}
+
+#[test]
+fn subject_row_projection_is_independent_silent_and_paint_only() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let mut f = HeaderFixture::new(1200.0, true);
+        f.click_row();
+        let focus = f.list().focused_row();
+        let selection = f.list().selection_count();
+        let callbacks = Rc::new(Cell::new(0));
+        let seen = callbacks.clone();
+        f.list_mut().set_focused_row_callback(move |_| seen.set(seen.get() + 1));
+        let before = f.tree.get_rect(f.root).unwrap();
+        assert!(f.list_mut().set_subject_row(Some(RowId::from_raw(2))));
+        assert!(!f.list_mut().set_subject_row(Some(RowId::from_raw(2))));
+        assert_eq!(f.list().focused_row(), focus);
+        assert_eq!(f.list().selection_count(), selection);
+        assert_eq!(callbacks.get(), 0);
+        assert_eq!(f.tree.get_rect(f.root), Some(before));
+        assert_eq!(f.list().core.borrow().context_row, None);
+        let body = f.tree.find_by_id(f.list().core.borrow().body_widget_id.unwrap()).unwrap();
+        f.tree.mark_paint_dirty(body);
+        let frame = f.frames.frame_with_appearance(
+            &mut f.tree,
+            f.root,
+            Constraints::tight(Size::new(f.width, 192.0)),
+            &theme,
+            &mut f.text,
+            &builtin_registry(),
+            &f.domains,
+            WindowId::PRIMARY,
+        );
+        fn cues(nodes: &[SceneNode], ink: Color) -> usize {
+            nodes
+                .iter()
+                .map(|node| match node {
+                    SceneNode::Rect(rect) if rect.rect.width == 3.0 && rect.color == ink.into() => {
+                        assert!(rect.z_index > 2, "the cue survives the row-state overlay");
+                        usize::from(rect.rect.height > 0.0)
+                    }
+                    SceneNode::Clip(node) => cues(&node.children, ink),
+                    SceneNode::Scroll(node) => cues(&node.children, ink),
+                    SceneNode::Layer(node) => cues(&node.children, ink),
+                    SceneNode::RetainedFragment(node) => cues(&node.children, ink),
+                    _ => 0,
+                })
+                .sum()
+        }
+        assert_eq!(cues(&frame.scene_root, theme.colors.typography.secondary), 1);
+        assert!(f.list_mut().set_subject_row(Some(RowId::from_raw(u64::MAX - 7))));
+        f.tree.mark_paint_dirty(body);
+        let frame = f.frames.frame_with_appearance(
+            &mut f.tree,
+            f.root,
+            Constraints::tight(Size::new(f.width, 192.0)),
+            &theme,
+            &mut f.text,
+            &builtin_registry(),
+            &f.domains,
+            WindowId::PRIMARY,
+        );
+        assert_eq!(cues(&frame.scene_root, theme.colors.typography.secondary), 0, "an absent identity cannot mark another row");
+        assert!(f.list_mut().set_subject_row(None));
+        assert!(!f.list_mut().set_subject_row(None));
+        assert_eq!((f.list().focused_row(), f.list().selection_count(), callbacks.get()), (focus, selection, 0));
+    }
 }
 
 #[test]

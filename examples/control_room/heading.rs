@@ -159,8 +159,7 @@ impl Widget for Caption {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::Header;
+    use super::{super::Header, *};
     use halcyon::{
         core::{
             app::{EngineTicker, compute_absolute_positions, layout_tree},

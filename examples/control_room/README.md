@@ -49,6 +49,12 @@ Status marks, explicit priorities and large value/unit readings are public passi
 `StatusMarker`, `PriorityBadge` and `ValueReadout` components. They do not intercept
 commands or establish alarm state from their captions.
 
+The 01 cell sample, five alarm rows, worksheet goals and both point tables use
+ordinary `ListView` with the shared adapter and resident CMS controls. Checked
+subject, row focus and editor focus remain independent. `set_subject_row` supplies
+the detail association without selecting or revealing a row. Cell captions and
+pending, status and priority marks use the stock immutable presenters.
+
 Both point tables use the stock numeric `ValuePresentation`: flow and temperature
 keep one decimal, ordinary pressure keeps two, and unavailable readings show a dash.
 Committed limit excursions have a solid warning face and an up/down triangle;
@@ -102,7 +108,10 @@ Escape or a click outside dismisses it without changing the current sheet.
   eight goal Limit fields accept 0–100 Gy and update the existing sample
   comparison. These retained fields preserve partial input across palette
   changes. Loop Apply/Revert and plan Save plan/Cancel validate, commit or
-  restore their own group. Read-only tabular projections share the same limits.
+  restore their own group. Setup edits Limits with passive comparison and Gy
+  labels; Optimisation edits Current against those same limits. Enter validates
+  only that cell's current draft. Escape restores only that field's committed
+  spelling and value; blur keeps its draft. No cell submission applies a group.
 - **04 Complex composition** uses the same virtualized ListView point table as 01.
   Its viewport and overscan realize ordinary TextFields for Low, High and applicable
   Setpoint alongside real selection checks and integrated Mode choices. Active
@@ -133,8 +142,9 @@ Escape or a click outside dismisses it without changing the current sheet.
   Compact, Standard or Relaxed to change the application's live density while
   retaining the same values. All three sliders are live. Numeric and profile
   input is live in the selected preset; the other two columns show explicitly
-  comparative presentations of those same values. The tables use the preset's
-  actual row and text sizes. The crossed-out nested-card specimen is intentionally
+  comparative presentations of those same values. The three actual ReadoutTables
+  use explicit stock densities, trailing numeric alignment and the shared value
+  presentation for semantic readings. The crossed-out nested-card specimen is intentionally
   the rejected pattern, rather than the application shell.
 
 Application intents settle after routing. Palette changes do not reconstruct a

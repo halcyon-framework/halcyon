@@ -18,7 +18,9 @@ use crate::{
     },
 };
 
+mod caption;
 mod value;
+pub use caption::{CellCaptionInk, CellCaptionMark, CellCaptionPresentation};
 pub use value::{ValueDirection, ValuePresentation, ValueTone};
 
 // Display conversion used only by this painter's missing-run fallback.

@@ -8,9 +8,12 @@
 
 mod compact;
 mod indicators;
+mod priority;
+mod table;
 /// Single-surface compact controls with optional ordinary discrete activation.
 pub use compact::{LabelValueReadout, StatusBadge};
 pub use indicators::{Priority, PriorityBadge, ReadoutContentError, StatusMarker, StatusMarkerPresentation, ValueEmphasis, ValueReadout, ValueReadoutSize};
+pub use priority::PriorityPresentation;
 
 // INV-READOUT-GEOM-1: These dense painters retain their existing table-like
 // geometry: 22px data rows, 24px headers/strips, 34px status cells and structural
@@ -132,7 +135,8 @@ pub struct ReadoutTextRegion {
     font: UiText,
 
     /// Fitting policy used for both paint and text-position hit testing.
-    overflow: ReadoutTextOverflow,
+    overflow:  ReadoutTextOverflow,
+    alignment: crate::core::paragraph::TextAlign,
 }
 
 impl ReadoutTextRegion {
@@ -143,6 +147,7 @@ impl ReadoutTextRegion {
             text: text.into(),
             font,
             overflow,
+            alignment: crate::core::paragraph::TextAlign::Left,
         }
     }
 }
@@ -308,9 +313,9 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, font: UiText, 
 }
 
 fn text_offset_for_region(cx: &mut EventContext<'_>, region: &ReadoutTextRegion, x: f32) -> usize {
-    let local_x = (x - region.rect.x).max(0.0);
     let fitted = fit_readout_text(cx.text_engine(), &region.text, region.font, region.rect.width, region.overflow);
     let run = region.font.shape(cx.text_engine(), &fitted.display);
+    let local_x = (x - table::text_origin(region.rect, run.width, region.alignment)).max(0.0);
     let offset = hit_test_run(&run, local_x);
 
     if offset >= fitted.source_len { region.text.len() } else { offset }
@@ -437,13 +442,18 @@ pub struct ReadoutColumn {
     title: String,
 
     /// Unvalidated base used by the table's existing width projection.
-    width: f32,
+    width:   f32,
+    numeric: bool,
 }
 
 impl ReadoutColumn {
     /// Own the title and store the proportional base width without validation.
     pub fn new(title: impl Into<String>, width: f32) -> Self {
-        Self { title: title.into(), width }
+        Self {
+            title: title.into(),
+            width,
+            numeric: false,
+        }
     }
 }
 
@@ -456,14 +466,19 @@ pub struct ReadoutCell {
     text: String,
 
     /// Select primary ink when true, secondary ink otherwise.
-    strong: bool,
+    strong:  bool,
+    reading: Option<crate::widgets::list_view::cell_painter::ValuePresentation>,
 }
 
 impl ReadoutCell {
     /// Own the text and select primary ink for `strong`, secondary ink otherwise.
     /// This flag does not change font weight.
     pub fn new(text: impl Into<String>, strong: bool) -> Self {
-        Self { text: text.into(), strong }
+        Self {
+            text: text.into(),
+            strong,
+            reading: None,
+        }
     }
 
     /// Own the text as a secondary-ink cell, without a font-weight change.
@@ -510,6 +525,9 @@ pub struct ReadoutTable {
     layout_size: Size,
     header_font: UiText,
     cell_font:   UiText,
+    value_fonts: [UiText; 2],
+    density:     Option<crate::core::theme::DensityMode>,
+    row_height:  f32,
 }
 
 impl ReadoutTable {
@@ -527,6 +545,9 @@ impl ReadoutTable {
             layout_size: Size::zero(),
             header_font: UiText::new(10.5, None),
             cell_font: UiText::new(12.0, None),
+            value_fonts: [UiText::new(12.0, Some(DesktopFont::Medium)), UiText::new(12.0, Some(DesktopFont::SemiBold))],
+            density: None,
+            row_height: 22.0,
         }
     }
 
@@ -555,7 +576,7 @@ impl ReadoutTable {
 
     fn natural_width(&self) -> f32 {
         let column_width: f32 = self.columns.iter().map(|column| column.width).sum();
-        column_width + 16.0
+        column_width + if self.density.is_some() { 0.0 } else { 16.0 }
     }
 
     /// Paint the current data, header/zebra recipe, clipping and optional
@@ -564,63 +585,7 @@ impl ReadoutTable {
     /// This creates no additional widget, layout or input owner. Painting at a
     /// different rectangle does not retarget the stored Layout-based hit regions.
     pub fn paint_table(&self, cx: &mut PaintContext, rect: RectF) {
-        let colors = &cx.theme.colors;
-        let header_h = 24.0;
-        let row_h = 22.0;
-        let pad_x = 8.0;
-        let total_width: f32 = self.columns.iter().map(|column| column.width).sum();
-        let scale = if total_width > 0.0 { ((rect.width - pad_x * 2.0) / total_width).max(0.35) } else { 1.0 };
-
-        cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
-        readout_border(cx, rect, colors.borders.subtle, 4);
-        cx.scene
-            .push_rect(RectF::new(rect.x + 1.0, rect.y + 1.0, rect.width - 2.0, header_h), colors.surfaces.level2, 2, None);
-        readout_horizontal_rule(cx, rect.x + 1.0, rect.y + header_h, rect.width - 2.0, colors.borders.default, 4);
-
-        let mut x = rect.x + pad_x;
-
-        for (column_index, column) in self.columns.iter().enumerate() {
-            let width = column.width * scale;
-
-            readout_text_region(
-                cx,
-                RectF::new(x, rect.y + 3.0, width - 4.0, header_h - 6.0),
-                &column.title,
-                self.header_font,
-                colors.typography.primary,
-                self.overflow,
-                self.selection_for_key(readout_table_key(0, 0, column_index)),
-            );
-
-            x += width;
-        }
-
-        for (row_index, row) in self.rows.iter().enumerate() {
-            let y = rect.y + header_h + row_index as f32 * row_h + 1.0;
-            let fill = if row_index % 2 == 0 { colors.surfaces.level1 } else { colors.surfaces.base0 };
-
-            cx.scene.push_rect(RectF::new(rect.x + 1.0, y, rect.width - 2.0, row_h), fill, 1, None);
-            readout_horizontal_rule(cx, rect.x + 1.0, y + row_h - 1.0, rect.width - 2.0, colors.borders.subtle, 3);
-
-            let mut x = rect.x + pad_x;
-
-            for (column_index, (cell, column)) in row.iter().zip(self.columns.iter()).enumerate() {
-                let width = column.width * scale;
-                let color = if cell.strong { colors.typography.primary } else { colors.typography.secondary };
-
-                readout_text_region(
-                    cx,
-                    RectF::new(x, y + 2.0, width - 4.0, row_h - 4.0),
-                    &cell.text,
-                    self.cell_font,
-                    color,
-                    self.overflow,
-                    self.selection_for_key(readout_table_key(1, row_index, column_index)),
-                );
-
-                x += width;
-            }
-        }
+        self.paint_resolved_table(cx, rect);
     }
 
     fn selection_for_key(&self, key: u64) -> Option<&ReadOnlyTextSelection> {
@@ -650,45 +615,7 @@ impl ReadoutTable {
     }
 
     fn text_region_matching(&self, mut matches: impl FnMut(u64, RectF) -> bool) -> Option<ReadoutTextRegion> {
-        let rect = RectF::new(0.0, 0.0, self.layout_size.width, self.layout_size.height);
-        let header_h = 24.0;
-        let row_h = 22.0;
-        let pad_x = 8.0;
-        let total_width: f32 = self.columns.iter().map(|column| column.width).sum();
-        let scale = if total_width > 0.0 { ((rect.width - pad_x * 2.0) / total_width).max(0.35) } else { 1.0 };
-
-        let mut x = rect.x + pad_x;
-
-        for (column_index, column) in self.columns.iter().enumerate() {
-            let width = column.width * scale;
-            let text_rect = RectF::new(x, rect.y + 3.0, width - 4.0, header_h - 6.0);
-            let key = readout_table_key(0, 0, column_index);
-
-            if matches(key, text_rect) {
-                return Some(ReadoutTextRegion::new(key, text_rect, column.title.clone(), self.header_font, self.overflow));
-            }
-
-            x += width;
-        }
-
-        for (row_index, row) in self.rows.iter().enumerate() {
-            let y = rect.y + header_h + row_index as f32 * row_h + 1.0;
-            let mut x = rect.x + pad_x;
-
-            for (column_index, (cell, column)) in row.iter().zip(self.columns.iter()).enumerate() {
-                let width = column.width * scale;
-                let text_rect = RectF::new(x, y + 2.0, width - 4.0, row_h - 4.0);
-                let key = readout_table_key(1, row_index, column_index);
-
-                if matches(key, text_rect) {
-                    return Some(ReadoutTextRegion::new(key, text_rect, cell.text.clone(), self.cell_font, self.overflow));
-                }
-
-                x += width;
-            }
-        }
-
-        None
+        self.resolved_region_matching(&mut matches)
     }
 
     fn clear_active_selection(&mut self) -> bool {
@@ -715,10 +642,25 @@ impl WidgetDowncast for ReadoutTable {
 
 impl Widget for ReadoutTable {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        self.header_font = cx.theme.ui_value(12.0);
-        self.cell_font = cx.theme.ui_body(12.0);
-        let height = 24.0 + self.rows.len() as f32 * 22.0 + 2.0;
+        let size = if let Some(density) = self.density {
+            let recipe = crate::core::theme::Theme::dark_with_density(density);
+            self.row_height = recipe.list_geom.row_height;
+            self.header_font = cx.theme.ui_body((recipe.typography.font_size - 1.0).max(10.0));
+            self.cell_font = cx.theme.ui_body(recipe.typography.font_size);
+            recipe.typography.font_size
+        } else {
+            self.row_height = 22.0;
+            self.header_font = cx.theme.ui_value(12.0);
+            self.cell_font = cx.theme.ui_body(12.0);
+            12.0
+        };
+        self.value_fonts = [cx.theme.ui_text(size, DesktopFont::Medium), cx.theme.ui_text(size, DesktopFont::SemiBold)];
+        let geometry = self.table_geometry(finite_readout_width(constraints, self.natural_width()));
+        let height = geometry.height(self.rows.len());
         self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), height);
+        if self.density.is_some() {
+            self.layout_size = constraints.constrain(self.layout_size);
+        }
 
         LayoutResult::fit(self.layout_size)
     }

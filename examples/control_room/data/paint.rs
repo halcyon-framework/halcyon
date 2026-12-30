@@ -8,7 +8,7 @@ use halcyon::{
     core::{layout::Padding, math::RectF, text_engine::GlyphRun, widget::PaintContext},
     widgets::{
         linear_gauge::{RangeMarkerInk, RangePresentation},
-        list_view::cell_painter::{CellPainter, DefaultCellPainter, ValueDirection, ValuePresentation, ValueTone},
+        list_view::cell_painter::{CellCaptionMark, CellCaptionPresentation, CellPainter, DefaultCellPainter, ValueDirection, ValuePresentation, ValueTone},
         sparkline::{LinePresentation, LineSeries, SeriesInk, SeriesStyle},
         tabular_view::{
             column::ColumnId,
@@ -29,7 +29,7 @@ struct Row {
     history:     LinePresentation,
     history_key: (u64, f64, f64, bool),
     dirty:       bool,
-    current:     bool,
+    tag:         CellCaptionPresentation,
 }
 
 pub(crate) struct Prepared {
@@ -161,6 +161,13 @@ impl Prepared {
                 )
                 .expect("cell line presentation")
             };
+            let dirty = !point.draft.is_empty() || model.inspector.dirty(point.id);
+            let tag = if let Some(old) = old.filter(|row| row.dirty == dirty && row.tag.text() == point.tag) {
+                old.tag.clone()
+            } else {
+                let tag = CellCaptionPresentation::new(point.tag.clone());
+                if dirty { tag.with_leading(CellCaptionMark::Pending) } else { tag }
+            };
             let row = Row {
                 value,
                 reading,
@@ -169,8 +176,8 @@ impl Prepared {
                 range_key,
                 history,
                 history_key,
-                dirty: !point.draft.is_empty() || model.inspector.dirty(point.id),
-                current: model.selected_point == Some(point.id),
+                dirty,
+                tag,
             };
             if old != Some(&row) {
                 changed.push(id);
@@ -212,13 +219,15 @@ impl CellPainter for PointPainter {
             DefaultCellPainter.paint_cell(cx, rect, row, column, value, shaped, selected, font_size, padding);
             return;
         };
-        if prepared.current && !selected {
-            cx.scene.push_rect(rect, cx.theme.colors.list.row_selected, 1, None);
-        }
         match self.columns.get(&column) {
-            Some(PointColumn::Value) if matches!((&value, prepared.reading),
+            Some(PointColumn::Tag) if matches!(&value, ValueState::Ready(CellValue::String(text)) if text == prepared.tag.text()) => {
+                prepared.tag.paint(cx, rect, selected, font_size, padding);
+            }
+            Some(PointColumn::Value)
+                if matches!((&value, prepared.reading),
                 (ValueState::Ready(CellValue::Float(actual)), Some(expected)) if *actual == expected)
-                || matches!((&value, prepared.reading), (ValueState::Ready(CellValue::Null), None)) => {
+                    || matches!((&value, prepared.reading), (ValueState::Ready(CellValue::Null), None)) =>
+            {
                 prepared.value.paint(cx, rect, selected, font_size, padding);
             }
             Some(PointColumn::Range) if matches!(&value, ValueState::Ready(CellValue::Null)) => {
@@ -228,15 +237,6 @@ impl CellPainter for PointPainter {
                 prepared.history.paint(cx, rect, halcyon::core::paint::LAYER_CONTENT);
             }
             _ => {
-                if prepared.current && matches!(self.columns.get(&column), Some(PointColumn::Tag)) {
-                    cx.scene
-                        .push_rect(RectF::new(rect.x, rect.y, 3.0, rect.height), cx.theme.colors.typography.primary, 3, None);
-                }
-
-                if prepared.dirty && matches!(self.columns.get(&column), Some(PointColumn::Tag)) {
-                    cx.scene
-                        .push_rect(RectF::new(rect.x + 1.0, rect.y + 2.0, 3.0, (rect.height - 4.0).max(0.0)), cx.theme.colors.borders.focus, 3, None);
-                }
                 DefaultCellPainter.paint_cell(cx, rect, row, column, value, shaped, selected, font_size, padding);
             }
         }

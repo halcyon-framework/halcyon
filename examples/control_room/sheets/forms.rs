@@ -16,6 +16,9 @@ mod dialog;
 mod numeric_rows;
 mod plan;
 
+#[cfg(test)]
+pub(crate) use numeric_rows::assert_sheet03_numeric_rows;
+
 pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     grouped(grid, shared, actions, ui);
     plan::mount(grid, shared, actions, ui);

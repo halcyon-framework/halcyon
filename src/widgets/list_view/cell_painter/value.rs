@@ -101,6 +101,31 @@ impl ValuePresentation {
         self.tone
     }
 
+    pub(crate) fn display_text(&self) -> &str {
+        &self.caption
+    }
+
+    pub(crate) fn font_role(&self) -> DesktopFont {
+        if self.tone == ValueTone::Neutral { DesktopFont::Medium } else { DesktopFont::SemiBold }
+    }
+
+    pub(crate) fn colors(&self, theme: &crate::core::theme::Theme, selected: bool) -> (Option<Color>, Color) {
+        match self.tone {
+            ValueTone::Warning => (Some(theme.colors.semantic.warning), Color::BLACK),
+            ValueTone::Error => (Some(theme.colors.semantic.error), Color::WHITE),
+            ValueTone::Neutral => (
+                None,
+                if self.subdued {
+                    theme.colors.typography.secondary
+                } else if selected {
+                    theme.colors.list.text_selected
+                } else {
+                    theme.colors.list.text
+                },
+            ),
+        }
+    }
+
     /// Draw within the allocated cell and its ancestor clip, using the active palette.
     ///
     /// Invalid or empty geometry emits nothing. Normal text uses Medium, semantic
@@ -116,30 +141,16 @@ impl ValuePresentation {
             return;
         }
 
-        let (face, ink) = match self.tone {
-            ValueTone::Warning => (Some(cx.theme.colors.semantic.warning), Color::BLACK),
-            ValueTone::Error => (Some(cx.theme.colors.semantic.error), Color::WHITE),
-            ValueTone::Neutral => (
-                None,
-                if self.subdued {
-                    cx.theme.colors.typography.secondary
-                } else if selected {
-                    cx.theme.colors.list.text_selected
-                } else {
-                    cx.theme.colors.list.text
-                },
-            ),
-        };
-        let font = cx
-            .theme
-            .ui_text(font_size, if face.is_some() { DesktopFont::SemiBold } else { DesktopFont::Medium });
+        let (face, ink) = self.colors(cx.theme, selected);
+        let font = cx.theme.ui_text(font_size, self.font_role());
         let run = font.shape(cx.text_engine, &self.caption);
         let x = rect.right() - padding.max(0.0).min(rect.width) - run.width;
         let y = rect.y + compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset) - run.ascent;
 
         cx.scene.begin_clip(rect, None);
         if let Some(face) = face {
-            cx.scene.push_rect(rect, face, 2, None);
+            // A semantic reading retains its face above the table's row-state fill.
+            cx.scene.push_rect(rect, face, 3, None);
         }
         cx.scene.push_text_with_backgrounds(&run, x, y, ink, Vec::new(), 3, None);
         cx.scene.end_clip();

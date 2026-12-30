@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn control_room_numeric_undo_exact_return_preserves_spelling_and_other_subjects() {
-    use crate::commands::{NumericKey, NumericOrigin};
+    use super::super::commands::{NumericKey, NumericOrigin};
 
     for origin in [NumericOrigin::Inspector, NumericOrigin::PointRow] {
         for field in [PointField::Setpoint, PointField::High] {
@@ -82,7 +82,7 @@ fn control_room_numeric_undo_exact_return_preserves_spelling_and_other_subjects(
 
 #[test]
 fn control_room_numeric_undo_to_staged_point_and_setting_keeps_real_pending() {
-    use crate::commands::{NumericKey, NumericOrigin};
+    use super::super::commands::{NumericKey, NumericOrigin};
 
     let mut model = Model::new(Page::Console);
     let point = NumericKey {
@@ -120,7 +120,7 @@ fn control_room_numeric_undo_to_staged_point_and_setting_keeps_real_pending() {
 
 #[test]
 fn control_room_numeric_undo_then_apply_keeps_hidden_accepted_precision() {
-    use crate::commands::{NumericKey, NumericOrigin};
+    use super::super::commands::{NumericKey, NumericOrigin};
 
     let mut model = Model::new(Page::Console);
     let point = NumericKey {
@@ -660,7 +660,7 @@ fn control_room_initial_point_rows_match_the_console_sample() {
 
 #[test]
 fn control_room_numeric_input_survives_selection_and_stages_once() {
-    use crate::commands::{NumericKey, NumericOrigin};
+    use super::super::commands::{NumericKey, NumericOrigin};
     let mut model = super::Model::new(super::Page::Console);
     let key = NumericKey {
         point:    super::PointId(6),
@@ -682,7 +682,7 @@ fn control_room_numeric_input_survives_selection_and_stages_once() {
 
 #[test]
 fn control_room_numeric_apply_refuses_partial_input_atomically_and_recovers() {
-    use crate::commands::{NumericKey, NumericOrigin};
+    use super::super::commands::{NumericKey, NumericOrigin};
     let mut model = super::Model::new(super::Page::Console);
     let key = NumericKey {
         point:    super::PointId(6),
@@ -704,7 +704,7 @@ fn control_room_numeric_apply_refuses_partial_input_atomically_and_recovers() {
 
 #[test]
 fn control_room_numeric_removed_and_read_only_subjects_refuse() {
-    use crate::commands::{NumericKey, NumericOrigin};
+    use super::super::commands::{NumericKey, NumericOrigin};
     let mut model = super::Model::new(super::Page::Console);
     for (point, field) in [(6, super::PointField::Value), (4, super::PointField::Setpoint)] {
         assert!(

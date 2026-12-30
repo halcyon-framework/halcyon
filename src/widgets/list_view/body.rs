@@ -93,6 +93,7 @@ pub struct ListViewBody<S: DataSource> {
     // basis, source revision, viewport and actual presented Y at consumption.
     choice_role_keys:            HashSet<CompositeChoiceRoleKey>,
     choice_window_basis:         Option<(ChoiceWindowBasis, CompositeChoiceWindowBasis)>,
+    bool_layout_basis:           Option<(ChoiceWindowBasis, f64)>,
     prepared_choice_rows:        Option<(ChoiceWindowBasis, u64, CompositeChoiceWindow, Vec<VisibleRow>)>,
     choice_sync_source_revision: Option<u64>,
 }
@@ -124,6 +125,7 @@ impl<S: DataSource> ListViewBody<S> {
             content_height: 0.0,
             choice_role_keys: HashSet::new(),
             choice_window_basis: None,
+            bool_layout_basis: None,
             prepared_choice_rows: None,
             choice_sync_source_revision: None,
         }
@@ -481,7 +483,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                     body_node,
                     &visible,
                     &cell_rect,
-                    |node_id, column_id, _, _| editable_cells.contains(&(node_id, column_id)),
+                    |_, _, _, cell| cell.editable,
                     move |node_id, column_id, new_value| {
                         let mut core = core_rc.borrow_mut();
                         let row_id = RowId::from_raw(node_id);
@@ -584,6 +586,12 @@ impl<S: DataSource + 'static> ListViewBody<S> {
         }
 
         let size = Size::new(available_width, available_height);
+        self.bool_layout_basis = if [size.width, size.height].into_iter().all(|v| v.is_finite() && v > 0.0) {
+            let core = self.core.borrow();
+            core.resident_layout_basis().map(|basis| (basis, core.cms.hts().scroll_offset()))
+        } else {
+            None
+        };
         self.choice_window_basis = if [size.width, size.height].into_iter().all(|v| v.is_finite() && v > 0.0) {
             let core = self.core.borrow();
             core.choice_window_basis().map(|basis| {
@@ -655,6 +663,13 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
     // Projects CMS's currently mounted resident targets without a provider lookup.
     fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, ResidentCellTarget)> {
         self.core.borrow().cms.mounted_composite_choice_targets()
+    }
+
+    fn bool_editor_binding_current(&self, binding: &crate::core::appearance::CellEditorEmbedding, revision: u64) -> bool {
+        let core = self.core.borrow();
+        core.choice_source_revision == revision
+            && core.adapter.source().order_revision() == core.adapter.order_revision()
+            && core.cms.bool_editor_binding_current(binding)
     }
 
     // Builds shared-edge allocations only from the concrete facade declaration,
@@ -753,7 +768,8 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
             let (phase, layout) = counts.get();
             counts.set((phase + 1, layout));
         });
-        if window.is_none() && manifest.is_none() && !self.core.borrow().cms.has_composite_choice_roles() {
+        if window.is_none() && manifest.is_none() && !self.core.borrow().cms.has_composite_choice_roles() && !self.core.borrow().cms.has_mounted_bool_editors()
+        {
             return Vec::new();
         }
 
@@ -784,13 +800,16 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
             Some((*basis, core.choice_source_revision, window, rows))
         });
 
-        let work = core.collect_composite_choice_work_for_rows(
+        let mut work = core.collect_composite_choice_work_for_rows(
             manifest,
             mounts,
             on_commit,
             prepared.as_ref().map(|(_, _, _, rows)| rows.as_slice()),
             window.map(|window| window.viewport),
         );
+        if self.choice_sync_source_revision != Some(core.choice_source_revision) && core.cms.has_mounted_bool_editors() {
+            work.extend(core.collect_current_bool_work(self.bool_layout_basis));
+        }
         self.choice_sync_source_revision = Some(core.choice_source_revision);
         self.prepared_choice_rows = prepared;
 
@@ -941,24 +960,26 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
             let is_focused = core.is_row_focused(row_projection.row_id);
 
-            let bg_color = row_state_color(row_projection.row_id).unwrap_or_else(|| {
-                use crate::{engines::cell_source::Severity, widgets::tabular_view::data_adapter::ListViewRowPresentation};
-                let base = if row_projection.row_index % 2 == 1 { alternate_background } else { list_colors.row_background };
-                match core.realized_row_presentation(row_projection.row_id) {
-                    Some(ListViewRowPresentation::Subdued { strength }) => base.lerp(cx.theme.colors.typography.secondary, strength),
-                    Some(ListViewRowPresentation::Tint { severity, strength }) => {
-                        let color = match severity {
-                            Severity::Neutral => cx.theme.colors.typography.secondary,
-                            Severity::Info => cx.theme.colors.semantic.info,
-                            Severity::Success => cx.theme.colors.semantic.success,
-                            Severity::Warning => cx.theme.colors.semantic.warning,
-                            Severity::Error => cx.theme.colors.semantic.error,
-                        };
-                        base.lerp(color, strength)
+            let bg_color = row_state_color(row_projection.row_id)
+                .or_else(|| (core.subject_row == Some(row_projection.row_id)).then_some(list_colors.row_selected_inactive))
+                .unwrap_or_else(|| {
+                    use crate::{engines::cell_source::Severity, widgets::tabular_view::data_adapter::ListViewRowPresentation};
+                    let base = if row_projection.row_index % 2 == 1 { alternate_background } else { list_colors.row_background };
+                    match core.realized_row_presentation(row_projection.row_id) {
+                        Some(ListViewRowPresentation::Subdued { strength }) => base.lerp(cx.theme.colors.typography.secondary, strength),
+                        Some(ListViewRowPresentation::Tint { severity, strength }) => {
+                            let color = match severity {
+                                Severity::Neutral => cx.theme.colors.typography.secondary,
+                                Severity::Info => cx.theme.colors.semantic.info,
+                                Severity::Success => cx.theme.colors.semantic.success,
+                                Severity::Warning => cx.theme.colors.semantic.warning,
+                                Severity::Error => cx.theme.colors.semantic.error,
+                            };
+                            base.lerp(color, strength)
+                        }
+                        None => base,
                     }
-                    None => base,
-                }
-            });
+                });
             cx.scene.push_rect(row_rect, bg_color, 0, None);
             if is_focused {
                 focused_row_rect = Some(row_rect);
@@ -1376,42 +1397,52 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // cell/separator compositing. Separators use a strictly higher layer
         // so column boundaries remain visible through row highlights.
         for row_projection in realized_rows {
-            let Some(overlay_color) = row_state_color(row_projection.row_id) else {
-                continue;
-            };
-
             let row_y = rect.y + row_projection.y_offset;
-            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_height(row_projection) } else { row_projection.height };
+            let cell_h = if self.host.is_mounted(row_projection.row_id) {
+                collapsed_height(row_projection)
+            } else {
+                row_projection.height
+            };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
-            // Current full-row-height Bool faces own their fill; exclude those
-            // intersections from this overlay without changing other cell families.
-            let mut owned_faces = cx.list_view_full_surface_bool_rects(row_projection.row_id.raw());
-            owned_faces.sort_by(|a, b| a.x.total_cmp(&b.x));
-            let mut cursor = row_rect.x;
-            for face in owned_faces {
-                let Some(face) = face.intersection(&row_rect) else {
-                    continue;
-                };
+            if let Some(overlay_color) = row_state_color(row_projection.row_id) {
+                // Current full-row-height Bool faces own their fill; exclude those
+                // intersections from this overlay without changing other cell families.
+                let mut owned_faces = cx.list_view_full_surface_bool_rects(row_projection.row_id.raw());
+                owned_faces.sort_by(|a, b| a.x.total_cmp(&b.x));
+                let mut cursor = row_rect.x;
+                for face in owned_faces {
+                    let Some(face) = face.intersection(&row_rect) else {
+                        continue;
+                    };
 
-                if face.y > row_rect.y || face.bottom() < row_rect.bottom() {
-                    continue;
+                    if face.y > row_rect.y || face.bottom() < row_rect.bottom() {
+                        continue;
+                    }
+
+                    if face.x > cursor {
+                        cx.scene
+                            .push_rect(RectF::new(cursor, row_rect.y, face.x - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
+                    }
+
+                    cursor = cursor.max(face.right());
                 }
 
-                if face.x > cursor {
+                if cursor < row_rect.right() {
                     cx.scene
-                        .push_rect(RectF::new(cursor, row_rect.y, face.x - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
+                        .push_rect(RectF::new(cursor, row_rect.y, row_rect.right() - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
                 }
-
-                cursor = cursor.max(face.right());
+                if cx.theme.desktop_row_selection() && core.is_selected(row_projection.row_id) {
+                    let mark = RectF::new(row_rect.x + scroll_x, row_rect.y, rect.width.min(3.0), row_rect.height);
+                    cx.scene.push_rect(mark, list_colors.selection_indicator, BODY_ROW_STATE_LAYER + 1, None);
+                }
             }
 
-            if cursor < row_rect.right() {
-                cx.scene
-                    .push_rect(RectF::new(cursor, row_rect.y, row_rect.right() - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
-            }
-            if cx.theme.desktop_row_selection() && core.is_selected(row_projection.row_id) {
-                let mark = RectF::new(row_rect.x + scroll_x, row_rect.y, rect.width.min(3.0), row_rect.height);
-                cx.scene.push_rect(mark, list_colors.selection_indicator, BODY_ROW_STATE_LAYER + 1, None);
+            if core.subject_row == Some(row_projection.row_id) {
+                let cue =
+                    RectF::new(row_rect.x + scroll_x + 1.0_f32.min(rect.width), row_y + 2.0, 3.0_f32.min((rect.width - 1.0).max(0.0)), (cell_h - 4.0).max(0.0));
+                if cue.width > 0.0 && cue.height > 0.0 {
+                    cx.scene.push_rect(cue, cx.theme.colors.typography.secondary, BODY_ROW_STATE_LAYER + 1, None);
+                }
             }
         }
 

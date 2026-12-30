@@ -12,6 +12,14 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.316.0-beta] - 2026-12-30
+
+- Add an independent application subject cue to ListView without changing selection, focus, editing or reveal.
+- Add immutable stock cell captions with shared status, priority and pending marks, reusing the standalone priority presenter.
+- Add explicit stock density, numeric alignment and semantic value cells to ReadoutTable with shared paint and text-selection geometry.
+- Compose Control Room cell samples, alarms and worksheet goals from real ListView resident controls and use ReadoutTable for density comparisons.
+- Refresh current mounted ListView Bool editors before paint after external value changes, preserving identity without an unrelated Layout or repeated toggle.
+
 ## [0.315.0-beta] - 2026-12-30
 
 - Add measured passive prefix and suffix text to ordinary TextField with neutral shared TextAffixes values, atomic validation, optional run storage, changed-only replacement and one value viewport for editing, selection, IME and caret motion.

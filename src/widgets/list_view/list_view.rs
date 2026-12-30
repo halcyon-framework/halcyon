@@ -564,6 +564,27 @@ impl<S: DataSource> ListView<S> {
         true
     }
 
+    /// Projects one application subject without changing selection, focus or reveal
+    /// (HAL-347 §13). An equal projection is inert. On change, invalidate only the
+    /// mounted body's paint through the ordinary composition owner.
+    ///
+    /// ```
+    /// use halcyon::widgets::{list_view::ListView, tabular_view::data_adapter::DataSource};
+    /// use halcyon::widgets::tabular_view::row::RowId;
+    /// fn project_subject<S: DataSource>(table: &mut ListView<S>, subject: Option<RowId>) {
+    ///     let _changed = table.set_subject_row(subject);
+    /// }
+    /// ```
+    pub fn set_subject_row(&mut self, row: Option<RowId>) -> bool {
+        let mut core = self.core.borrow_mut();
+        if core.subject_row == row {
+            return false;
+        }
+
+        core.subject_row = row;
+        true
+    }
+
     /// Replaces the callback for policy-produced row activation.
     ///
     /// Receives the activated [`RowId`] after dispatch releases internal borrows;

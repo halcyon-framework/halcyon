@@ -42,6 +42,7 @@ use web_time::Instant;
 
 mod cell_choice;
 mod cell_value;
+mod resident_bool;
 mod resident_date_time;
 mod resident_text;
 mod row_presentation;
@@ -62,6 +63,10 @@ struct Provider {
     changed_value:           Option<RowId>,
     denied:                  Option<RowId>,
     bool_column:             Option<ColumnId>,
+    bool_values:             HashMap<RowId, ValueState<CellValue>>,
+    bool_policies:           HashMap<RowId, CellCapabilities>,
+    bool_policy_revises:     bool,
+    bool_read_revises:       bool,
     date_column:             Option<ColumnId>,
     date_value:              ValueState<CellValue>,
     date_caption:            Option<crate::engines::cell_source::DateTimeCellPresentation>,
@@ -103,6 +108,10 @@ impl Provider {
             changed_value:           None,
             denied:                  None,
             bool_column:             None,
+            bool_values:             HashMap::new(),
+            bool_policies:           HashMap::new(),
+            bool_policy_revises:     false,
+            bool_read_revises:       false,
             date_column:             None,
             date_value:              ValueState::Missing,
             date_caption:            None,
@@ -185,8 +194,16 @@ impl DataSource for Provider {
 
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         self.read_count.set(self.read_count.get() + 1);
+        if self.bool_column == Some(column) && self.bool_read_revises {
+            self.observation_revision.set(Some(OrderRevision(self.revision.0 + 1)));
+        }
         if self.text_column == Some(column) {
             return self.text_value.clone();
+        }
+        if self.bool_column == Some(column)
+            && let Some(value) = self.bool_values.get(&row)
+        {
+            return value.clone();
         }
         if let Some((_, _, value)) = self
             .writes
@@ -211,6 +228,14 @@ impl DataSource for Provider {
 
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
         self.policy_count.set(self.policy_count.get() + 1);
+        if self.bool_column == Some(column) && self.bool_policy_revises {
+            self.observation_revision.set(Some(OrderRevision(self.revision.0 + 1)));
+        }
+        if self.bool_column == Some(column)
+            && let Some(policy) = self.bool_policies.get(&row)
+        {
+            return *policy;
+        }
         if self.text_column == Some(column)
             && let Some(policy) = self.text_policy
         {
@@ -234,6 +259,9 @@ impl DataSource for Provider {
         }
         // Record and accept even a misrouted attempt. Provider rejection must
         // never be what makes an unready-input assertion pass.
+        if self.bool_column == Some(column) {
+            self.bool_values.insert(row, ValueState::Ready(value.clone()));
+        }
         self.writes.push((row, column, value));
         self.events.push(DataInvalidationEvent::CellsInvalidated {
             rows:    vec![row],
@@ -362,17 +390,23 @@ impl MountedList {
     }
 
     fn with_columns_unsettled(choice_domain: ColumnScrollDomain, with_bool: bool) -> Self {
+        Self::with_columns_unsettled_options(choice_domain, with_bool, true)
+    }
+
+    fn with_columns_unsettled_options(choice_domain: ColumnScrollDomain, with_bool: bool, with_choices: bool) -> Self {
         let provider = Provider::new();
         let rows = provider.rows.clone();
         let mut list = ListView::new(provider);
         let choice_column = list.add_column_raw("Choice", Column::new(120.0).with_scroll_domain(choice_domain));
         let bool_column = with_bool.then(|| list.add_column("Flag", 80.0));
         list.adapter_mut().source_mut().bool_column = bool_column;
-        let options = std::iter::once(PICKED.to_string())
-            .chain(rows.iter().flat_map(|row| [row.raw().to_string(), format!("{} updated", row.raw())]))
-            .map(|value| (value.clone(), value))
-            .collect();
-        list.set_column_combo_options(choice_column, options);
+        if with_choices {
+            let options = std::iter::once(PICKED.to_string())
+                .chain(rows.iter().flat_map(|row| [row.raw().to_string(), format!("{} updated", row.raw())]))
+                .map(|value| (value.clone(), value))
+                .collect();
+            list.set_column_combo_options(choice_column, options);
+        }
         list.set_expansion_policy(ExpansionPolicy::SingleExpand);
         list.set_expanded_height_policy(ExpandedHeightPolicy::Fixed(24.0));
         list.set_row_widget_factory(|row| Box::new(Label::new(format!("Detail {}", row.raw()))));

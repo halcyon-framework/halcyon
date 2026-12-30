@@ -212,6 +212,12 @@ pub(crate) enum CompositeChoiceWork {
         spec:    ResidentCellSpec,
         factory: Rc<dyn CellEditorFactory>,
     },
+    SyncBool {
+        binding:  crate::core::appearance::CellEditorEmbedding,
+        revision: u64,
+        facts:    Option<(bool, bool)>,
+        factory:  Rc<dyn CellEditorFactory>,
+    },
     Remove {
         role:   CompositeChoiceRoleKey,
         node:   NodeId,
@@ -281,6 +287,10 @@ pub(crate) trait CompositeChoiceOwner {
 
     fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, ResidentCellTarget)>;
 
+    fn bool_editor_binding_current(&self, _binding: &crate::core::appearance::CellEditorEmbedding, _revision: u64) -> bool {
+        false
+    }
+
     fn collect_composite_choice_work(
         &mut self,
         manifest: Option<CompositeChoiceManifest>,
@@ -295,6 +305,11 @@ struct MountedCompositeChoice {
     owner:  TreeWidgetId,
     target: ResidentCellTarget,
     ready:  bool,
+}
+
+struct MountedBoolEditor {
+    node:    NodeId,
+    binding: Option<crate::core::appearance::CellEditorEmbedding>,
 }
 
 impl MountedCompositeChoice {
@@ -412,7 +427,7 @@ pub struct CellMechanicsSubstrate {
     realized_bool_cells:  bool,
 
     // Bool membership follows cached visible Bool cells; enablement does not select pool membership.
-    always_mounted_editors: HashMap<(u64, ColumnId), NodeId>,
+    always_mounted_editors: HashMap<(u64, ColumnId), MountedBoolEditor>,
 
     // Resident identities, current manifest and phase-two readiness are separate records.
     always_mounted_combo_box_editors:  HashMap<CompositeChoiceRoleKey, MountedCompositeChoice>,
@@ -944,8 +959,8 @@ impl CellMechanicsSubstrate {
 
     // The caller proves an empty current projection before retiring the Bool pool.
     pub(crate) fn retire_always_mounted_editors(&mut self, tree: &mut WidgetTree) {
-        for (_, child_node) in self.always_mounted_editors.drain() {
-            tree.remove_node(child_node);
+        for (_, mounted) in self.always_mounted_editors.drain() {
+            tree.remove_node(mounted.node);
         }
     }
 
@@ -1081,8 +1096,8 @@ impl CellMechanicsSubstrate {
         // Stale removal: cells in the pool that are no longer mounted bool cells.
         let stale: Vec<(u64, ColumnId)> = self.always_mounted_editors.keys().filter(|key| !mounted_keys.contains(key)).copied().collect();
         for key in stale {
-            if let Some(child_node) = self.always_mounted_editors.remove(&key) {
-                cx.tree.remove_node(child_node);
+            if let Some(mounted) = self.always_mounted_editors.remove(&key) {
+                cx.tree.remove_node(mounted.node);
             }
         }
 
@@ -1097,7 +1112,8 @@ impl CellMechanicsSubstrate {
         for (vi, node_id, col_id, slot_idx, current_bool, enabled, allocation) in mounted {
             let key_pair = (node_id, col_id);
             // SPEC-HAL-189 INV-189-RECREATION and INV-189-FORBIDDEN preserve the mounted editor for the same cell.
-            let child_node = if let Some(&existing) = self.always_mounted_editors.get(&key_pair) {
+            let child_node = if let Some(mounted) = self.always_mounted_editors.get(&key_pair) {
+                let existing = mounted.node;
                 // The default factory mirrors checked/disabled state without firing the toggle callback.
                 if let Some(n) = cx.tree.node_mut(existing) {
                     editor_factory.sync_bool_editor(n.widget.as_mut(), current_bool, !enabled);
@@ -1120,11 +1136,20 @@ impl CellMechanicsSubstrate {
                 let key_u64 = ((node_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((slot_idx as u64 & 0x7FFF) << 1) | 1;
                 let key = Some(WidgetKey::U64(key_u64));
                 let child = cx.tree.add_child(self_node_id, editor, key, 0);
-                if let Err(refusal) = cx.tree.qualify_cell_editor(self_node_id, child, node_id, col_id) {
+                let qualification = cx.tree.qualify_cell_editor(self_node_id, child, node_id, col_id);
+                if let Err(refusal) = qualification {
                     tracing::warn!(?refusal, node_id, ?col_id, "HAL391 cell editor remains standalone");
                 }
 
-                self.always_mounted_editors.insert(key_pair, child);
+                let binding = qualification.ok().and_then(|_| {
+                    Some(crate::core::appearance::CellEditorEmbedding {
+                        row:      node_id,
+                        column:   col_id,
+                        consumer: cx.tree.concrete_mount(cx.tree.widget_id_for_node(self_node_id)?)?,
+                        editor:   cx.tree.concrete_mount(cx.tree.widget_id_for_node(child)?)?,
+                    })
+                });
+                self.always_mounted_editors.insert(key_pair, MountedBoolEditor { node: child, binding });
 
                 child
             };
@@ -1166,6 +1191,57 @@ impl CellMechanicsSubstrate {
 
     pub(crate) fn has_composite_choice_roles(&self) -> bool {
         !self.always_mounted_combo_box_editors.is_empty() || !self.composite_choice_desired.is_empty()
+    }
+
+    pub(crate) fn has_mounted_bool_editors(&self) -> bool {
+        !self.always_mounted_editors.is_empty()
+    }
+
+    pub(crate) fn bool_editor_binding_current(&self, binding: &crate::core::appearance::CellEditorEmbedding) -> bool {
+        self.always_mounted_editors
+            .get(&(binding.row, binding.column))
+            .is_some_and(|mounted| mounted.binding.as_ref() == Some(binding))
+    }
+
+    // HAL391 §29: existing membership only. The caller supplies current prepared
+    // cells; a missing Bool asks the ordinary structural owner to reconcile.
+    pub(crate) fn collect_bool_sync_work(
+        &mut self,
+        revision: u64,
+        refresh: bool,
+        mut current: impl FnMut(u64, ColumnId) -> Result<Option<Cell>, CompositeChoiceReadiness>,
+    ) -> Vec<CompositeChoiceWork> {
+        let Some(factory) = &self.editor_factory else { return Vec::new() };
+        let mut work = Vec::with_capacity(self.always_mounted_editors.len());
+        for (&(row, column), mounted) in &self.always_mounted_editors {
+            let Some(binding) = &mounted.binding else { continue };
+            let observation = if refresh {
+                current(row, column)
+            } else {
+                Ok(self.realized_cell_values.get(&(row, column)).cloned().flatten())
+            };
+            let cell = match observation {
+                Ok(cell) => {
+                    self.realized_cell_values.insert((row, column), cell.clone());
+                    cell
+                }
+                // An unqualified cut requests structural reconciliation without
+                // publishing fabricated missing data into the prepared cache.
+                Err(_) => None,
+            };
+            let facts = cell.as_ref().and_then(|cell| match cell.value {
+                PropertyValue::Bool(checked) => Some((checked, !cell.editable)),
+                _ => None,
+            });
+            work.push(CompositeChoiceWork::SyncBool {
+                binding: binding.clone(),
+                revision,
+                facts,
+                factory: factory.clone(),
+            });
+        }
+
+        work
     }
 
     pub(crate) fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, ResidentCellTarget)> {
@@ -1503,9 +1579,9 @@ impl CellMechanicsSubstrate {
     }
 
     pub(crate) fn park_always_mounted_editors_for_column(&mut self, cx: &mut LayoutContext<'_>, column_id: ColumnId) {
-        for ((_, editor_column_id), child_node) in self.always_mounted_editors.iter() {
+        for ((_, editor_column_id), mounted) in self.always_mounted_editors.iter() {
             if *editor_column_id == column_id {
-                cx.set_child_rect(*child_node, RectF::zero());
+                cx.set_child_rect(mounted.node, RectF::zero());
             }
         }
 

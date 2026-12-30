@@ -4,15 +4,15 @@ use super::{
 };
 use halcyon::{
     core::{
-        app::{EngineTicker, layout_tree},
+        app::EngineTicker,
         layout::Constraints,
         math::Size,
-        rect_authority::LayoutAuthorityGuard,
+        scene::SceneNode,
         theme::Theme,
-        widget_tree::WidgetTree,
+        widget_tree::{NodeId, WidgetTree},
     },
     platform::font_manager_text_engine::FontManagerTextEngine,
-    widgets::{checkbox::Checkbox, flex::Flex, text_field::TextField},
+    widgets::{checkbox::Checkbox, flex::Flex, list_view::ListView, text_field::TextField},
 };
 use std::rc::Rc;
 
@@ -47,15 +47,10 @@ fn mounted() -> (Shared, WidgetTree, Ui, halcyon::core::widget_tree::NodeId) {
     (shared, tree, ui, root)
 }
 
-#[test]
-fn control_room_sheet03_all_numeric_rows_retain_input_geometry_and_identity_across_palettes() {
+#[allow(dead_code)] // Called by the feature-selected native library fixture.
+pub(crate) fn assert_sheet03_numeric_rows(mut frame: impl FnMut(&mut WidgetTree, NodeId, &Theme)) {
     let (shared, mut tree, mut ui, root) = mounted();
-    let fields: Vec<_> = tree
-        .iter_nodes()
-        .filter_map(|(id, node)| node.widget().as_any().is::<TextField>().then_some((id, tree.widget_id_for_node(id))))
-        .collect();
-    assert_eq!(fields.len(), 18, "five Values, five Delays and eight Limits are actual fields");
-    assert_eq!(tree.iter_nodes().filter(|(_, node)| node.widget().as_any().is::<Checkbox>()).count(), 5);
+    let mut fields = Vec::new();
     let mut inputs = Vec::new();
     for (index, &(_, _, _, value, _, delay)) in ALARMS.iter().enumerate() {
         inputs.push((FieldKey(value), format!("{}.{index}", 73 - index * 6)));
@@ -70,17 +65,34 @@ fn control_room_sheet03_all_numeric_rows_retain_input_geometry_and_identity_acro
         shared.lock().unwrap().edit_text(*key, raw.clone()).unwrap();
     }
 
-    let mut ticker = EngineTicker::new(web_time::Instant::now());
-    let mut text = FontManagerTextEngine::new();
     let mut initial = Vec::new();
-    for theme in [Theme::dark(), Theme::light(), Theme::dark()] {
+    for (index, theme) in [Theme::dark(), Theme::light(), Theme::dark()].into_iter().enumerate() {
         let model = shared.lock().unwrap().clone();
         ui.project(&mut tree, &model);
         ui.project_theme(&mut tree, &theme, &model);
-        ticker.begin_frame();
-        {
-            let _layout = LayoutAuthorityGuard::enter();
-            layout_tree(&mut tree, root, Constraints::tight(Size::new(1400.0, 240.0)), &theme, &mut text, None);
+        for _ in 0..if index == 0 { 2 } else { 1 } {
+            frame(&mut tree, root, &theme);
+        }
+
+        let current: Vec<_> = tree
+            .iter_nodes()
+            .filter_map(|(id, node)| node.widget().as_any().is::<TextField>().then_some((id, tree.widget_id_for_node(id))))
+            .collect();
+        assert_eq!(current.len(), 18, "five Values, five Delays and eight Limits are actual resident fields after Layout");
+        let checks: Vec<_> = tree
+            .iter_nodes()
+            .filter_map(|(id, node)| node.widget().as_any().is::<Checkbox>().then_some(id))
+            .collect();
+        assert_eq!(checks.len(), 5);
+        for id in checks {
+            let rect = tree.get_rect(id).unwrap();
+            assert!(rect.width > 0.0);
+            assert_eq!(rect.height, 24.0);
+        }
+        if fields.is_empty() {
+            fields = current;
+        } else {
+            assert_eq!(fields, current, "the realized editor mounts survive palette changes");
         }
 
         for (_, raw) in &inputs {
@@ -105,6 +117,86 @@ fn control_room_sheet03_all_numeric_rows_retain_input_geometry_and_identity_acro
             initial = geometry;
         } else {
             assert_eq!(geometry, initial);
+        }
+    }
+}
+
+#[test]
+fn control_room_sheet03_tables_publish_authored_data_and_rows() {
+    fn captions(nodes: &[SceneNode]) -> Vec<&str> {
+        nodes
+            .iter()
+            .flat_map(|node| match node {
+                SceneNode::Text(node) => vec![node.text.as_str()],
+                SceneNode::Clip(node) => captions(&node.children),
+                SceneNode::Layer(node) => captions(&node.children),
+                SceneNode::Scroll(node) => captions(&node.children),
+                SceneNode::RetainedFragment(node) => captions(&node.children),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    let (shared, mut tree, mut ui, root) = mounted();
+    let snapshot = shared.lock().unwrap().clone();
+    let mut ticker = EngineTicker::new(web_time::Instant::now());
+    let mut text = FontManagerTextEngine::new();
+    for theme in [Theme::dark(), Theme::light()] {
+        ui.project(&mut tree, &snapshot);
+        ui.project_theme(&mut tree, &theme, &snapshot);
+        ticker.begin_frame();
+        let scene = halcyon::core::app::build_scene(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(1400.0, 240.0)),
+            &theme,
+            &mut text,
+            &halcyon::core::icons::builtin_registry(),
+            0,
+            0.016,
+            &mut Default::default(),
+            &mut Default::default(),
+            None,
+            2.0,
+            None,
+            None,
+            false,
+            &mut Vec::new(),
+            None,
+            None,
+            halcyon::core::event::KeyboardAuthorityMode::Navigation,
+        );
+        let mut tables: Vec<_> = tree
+            .iter_nodes()
+            .filter_map(|(id, node)| {
+                node.widget()
+                    .as_any()
+                    .downcast_ref::<ListView<tables::FieldSource>>()
+                    .map(|table| (table.row_count(), tree.get_rect(id).unwrap()))
+            })
+            .collect();
+        tables.sort_by_key(|(rows, _)| *rows);
+        assert_eq!(tables.len(), 2);
+        for ((rows, bounds), (expected, width, height)) in tables.iter().zip([(5, 536.0, 160.0), (8, 786.0, 218.0)]) {
+            assert_eq!(*rows, expected);
+            assert_eq!(bounds.width, width);
+            assert_eq!(bounds.height, height);
+        }
+
+        let content = captions(&scene.root);
+        for &(name, _, _, key, enabled, delay) in &ALARMS {
+            assert!(content.contains(&name), "published alarm row {name}");
+            assert!(snapshot.fields.contains_key(&FieldKey(key)));
+            assert!(snapshot.fields.contains_key(&FieldKey(enabled)));
+            assert!(snapshot.fields.contains_key(&FieldKey(delay)));
+        }
+        for goal in &GOALS {
+            assert!(content.contains(&goal.structure), "published goal row {}", goal.structure);
+            assert!(snapshot.fields.contains_key(&FieldKey(goal.limit_key)));
+            assert!(snapshot.fields.contains_key(&FieldKey(goal.key)));
+        }
+        for header in ["Limit", "On", "Value bar", "Priority", "Delay s", "Structure", "Current"] {
+            assert!(content.contains(&header), "published table heading {header}");
         }
     }
 }

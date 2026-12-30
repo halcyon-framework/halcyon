@@ -30,9 +30,6 @@ pub(super) enum Surface {
     Warning,
     Critical,
     Focus,
-    Selected,
-    TableRow,
-    TableEven,
     CriticalSolid,
 }
 
@@ -51,9 +48,6 @@ impl Surface {
             Self::Warning => halcyon::core::paint::Color::from_hex(if theme.is_dark() { 0x45381c } else { 0xf5e7bf }),
             Self::Critical => theme.colors.semantic.error.with_alpha(0.16),
             Self::Focus => theme.colors.borders.focus,
-            Self::Selected => theme.colors.list.row_selected,
-            Self::TableRow => theme.colors.list.row_background,
-            Self::TableEven => theme.colors.list.row_background_alt,
             Self::CriticalSolid => theme.colors.semantic.error,
         })
     }
@@ -100,17 +94,12 @@ pub(super) struct Grid {
     editor_width:   bool,
     fixed_rows:     bool,
     size:           Size,
-    pub selected:   bool,
     pub visible:    bool,
     pub framed:     bool,
     pub signal:     Option<halcyon::engines::cell_source::Severity>,
 }
 
 impl Grid {
-    pub fn surface(&mut self, surface: Surface) {
-        self.surface = surface;
-    }
-
     pub fn new(width: f32, height: f32, surface: Surface) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -128,7 +117,6 @@ impl Grid {
             editor_width: false,
             fixed_rows: false,
             size: Size::zero(),
-            selected: false,
             visible: true,
             framed: false,
             signal: None,
@@ -460,11 +448,6 @@ impl Widget for Grid {
         for seam in &self.resolved_seams {
             cx.scene
                 .push_rect(RectF::new(rect.x + seam.x, rect.y + seam.y, seam.width, seam.height), cx.theme.colors.borders.subtle, 1, None);
-        }
-
-        if self.selected {
-            cx.scene
-                .push_rect(RectF::new(rect.x, rect.y, 3.0, rect.height), cx.theme.colors.typography.primary, 3, None);
         }
 
         if self.framed {

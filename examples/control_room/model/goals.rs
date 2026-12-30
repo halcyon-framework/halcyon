@@ -13,10 +13,35 @@ pub(crate) struct Goal {
 
 impl Goal {
     pub fn met(&self, model: &super::Model) -> bool {
-        let value = model.fields[&super::FieldKey(self.key)].value.number();
-        let limit = model.fields[&super::FieldKey(self.limit_key)].value.number();
-        if self.at_least { value >= limit } else { value <= limit }
+        compare_goal(model, super::FieldKey(self.key), super::FieldKey(self.limit_key), self.at_least) == Some(GoalComparison::Met)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GoalComparison {
+    Met,
+    Below,
+    Above,
+}
+
+pub(crate) fn compare_goal(model: &super::Model, current: super::FieldKey, limit: super::FieldKey, at_least: bool) -> Option<GoalComparison> {
+    let super::Value::Number(current) = model.fields.get(&current)?.value else {
+        return None;
+    };
+    let super::Value::Number(limit) = model.fields.get(&limit)?.value else {
+        return None;
+    };
+    if !current.is_finite() || !limit.is_finite() {
+        return None;
+    }
+
+    Some(if at_least && current < limit {
+        GoalComparison::Below
+    } else if !at_least && current > limit {
+        GoalComparison::Above
+    } else {
+        GoalComparison::Met
+    })
 }
 
 pub(crate) const GOALS: [Goal; 8] = [

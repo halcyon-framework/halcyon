@@ -1,35 +1,87 @@
-//! Small authored tables use the same validated field drafts as their surrounding forms.
+//! Authored tables share model drafts through the ordinary ListView adapter and CMS roles.
 
 use super::{
     layout::{Fit, GridBuilder},
-    model::{FieldKey, Shared, Value},
+    model::{FieldKey, Model, Shared, Value},
+    ui::Ui,
 };
 use halcyon::{
     core::{
         composition::{list_view, mount},
         layout::FlexParams,
+        paragraph::TextAlign,
+        theme::ControlValidationState,
     },
     widgets::{
-        list_view::ListView,
+        list_view::{
+            ListView,
+            cell_painter::{CellCaptionInk, CellCaptionMark, ValueDirection, ValueTone},
+        },
         tabular_view::{
+            Column,
             column::ColumnId,
-            data_adapter::{CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, ValueState},
+            data_adapter::{
+                CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, OrderRevision, TextAffixes, TextCellEdit,
+                TextCellEditorSpec, ValueState,
+            },
             row::RowId,
         },
     },
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod paint;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone)]
 pub(super) enum Entry {
     Text(String),
     Number(f64),
     Field(FieldKey),
-    GoalLimit { limit: FieldKey, at_least: bool },
-    GoalCurrent { current: FieldKey, limit: FieldKey, at_least: bool },
-    GoalResult { current: FieldKey, limit: FieldKey, at_least: bool },
+    Editor {
+        key:           FieldKey,
+        prefix:        String,
+        suffix:        String,
+        initial_focus: bool,
+    },
+    Selection {
+        key:    FieldKey,
+        choice: usize,
+        empty:  usize,
+    },
+    Caption {
+        text: String,
+        ink:  CellCaptionInk,
+        mark: Option<CellCaptionMark>,
+    },
+    Reading {
+        value:     Option<f64>,
+        text:      String,
+        direction: ValueDirection,
+        tone:      ValueTone,
+        subdued:   bool,
+    },
+    GoalLimit {
+        limit:    FieldKey,
+        at_least: bool,
+    },
+    GoalCurrent {
+        current:  FieldKey,
+        limit:    FieldKey,
+        at_least: bool,
+    },
+    GoalReading {
+        current:  FieldKey,
+        limit:    FieldKey,
+        at_least: bool,
+    },
+    GoalResult {
+        current:  FieldKey,
+        limit:    FieldKey,
+        at_least: bool,
+    },
 }
 
 impl From<&str> for Entry {
@@ -38,87 +90,132 @@ impl From<&str> for Entry {
     }
 }
 
+impl Entry {
+    pub fn editor(key: FieldKey, prefix: &str, suffix: &str) -> Self {
+        Self::Editor {
+            key,
+            prefix: prefix.into(),
+            suffix: suffix.into(),
+            initial_focus: false,
+        }
+    }
+
+    fn key(&self) -> Option<FieldKey> {
+        match self {
+            Self::Field(key) | Self::Editor { key, .. } | Self::Selection { key, .. } => Some(*key),
+            Self::GoalCurrent { current, .. } => Some(*current),
+            _ => None,
+        }
+    }
+
+    fn dependencies(&self) -> [Option<FieldKey>; 2] {
+        match self {
+            Self::GoalLimit { limit, .. } => [Some(*limit), None],
+            Self::GoalCurrent { current, limit, .. } | Self::GoalReading { current, limit, .. } | Self::GoalResult { current, limit, .. } => {
+                [Some(*current), Some(*limit)]
+            }
+            _ => [self.key(), None],
+        }
+    }
+
+    fn value(&self, model: &Model) -> Option<CellValue> {
+        Some(match self {
+            Self::Text(text) | Self::Caption { text, .. } => CellValue::String(text.clone()),
+            Self::Number(value) => CellValue::Float(*value),
+            Self::Reading { value, .. } => value.map_or(CellValue::Null, CellValue::Float),
+            Self::Selection { key, choice, .. } => CellValue::Bool(model.fields.get(key)?.value.choice() == *choice),
+            Self::Field(key) | Self::Editor { key, .. } => match &model.fields.get(key)?.value {
+                Value::Text(value) => CellValue::String(value.clone()),
+                Value::Number(value) => CellValue::Float(*value),
+                Value::Flag(value) => CellValue::Bool(*value),
+                Value::Choice(value) => CellValue::Int(*value as i64),
+            },
+            Self::GoalLimit { limit, at_least } => {
+                CellValue::String(format!("{} {:.2} Gy", if *at_least { "≥" } else { "≤" }, model.fields.get(limit)?.value.number()))
+            }
+            Self::GoalCurrent { current, .. } | Self::GoalReading { current, .. } => CellValue::Float(model.fields.get(current)?.value.number()),
+            Self::GoalResult { current, limit, at_least } => CellValue::String(
+                if super::model::compare_goal(model, *current, *limit, *at_least)? == super::model::GoalComparison::Met {
+                    "Met"
+                } else {
+                    "Not met"
+                }
+                .into(),
+            ),
+        })
+    }
+
+    fn affixes(&self) -> TextAffixes {
+        match self {
+            Self::Editor { prefix, suffix, .. } => TextAffixes {
+                prefix: prefix.clone(),
+                suffix: suffix.clone(),
+            },
+            Self::GoalCurrent { .. } => TextAffixes {
+                prefix: String::new(),
+                suffix: "Gy".into(),
+            },
+            _ => TextAffixes::default(),
+        }
+    }
+}
+
+type FieldObservation = (Value, String, Option<String>, bool);
+
 pub(super) struct FieldSource {
-    model:    Shared,
-    rows:     Vec<RowId>,
-    cells:    Vec<Vec<Entry>>,
-    columns:  HashMap<ColumnId, usize>,
-    revision: u64,
+    model:           Shared,
+    rows:            Vec<RowId>,
+    cells:           std::rc::Rc<HashMap<RowId, Vec<Entry>>>,
+    columns:         HashMap<ColumnId, usize>,
+    dependencies:    HashMap<RowId, BTreeSet<FieldKey>>,
+    observed:        BTreeMap<FieldKey, Option<FieldObservation>>,
+    revision:        Option<u64>,
+    order_revision:  OrderRevision,
+    published_order: OrderRevision,
+}
+
+impl FieldSource {
+    fn entry(&self, row: RowId, column: ColumnId) -> Option<&Entry> {
+        self.columns.get(&column).and_then(|column| self.cells.get(&row)?.get(*column))
+    }
 }
 
 impl DataSource for FieldSource {
     fn extent(&self) -> halcyon::widgets::tabular_view::data_adapter::Extent {
         halcyon::widgets::tabular_view::data_adapter::Extent::Exact(self.rows.len())
     }
-
     fn mode(&self) -> halcyon::widgets::tabular_view::data_adapter::UniverseMode {
         halcyon::widgets::tabular_view::data_adapter::UniverseMode::Snapshot
     }
-
     fn row_ids(&self) -> &[RowId] {
         &self.rows
     }
+    fn order_revision(&self) -> OrderRevision {
+        self.order_revision
+    }
+
+    fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>> {
+        if revision != self.order_revision {
+            return ValueState::Missing;
+        }
+        ValueState::Ready(self.rows.iter().position(|candidate| *candidate == row))
+    }
 
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
-        let Some(index) = self.columns.get(&column) else { return ValueState::Missing };
-        let Some(entry) = row
-            .raw()
-            .checked_sub(1)
-            .and_then(|id| self.cells.get(id as usize))
-            .and_then(|row| row.get(*index))
-        else {
-            return ValueState::Missing;
-        };
-        let value = match entry {
-            Entry::Text(text) => CellValue::String(text.clone()),
-            Entry::Number(value) => CellValue::Float(*value),
-            Entry::GoalCurrent { current, limit, at_least } => {
-                let model = self.model.lock().expect("goal current");
-                let value = model.fields[current].value.number();
-                let limit = model.fields[limit].value.number();
-                let met = if *at_least { value >= limit } else { value <= limit };
-                CellValue::String(format!("{}{value:.1} Gy", if met { "" } else { "▲ " }))
-            }
-
-            Entry::GoalLimit { limit, at_least } => {
-                let value = self.model.lock().expect("goal limit").fields[limit].value.number();
-                CellValue::String(format!("{} {value:.2} Gy", if *at_least { "≥" } else { "≤" }))
-            }
-
-            Entry::Field(key) => {
-                let model = self.model.lock().expect("field table model");
-                match &model.fields[key].value {
-                    Value::Text(value) => CellValue::String(value.clone()),
-                    Value::Number(value) => CellValue::Float(*value),
-                    Value::Flag(value) => CellValue::Bool(*value),
-                    Value::Choice(value) => CellValue::Int(*value as i64),
-                }
-            }
-
-            Entry::GoalResult { current, limit, at_least } => {
-                let model = self.model.lock().expect("goal result model");
-                let value = model.fields[current].value.number();
-                let limit = model.fields[limit].value.number();
-                CellValue::String(if if *at_least { value >= limit } else { value <= limit } { "Met" } else { "Not met" }.into())
-            }
-        };
-        ValueState::Ready(value)
+        let Some(entry) = self.entry(row, column) else { return ValueState::Missing };
+        entry
+            .value(&self.model.lock().expect("authored table observation"))
+            .map_or(ValueState::Missing, ValueState::Ready)
     }
 
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
-        let editable = self
-            .columns
-            .get(&column)
-            .and_then(|index| {
-                row.raw()
-                    .checked_sub(1)
-                    .and_then(|id| self.cells.get(id as usize))
-                    .and_then(|row| row.get(*index))
-            })
-            .is_some_and(|entry| matches!(entry, Entry::Field(_) | Entry::GoalCurrent { .. }));
+        let entry = self.entry(row, column);
+        let model = self.model.lock().expect("authored table capability");
+        let visible = entry.is_some_and(|entry| entry.dependencies().into_iter().flatten().all(|key| model.fields.contains_key(&key)));
+        let editable = visible && entry.and_then(Entry::key).is_some();
         CellCapabilities {
-            visible: true,
-            readable: true,
+            visible,
+            readable: visible,
             editable,
             committable: editable,
             redacted: false,
@@ -126,56 +223,124 @@ impl DataSource for FieldSource {
     }
 
     fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
-        let Some(entry) = self.columns.get(&column).and_then(|index| {
-            row.raw()
-                .checked_sub(1)
-                .and_then(|id| self.cells.get(id as usize))
-                .and_then(|row| row.get(*index))
-        }) else {
-            return false;
-        };
-        let key = match entry {
-            Entry::Field(key) | Entry::GoalCurrent { current: key, .. } => key,
-            _ => return false,
-        };
-        let mut model = self.model.lock().expect("field table model");
-        let result = match value {
-            CellValue::String(text) => model.edit_text(*key, text),
-            CellValue::Float(value) => model.set_value(*key, Value::Number(value)),
-            CellValue::Int(value) => model.set_value(*key, Value::Number(value as f64)),
-            CellValue::Bool(value) => model.set_value(*key, Value::Flag(value)),
-            _ => return false,
-        };
-        match result {
-            Ok(_) => true,
-            Err(error) => {
-                model.error = Some(error);
-                model.changed();
-                false
-            }
+        let Some(entry) = self.entry(row, column) else { return false };
+        let Some(key) = entry.key() else { return false };
+        let mut model = self.model.lock().expect("authored table write");
+        if let Entry::Selection { choice, empty, .. } = entry {
+            let CellValue::Bool(checked) = value else { return false };
+            return model.set_value(key, Value::Choice(if checked { *choice } else { *empty })).is_ok();
         }
+        let value = match value {
+            CellValue::Bool(value) => Value::Flag(value),
+            CellValue::String(raw) => return model.edit_text(key, raw).is_ok(),
+            CellValue::Float(value) => Value::Number(value),
+            CellValue::Int(value) => Value::Number(value as f64),
+            _ => return false,
+        };
+        model.set_value(key, value).is_ok()
+    }
+
+    fn text_cell_editor(&self, row: RowId, column: ColumnId) -> Option<TextCellEditorSpec> {
+        let entry = self.entry(row, column)?;
+        if matches!(entry, Entry::Selection { .. }) {
+            return None;
+        }
+        let key = entry.key()?;
+        let model = self.model.lock().expect("authored raw draft");
+        let field = model.fields.get(&key)?;
+        if !matches!(field.value, Value::Number(_) | Value::Text(_)) {
+            return None;
+        }
+        Some(TextCellEditorSpec {
+            text:                  field.raw.clone(),
+            alignment:             if matches!(field.value, Value::Number(_)) { TextAlign::Right } else { TextAlign::Left },
+            max_len_bytes:         Some(128),
+            select_all_on_capture: true,
+            validation:            if field.error.is_some() {
+                ControlValidationState::Error
+            } else if matches!(entry, Entry::GoalCurrent { current, limit, at_least } if super::model::compare_goal(&model, *current, *limit, *at_least).is_some_and(|comparison| comparison != super::model::GoalComparison::Met))
+            {
+                ControlValidationState::Warning
+            } else {
+                ControlValidationState::Neutral
+            },
+            pending:               field.dirty(),
+            initial_focus:         matches!(entry, Entry::Editor { initial_focus: true, .. }),
+        })
+    }
+
+    fn text_cell_affixes(&self, row: RowId, column: ColumnId) -> Option<TextAffixes> {
+        Some(self.entry(row, column)?.affixes())
+    }
+
+    fn edit_text_cell(&mut self, row: RowId, column: ColumnId, edit: TextCellEdit) -> bool {
+        let Some(entry) = self.entry(row, column) else { return false };
+        if matches!(entry, Entry::Selection { .. }) {
+            return false;
+        }
+        let Some(key) = entry.key() else { return false };
+        let mut model = self.model.lock().expect("authored qualified text request");
+        match edit {
+            TextCellEdit::Change(raw) => model.edit_text(key, raw).map(|_| ()),
+            TextCellEdit::Submit(raw) => model.submit_field_text(key, raw),
+            TextCellEdit::Cancel => model.cancel_field_text(key),
+        }
+        .is_ok()
     }
 
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
-        let model = self.model.lock().expect("field table model");
-        if self.revision == model.revision {
+        if self.published_order != self.order_revision {
+            self.published_order = self.order_revision;
+            return vec![DataInvalidationEvent::BaseOrderReplaced];
+        }
+        let model = self.model.lock().expect("authored field invalidation");
+        if self.revision == Some(model.revision) {
             return Vec::new();
         }
-
-        self.revision = model.revision;
-        vec![DataInvalidationEvent::CellsInvalidated {
-            rows:    self.rows.clone(),
-            columns: ColumnInvalidationScope::All,
-        }]
+        let mut changed = BTreeSet::new();
+        for keys in self.dependencies.values() {
+            for key in keys {
+                let next = model
+                    .fields
+                    .get(key)
+                    .map(|field| (field.value.clone(), field.raw.clone(), field.error.clone(), field.dirty()));
+                if self.observed.get(key) != Some(&next) {
+                    changed.insert(*key);
+                    self.observed.insert(*key, next);
+                }
+            }
+        }
+        self.revision = Some(model.revision);
+        let rows: Vec<_> = self
+            .rows
+            .iter()
+            .filter(|row| self.dependencies[row].iter().any(|key| changed.contains(key)))
+            .copied()
+            .collect();
+        if rows.is_empty() {
+            Vec::new()
+        } else {
+            vec![DataInvalidationEvent::CellsInvalidated {
+                rows,
+                columns: ColumnInvalidationScope::All,
+            }]
+        }
     }
 }
 
-pub(super) fn mount_table(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::RectF, model: &Shared, columns: &[(&str, f32)], cells: Vec<Vec<Entry>>) {
-    mount_cells(grid, bounds, model, columns, cells, None);
+pub(super) fn mount_table(
+    grid: &mut GridBuilder<'_>,
+    bounds: halcyon::core::math::RectF,
+    model: &Shared,
+    columns: &[(&str, f32)],
+    cells: Vec<Vec<Entry>>,
+    ui: &mut Ui,
+) {
+    mount_cells(grid, bounds, model, columns, cells, ui, None);
 }
 
-pub(super) fn mount_goals(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::RectF, model: &Shared, cells: Vec<Vec<Entry>>, ui: &mut super::ui::Ui) {
-    mount_cells(
+pub(super) fn mount_goals(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::RectF, model: &Shared, cells: Vec<Vec<Entry>>, ui: &mut Ui) {
+    mount_table(
         grid,
         bounds,
         model,
@@ -188,55 +353,92 @@ pub(super) fn mount_goals(grid: &mut GridBuilder<'_>, bounds: halcyon::core::mat
             ("Result", 164.0),
         ],
         cells,
-        Some(ui),
+        ui,
     );
 }
 
-fn mount_cells(
+pub(super) fn mount_cells(
     grid: &mut GridBuilder<'_>,
     bounds: halcyon::core::math::RectF,
     model: &Shared,
     columns: &[(&str, f32)],
     cells: Vec<Vec<Entry>>,
-    ui: Option<&mut super::ui::Ui>,
+    ui: &mut Ui,
+    selection: Option<(FieldKey, super::commands::Actions)>,
 ) {
-    let entries = cells.clone();
-    let rows = (1..=cells.len()).map(|id| RowId::from_raw(id as u64)).collect();
+    let rows: Vec<_> = (0..cells.len()).map(|index| RowId::from_raw(101 + index as u64 * 7)).collect();
+    let entries = std::rc::Rc::new(rows.iter().copied().zip(cells).collect::<HashMap<_, _>>());
+    let dependencies = entries
+        .iter()
+        .map(|(row, cells)| (*row, cells.iter().flat_map(Entry::dependencies).flatten().collect()))
+        .collect();
     let mut list = ListView::new(FieldSource {
         model: model.clone(),
-        rows,
-        cells,
+        rows: rows.clone(),
+        cells: entries.clone(),
         columns: HashMap::new(),
-        revision: 0,
+        dependencies,
+        observed: BTreeMap::new(),
+        revision: None,
+        order_revision: OrderRevision(0),
+        published_order: OrderRevision(0),
     });
     let mut ids = Vec::new();
     for (index, (caption, width)) in columns.iter().enumerate() {
-        let id = list.add_column(caption, *width);
-        ids.push(id);
+        let column = if index == columns.len() - 1 {
+            Column::new(*width).with_min_width((*width * 0.6).max(64.0)).with_flex(1.0)
+        } else {
+            Column::new(*width).with_min_width(*width).with_resizable(index != 0)
+        };
+        let id = list.add_column_raw(caption, column);
         list.adapter_mut().source_mut().columns.insert(id, index);
+        ids.push(id);
     }
-
-    let facts = std::rc::Rc::new(std::cell::RefCell::new(paint::Facts::new(&entries, &ids)));
-    facts.borrow_mut().project(&model.lock().expect("initial table facts"));
+    if let Some((key, actions)) = &selection {
+        let key = *key;
+        let actions = actions.clone();
+        let subjects: HashMap<_, _> = rows.iter().copied().enumerate().map(|(ordinal, row)| (row, ordinal)).collect();
+        let mut policy = list.intent_policy();
+        policy.activation_mode = halcyon::widgets::tabular_view::intent_policy::ActivationMode::OnClick;
+        list.set_intent_policy(policy);
+        list.set_activation_callback(move |row| {
+            if let Some(ordinal) = subjects.get(&row) {
+                actions(super::commands::Command::Value(key, Value::Choice(*ordinal)));
+            }
+        });
+    }
+    let facts = std::rc::Rc::new(std::cell::RefCell::new(paint::Facts::new(entries, ids)));
+    facts.borrow_mut().project(&model.lock().expect("initial authored cell facts"));
     list.set_cell_painter(Box::new(paint::Painter::new(facts.clone())));
     list.finalize_config();
     let parent = grid.reserve(bounds, Fit::Fill);
     let mounted = mount(grid.tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture())
-        .expect("ordinary table assembly");
-    if let Some(ui) = ui {
-        let mut revision = 0;
-        ui.projections.push(Box::new(move |tree, model| {
-            if revision != model.revision {
-                facts.borrow_mut().project(model);
-                tree.update_widget(mounted.handle(), |table, effects| {
-                    table.refresh_visible_cells();
+        .expect("ordinary authored table assembly");
+    let mut revision = None;
+    ui.projections.push(Box::new(move |tree, model| {
+        if revision == Some(model.revision) {
+            return;
+        }
+        let dirty = facts.borrow_mut().project(model);
+        let subject = selection
+            .as_ref()
+            .and_then(|(key, _)| model.fields.get(key))
+            .and_then(|field| rows.get(field.value.choice()))
+            .copied();
+        let changed = tree
+            .update_widget(mounted.handle(), |table, effects| {
+                table.refresh_visible_cells();
+                let subject_changed = table.set_subject_row(subject);
+                if dirty || subject_changed {
                     effects.invalidate_paint();
-                })
-                .expect("worksheet values");
-                let body = mounted.body_node(tree).expect("worksheet body");
-                tree.mark_layout_dirty(body);
-                revision = model.revision;
-            }
-        }));
-    }
+                }
+                dirty || subject_changed
+            })
+            .expect("retained authored table projection");
+        if changed {
+            let body = mounted.body_node(tree).expect("current authored table body");
+            tree.mark_paint_dirty(body);
+        }
+        revision = Some(model.revision);
+    }));
 }

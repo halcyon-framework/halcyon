@@ -110,8 +110,10 @@ pub(super) fn mount_rows(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{model::Page, sheets};
+    use super::{
+        super::{model::Page, sheets},
+        *,
+    };
     use halcyon::{core::widget_tree::WidgetTree, widgets::flex::Flex};
 
     #[test]

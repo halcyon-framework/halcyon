@@ -599,20 +599,6 @@ impl Fields<'_> {
         self.text_control(grid, bounds, key, true, Fit::Control)
     }
 
-    pub fn row_number(
-        &mut self,
-        grid: &mut GridBuilder<'_>,
-        bounds: RectF,
-        name: &'static str,
-        initial: f64,
-        min: f64,
-        max: f64,
-        decimals: usize,
-    ) -> WidgetHandle<TextField> {
-        let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
-        self.text_control(grid, bounds, key, true, Fit::Fill)
-    }
-
     fn text_control(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, key: FieldKey, numeric: bool, fit: Fit) -> WidgetHandle<TextField> {
         self.text_control_with_icon(grid, bounds, key, numeric, fit, None)
     }
@@ -661,10 +647,6 @@ impl Fields<'_> {
 
     pub fn check(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool) {
         self.check_control(grid, bounds, name, caption, initial, Fit::Control);
-    }
-
-    pub fn row_check(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: bool) {
-        self.check_control(grid, bounds, name, "", initial, Fit::Fill);
     }
 
     fn check_control(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool, fit: Fit) {

@@ -10,6 +10,9 @@ mod workbench;
 
 pub(super) use forms::modal_content;
 
+#[cfg(test)]
+pub(crate) use forms::assert_sheet03_numeric_rows;
+
 use super::{
     commands::Actions,
     layout::{Fit, GridBuilder, Surface},

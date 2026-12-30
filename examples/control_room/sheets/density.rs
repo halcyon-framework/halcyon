@@ -454,53 +454,53 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             ("EtCO₂", "End-tidal CO₂", 38.0, "mmHg", 30.0, 45.0),
             ("CVP", "Central venous", 8.0, "mmHg", 2.0, 12.0),
         ];
-        let y = table_y;
-        let row_height = theme.list_geom.row_height;
-        let widths = [60.0, 194.0, 90.0, 90.0, 90.0, 90.0];
-        for (row, cells) in std::iter::once(["Param".into(), "Description".into(), "Value".into(), "Unit".into(), "Low".into(), "High".into()])
-            .chain(entries.into_iter().take(visible).map(|(key, caption, value, unit, low, high)| {
-                [key.into(), caption.into(), format!("{value}"), unit.into(), format!("{low}"), format!("{high}")]
-            }))
-            .enumerate()
-        {
-            let mut x = 12.0;
-            for (column, (text, width)) in cells.into_iter().zip(widths).enumerate() {
-                let surface = if row == 0 {
-                    Surface::Band
-                } else if row % 2 == 0 {
-                    Surface::TableEven
-                } else {
-                    Surface::TableRow
-                };
-                let mut cell = super::pane(&mut sample, rect(x, y + row as f32 * row_height, width, row_height), surface);
-                if row == 2 && column == 2 {
-                    let mut value = super::super::presentation::EndLabel::new(format!("▲ {text}")).with_size(text_size);
-                    value.solid = Some(super::super::presentation::Tone::Warning);
-                    cell.add(rect(0.0, 0.0, width, row_height), Fit::Fill, value);
-                } else if row > 0 && [2, 4, 5].contains(&column) {
-                    cell.add(rect(2.0, 0.0, width - 4.0, row_height), Fit::Fill, super::super::presentation::EndLabel::new(text).with_size(text_size));
-                } else {
-                    cell.add(
-                        rect(6.0, 0.0, width - 12.0, row_height),
-                        Fit::Center,
-                        Label::new(text)
-                            .with_size(if row == 0 { text_size - 1.0 } else { text_size })
-                            .with_color_role(if column == 3 || row == 0 {
-                                halcyon::widgets::label::LabelColorRole::Secondary
-                            } else {
-                                halcyon::widgets::label::LabelColorRole::Primary
-                            }),
-                    );
-                }
-
-                cell.seam(width - 1.0, 0.0, 1.0, row_height);
-                cell.seam(0.0, row_height - 1.0, width, 1.0);
-                cell.finish();
-                x += widths[column];
+        use halcyon::widgets::{
+            list_view::cell_painter::{ValueDirection, ValuePresentation, ValueTone},
+            readout::{ReadoutCell, ReadoutColumn, ReadoutTable},
+        };
+        let columns = [
+            ("Param", 60.0),
+            ("Description", 194.0),
+            ("Value", 90.0),
+            ("Unit", 90.0),
+            ("Low", 90.0),
+            ("High", 90.0),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (title, width))| {
+            if [2, 4, 5].contains(&index) {
+                ReadoutColumn::numeric(title, width)
+            } else {
+                ReadoutColumn::new(title, width)
             }
-
-            sample.seam(12.0, y + (row + 1) as f32 * row_height - 1.0, 614.0, 1.0);
-        }
+        })
+        .collect();
+        let rows = entries
+            .into_iter()
+            .take(visible)
+            .enumerate()
+            .map(|(index, (key, caption, value, unit, low, high))| {
+                let ordinary = |value: f64| ReadoutCell::reading(ValuePresentation::new(value.to_string(), ValueDirection::None, ValueTone::Neutral));
+                vec![
+                    ReadoutCell::strong(key),
+                    ReadoutCell::strong(caption),
+                    if index == 1 {
+                        ReadoutCell::reading(ValuePresentation::new(value.to_string(), ValueDirection::Above, ValueTone::Warning))
+                    } else {
+                        ordinary(value)
+                    },
+                    ReadoutCell::plain(unit),
+                    ordinary(low),
+                    ordinary(high),
+                ]
+            })
+            .collect();
+        sample.add(
+            rect(12.0, table_y, 614.0, theme.list_geom.row_height * (visible + 1) as f32),
+            Fit::FixedHeight,
+            ReadoutTable::new(columns, rows).with_density(density),
+        );
 
         sample.finish();
         bottom.seam(x + 637.0, 40.0, 1.0, 348.0);

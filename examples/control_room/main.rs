@@ -21,6 +21,10 @@ mod specimens;
 mod tables;
 mod ui;
 
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use sheets::assert_sheet03_numeric_rows;
+
 use commands::{Actions, Command};
 use halcyon::{
     core::{

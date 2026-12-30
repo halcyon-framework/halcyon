@@ -34,6 +34,22 @@ pub(crate) fn set_listview_bool_surface(widget: &mut dyn Widget, full_cell: bool
         .is_some_and(|checkbox| checkbox.set_listview_full_cell_surface(full_cell))
 }
 
+// Concrete Bool observation stays with its factory; synchronization remains the
+// existing silent operation and unknown widget families retain Layout ownership.
+pub(crate) fn sync_listview_bool_editor(factory: &dyn CellEditorFactory, widget: &mut dyn Widget, checked: bool, disabled: bool) -> Option<bool> {
+    let before = widget
+        .as_any()
+        .downcast_ref::<Checkbox>()
+        .map(|checkbox| (checkbox.is_checked(), checkbox.is_disabled()))?;
+    factory.sync_bool_editor(widget, checked, disabled);
+    let after = widget
+        .as_any()
+        .downcast_ref::<Checkbox>()
+        .map(|checkbox| (checkbox.is_checked(), checkbox.is_disabled()))?;
+
+    Some(before != after)
+}
+
 // HAL391's current closed visual-facts family. Unknown widgets, including
 // KeybindEditor, return None without acquiring a cell surface.
 pub(crate) fn cell_editor_visual_facts(widget: &dyn Widget) -> Option<crate::core::appearance::CellEditorVisualFacts> {

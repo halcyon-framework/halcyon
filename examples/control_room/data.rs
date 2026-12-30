@@ -377,6 +377,7 @@ pub(super) fn point_table(model: &Shared, actions: &Actions, ui: &mut super::ui:
         cache.borrow_mut().update(model);
     }));
     list.set_footer_height(0.0);
+    list.set_subject_row(model.lock().expect("initial point subject").selected_point.map(|id| RowId::from_raw(id.0)));
     list.finalize_config();
     list
 }
@@ -394,6 +395,7 @@ pub(super) fn bind_point_table(ui: &mut super::ui::Ui, mount: halcyon::core::com
         let layout = tree
             .update_widget(mount.handle(), |list, effects| {
                 list.refresh_visible_cells();
+                list.set_subject_row(model.selected_point.map(|id| RowId::from_raw(id.0)));
                 let next = list.adapter_mut().source().geometry_revision;
                 let layout = geometry != next;
                 if layout {

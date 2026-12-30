@@ -1,8 +1,10 @@
-use super::*;
-use crate::{
-    commands::{NumericKey, NumericOrigin},
-    model::{Model, Page},
-    ui::Ui,
+use super::{
+    super::{
+        commands::{NumericKey, NumericOrigin},
+        model::{Model, Page},
+        ui::Ui,
+    },
+    *,
 };
 use halcyon::{
     core::{app::EngineTicker, layout::Constraints, math::Size, theme::Theme, widget_tree::WidgetTree},
@@ -220,7 +222,7 @@ fn control_room_numeric_point_table_exact_return_retires_edited_row_and_reprojec
 
     {
         let mut model = shared.lock().unwrap();
-        model.point_filter = crate::model::Filter::Edited;
+        model.point_filter = super::super::model::Filter::Edited;
         model.data_changed();
     }
     source.drain_invalidation_events();
@@ -260,7 +262,7 @@ fn control_room_numeric_point_table_exact_return_retires_edited_row_and_reprojec
     source.drain_invalidation_events();
     {
         let mut model = shared.lock().unwrap();
-        model.point_filter = crate::model::Filter::All;
+        model.point_filter = super::super::model::Filter::All;
         model.data_changed();
     }
     source.drain_invalidation_events();
@@ -404,7 +406,7 @@ fn control_room_text_cell_filter_columns_and_membership_preserve_model_drafts() 
 
 #[test]
 fn control_room_series_unrelated_edits_retain_graphs_and_extreme_limits_project() {
-    use crate::{
+    use super::super::{
         model::{FieldKey, Setting, Value},
         sheets,
     };
@@ -424,10 +426,11 @@ fn control_room_series_unrelated_edits_retain_graphs_and_extreme_limits_project(
         let handle = halcyon::core::composition::mount(
             &mut graph_tree,
             graph_root,
-            halcyon::core::composition::widget(LineChart::new(crate::charts::presentation(&snapshot, channel, snapshot.telemetry.window_seconds))).capture(),
+            halcyon::core::composition::widget(LineChart::new(super::super::charts::presentation(&snapshot, channel, snapshot.telemetry.window_seconds)))
+                .capture(),
         )
         .unwrap();
-        crate::charts::bind(&mut graph_ui, handle, channel, |model| model.telemetry_visible());
+        super::super::charts::bind(&mut graph_ui, handle, channel, |model| model.telemetry_visible());
     }
     let range = ui.point_presentations.as_ref().unwrap().borrow().range(6).unwrap().clone();
     let range = halcyon::core::composition::mount(
@@ -486,7 +489,7 @@ fn control_room_series_unrelated_edits_retain_graphs_and_extreme_limits_project(
     };
     let initial_rows = rows(&ui, &snapshot);
     assert_eq!(initial_rows.len(), 64, "row histories are immutable cell presentations");
-    for (channel, point) in crate::model::CHANNEL_POINTS.iter().enumerate() {
+    for (channel, point) in super::super::model::CHANNEL_POINTS.iter().enumerate() {
         assert_eq!(
             initial_rows.iter().find(|(id, _)| id == point).unwrap().1.series().samples().as_ptr(),
             snapshot.telemetry.series[channel].samples().as_ptr()
@@ -576,7 +579,7 @@ fn control_room_series_unrelated_edits_retain_graphs_and_extreme_limits_project(
     let before = presentations(&tree);
     let snapshot = {
         let mut model = shared.lock().unwrap();
-        model.edit_point(PointId(4), PointField::High, crate::model::Edit::Number(90.0)).unwrap();
+        model.edit_point(PointId(4), PointField::High, super::super::model::Edit::Number(90.0)).unwrap();
         model.apply_points().unwrap();
         assert!(!model.point(PointId(4)).unwrap().alarm());
         model.clone()
