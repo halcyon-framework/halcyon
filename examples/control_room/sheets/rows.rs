@@ -151,7 +151,7 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
         for axis in 0..3 {
             let width = if row == 4 { 140.0 } else { 179.0 };
             let step = if row == 4 { 146.0 } else { 185.0 };
-            let (_, unit) = f.unit_number_parts(
+            let field = f.unit_number(
                 &mut pane,
                 rect(133.0 + axis as f32 * step, y, width, 26.0),
                 keys[axis],
@@ -164,14 +164,20 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
             );
             if row == 4 {
                 f.ui.projections.push(Box::new(move |tree, model| {
-                    tree.set_label_text(
-                        &unit,
-                        if model.fields[&super::super::model::FieldKey("vector.offset.unit")].value.choice() == 0 {
-                            "cm"
-                        } else {
-                            "mm"
-                        },
-                    )
+                    let unit = if model.fields[&super::super::model::FieldKey("vector.offset.unit")].value.choice() == 0 {
+                        "cm"
+                    } else {
+                        "mm"
+                    };
+                    tree.update_widget(&field, |field, effects| {
+                        if field.affixes().suffix != unit {
+                            let mut pair = field.affixes().clone();
+                            pair.suffix = unit.into();
+                            field.set_affixes(pair).expect("authored offset unit");
+                            effects.invalidate_layout();
+                            effects.invalidate_paint();
+                        }
+                    })
                     .expect("retained offset unit");
                 }));
             }

@@ -120,7 +120,7 @@ pub(crate) enum ResidentCellFamily {
 pub(crate) enum ResidentCellSpec {
     Choice(ComboBoxCellEditorSpec),
     DateTime(crate::engines::cell_source::DateTimeCellEditorSpec),
-    Text(crate::engines::cell_source::TextCellEditorSpec),
+    Text(crate::engines::cell_source::PreparedTextCell),
 }
 
 impl ResidentCellSpec {
@@ -1334,12 +1334,17 @@ impl CellMechanicsSubstrate {
                         let binding = Rc::new(RefCell::new(None));
                         let current = binding.clone();
                         text_binding = Some(binding);
-                        factory.create_text_editor(&spec, (role.row_id, role.column_id), Box::new(move |edit| {
-                            let mount = current.borrow().clone();
-                            if let Some(mount) = mount {
-                                callback(role, ResidentCellCommit::Text { mount, edit });
-                            }
-                        }))
+                        factory.create_text_editor_with_affixes(
+                            &spec.editor,
+                            &spec.affixes,
+                            (role.row_id, role.column_id),
+                            Box::new(move |edit| {
+                                let mount = current.borrow().clone();
+                                if let Some(mount) = mount {
+                                    callback(role, ResidentCellCommit::Text { mount, edit });
+                                }
+                            }),
+                        )
                     }
                 };
                 let Some(widget) = widget else {

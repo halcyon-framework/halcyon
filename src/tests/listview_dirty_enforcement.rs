@@ -55,6 +55,7 @@ struct Provider {
     read_count:              std::cell::Cell<usize>,
     window_count:            std::cell::Cell<usize>,
     policy_count:            std::cell::Cell<usize>,
+    locate_count:            std::cell::Cell<usize>,
     rows:                    Vec<RowId>,
     revision:                OrderRevision,
     extent:                  Extent,
@@ -82,6 +83,11 @@ struct Provider {
     refuse_text:             bool,
     text_initial:            bool,
     text_initial_row:        Option<RowId>,
+    text_affixes:            Option<crate::engines::cell_source::TextAffixes>,
+    text_affix_reads:        std::cell::Cell<usize>,
+    text_editor_revises:     bool,
+    text_affix_revises:      bool,
+    observation_revision:    std::cell::Cell<Option<OrderRevision>>,
 }
 
 impl Provider {
@@ -90,6 +96,7 @@ impl Provider {
             read_count:              std::cell::Cell::new(0),
             window_count:            std::cell::Cell::new(0),
             policy_count:            std::cell::Cell::new(0),
+            locate_count:            std::cell::Cell::new(0),
             rows:                    (0..ROW_COUNT).map(|i| RowId::from_raw(10_000 + i as u64 * 17)).collect(),
             revision:                OrderRevision(1),
             extent:                  Extent::LowerBound(ROW_COUNT - 1),
@@ -117,6 +124,11 @@ impl Provider {
             refuse_text: false,
             text_initial: false,
             text_initial_row: None,
+            text_affixes: None,
+            text_affix_reads: std::cell::Cell::new(0),
+            text_editor_revises:     false,
+            text_affix_revises:      false,
+            observation_revision:    std::cell::Cell::new(None),
         }
     }
 }
@@ -131,7 +143,7 @@ impl DataSource for Provider {
     }
 
     fn order_revision(&self) -> OrderRevision {
-        self.revision
+        self.observation_revision.get().unwrap_or(self.revision)
     }
 
     fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow> {
@@ -151,6 +163,7 @@ impl DataSource for Provider {
     }
 
     fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>> {
+        self.locate_count.set(self.locate_count.get() + 1);
         if revision != self.revision {
             return ValueState::Error {
                 error: Some("stale order revision".into()),
@@ -237,11 +250,25 @@ impl DataSource for Provider {
         self.date_caption.clone()
     }
 
+    fn text_cell_affixes(&self, _row: RowId, column: ColumnId) -> Option<crate::engines::cell_source::TextAffixes> {
+        assert_eq!(self.text_column, Some(column), "affixes follow an actual text offer");
+        self.text_affix_reads.set(self.text_affix_reads.get() + 1);
+        if self.text_affix_revises {
+            self.observation_revision.set(Some(OrderRevision(2)));
+        }
+
+        self.text_affixes.clone()
+    }
+
     fn text_cell_editor(&self, row: RowId, column: ColumnId) -> Option<crate::engines::cell_source::TextCellEditorSpec> {
         if self.text_column != Some(column) {
             return None;
         }
         self.text_offer_reads.set(self.text_offer_reads.get() + 1);
+        if self.text_editor_revises {
+            self.observation_revision.set(Some(OrderRevision(2)));
+        }
+
         Some(crate::engines::cell_source::TextCellEditorSpec {
             text:                  self.text_raw.get(&row).cloned().unwrap_or_else(|| match &self.text_value {
                 ValueState::Ready(CellValue::Float(value)) => format!("{value:.2}"),

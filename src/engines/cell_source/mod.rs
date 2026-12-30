@@ -16,6 +16,15 @@ use crate::{
     runtime::actions::Shortcut,
 };
 
+pub use crate::core::text_affixes::{TextAffixError, TextAffixes};
+
+/// One qualified text preparation; passive labels never become document text.
+#[derive(Clone)]
+pub(crate) struct PreparedTextCell {
+    pub editor:  TextCellEditorSpec,
+    pub affixes: TextAffixes,
+}
+
 // Semantic display roles carried by values and prepared presentation.
 
 /// Semantic display role carried by badges and prepared cell presentation.
@@ -403,6 +412,33 @@ pub trait CellEditorFactory {
     /// Equal text must preserve selection, composition, history and motion state.
     fn sync_text_editor(&self, _widget: &mut dyn Widget, _spec: &TextCellEditorSpec) -> Option<TextCellEditorSync> {
         None
+    }
+
+    /// Constructs the same direct text editor with passive labels (HAL391 §28).
+    /// Existing factories retain no-affix behavior and decline unsupported labels
+    /// before construction. A declined presentation cannot become a ready editor.
+    fn create_text_editor_with_affixes(
+        &self,
+        spec: &TextCellEditorSpec,
+        affixes: &TextAffixes,
+        cell_key: (u64, ColumnId),
+        on_edit: Box<dyn Fn(TextCellEdit)>,
+    ) -> Option<Box<dyn Widget>> {
+        if affixes.validate().is_err() || !affixes.is_empty() {
+            return None;
+        }
+
+        self.create_text_editor(spec, cell_key, on_edit)
+    }
+
+    /// Silently synchronizes a qualified direct editor and its complete label pair.
+    /// The default declines labels before mutation and delegates the no-affix lane.
+    fn sync_text_editor_with_affixes(&self, widget: &mut dyn Widget, spec: &TextCellEditorSpec, affixes: &TextAffixes) -> Option<TextCellEditorSync> {
+        if affixes.validate().is_err() || !affixes.is_empty() {
+            return None;
+        }
+
+        self.sync_text_editor(widget, spec)
     }
 
     /// Optionally constructs a typed date/time editor and wires its typed commit callback.

@@ -501,15 +501,22 @@ fn control_room_restored_modal_seeds_readouts_before_any_action_and_fits_its_uni
     assert_eq!(values, ["+4.5", "62.0", "66.5"]);
     let mut ticker = EngineTicker::new(web_time::Instant::now());
     ticker.begin_frame();
-    let _layout = LayoutAuthorityGuard::enter();
-    layout_tree(&mut tree, root, Constraints::tight(Size::new(328.0, 394.0)), &Theme::light(), &mut FontManagerTextEngine::new(), None);
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        layout_tree(&mut tree, root, Constraints::tight(Size::new(328.0, 394.0)), &Theme::light(), &mut FontManagerTextEngine::new(), None);
+    }
+
     let (id, _) = tree
         .iter_nodes()
-        .find(|(_, node)| node.widget().as_any().downcast_ref::<Label>().is_some_and(|label| label.text == "bar/min"))
-        .expect("the complete unit label");
-    let rect = tree.get_rect(id).unwrap();
-    let natural = tree.get_content_size(id).unwrap();
-    assert!(rect.width >= natural.width && rect.width > 35.0, "measured unit fits at a real narrow modal allocation: {rect:?}, {natural:?}");
+        .find(|(_, node)| {
+            node.widget()
+                .as_any()
+                .downcast_ref::<halcyon::widgets::text_field::TextField>()
+                .is_some_and(|field| field.affixes().suffix == "bar/min")
+        })
+        .expect("the ordinary ramp-rate field");
+    let clip = form_columns::affix_run_fits(&tree, id, &Theme::light(), &mut FontManagerTextEngine::new(), "bar/min");
+    assert!(clip.width > 35.0, "complete unit fits the real 328×394 modal: {clip:?}");
 }
 
 #[test]

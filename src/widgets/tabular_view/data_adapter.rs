@@ -12,7 +12,7 @@
 //! use halcyon::{core::{paragraph::TextAlign, theme::ControlValidationState},
 //!     widgets::{ListView, tabular_view::{column::ColumnId, row::RowId, data_adapter::{
 //!         DataSource, Extent, UniverseMode, ValueState, CellValue, CellCapabilities,
-//!         TextCellEditorSpec, TextCellEdit, DataInvalidationEvent, ColumnInvalidationScope,
+//!         TextAffixes, TextCellEditorSpec, TextCellEdit, DataInvalidationEvent, ColumnInvalidationScope,
 //!     }}}};
 //! struct Quantities { rows: [RowId; 1], accepted: f64, draft: Option<String>, dirty: bool }
 //! impl DataSource for Quantities {
@@ -32,6 +32,9 @@
 //!             select_all_on_capture: true, validation: ControlValidationState::Neutral,
 //!             pending: self.draft.is_some(), initial_focus: false,
 //!         })
+//!     }
+//!     fn text_cell_affixes(&self, _: RowId, _: ColumnId) -> Option<TextAffixes> {
+//!         Some(TextAffixes::new("≈", "ms").expect("authored display labels"))
 //!     }
 //!     fn edit_text_cell(&mut self, _: RowId, _: ColumnId, edit: TextCellEdit) -> bool {
 //!         self.dirty = true;
@@ -64,7 +67,11 @@ use std::collections::HashSet;
 
 use super::{column::ColumnId, intents::SortDirection, row::RowId};
 
-pub use crate::engines::cell_source::{TextCellEdit, TextCellEditorSpec};
+use crate::engines::cell_source::PreparedTextCell;
+pub use crate::{
+    core::text_affixes::{TextAffixError, TextAffixes},
+    engines::cell_source::{TextCellEdit, TextCellEditorSpec},
+};
 
 // Values, extents and order requests are declarations supplied by the data owner.
 
@@ -748,6 +755,13 @@ pub trait DataSource {
         None
     }
 
+    /// Optional passive labels for an admitted direct text offer (HAL391 §28).
+    /// The adapter reads this once beside the current editor spec, after Ready
+    /// and capability qualification. Absence clears an earlier pair.
+    fn text_cell_affixes(&self, _row: RowId, _column: ColumnId) -> Option<TextAffixes> {
+        None
+    }
+
     /// Accepts one qualified raw change, explicit submission or Escape cancellation.
     /// This does not imply a typed write, normalization or publication.
     fn edit_text_cell(&mut self, _row: RowId, _column: ColumnId, _edit: TextCellEdit) -> bool {
@@ -1005,7 +1019,7 @@ impl<S: DataSource> DataAdapter<S> {
         self.source.read_cell(row, column)
     }
 
-    pub(crate) fn prepare_text_cell(&self, row: RowId, column: ColumnId) -> Option<TextCellEditorSpec> {
+    pub(crate) fn prepare_text_cell(&self, row: RowId, column: ColumnId) -> Option<PreparedTextCell> {
         let revision = self.current_order_revision;
         if self.source.order_revision() != revision || !matches!(self.locate_row(row), ValueState::Ready(Some(_))) {
             return None;
@@ -1026,7 +1040,7 @@ impl<S: DataSource> DataAdapter<S> {
         revision: OrderRevision,
         caps: CellCapabilities,
         value: &ValueState<CellValue>,
-    ) -> Option<TextCellEditorSpec> {
+    ) -> Option<PreparedTextCell> {
         if self.current_order_revision != revision
             || self.source.order_revision() != revision
             || !(caps.visible && caps.readable && caps.editable && caps.committable && !caps.redacted)
@@ -1036,11 +1050,19 @@ impl<S: DataSource> DataAdapter<S> {
         }
 
         let spec = self.source.text_cell_editor(row, column)?;
-        (self.source.order_revision() == revision).then_some(spec)
+        if self.source.order_revision() != revision {
+            return None;
+        }
+
+        let affixes = self.source.text_cell_affixes(row, column).unwrap_or_default();
+
+        // Keep the declared role for qualified factory refusal and recovery.
+        // No requested label reaches a widget before that factory validates it.
+        (self.source.order_revision() == revision).then_some(PreparedTextCell { editor: spec, affixes })
     }
 
     pub(crate) fn edit_text_cell(&mut self, row: RowId, column: ColumnId, edit: TextCellEdit) -> bool {
-        if self.prepare_text_cell(row, column).is_none() {
+        if !self.prepare_text_cell(row, column).is_some_and(|prepared| prepared.affixes.validate().is_ok()) {
             return false;
         }
 

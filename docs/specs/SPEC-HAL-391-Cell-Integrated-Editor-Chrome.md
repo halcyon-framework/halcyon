@@ -623,3 +623,7 @@ Exercise public provider use on an unrelated table and a second independent cons
 ## 27. Stock Choice menu continuity (2026-12-30)
 
 Apply HAL-201's binding cell menu refinement. Keep the current full-cell trigger and its sole prepared perimeter under this contract. The overlay encloses the desktop menu independently. Preserve the same real cell anchor, editor lifetime, grid seams, semantic fills, scrolling and dismissal. Verify distinct current and navigation rows, cancellation, genuine commit, provider re-projection, unrelated display labels, repeated values and a reordered offer. Inspect the real integrated popup in both desktop palettes.
+
+## 28. Passive affixes in resident text cells (2026-12-30)
+
+Apply HAL-101 passive affixes and HAL-188's default-absent text-cell offer inside the same full-cell, direct TextField as §26. The cell edge and editor lifetime remain with the existing owners. No slot for another editor, affix widget, overlay or action. Apply a changed pair in place using the existing qualified mount and synchronization boundary. Reuse normal layout and paint invalidation. Do not reveal labels or stale text from denied, hidden or retired roles. Preserve all earlier public no-affix behavior, visible-window limits and valid interaction pins. Test a real editor with a live raw draft, label change, refusal, cancellation, scroll eviction and reentry, equal echo, column reorder and redaction, including both palettes.

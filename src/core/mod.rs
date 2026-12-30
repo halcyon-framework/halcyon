@@ -65,6 +65,7 @@ pub mod sliding_window;
 pub mod style;
 pub mod svg_import;
 pub mod svg_path;
+pub mod text_affixes;
 pub mod text_edit_delegate;
 pub mod text_edit_policy;
 pub mod text_engine;

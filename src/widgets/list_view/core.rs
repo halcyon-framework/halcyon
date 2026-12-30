@@ -307,7 +307,7 @@ pub struct ListViewCore<S: DataSource> {
     realized_date_presentations:      HashMap<(u64, ColumnId), crate::engines::cell_source::DateTimeCellPresentation>,
     realized_readonly_dates:          HashSet<(u64, ColumnId)>,
     realized_row_presentations:       HashMap<u64, ListViewRowPresentation>,
-    pub(super) realized_text_editors: HashMap<(u64, ColumnId), crate::engines::cell_source::TextCellEditorSpec>,
+    pub(super) realized_text_editors: HashMap<(u64, ColumnId), crate::engines::cell_source::PreparedTextCell>,
     pub(super) pending_text_edits:    VecDeque<(CompositeChoiceRoleKey, crate::core::widget_tree::WidgetMountToken, crate::engines::cell_source::TextCellEdit)>,
     text_initial_window_consumed:     bool,
 
@@ -1658,7 +1658,7 @@ impl<S: DataSource> ListViewCore<S> {
                     let mut admission = read_current(key, true);
                     if let CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec)) = &mut admission {
                         let rect = crate::core::math::RectF::new(geometry.x, projection.y_offset, geometry.width, self.collapsed_height_at(projection.row_index));
-                        spec.initial_focus &= initial_visible(key, rect);
+                        spec.editor.initial_focus &= initial_visible(key, rect);
                     }
                     if !matches!(admission, CompositeChoiceAdmission::Retired) {
                         if roles.is_empty() {
@@ -1682,7 +1682,7 @@ impl<S: DataSource> ListViewCore<S> {
                 for role in &manifest.roles {
                     let mut admission = read_current(role.key, realized);
                     if let CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec)) = &mut admission {
-                        spec.initial_focus &= initial_visible(role.key, role.rect);
+                        spec.editor.initial_focus &= initial_visible(role.key, role.rect);
                     }
                     prepared.insert(role.key, admission);
                     reading_order.push(role.key);
@@ -1711,13 +1711,13 @@ impl<S: DataSource> ListViewCore<S> {
             .then(|| {
                 reading_order
                     .iter()
-                    .find(|key| matches!(prepared.get(key), Some(CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec))) if spec.initial_focus))
+                    .find(|key| matches!(prepared.get(key), Some(CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec))) if spec.editor.initial_focus))
                     .copied()
             })
             .flatten();
         for (key, admission) in &mut prepared {
             if let CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec)) = admission {
-                spec.initial_focus = Some(*key) == initial;
+                spec.editor.initial_focus = Some(*key) == initial;
             }
         }
 

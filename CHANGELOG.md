@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.315.0-beta] - 2026-12-30
+
+- Add measured passive prefix and suffix text to ordinary TextField with neutral shared TextAffixes values, atomic validation, optional run storage, changed-only replacement and one value viewport for editing, selection, IME and caret motion.
+- Project optional text-cell affixes through the existing qualified ListView resident factory, preserving provider drafts, editor identity and legacy no-affix factories.
+- Replace Control Room joined numeric shells and detached unit labels with stock TextFields, including retained cm/mm switching.
+
 ## [0.314.2-beta] - 2026-12-30
 
 - Restore Control Room numeric pending state when Undo returns to the exact accepted display. Point cells and Inspector inputs share pending status for raw and staged changes, preserving alternate spellings and the precision of unchanged accepted values.

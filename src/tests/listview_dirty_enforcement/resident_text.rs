@@ -75,6 +75,171 @@ fn requests(f: &MountedList) -> Vec<(RowId, ColumnId, TextCellEdit)> {
 }
 
 #[test]
+fn resident_text_affixes_decline_both_revision_interleavings_without_extra_reads() {
+    use crate::widgets::tabular_view::data_adapter::{DataAdapter, TextAffixes};
+
+    for editor_revises in [true, false] {
+        let column = ColumnId::new();
+        let mut source = Provider::new();
+        source.text_column = Some(column);
+        source.text_affixes = Some(TextAffixes::new("≈", "ms").unwrap());
+        source.text_editor_revises = editor_revises;
+        source.text_affix_revises = !editor_revises;
+        let row = source.rows[0];
+        let adapter = DataAdapter::new(source);
+        let caps = CellCapabilities {
+            visible: true,
+            readable: true,
+            editable: true,
+            committable: true,
+            ..Default::default()
+        };
+
+        assert!(
+            adapter
+                .prepare_observed_text_cell(row, column, OrderRevision(1), caps, &ValueState::Ready(CellValue::Float(18.25)))
+                .is_none()
+        );
+        let source = adapter.source();
+        assert_eq!(source.order_revision(), OrderRevision(2));
+        assert_eq!(source.text_offer_reads.get(), 1);
+        assert_eq!(source.text_affix_reads.get(), usize::from(!editor_revises));
+        assert_eq!((source.read_count.get(), source.policy_count.get(), source.locate_count.get()), (0, 0, 0));
+    }
+}
+
+#[test]
+fn resident_text_affixes_keep_real_drafts_identity_and_qualified_visibility() {
+    use crate::engines::cell_source::TextAffixes;
+
+    let (mut f, column) = mounted();
+    let row = f.rows[0];
+    let (node, owner) = targets(&f, column)[&row];
+    f.change_provider(|source| {
+        source.text_affixes = Some(TextAffixes::new("≈", "ms").unwrap());
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    source.rows.clone(),
+            columns: ColumnInvalidationScope::All,
+        });
+    });
+    f.settle();
+    assert_eq!(targets(&f, column)[&row], (node, owner));
+    capture(&mut f, owner);
+    input(&mut f, "3.");
+    f.frame();
+    let selection = field(&f, node).selection().clone();
+    let cursor = field(&f, node).cursor_pos();
+    f.change_provider(|source| {
+        source.text_affixes = Some(TextAffixes::new("about", "s").unwrap());
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    source.rows.clone(),
+            columns: ColumnInvalidationScope::All,
+        });
+    });
+    f.settle();
+    assert_eq!(field(&f, node).text(), "3.");
+    assert_eq!((field(&f, node).selection(), field(&f, node).cursor_pos()), (&selection, cursor));
+    assert_eq!(field(&f, node).affixes().suffix, "s");
+    assert_eq!(requests(&f), [(row, column, TextCellEdit::Change("3.".into()))]);
+    let core = f.list().test_core_weak().upgrade().unwrap();
+    core.borrow_mut().reorder_columns(&[column, f.choice_column]);
+    f.tree.mark_layout_dirty(f.root);
+    f.tree.mark_layout_dirty(f.body);
+    f.settle();
+    assert_eq!(targets(&f, column)[&row], (node, owner));
+    for theme in [Theme::dark(), Theme::light()] {
+        f.phase_two();
+        let mut scene = f.compose_with_theme(&theme);
+        scene.scene_root = f.published_nodes(&scene);
+        assert!(scene_has_text(&scene, "about") && scene_has_text(&scene, "s") && scene_has_text(&scene, "3."));
+    }
+
+    f.scroll_to(VIEW_HEIGHT + 0.5);
+    assert_eq!(targets(&f, column)[&row], (node, owner));
+    assert_eq!(field(&f, node).affixes().suffix, "s");
+    assert!(
+        f.router
+            .handle_engine_action(&mut f.tree, ActionId::RELEASE_CAPTURE, Some(f.root), f.domains.primary_state_mut(), &mut f.text, None)
+    );
+    f.clear_focus();
+    f.frame();
+    assert!(!targets(&f, column).contains_key(&row));
+    assert_eq!(requests(&f).len(), 1, "ordinary eviction neither submits nor cancels");
+    f.scroll_to(0.0);
+    let (node, owner) = targets(&f, column)[&row];
+    assert_eq!(field(&f, node).text(), "3.");
+    assert_eq!(field(&f, node).affixes(), &TextAffixes::new("about", "s").unwrap());
+
+    f.change_provider(|source| {
+        source.text_affixes = Some(TextAffixes {
+            prefix: "unavailable-label".into(),
+            suffix: "\n".into(),
+        });
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    source.rows.clone(),
+            columns: ColumnInvalidationScope::All,
+        });
+    });
+    f.settle();
+    assert!(!f.tree.composite_choice_input_ready(f.tree.node(node).unwrap()));
+    let mut scene = f.compose();
+    scene.scene_root = f.published_nodes(&scene);
+    assert!(!scene_has_text(&scene, "about") && !scene_has_text(&scene, "unavailable-label"));
+    f.change_provider(|source| {
+        source.text_affixes = None;
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    source.rows.clone(),
+            columns: ColumnInvalidationScope::All,
+        });
+    });
+    f.settle();
+    assert_eq!(targets(&f, column)[&row], (node, owner));
+    assert!(field(&f, node).affixes().is_empty());
+    assert_eq!(field(&f, node).text(), "3.");
+    assert_eq!(requests(&f).len(), 1, "label projection and ordinary retirement do not edit the document");
+
+    f.change_provider(|source| {
+        source.text_affixes = Some(TextAffixes::new("private", "private-unit").unwrap());
+        source.text_policy = Some(CellCapabilities {
+            readable: false,
+            redacted: true,
+            ..Default::default()
+        });
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    source.rows.clone(),
+            columns: ColumnInvalidationScope::All,
+        });
+    });
+    f.settle();
+    let reads = core.borrow().adapter.source().text_affix_reads.get();
+    f.frame();
+    assert_eq!(core.borrow().adapter.source().text_affix_reads.get(), reads);
+    let mut scene = f.compose();
+    scene.scene_root = f.published_nodes(&scene);
+    assert!(!scene_has_text(&scene, "private") && !scene_has_text(&scene, "private-unit") && !scene_has_text(&scene, "3."));
+
+    f.change_provider(|source| {
+        source.text_policy = None;
+        source.text_affixes = Some(TextAffixes::new("", "ms").unwrap());
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    source.rows.clone(),
+            columns: ColumnInvalidationScope::All,
+        });
+    });
+    f.settle();
+    let (node, owner) = targets(&f, column)[&row];
+    capture(&mut f, owner);
+    assert!(
+        f.router
+            .handle_structural_capture_escape(&mut f.tree, Some(f.root), f.domains.primary_state_mut(), &mut f.text, None)
+    );
+    f.frame();
+    assert_eq!(requests(&f), [(row, column, TextCellEdit::Change("3.".into())), (row, column, TextCellEdit::Cancel)]);
+    assert_eq!(field(&f, node).text(), "18.25");
+    assert_eq!(field(&f, node).affixes().suffix, "ms");
+}
+
+#[test]
 fn resident_text_ordered_raw_submit_refusal_and_real_cell_paint() {
     let (mut f, column) = mounted();
     let row = f.rows[0];

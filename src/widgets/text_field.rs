@@ -54,8 +54,12 @@ use crate::{
 };
 use std::cell::Cell;
 
+mod affixes;
 mod edit_projection;
 mod resident;
+
+pub use crate::core::text_affixes::{TextAffixError, TextAffixes};
+use affixes::{AffixGeometry, AffixRuns};
 
 #[cfg(test)]
 mod feedback_tests;
@@ -496,6 +500,11 @@ pub struct TextField {
     /// Layout-published icon width plus gap shared by paint and hit testing.
     leading_width: f32,
 
+    /// Authored passive labels and their Layout-qualified allocation.
+    affixes:             TextAffixes,
+    affix_geometry:      AffixGeometry,
+    affix_content_dirty: bool,
+
     /// Registered tree-owned child role, without independent Focus or Capture.
     composite_role: bool,
 
@@ -582,6 +591,9 @@ struct SmoothCaretSpace {
 
     /// Reserved icon region that shifts the text origin.
     leading_width: f32,
+
+    /// Layout-resolved editable width, including fitted passive reservations.
+    viewport_width: f32,
 
     /// Optional mask-slot advance for password compatibility.
     mask_advance: Option<f32>,
@@ -929,6 +941,9 @@ impl TextField {
             leading_icon_size:        None,
             leading_icon_y_offset:    0.0,
             leading_width:            0.0,
+            affixes:                  TextAffixes::default(),
+            affix_geometry:           AffixGeometry::default(),
+            affix_content_dirty:      false,
             composite_role:           false,
             composite_input_palette:  false,
             editor_font:              crate::platform::font_manager::DesktopFont::Regular,
@@ -1412,6 +1427,7 @@ impl TextField {
 
         let geom = theme.geometry.text_field;
         let typography = &theme.typography;
+        let viewport_width = self.text_viewport(geometry.rect).width;
         let metrics = [
             typography.input_font_size,
             self.ascent,
@@ -1430,6 +1446,7 @@ impl TextField {
             || self.state.layout_cache.caret_thickness() != typography.caret_thickness
             || self.padding_x != geom.padding_x
             || !self.leading_width.is_finite()
+            || !viewport_width.is_finite()
         {
             return None;
         }
@@ -1442,7 +1459,8 @@ impl TextField {
                 .composite_delegation
                 .map(|facts| (facts.relation, facts.session, facts.presentation_revision)),
             metrics,
-            leading_width: self.leading_width,
+            leading_width: self.text_origin_x() - self.padding_x,
+            viewport_width,
             mask_advance: self.config.is_password.then_some(self.password_mask_advance.get()),
             mask_font_id: if self.config.is_password { self.password_mask_font_id } else { None },
         })
@@ -2340,7 +2358,7 @@ impl TextField {
         let cache = &self.state.layout_cache;
         let old_run = cache.shape_primary(text_engine, source);
         let new_run = cache.shape_primary(text_engine, self.state.document.text());
-        let viewport_width = static_origin.space.geometry.rect.width - 2.0 * self.padding_x - static_origin.space.leading_width;
+        let viewport_width = static_origin.space.viewport_width;
         let shaper = cache.shaper_for_run(text_engine, &new_run);
         let joins = Self::range_runs_match(&old_run, &new_run, &range, shaper, static_origin.space.geometry.scale_factor, viewport_width);
         let Some((old_join, new_join)) = joins else {
@@ -3068,6 +3086,8 @@ impl TextField {
         // draw() takes top-of-text-box, so subtract ascent from baseline
         let text_top_y = baseline_y - ascent;
 
+        self.paint_affixes(cx, rect, baseline_y, text_layer, content_color);
+
         // Get current caret position (for rendering)
         let caret_idx = self.state.cursor.pos;
 
@@ -3408,7 +3428,7 @@ impl TextField {
         if self.layout_dirty.get() {
             self.rebuild_layout_cache_now(cx.text_engine());
         }
-        let x = local_x - self.padding_x - self.leading_width - self.alignment_offset() + self.state.scroll_x;
+        let x = self.pointer_value_x(local_x) - self.alignment_offset() + self.state.scroll_x;
         let hit = self.hit_test_text_x(self.state.layout_cache.boundaries(), x);
 
         self.state.cursor.pos = hit;
@@ -4075,7 +4095,7 @@ impl TextField {
         if rect_width <= 0.0 {
             return 0.0;
         }
-        let viewport_width = (rect_width - self.padding_x * 2.0 - self.leading_width).max(0.0);
+        let viewport_width = self.text_viewport(RectF::new(0.0, 0.0, rect_width, 0.0)).width.max(0.0);
         let text_width = self.text_width_from_boundaries();
         if text_width > viewport_width {
             return 0.0; // overflow — scroll mode, no alignment offset
@@ -4210,6 +4230,16 @@ impl TextField {
     /// Computes the text viewport after theme padding and any fitted leading icon.
     fn text_viewport(&self, rect: RectF) -> RectF {
         let (padding_x, padding_y) = (self.padding_x, self.padding_y);
+        if self.affix_geometry.active() {
+            let origin = self.text_origin_x();
+            return RectF::new(
+                rect.x + origin,
+                rect.y + padding_y,
+                (rect.width - origin - self.affix_geometry.inset - self.affix_geometry.suffix_extent).max(0.0),
+                (rect.height - padding_y * 2.0).max(0.0),
+            );
+        }
+
         let width = rect.width - padding_x * 2.0 - self.leading_width;
         RectF::new(
             rect.x + padding_x + self.leading_width,
@@ -4626,6 +4656,8 @@ impl Widget for TextField {
         let metrics = font.metrics(cx.text_engine);
         let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
         let natural_height = stock_fit.map_or(line_height + 2.0 * geom.padding_y, |fit| fit.natural_height(line_height));
+        let affix_runs = AffixRuns::measure(&self.affixes, cx.theme, cx.text_engine);
+        let affix_extent = affix_runs.as_ref().map_or(0.0, |runs| runs.natural_extent(geom.padding_x));
 
         // Scoped intrinsic measurement must not consume editing/focus initialization.
         if !self.embedded && cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
@@ -4634,8 +4666,9 @@ impl Widget for TextField {
                 leading:    Default::default(),
                 trailing:   Default::default(),
                 // A flexible editor reserves a usable minimum, never the edited string.
-                body_width: geom.min_hit_size.max(
+                body_width: (geom.min_hit_size + affix_extent).max(
                     geom.padding_x * 2.0
+                        + affix_extent
                         + cx.theme.typography.caret_thickness
                         + self.leading_width_for(f32::INFINITY, natural_height, geom.padding_x, inset, font_size, cx.theme.typography.caret_thickness),
                 ),
@@ -4698,16 +4731,12 @@ impl Widget for TextField {
             None
         };
 
-        // Text viewport width (inside padding)
-        let max_width = constraints.max_width;
-        self.leading_width = self.leading_width_for(max_width, height, padding_x, padding_y, font_size, cx.theme.typography.caret_thickness);
-        let text_width = (max_width - padding_x * 2.0 - self.leading_width).max(0.0);
-
         let doc = &self.state.document;
         let doc_version = doc.version();
 
-        // SPEC-HAL-109 Stage F: Get layout width from policy
-        let layout_width = self.layout_width_for_policy(text_width);
+        // The single-line cache width is independent of the value viewport.
+        // Qualify its boundaries before measuring natural mask-slot content.
+        let layout_width = self.layout_width_for_policy(constraints.max_width);
 
         // INV-TEXT-GEOM-PHASE: Track layout width for synchronous rebuild
         self.last_layout_width = layout_width;
@@ -4743,7 +4772,21 @@ impl Widget for TextField {
         debug_assert!(!cache.boundaries().is_empty(), "TextLayoutCache: no boundaries for TextField");
         debug_assert!(!cache.lines().is_empty(), "TextLayoutCache: no lines for TextField");
 
-        let width = constraints.max_width;
+        // Text viewport width (inside padding). Password geometry uses only
+        // visible mask slots; ordinary text reuses the complete cached advance.
+        let width = if !constraints.max_width.is_finite() && !self.affixes.is_empty() {
+            let value_width = self.text_width_from_boundaries();
+            let icon = self.leading_width_for(f32::INFINITY, height, padding_x, padding_y, font_size, cx.theme.typography.caret_thickness);
+            (padding_x * 2.0 + icon + affix_extent + value_width.max(geom.min_hit_size) + cx.theme.typography.caret_thickness).max(constraints.min_width)
+        } else {
+            constraints.max_width
+        };
+        self.leading_width = self.leading_width_for(width, height, padding_x, padding_y, font_size, cx.theme.typography.caret_thickness);
+        self.affix_geometry.install(affix_runs);
+        self.affix_geometry
+            .fit(width, padding_x, self.leading_width, geom.padding_x, cx.theme.typography.caret_thickness);
+        self.affix_content_dirty = false;
+
         // Embedded editors can receive their first click before their first Paint.
         if width.is_finite() {
             self.cached_paint_rect_width.set(width);
@@ -4751,7 +4794,7 @@ impl Widget for TextField {
 
         // SPEC-HAL-141: Compute scroll visibility in layout phase (not paint).
         // This ensures scroll_x is set before paint reads it.
-        let text_viewport = RectF::new(padding_x + self.leading_width, padding_y, text_width, (height - padding_y * 2.0).max(0.0));
+        let text_viewport = self.text_viewport(RectF::new(0.0, 0.0, width, height));
         let caret_margin = cx.theme.typography.caret_margin;
         self.ensure_focus_visible(text_viewport, caret_margin);
 
@@ -4852,9 +4895,6 @@ impl Widget for TextField {
 
         match event {
             Event::Pointer(pe) => {
-                // Use cached padding_x (synced from theme in layout)
-                let padding_x = self.padding_x + self.leading_width;
-
                 match pe.kind {
                     PointerEventKind::Down => {
                         if pe.button != Some(PointerButton::Primary) {
@@ -4877,7 +4917,7 @@ impl Widget for TextField {
                         let boundaries = self.state.layout_cache.boundaries();
                         let scroll_x = self.state.scroll_x;
                         let align_offset = self.alignment_offset();
-                        let x_logical = cx.composite_local_position().unwrap_or(pe.local_pos).0 - padding_x - align_offset + scroll_x;
+                        let x_logical = self.pointer_value_x(cx.composite_local_position().unwrap_or(pe.local_pos).0) - align_offset + scroll_x;
                         let hit_pos = self.hit_test_text_x(boundaries, x_logical);
 
                         // SPEC-HAL-107 §6.7: Selection reset rules
@@ -4911,7 +4951,7 @@ impl Widget for TextField {
                             let boundaries = self.state.layout_cache.boundaries();
                             let scroll_x = self.state.scroll_x;
                             let align_offset = self.alignment_offset();
-                            let x_logical = cx.composite_local_position().unwrap_or(pe.local_pos).0 - padding_x - align_offset + scroll_x;
+                            let x_logical = self.pointer_value_x(cx.composite_local_position().unwrap_or(pe.local_pos).0) - align_offset + scroll_x;
                             let hit_pos = self.hit_test_text_x(boundaries, x_logical);
 
                             // Update selection: anchor stays, head follows mouse
@@ -4951,7 +4991,7 @@ impl Widget for TextField {
                         let text = self.state.document.text();
                         let scroll_x = self.state.scroll_x;
                         let align_offset = self.alignment_offset();
-                        let x_logical = cx.composite_local_position().unwrap_or(pe.local_pos).0 - padding_x - align_offset + scroll_x;
+                        let x_logical = self.pointer_value_x(cx.composite_local_position().unwrap_or(pe.local_pos).0) - align_offset + scroll_x;
                         let hit_pos = self.hit_test_text_x(boundaries, x_logical);
                         let word = self.double_click_selection(boundaries, text, hit_pos);
 
@@ -5446,6 +5486,11 @@ impl Widget for TextField {
     /// The supplied delta is unused: motion consumes the current framework Timeline
     /// sample, while editing and host session authority stay with their existing owners.
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if std::mem::take(&mut self.affix_content_dirty) {
+            cx.invalidate_layout();
+            cx.invalidate_paint();
+        }
+
         let delegation = cx.composite_delegation();
         if self.composite_role && self.composite_delegation != delegation {
             self.snap_smooth_caret();
@@ -6061,6 +6106,7 @@ mod tests {
 #[cfg(test)]
 mod smooth_caret_tests {
     use super::*;
+    mod affix_tests;
     mod aligned_undo;
     use crate::{
         core::{

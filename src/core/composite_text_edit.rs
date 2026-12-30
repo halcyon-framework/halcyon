@@ -1367,7 +1367,11 @@ impl WidgetTree {
                                 (ResidentCellTarget::Text(_), ResidentCellSpec::Text(spec)) => {
                                     let node = self.find_by_id(target.owner()).unwrap();
                                     let qualified = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id).is_ok();
-                                    let reply = qualified.then(|| factory.sync_text_editor(self.node_mut(node).unwrap().widget.as_mut(), &spec)).flatten();
+                                    let reply = qualified
+                                        .then(|| {
+                                            factory.sync_text_editor_with_affixes(self.node_mut(node).unwrap().widget.as_mut(), &spec.editor, &spec.affixes)
+                                        })
+                                        .flatten();
                                     if let Some(changed) = reply {
                                         self.set_resident_direct_ready(&target, true, router, domain, text_engine);
                                         if changed.layout {

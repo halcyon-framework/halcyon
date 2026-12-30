@@ -454,22 +454,6 @@ impl Fields<'_> {
         prefix: &str,
         unit: &str,
     ) -> WidgetHandle<TextField> {
-        self.unit_number_parts(grid, bounds, name, initial, min, max, decimals, prefix, unit).0
-    }
-
-    pub fn unit_number_parts(
-        &mut self,
-        grid: &mut GridBuilder<'_>,
-        bounds: RectF,
-        name: &'static str,
-        initial: f64,
-        min: f64,
-        max: f64,
-        decimals: usize,
-        prefix: &str,
-        unit: &str,
-    ) -> (WidgetHandle<TextField>, WidgetHandle<Label>) {
-        use halcyon::core::composition::{mount, widget};
         let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
         let value = self.shared.lock().expect("joined input model").fields[&key].raw.clone();
         let sender = self.actions.clone();
@@ -477,24 +461,17 @@ impl Fields<'_> {
             .with_text(value)
             .with_text_align(TextAlign::Right)
             .with_max_len(Some(16384))
-            .with_input_surface_appearance(super::presentation::transparent_input());
+            .with_affixes(halcyon::widgets::text_field::TextAffixes::new(prefix, unit).expect("authored single-line numeric labels"))
+            .expect("valid numeric affixes");
         field.set_on_change(move |text| sender(Command::Text(key, text.to_owned())));
-
-        // One shell owns the measured prefix/editor/unit allocation. The three
-        // ordinary children stay together when the value or palette changes.
-        let shell = grid.add(bounds, Fit::Control, super::presentation::UnitParts::new(bounds.width, bounds.height));
-        let parent = grid.tree.resolve_widget(&shell).expect("joined field root");
-        let handle = mount(grid.tree, parent, widget(field).capture()).expect("joined real editor");
-        mount(grid.tree, parent, widget(Label::new(prefix).with_size(12.0).with_color_role(LabelColorRole::Secondary))).expect("axis prefix");
-        let unit =
-            mount(grid.tree, parent, widget(Label::new(unit).with_size(12.0).with_color_role(LabelColorRole::Secondary)).capture()).expect("numeric unit");
+        let handle = grid.add(bounds, Fit::Control, field);
 
         let retained = handle.clone();
         self.ui.projections.push(Box::new(move |tree, model| {
             tree.set_text_field_text(&retained, &model.fields[&key].raw).expect("retained joined editor");
         }));
 
-        (handle, unit)
+        handle
     }
 
     pub fn radios(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {

@@ -3,10 +3,9 @@
 use super::{model::Model, ui::Ui};
 use halcyon::{
     core::{
-        appearance::InputSurfaceAppearance,
         layout::{Constraints, LayoutResult},
         math::{RectF, Size},
-        paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient},
+        paint::Color,
         theme::Theme,
         widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::{NodeId, WidgetHandle},
@@ -44,82 +43,6 @@ impl Tone {
             Self::Healthy => theme.colors.semantic.success,
             Self::Pending => theme.colors.borders.focus,
         }
-    }
-}
-
-pub(super) fn transparent_input() -> InputSurfaceAppearance {
-    let fill = Color::TRANSPARENT;
-    let edge = Color::TRANSPARENT;
-    let gradient = SurfaceGradient::new(GradientDef {
-        kind:  GradientKind::Linear,
-        stops: vec![ColorStop { offset: 0.0, color: fill }, ColorStop { offset: 1.0, color: fill }],
-        p0:    (0.0, 0.0),
-        p1:    (0.0, 1.0),
-    })
-    .expect("finite flat sample surface");
-
-    InputSurfaceAppearance::try_new(gradient, edge, fill, edge, fill, edge, 2.0).expect("Theme-owned sample colors")
-}
-
-/// Prefix, editor and unit share a shell. Only the editor gives up width under
-/// constraints; measured labels keep their real font size and complete units.
-pub(super) struct UnitParts {
-    id:     WidgetInternalId,
-    width:  f32,
-    height: f32,
-}
-
-impl UnitParts {
-    pub fn new(width: f32, height: f32) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            width,
-            height,
-        }
-    }
-}
-
-impl WidgetDowncast for UnitParts {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for UnitParts {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn layout(&mut self, cx: &mut LayoutContext, c: Constraints, children: &[NodeId]) -> LayoutResult {
-        assert_eq!(children.len(), 3);
-        let size = c.constrain(Size::new(self.width, self.height));
-        let prefix = cx.layout_child(children[1], Constraints::new(0.0, size.width, 0.0, size.height));
-        let unit = cx.layout_child(children[2], Constraints::new(0.0, size.width, 0.0, size.height));
-        let left = if prefix.width > 0.0 { prefix.width + 10.0 } else { 0.0 };
-        let right = if unit.width > 0.0 { unit.width + 7.0 } else { 0.0 };
-        let width = (size.width - left - right).max(0.0);
-        cx.layout_child(children[0], Constraints::tight(Size::new(width, size.height)));
-        cx.set_child_rect(children[0], RectF::new(left, 0.0, width, size.height));
-        cx.set_child_rect(children[1], RectF::new(7.0, (size.height - prefix.height) * 0.5, prefix.width, prefix.height));
-        // The already reserved trailing inset belongs to the unit's allocation,
-        // keeping its final glyph inside the resident clip at fractional widths.
-        cx.set_child_rect(children[2], RectF::new((size.width - right).max(0.0), (size.height - unit.height) * 0.5, right, unit.height));
-
-        LayoutResult::fit(size)
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        cx.scene.push_rect(rect, cx.theme.colors.combo_box_input.browsing, 1, None);
-        cx.scene
-            .push_border_rounded_rect(rect, cx.theme.colors.borders.default, 1.0, halcyon::core::paint::RoundedCorners::uniform(2.0), 1, None);
     }
 }
 

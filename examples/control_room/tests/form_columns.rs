@@ -38,6 +38,69 @@ fn field(tree: &WidgetTree, text: &str) -> NodeId {
         .unwrap_or_else(|| panic!("missing field {text}"))
 }
 
+pub(super) fn affix_run_fits(tree: &WidgetTree, node: NodeId, theme: &Theme, text: &mut FontManagerTextEngine, unit: &str) -> RectF {
+    use halcyon::core::{
+        animation::Timeline,
+        event::KeyboardAuthorityMode,
+        icons::builtin_registry,
+        scene::{SceneBuilder, SceneNode},
+        widget::PaintContext,
+    };
+
+    fn find(nodes: &[SceneNode], clip: Option<RectF>, unit: &str) -> Option<(halcyon::core::scene::TextNode, RectF)> {
+        for node in nodes {
+            let found = match node {
+                SceneNode::Text(run) if run.text == unit => Some((run.clone(), clip.expect("actual affix clip"))),
+                SceneNode::Clip(node) => find(&node.children, clip.map_or(Some(node.rect), |clip| clip.intersection(&node.rect)), unit),
+                SceneNode::RetainedFragment(node) => find(&node.children, clip, unit),
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
+    let rect = tree.get_rect(node).unwrap();
+    let font_size = (theme.typography.font_size - 1.0).max(10.0);
+    let expected_width = measure(theme, text, &[unit], font_size);
+    let icons = builtin_registry();
+    let timeline = Timeline::default();
+    let interpolated = Default::default();
+    let mut scene = SceneBuilder::new();
+    let mut hits = Vec::new();
+    let mut tips = Vec::new();
+    let mut cx = PaintContext::new(
+        tree,
+        &mut scene,
+        theme,
+        text,
+        &icons,
+        0,
+        &timeline,
+        &interpolated,
+        &mut hits,
+        &mut tips,
+        1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
+    );
+    tree.node(node).unwrap().widget().paint(&mut cx, rect, &[]);
+    let (emitted, clip) = find(&scene.build().root, None, unit).expect("the complete ordinary TextField affix is emitted");
+    assert!(expected_width > 0.0);
+    assert!(clip.x >= rect.x && clip.right() <= rect.right() + 0.03);
+    assert!(
+        emitted.position.x >= clip.x - 0.03 && emitted.position.x + expected_width <= clip.right() + 0.03,
+        "complete {unit} run fits the actual field clip: {emitted:?}, {clip:?}, {}",
+        expected_width
+    );
+    assert_eq!(emitted.text, unit);
+    assert!((emitted.font_size - font_size).abs() < 0.03);
+
+    clip
+}
+
 fn row_editors(tree: &WidgetTree, parent: NodeId, caption: NodeId) -> Vec<RectF> {
     let c = abs(tree, caption);
     let mut fields: Vec<_> = tree
@@ -294,8 +357,18 @@ fn inspector(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine)
             expected = Some((start, c.x, fields.last().unwrap().right()));
         }
     }
-    let unit = label(tree, "rpm/min");
-    assert!(abs(tree, unit).width >= measure(theme, text, &["rpm/min"], 12.0));
+    let unit = tree
+        .iter_nodes()
+        .find_map(|(id, node)| {
+            node.widget()
+                .as_any()
+                .downcast_ref::<TextField>()
+                .filter(|field| field.affixes().suffix == "rpm/min")
+                .map(|_| id)
+        })
+        .expect("stock joined Max step field");
+    let clip = affix_run_fits(tree, unit, theme, text, "rpm/min");
+    assert!(clip.width >= measure(theme, text, &["rpm/min"], 12.0));
     expected.unwrap().0
 }
 

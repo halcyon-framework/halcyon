@@ -27,6 +27,13 @@ Forms share measured caption columns with a 10px gap. Additional window width
 belongs to their editor regions; choices, numeric units and joined fields keep
 the same outer edges. Inspector columns remain stable while filtering or folding.
 
+Joined numeric entries use one ordinary `TextField` with public `TextAffixes`.
+The field measures its passive prefix and unit beside one editable viewport;
+selection, clipboard text, raw drafts, focus and keyboard shortcuts contain only
+the value. The target-offset cm/mm selector updates the same retained fields.
+Providers can offer the same presentation through `DataSource::text_cell_affixes`
+without changing `TextCellEditorSpec` or adding a child editor.
+
 Each set of radio choices is one horizontal `RadioGroup`: Left/Right moves its
 keyboard target and explicit activation chooses that member. Section bands use
 `DisclosureSectionHeader`; the application projects expansion into a public

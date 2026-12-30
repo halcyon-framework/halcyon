@@ -7,6 +7,9 @@
 
 use std::rc::Rc;
 
+#[cfg(test)]
+mod text_affix_tests;
+
 use crate::{
     core::{paint::Color, widget::Widget},
     model::{
@@ -95,6 +98,36 @@ impl CellEditorFactory for DefaultCellEditorFactory {
         spec: &crate::engines::cell_source::TextCellEditorSpec,
     ) -> Option<crate::engines::cell_source::TextCellEditorSync> {
         widget.as_any_mut().downcast_mut::<TextField>()?.sync_text_cell_editor(spec)
+    }
+
+    fn create_text_editor_with_affixes(
+        &self,
+        spec: &crate::engines::cell_source::TextCellEditorSpec,
+        affixes: &crate::core::text_affixes::TextAffixes,
+        cell_key: (u64, ColumnId),
+        on_edit: Box<dyn Fn(crate::engines::cell_source::TextCellEdit)>,
+    ) -> Option<Box<dyn Widget>> {
+        affixes.validate().ok()?;
+        let mut widget = self.create_text_editor(spec, cell_key, on_edit)?;
+        widget.as_any_mut().downcast_mut::<TextField>()?.set_affixes(affixes.clone()).ok()?;
+
+        Some(widget)
+    }
+
+    fn sync_text_editor_with_affixes(
+        &self,
+        widget: &mut dyn Widget,
+        spec: &crate::engines::cell_source::TextCellEditorSpec,
+        affixes: &crate::core::text_affixes::TextAffixes,
+    ) -> Option<crate::engines::cell_source::TextCellEditorSync> {
+        affixes.validate().ok()?;
+        let field = widget.as_any_mut().downcast_mut::<TextField>()?;
+        let mut changed = field.sync_text_cell_editor(spec)?;
+        let labels_changed = if field.affixes() == affixes { false } else { field.set_affixes(affixes.clone()).ok()? };
+        changed.layout |= labels_changed;
+        changed.paint |= labels_changed;
+
+        Some(changed)
     }
 
     // Constructor rejection becomes None; successful construction wires typed commit and presentation.
