@@ -55,6 +55,7 @@ use crate::{
 
 mod choice_menu;
 mod choice_presentation;
+pub(crate) mod choice_rows;
 mod desktop_menu;
 #[cfg(test)]
 mod menu_tests;
@@ -2682,13 +2683,7 @@ impl ComboBox {
         };
         Some(
             self.scrollbar_v
-                .layout(
-                    RectF::new(0.0, 0.0, width, height),
-                    height,
-                    content,
-                    visible,
-                    offset,
-                )
+                .layout(RectF::new(0.0, 0.0, width, height), height, content, visible, offset)
                 .translated(popup.x, popup.y + BORDER),
         )
     }
@@ -3475,7 +3470,6 @@ impl Widget for ComboBox {
     /// widths. Caches child allocation and existing scrollbar geometry during Layout;
     /// painting does not replace those measurements.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        self.prepare_menu_layout(cx);
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
         let geom = cx.theme.geometry.text_field;
         let text_padding = if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
@@ -3483,6 +3477,7 @@ impl Widget for ComboBox {
         } else {
             geom.padding_x
         };
+        self.prepare_menu_layout(cx, text_padding);
         let stock_fit = cx.theme.field_control_fit();
         let metrics = cx.theme.ui_body(cx.theme.typography.input_font_size).metrics(cx.text_engine);
         let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
@@ -7135,18 +7130,35 @@ mod text_z_order_tests {
             assert_eq!(f.combo().selected_option(), Some(accepted));
             let owner = f.tree.node(f.combo).unwrap().id;
             let fragment = f.frame.overlay_fragment(owner).unwrap();
-            let marks: Vec<_> = surface_nodes(&fragment)
-                .into_iter()
+            let nodes = surface_nodes(&fragment);
+            assert!(!nodes.iter().any(|node| matches!(node, crate::core::scene::SceneNode::Path(_))), "plain current choices paint no check glyph");
+            let marks: Vec<_> = nodes
+                .iter()
                 .filter_map(|node| match node {
-                    crate::core::scene::SceneNode::Path(path) if path.z_index == POPUP_MATCH_LAYER => Some(path.path.bounds()),
+                    crate::core::scene::SceneNode::Rect(mark) if mark.z_index == POPUP_MATCH_LAYER => Some(mark.rect),
                     _ => None,
                 })
                 .collect();
-            assert_eq!(marks.len(), 1, "one actual check independently identifies the accepted current choice");
+            assert_eq!(marks.len(), 1, "one inset bar independently identifies the accepted current choice");
             let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
             let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
-            let slot = RectF::new(trigger.x + popup.rows.x + 5.0, trigger.y + popup.rows.y + 4.0 + ROW_HEIGHT + 5.0, 14.0, 14.0);
-            assert!(marks[0].x >= slot.x && marks[0].y >= slot.y && marks[0].right() <= slot.right() && marks[0].bottom() <= slot.bottom());
+            let current_top = trigger.y + popup.rows.y + 4.0 + ROW_HEIGHT;
+            assert_eq!(marks[0], RectF::new(trigger.x + popup.rows.x + 2.0, current_top + 4.0, 3.0, ROW_HEIGHT - 8.0));
+            let current = RectF::new(trigger.x + popup.rows.x + 2.0, current_top, popup.rows.width - 4.0, ROW_HEIGHT);
+            assert!(
+                nodes.iter().any(|node| matches!(node, crate::core::scene::SceneNode::Rect(row)
+                if row.rect == current && row.color == theme.colors.list.row_selected.into())),
+                "accepted row stays selected under a separate candidate"
+            );
+            let label_x = trigger.x + popup.rows.x + theme.geometry.text_field.padding_x;
+            let labels: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| match node {
+                    crate::core::scene::SceneNode::Text(text) if text.text == "Same" || text.text == "Other" => Some(text.position.x),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(labels, vec![label_x; 3], "no check column in ordinary offers, including duplicate captions");
             hal421_key(&mut f, KeyCode::Escape, Modifiers::default());
             assert!(f.combo().is_popup_visible(), "closing reveal is still presentation");
             assert!(f.combo().popup_input_revision().is_none());

@@ -3154,6 +3154,13 @@ impl<'a> EventContext<'a> {
         unsafe { self.tree.as_ref() }.is_some_and(|tree| tree.tab_strip_visible_at(self.widget_id, local))
     }
 
+    /// Reads the current owner-local input region through canonical ancestor clips.
+    /// This grants no new geometry, input, reveal or scrolling authority.
+    pub(crate) fn owner_visible_region(&self) -> Option<RectF> {
+        // Safety: the existing event dispatch owns this tree for the context lifetime.
+        unsafe { self.tree.as_ref() }?.local_input_region(self.widget_id)
+    }
+
     /// Delegates a text read to the optional clipboard adapter.
     /// Returns `None` when the pointer is null or the adapter returns no text. It adds no
     /// empty-string filtering or stronger OS-success guarantee.

@@ -37,6 +37,69 @@ pub(super) type ChoiceProjection = Box<dyn Fn(&WidgetTree, &Model) -> Option<Cho
 pub(super) type ChoiceSelectionProjection = Box<dyn Fn(&WidgetTree, &Model) -> Option<(WidgetHandle<ComboBox>, OptionId)>>;
 pub(super) type ThemeProjection = Box<dyn FnMut(&mut WidgetTree, &halcyon::core::theme::Theme, &Model)>;
 
+/// One application-owned ordinal/identity mapping for a copied menu offer.
+pub(super) struct MenuChoiceOffer {
+    entries:  Vec<(OptionId, String)>,
+    capacity: usize,
+}
+
+impl MenuChoiceOffer {
+    pub fn id(&self, ordinal: usize) -> OptionId {
+        self.entries[ordinal].0
+    }
+    pub fn ordinal(&self, id: OptionId) -> Option<usize> {
+        self.entries.iter().position(|(offered, _)| *offered == id)
+    }
+    fn caption(&self, ordinal: usize) -> &str {
+        &self.entries[ordinal].1
+    }
+}
+
+pub(super) struct MenuChoiceBinding {
+    pub control: WidgetHandle<ComboBox>,
+    pub offer:   std::rc::Rc<MenuChoiceOffer>,
+}
+
+#[test]
+fn control_room_retained_lists_menu_offer_uses_sparse_ids_and_actual_capacity() {
+    use halcyon::widgets::combo_box::ChoiceMenuRow;
+    let rows = [
+        ChoiceMenuRow::Item {
+            id:       OptionId::from_raw(90),
+            label:    "Same caption",
+            trailing: None,
+        },
+        ChoiceMenuRow::Separator,
+        ChoiceMenuRow::Unavailable { label: "Unavailable" },
+        ChoiceMenuRow::Item {
+            id:       OptionId::from_raw(700),
+            label:    "Same caption",
+            trailing: None,
+        },
+    ];
+    let shared = Model::shared(super::model::Page::Anatomy);
+    let actions: Actions = std::rc::Rc::new(|_| {});
+    let mut ui = Ui::default();
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(halcyon::widgets::flex::Flex::column()), None, 0);
+    let mut grid = GridBuilder::new(&mut tree, root, 230.0, 26.0, super::layout::Surface::None);
+    let binding = Fields {
+        shared:  &shared,
+        actions: &actions,
+        ui:      &mut ui,
+        group:   Group::Session,
+    }
+    .menu_choice(&mut grid, rect(0.0, 0.0, 230.0, 26.0), "test.sparse.menu", &rows, OptionId::from_raw(700));
+    grid.finish();
+
+    assert_eq!(binding.offer.capacity, 3, "unavailable rows consume capacity; separators do not");
+    assert_eq!(binding.offer.ordinal(OptionId::from_raw(700)), Some(1));
+    assert_eq!(binding.offer.ordinal(OptionId::from_raw(1)), None);
+    assert_eq!(binding.offer.id(0), OptionId::from_raw(90));
+    assert_eq!(shared.lock().unwrap().fields[&FieldKey("test.sparse.menu")].value.choice(), 1);
+    assert_eq!(tree.read_widget(&binding.control, |combo| combo.selected_option()).unwrap(), Some(OptionId::from_raw(700)));
+}
+
 pub(super) fn choice_policy() -> halcyon::core::popup::PopupInteractionPolicy {
     halcyon::core::popup::PopupInteractionPolicy {
         width: halcyon::core::popup::PopupWidthPolicy::MatchTrigger,
@@ -58,12 +121,12 @@ pub(super) struct Ui {
 }
 
 impl Ui {
-    /// Retire the entire competing sample, including its shadow and controls,
+    /// Withhold an overlapping retained branch, including its focus and hits,
     /// through the ordinary retained page owner while the real menu presents.
-    pub fn menu_specimen<'a>(&mut self, grid: &'a mut GridBuilder<'_>, bounds: RectF, visible: impl Fn(&WidgetTree) -> bool + 'static) -> GridBuilder<'a> {
+    pub fn while_popup_closed<'a>(&mut self, grid: &'a mut GridBuilder<'_>, bounds: RectF, visible: impl Fn(&WidgetTree) -> bool + 'static) -> GridBuilder<'a> {
         let active = std::rc::Rc::new(std::cell::Cell::new(0));
         let switcher = grid.add(bounds, Fit::Fill, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()));
-        let root = grid.tree.resolve_widget(&switcher).expect("menu specimen pages");
+        let root = grid.tree.resolve_widget(&switcher).expect("retained list pages");
         let mut pages = Vec::new();
         for index in 0..2 {
             let selected = active.clone();
@@ -72,8 +135,8 @@ impl Ui {
                 root,
                 halcyon::core::composition::widget(super::layout::Slot::new().with_focus_visibility(move || selected.get() == index)).capture(),
             )
-            .expect("retained menu specimen page");
-            pages.push(grid.tree.resolve_widget(&page).expect("menu specimen page identity"));
+            .expect("retained list page");
+            pages.push(grid.tree.resolve_widget(&page).expect("retained list page identity"));
         }
         GridBuilder::new(grid.tree, pages[1], bounds.width, bounds.height, super::layout::Surface::None).finish();
 
@@ -81,7 +144,7 @@ impl Ui {
             let next = usize::from(visible(tree));
             if active.replace(next) != next {
                 tree.update_widget(&switcher, |_, effects| effects.invalidate_layout())
-                    .expect("menu presentation settlement");
+                    .expect("retained presentation settlement");
             }
         }));
         GridBuilder::new(grid.tree, pages[0], bounds.width, bounds.height, super::layout::Surface::None).with_offset(-bounds.x, -bounds.y)
@@ -696,38 +759,47 @@ impl Fields<'_> {
         name: &'static str,
         rows: &[halcyon::widgets::combo_box::ChoiceMenuRow<'_>],
         initial: OptionId,
-    ) -> WidgetHandle<ComboBox> {
+    ) -> MenuChoiceBinding {
         use halcyon::widgets::combo_box::ChoiceMenuRow;
-        let offered: Vec<_> = rows
-            .iter()
-            .filter_map(|row| match row {
-                ChoiceMenuRow::Item { id, label, .. } => Some((*id, (*label).to_owned())),
-                _ => None,
-            })
-            .collect();
-        let key = self.register(name, Value::Choice(initial.raw() as usize), Rule::Choice(offered.len()));
-        let selected = OptionId::from_raw(self.shared.lock().expect("menu value").fields[&key].value.choice() as u64);
-        let caption = offered.iter().find(|(id, _)| *id == selected).expect("authored menu identity").1.clone();
+        let offer = std::rc::Rc::new(MenuChoiceOffer {
+            entries:  rows
+                .iter()
+                .filter_map(|row| match row {
+                    ChoiceMenuRow::Item { id, label, .. } => Some((*id, (*label).to_owned())),
+                    _ => None,
+                })
+                .collect(),
+            capacity: rows.iter().filter(|row| !matches!(row, ChoiceMenuRow::Separator)).count(),
+        });
+        let initial = offer.ordinal(initial).expect("initial identity belongs to the offer");
+        let key = self.register(name, Value::Choice(initial), Rule::Choice(offer.entries.len()));
+        let ordinal = self.shared.lock().expect("menu value").fields[&key].value.choice();
         let mut combo = ComboBox::new(ResolverHandle::new(DefaultSelectionResolver::strict())).with_interaction_policy(choice_policy());
         combo.set_text_input_enabled(false);
-        combo.set_menu_projection(rows, 7).expect("authored choice menu");
-        combo.set_display_selection(Some(selected), caption).expect("offered initial menu value");
+        combo.set_menu_projection(rows, offer.capacity).expect("authored choice menu");
+        combo
+            .set_display_selection(Some(offer.id(ordinal)), offer.caption(ordinal).to_owned())
+            .expect("offered initial menu value");
         let sender = self.actions.clone();
+        let requested = offer.clone();
         combo.set_on_committed(move |value| {
-            if let CommittedValue::ExistingOption(id) = value {
-                sender(Command::Value(key, Value::Choice(id.raw() as usize)));
+            if let CommittedValue::ExistingOption(id) = value
+                && let Some(ordinal) = requested.ordinal(*id)
+            {
+                sender(Command::Value(key, Value::Choice(ordinal)));
             }
         });
         let handle = grid.add(bounds, Fit::Choice, combo);
         let retained = handle.clone();
+        let projected = offer.clone();
         self.ui.choice_selections.push(Box::new(move |tree, model| {
-            let selected = OptionId::from_raw(model.fields[&key].value.choice() as u64);
-            let caption = &offered.iter().find(|(id, _)| *id == selected).expect("menu value remains offered").1;
-            tree.read_widget(&retained, |combo| combo.selected_option() != Some(selected) || combo.input_text() != caption)
+            let ordinal = model.fields[&key].value.choice();
+            let selected = projected.id(ordinal);
+            tree.read_widget(&retained, |combo| combo.selected_option() != Some(selected) || combo.input_text() != projected.caption(ordinal))
                 .expect("retained menu observation")
                 .then(|| (retained.clone(), selected))
         }));
-        handle
+        MenuChoiceBinding { control: handle, offer }
     }
 
     pub fn segments(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {

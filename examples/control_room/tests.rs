@@ -5,6 +5,70 @@ mod form_columns;
 mod window_fit;
 
 #[test]
+fn control_room_retained_lists_are_real_leaf_controls_from_the_shared_offers() {
+    use halcyon::{
+        model::{menu_item::MenuItem, selection_resolver::OptionId},
+        widgets::{choice_list::ChoiceList, menu_list::MenuList},
+    };
+    let shared = Model::shared(Page::Anatomy);
+    let actions: Actions = Rc::new(|_| {});
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut ui = sheets::mount(&mut tree, root, &shared, &actions);
+    ui.project(&mut tree, &shared.lock().unwrap().clone());
+    let lists: Vec<_> = tree
+        .iter_nodes()
+        .filter(|(_, node)| node.widget().as_any().is::<ChoiceList>() || node.widget().as_any().is::<MenuList>())
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(lists.len(), 2);
+    for id in lists {
+        assert!(tree.children(id).is_empty(), "the public list does not hide substitute row Buttons");
+    }
+    let choice_node = tree
+        .iter_nodes()
+        .find_map(|(id, node)| node.widget().as_any().is::<ChoiceList>().then_some(id))
+        .unwrap();
+    let choice = tree.widget_handle::<ChoiceList>(choice_node).unwrap();
+    assert_eq!(tree.read_widget(&choice, |list| list.current()).unwrap(), Some(OptionId::from_raw(407)));
+
+    // The sample model stores ordinals; neither presentation uses them as IDs.
+    for (ordinal, raw) in [101, 407, 907, 1501, 2207, 4001].into_iter().enumerate() {
+        let snapshot = {
+            let mut model = shared.lock().unwrap();
+            model.set_value(model::FieldKey("menu.control"), model::Value::Choice(ordinal)).unwrap();
+            model.clone()
+        };
+        ui.project(&mut tree, &snapshot);
+        let id = OptionId::from_raw(raw);
+        assert_eq!(tree.read_widget(&choice, |list| list.current()).unwrap(), Some(id));
+        let requests = ui.choice_selection_requests(&tree, &snapshot);
+        if ordinal == 1 {
+            assert!(requests.is_empty(), "the initially accepted sparse identity is a no-op");
+        } else {
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].1, id, "popup projection uses the same explicit offer mapping");
+        }
+    }
+
+    let commands = tree
+        .iter_nodes()
+        .find_map(|(_, node)| node.widget().as_any().downcast_ref::<MenuList>())
+        .unwrap();
+    assert_eq!(commands.items().iter().filter(|row| matches!(row, MenuItem::Separator)).count(), 2);
+    let ids: Vec<_> = commands
+        .items()
+        .iter()
+        .filter_map(|row| match row {
+            MenuItem::ActionRow { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5, 6]);
+    assert!(matches!(commands.items().last(), Some(MenuItem::ActionRow { disabled: true, .. })));
+}
+
+#[test]
 fn control_room_menu_visibility_withholds_the_live_competing_subtree_without_a_model_change() {
     use halcyon::{
         core::{
@@ -137,16 +201,18 @@ fn control_room_menu_visibility_withholds_the_live_competing_subtree_without_a_m
                     .map(|(id, _)| id)
             })
             .unwrap();
-        for (trigger, caption) in [(combo, "Manual output"), (actions, "Force output")] {
+        for trigger in [combo, actions] {
             let pinned = f
                 .tree
                 .iter_nodes()
                 .find_map(|(id, node)| {
-                    node.widget()
-                        .as_any()
-                        .downcast_ref::<Button>()
-                        .filter(|button| button.text.as_deref() == Some(caption))
-                        .map(|_| id)
+                    let widget = node.widget().as_any();
+                    (if trigger == combo {
+                        widget.is::<halcyon::widgets::choice_list::ChoiceList>()
+                    } else {
+                        widget.is::<halcyon::widgets::menu_list::MenuList>()
+                    })
+                    .then_some(id)
                 })
                 .unwrap();
             let pinned_owner = f.tree.widget_id_for_node(pinned).unwrap();
@@ -155,6 +221,13 @@ fn control_room_menu_visibility_withholds_the_live_competing_subtree_without_a_m
             let eligible = chain.focus_chain().contains(&pinned_owner);
             let original = f.tree.get_absolute_paint_rect(pinned).unwrap();
             assert!(original.width > 0.0);
+            if trigger == combo {
+                let trigger = f.tree.get_absolute_paint_rect(combo).unwrap();
+                assert_eq!(original.x, trigger.x);
+                assert_eq!(original.width, trigger.width, "the retained choice face shares the trigger's label axis");
+                assert_eq!(original.height, 182.0);
+            }
+
             f.click(f.tree.get_absolute_paint_rect(trigger).unwrap().center());
             f.frame(&theme);
             if trigger == combo {
@@ -162,7 +235,7 @@ fn control_room_menu_visibility_withholds_the_live_competing_subtree_without_a_m
                     f.tree
                         .read_widget(&f.tree.widget_handle::<ComboBox>(combo).unwrap(), |combo| combo.selected_option())
                         .unwrap(),
-                    Some(halcyon::model::selection_resolver::OptionId::from_raw(1))
+                    Some(halcyon::model::selection_resolver::OptionId::from_raw(407))
                 );
                 let trigger = f.tree.get_absolute_paint_rect(combo).unwrap();
                 // Same authored unavailable slot as the pinned row. Its full
@@ -178,7 +251,7 @@ fn control_room_menu_visibility_withholds_the_live_competing_subtree_without_a_m
                     f.tree
                         .read_widget(&f.tree.widget_handle::<ComboBox>(combo).unwrap(), |combo| combo.selected_option())
                         .unwrap(),
-                    Some(halcyon::model::selection_resolver::OptionId::from_raw(1))
+                    Some(halcyon::model::selection_resolver::OptionId::from_raw(407))
                 );
             }
             chain.rebuild_focus_chain(&f.tree, f.root);

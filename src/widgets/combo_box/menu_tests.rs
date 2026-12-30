@@ -84,6 +84,65 @@ fn rows() -> [ChoiceMenuRow<'static>; 8] {
     ]
 }
 
+#[test]
+fn choice_list_and_real_popup_share_measured_row_paint_in_both_palettes() {
+    use crate::{core::scene::SceneNode, widgets::choice_list::ChoiceList};
+    for theme in [Theme::dark(), Theme::light()] {
+        let mut f = Fixture::with_root(theme, Flex::column().with_align_items(crate::core::layout::Alignment::Stretch));
+        let mut list = ChoiceList::new(&rows()).unwrap();
+        list.set_current(Some(OptionId::from_raw(1))).unwrap();
+        let node = f.tree.add_child(f.root, Box::new(list), None, 0);
+        f.size.height = 700.0;
+        f.frame();
+        f.open();
+        let popup = f.popup().rows;
+        let combo_nodes = f.retained.overlay_fragment(f.tree.node(f.combo).unwrap().id).unwrap();
+        let list_nodes = f.retained.local_fragment(f.tree.node(node).unwrap().id).unwrap();
+        let mut combo_leaves = Vec::new();
+        let mut list_leaves = Vec::new();
+        paint_leaves(&combo_nodes, &mut combo_leaves);
+        paint_leaves(&list_nodes, &mut list_leaves);
+        let text = |nodes: Vec<&SceneNode>, origin: (f32, f32)| {
+            nodes
+                .into_iter()
+                .filter_map(|node| match node {
+                    SceneNode::Text(text) if text.position.y >= origin.1 => {
+                        Some((text.text.clone(), text.position.x - origin.0, text.position.y - origin.1, text.color))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let popup_text = text(combo_leaves, (popup.x, popup.y));
+        let list_rect = f.tree.get_absolute_paint_rect(node).unwrap();
+        let list_text = text(list_leaves, (list_rect.x, list_rect.y));
+        let expected = [
+            "Flow control",
+            "FIC",
+            "Pressure control",
+            "PIC",
+            "Level control",
+            "LIC",
+            "Temperature control",
+            "TIC",
+            "Ratio control",
+            "Override",
+            "Manual output",
+        ];
+        assert_eq!(popup_text.iter().map(|text| text.0.as_str()).collect::<Vec<_>>(), expected, "the real popup paints the complete fixture");
+        assert_eq!(list_text.iter().map(|text| text.0.as_str()).collect::<Vec<_>>(), expected, "the retained list paints the complete fixture");
+        assert_eq!(popup.width, list_rect.width, "compare the same allocated offer width");
+        assert_eq!(popup_text.len(), list_text.len());
+        for (popup, list) in popup_text.iter().zip(&list_text) {
+            assert_eq!((&popup.0, popup.3), (&list.0, list.3));
+            // Normalizing distinct absolute origins can lose a few f32 ULPs.
+            assert!((popup.1 - list.1).abs() < 0.0001 && (popup.2 - list.2).abs() < 0.0001, "same actual glyph placement: {popup:?} {list:?}");
+        }
+        assert_eq!(f.tree.get_rect(node).unwrap().height, popup.height);
+        assert!(f.tree.combo_popup_input_geometry(f.tree.node(node).unwrap().id).is_none());
+    }
+}
+
 struct Fixture {
     tree:        WidgetTree,
     root:        NodeId,
@@ -107,8 +166,11 @@ struct Fixture {
 
 impl Fixture {
     fn new(theme: Theme) -> Self {
+        Self::with_root(theme, Flex::column())
+    }
+    fn with_root(theme: Theme, container: Flex) -> Self {
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let root = tree.create_root(Box::new(container), None, 0);
         let mut combo = ComboBox::new(ResolverHandle::new(crate::model::default_selection_resolver::DefaultSelectionResolver::strict()));
         combo.set_text_input_enabled(false);
         combo.set_menu_projection(&rows(), 7).unwrap();
@@ -285,7 +347,7 @@ impl Fixture {
     fn point(&self, row: usize) -> Point {
         let popup = self.popup();
         let trigger = self.tree.get_absolute_paint_rect(self.combo).unwrap();
-        Point::new(trigger.x + popup.rows.x + 12.0, trigger.y + popup.rows.y + self.combo().menu_row_offset(popup.first_row, row) + 12.0)
+        Point::new(trigger.x + popup.rows.x + 12.0, trigger.y + popup.rows.y + choice_rows::row_offset(&self.combo().snapshot, popup.first_row, row) + 12.0)
     }
     fn assert_highlight_visible(&self) {
         let item = self
@@ -303,7 +365,7 @@ impl Fixture {
             popup.first_row,
             popup.visible_rows
         );
-        let top = self.combo().menu_row_offset(popup.first_row, row);
+        let top = choice_rows::row_offset(&self.combo().snapshot, popup.first_row, row);
         assert!(top + ROW_HEIGHT <= popup.rows.height - 1.0, "the complete highlighted row must be revealed");
         let point = self.point(row);
         assert_eq!(self.combo().popup_row_at(Some(popup), (point.x, point.y), (point.x, point.y)), Some(ChoiceDisplayRow::Item(item)));
@@ -317,6 +379,32 @@ impl Fixture {
             frame_time_ms: self.last_frame.duration_since(self.start).as_millis() as u64,
         }
         .sync_combo_box_selection_handle(&self.handle, id)
+    }
+}
+
+#[test]
+fn hal201_menu_authored_theme_keeps_its_previous_metadata_presentation() {
+    for mut theme in [Theme::dark(), Theme::light()] {
+        theme.colors.surfaces.level3 = Color::from_hex(0x456789);
+        let mut f = Fixture::new(theme);
+        f.open();
+        assert!(!f.combo().desktop_menu_layout);
+        let overlay = f.retained.overlay_fragment(f.tree.node(f.combo).unwrap().id).unwrap();
+        let mut nodes = Vec::new();
+        paint_leaves(&overlay, &mut nodes);
+        assert_eq!(
+            nodes
+                .iter()
+                .filter(|node| matches!(node, crate::core::scene::SceneNode::Path(path) if path.z_index == POPUP_MATCH_LAYER))
+                .count(),
+            1
+        );
+        let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
+        let popup = f.popup();
+        assert!(nodes.iter().any(|node| matches!(node, crate::core::scene::SceneNode::Text(text)
+            if text.text == "Pressure control" && text.position.x == trigger.x + popup.rows.x + 35.0)));
+        assert_eq!(f.combo().selected_option(), Some(OptionId::from_raw(1)));
+        assert!(f.commits.borrow().is_empty());
     }
 }
 
@@ -393,6 +481,54 @@ fn hal201_menu_routed_current_candidate_inert_press_touch_and_commit_share_rows(
                     .any(|node| matches!(node, crate::core::scene::SceneNode::Text(text) if text.text == caption && text.color == color.into()))
             );
         }
+        let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
+        let label_x = trigger.x + popup.rows.x + f.theme.geometry.text_field.padding_x;
+        assert!(!rows.iter().any(|node| matches!(node, crate::core::scene::SceneNode::Path(_))), "no current-value check path");
+        for caption in [
+            "Flow control",
+            "Pressure control",
+            "Level control",
+            "Temperature control",
+            "Ratio control",
+            "Override",
+            "Manual output",
+        ] {
+            assert!(
+                rows.iter().any(|node| matches!(node, crate::core::scene::SceneNode::Text(text)
+                if text.text == caption && text.position.x == label_x)),
+                "popup label {caption} aligns with the trigger"
+            );
+        }
+
+        let accepted_top = trigger.y + popup.rows.y + 4.0 + ROW_HEIGHT;
+        assert!(
+            rows.iter().any(|node| matches!(node, crate::core::scene::SceneNode::Rect(face)
+            if face.rect == RectF::new(trigger.x + popup.rows.x + 2.0, accepted_top, popup.rows.width - 4.0, ROW_HEIGHT)
+                && face.color == f.theme.colors.list.row_selected.into())),
+            "accepted face survives independent pointer highlight"
+        );
+
+        for (caption, detail) in [
+            ("Flow control", "FIC"),
+            ("Pressure control", "PIC"),
+            ("Level control", "LIC"),
+            ("Temperature control", "TIC"),
+        ] {
+            let start = rows
+                .iter()
+                .find_map(|node| match node {
+                    crate::core::scene::SceneNode::Text(text) if text.text == detail => Some(text.position.x),
+                    _ => None,
+                })
+                .unwrap();
+            let width = f
+                .theme
+                .ui_text(f.theme.typography.font_size, DesktopFont::Medium)
+                .measure(&mut f.text, caption)
+                .0;
+            assert!(label_x + width + 8.0 <= start, "detail stays at least 8px beyond {caption}");
+        }
+
         let focus = f.domains.primary_state().focus_manager.focused();
         for y in [1.0, 101.0, 138.0, 180.0] {
             let point = Point::new(12.0, 29.0 + y);
@@ -585,7 +721,7 @@ fn hal201_menu_navigation_stale_press_and_constrained_geometry_keep_real_identit
             .collect();
         assert_eq!(starts.len(), 2);
         assert_eq!(starts[0], starts[1], "mixed lengths use one compact label axis for the whole offer");
-        assert!(starts[0] < 35.0);
+        assert_eq!(starts[0], f.tree.get_absolute_paint_rect(f.combo).unwrap().x + f.theme.geometry.text_field.padding_x);
 
         // Ordinary legacy offers retain Theme::desktop_menu's eligibility.
         // Equal metrics do not excuse retaining the wrong stock/custom path.

@@ -17,7 +17,7 @@ impl ComboBox {
             && self.frosted_glass.is_none()
     }
 
-    pub(super) fn prepare_menu_layout(&mut self, cx: &mut LayoutContext) {
+    pub(super) fn prepare_menu_layout(&mut self, cx: &mut LayoutContext, padding: f32) {
         let desktop = self.permits_desktop_menu()
             && cx.theme.desktop_menu()
             && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
@@ -28,28 +28,9 @@ impl ComboBox {
         if !self.menu_active() {
             return;
         }
-        let label_font = cx.theme.ui_text(cx.theme.typography.font_size, DesktopFont::Medium);
-        let detail_font = cx.theme.ui_body(cx.theme.typography.font_size);
-        let mut widest = 0.0_f32;
-        for row in 0..self.snapshot.display_len() {
-            let (label, detail) = self.menu_label(row);
-            let label = label_font.measure(cx.text_engine, label).0;
-            let detail = detail.map_or(0.0, |text| detail_font.measure(cx.text_engine, text).0 + 8.0);
-            widest = widest.max(35.0 + label + detail + 7.0);
-        }
-        self.menu_content_width.set(widest);
-    }
-
-    fn menu_label(&self, row: usize) -> (&str, Option<&str>) {
-        if let Some(menu) = &self.snapshot.menu {
-            let slot = &menu.slots[row];
-            let label = slot
-                .item
-                .map_or_else(|| slot.unavailable.as_deref().unwrap_or(""), |item| self.snapshot.items[item].1.as_str());
-            (label, slot.trailing.as_deref())
-        } else {
-            (self.snapshot.items[row].1.as_str(), None)
-        }
+        let reserve = if self.desktop_menu_layout { padding * 2.0 } else { 42.0 };
+        self.menu_content_width
+            .set(super::choice_rows::measure(&self.snapshot, cx.text_engine, cx.theme, reserve));
     }
 
     pub(super) fn menu_available(trigger: RectF, viewport_height: f32) -> f32 {
@@ -242,82 +223,19 @@ impl ComboBox {
         cx.scene.begin_clip(popup, Some(RoundedCorners::uniform(radius)));
         cx.scene
             .push_rounded_rect(popup, surface, RoundedCorners::uniform(radius), POPUP_SURFACE_LAYER, None);
-        let accepted = self.selected_option();
-        let candidate = self
-            .highlighted_id
-            .filter(|id| self.snapshot.items.iter().any(|(item, _)| item == id))
-            .or(accepted);
-        let right = layout.map_or(popup.right() - 4.0, |rail| rail.track.x - 4.0);
-        // The layout-owned widest row includes seven pixels of trailing reserve.
-        // Use one gutter decision for the entire offer, including offscreen rows.
-        let gutter = self.menu_content_width.get() - 7.0 <= right - popup.x;
-        let left = popup.x + if gutter { 35.0 } else { self.control_text_padding.max(6.0) };
-        for row in first..first + count {
-            let top = popup.y + self.menu_row_offset(first, row);
-            if top >= popup.bottom() {
-                break;
-            }
-            if row > first && self.snapshot.menu.as_ref().is_some_and(|menu| menu.slots[row].separator) {
-                cx.scene.push_rect(
-                    RectF::new(popup.x + 8.0, top - 3.0, (popup.width - 16.0).max(0.0), cx.one_px()),
-                    theme.desktop_separator(),
-                    POPUP_ROW_LAYER,
-                    None,
-                );
-            }
-            let item = match self.snapshot.display_row(row) {
-                Some(ChoiceDisplayRow::Item(item)) => Some(item),
-                _ => None,
-            };
-            let id = item.map(|item| self.snapshot.items[item].0);
-            let (label, detail) = self.menu_label(row);
-            let font = theme.ui_text(theme.typography.font_size, DesktopFont::Medium);
-            let run = font.shape(cx.text_engine, label);
-            let detail_run = detail.map(|detail| theme.ui_body(theme.typography.font_size).shape(cx.text_engine, detail));
-            let detail_width = detail_run.as_ref().map_or(0.0, |run| run.width + 8.0);
-            let show_detail = left + run.width + detail_width <= right;
-            let label_right = right - if show_detail { detail_width } else { 0.0 };
-            let row_rect = RectF::new(popup.x + if gutter { 23.0 } else { 1.0 }, top, (right - popup.x - if gutter { 23.0 } else { 1.0 }).max(0.0), ROW_HEIGHT);
-            if id.is_some() && id == candidate {
-                let radius = theme.geometry.button.radius.min(row_rect.width * 0.5).min(ROW_HEIGHT * 0.5);
-                cx.scene
-                    .push_rounded_rect(row_rect, candidate_edge, RoundedCorners::uniform(radius), POPUP_ROW_LAYER, None);
-                let inset = RectF::new(row_rect.x + 1.0, row_rect.y + 1.0, (row_rect.width - 2.0).max(0.0), ROW_HEIGHT - 2.0);
-                cx.scene
-                    .push_rounded_rect(inset, candidate_fill, RoundedCorners::uniform((radius - 1.0).max(0.0)), POPUP_MATCH_LAYER, None);
-            }
-            if id.is_some() && id == accepted {
-                if gutter {
-                    if let Some(check) = cx.icon_registry.get_for_size(IconId::CHECK, 14.0) {
-                        cx.scene
-                            .push_icon(check, popup.x + 5.0, top + 5.0, 14.0, theme.colors.typography.primary, POPUP_MATCH_LAYER);
-                    }
-                } else {
-                    cx.scene.push_rect(
-                        RectF::new(popup.x + 2.0, top + 4.0, 3.0_f32.min((self.control_text_padding - 2.0).max(0.0)), ROW_HEIGHT - 8.0),
-                        theme.colors.typography.secondary,
-                        POPUP_MATCH_LAYER,
-                        None,
-                    );
-                }
-            }
-            let ink = if item.is_none() {
-                theme.disabled_control_ink()
-            } else if id == candidate {
-                theme.colors.typography.primary
-            } else {
-                theme.colors.typography.secondary
-            };
-            let y = top + compute_control_text_baseline_y(ROW_HEIGHT, run.ascent, run.descent, theme.typography.baseline_offset) - run.ascent;
-            cx.scene.begin_clip(RectF::new(left, top, (label_right - left).max(0.0), ROW_HEIGHT), None);
-            cx.scene.push_text_with_backgrounds(&run, left, y, ink, vec![], POPUP_TEXT_LAYER, None);
-            cx.scene.end_clip();
-            if show_detail && let Some(run) = detail_run {
-                let y = top + compute_control_text_baseline_y(ROW_HEIGHT, run.ascent, run.descent, theme.typography.baseline_offset) - run.ascent;
-                cx.scene
-                    .push_text_with_backgrounds(&run, right - run.width - 3.0, y, theme.colors.typography.primary, vec![], POPUP_TEXT_LAYER, None);
-            }
-        }
+        let row_right = layout.map_or(popup.right(), |rail| rail.track.x);
+        let style = if self.desktop_menu_layout {
+            super::choice_rows::RowStyle::stock(theme, self.control_text_padding)
+        } else {
+            super::choice_rows::RowStyle::authored(
+                self.control_text_padding,
+                self.menu_content_width.get(),
+                row_right - popup.x,
+                candidate_fill,
+                candidate_edge,
+            )
+        };
+        super::choice_rows::paint(&self.snapshot, cx, popup, first, count, row_right, style, self.selected_option(), self.highlighted_id, LAYER_OVERLAY);
         if let Some(layout) = layout.filter(|_| drawn) {
             cx.scene.push_rect(layout.track, track, POPUP_CHROME_LAYER, None);
             cx.scene.push_rect(layout.thumb, thumb, POPUP_CHROME_LAYER, None);

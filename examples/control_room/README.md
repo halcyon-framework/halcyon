@@ -18,7 +18,7 @@ and text measurements. The preferred native client is 1920×1080. All five sheet
 fit a 1440×960 laptop client and use a larger viewport in both dimensions, retaining
 the same controls, input and selection. Tables and inspector bodies keep their
 ordinary inner scrolling; genuinely smaller windows can scroll the working board.
-The five-state matrix and menu specimens on 01, joined vector rows on 02, paired
+The five-state matrix and retained lists on 01, joined vector rows on 02, paired
 worksheet on 03 and grouping comparison on 05 keep readable natural widths inside
 ordinary horizontal viewports when their docked panes are narrower. Their controls
 remain mounted during resize.
@@ -36,12 +36,24 @@ Escape or a click outside dismisses it without changing the current sheet.
 
 - **01 Widget anatomy** places working controls beside explicitly comparative
   hover, focus, active and disabled presentations. Only the live controls acquire
-  real focus or Capture. The side-by-side menus and tooltips illustrate their
-  placement; the menu trigger opens an ordinary interactive overlay.
-  Pressure control uses the same ordered menu offer in its pinned sample and
-  actual popup, including codes, the divider and unavailable Override. The check
-  follows the accepted value independently of hover; either presentation can
-  choose the next value, which is retained when the popup reopens.
+  real focus or Capture. The public retained `ChoiceList` and `MenuList` are
+  independently interactive controls, with one ordinary keyboard target each.
+  Their real selector and Actions triggers open the framework popup owners.
+  Pressure control uses the same ordered menu offer in its retained list and
+  actual popup, including codes, the divider and unavailable Override. A neutral
+  accepted-row highlight and compact inset cue remain independent of hover;
+  labels align with the trigger without a check column. Either presentation can
+  request the next value through the same app command, which projects the accepted
+  identity back into both controls and survives reopening. Up/Down navigate enabled
+  visible rows independently of pointer hover; unmodified Enter/Space activate.
+  A qualified touch tap requests once, while cancellation and a surrounding
+  ScrollArea's pan leave the value or command unchanged. The example maps its
+  sparse option identities explicitly to model ordinals in both presentations.
+  The retained Actions list and its trigger share one
+  flat declaration, separators, disabled command, hints and command IDs. Hints do
+  not install shortcuts. An overlapping retained list is withheld, including its
+  focus and hits, only while the real popup is presented. Neither list opens a
+  popup session or draws an example-owned shadow.
   Equipment inclusion checks toggle independently of the adjacent leaf names.
   A name opens that asset in the console; disclosure and filtering keep their
   ordinary TreeView behavior and tracing.

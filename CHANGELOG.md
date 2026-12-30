@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.310.0-beta] - 2026-12-30
+
+- Add reusable retained `ChoiceList` and `MenuList` controls sharing the framework selector and command popup row owners, with atomic offers, ordinary focus and qualified identity activation. Use them for Control Room's inline menus, retaining the real triggers and shared values and commands.
+- Preserve qualified touch taps, scrolling cancellation, independent keyboard navigation and visible-row activation on both retained lists. Map Control Room's sparse choice identities explicitly across its inline and popup presentations.
+- Align standalone desktop ComboBox labels with their triggers without a current-value check or reserved column. Keep accepted and navigation treatments distinct in both palettes.
+
 ## [0.309.0-beta] - 2026-12-29
 
 - Add the independent native and browser Control Room example with five desktop sheets, shared editable sample records, retained numeric point, inspector, alarm and goal-limit fields, palette-safe drafts, local validation, interactive retained equipment checks with independent leaf activation and tracing, comparative control/cell states and irregular time-based telemetry shared with point histories.

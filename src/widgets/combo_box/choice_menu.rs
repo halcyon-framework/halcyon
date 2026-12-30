@@ -53,7 +53,7 @@ pub(super) struct MenuProjection {
 }
 
 impl MenuProjection {
-    fn copy(rows: &[ChoiceMenuRow<'_>], capacity: usize) -> Result<OptionSnapshot, ChoiceMenuError> {
+    pub(super) fn copy(rows: &[ChoiceMenuRow<'_>], capacity: usize) -> Result<OptionSnapshot, ChoiceMenuError> {
         if capacity == 0 {
             return Err(ChoiceMenuError::ZeroCapacity);
         }
@@ -165,12 +165,7 @@ impl ComboBox {
     pub(super) fn menu_active(&self) -> bool {
         self.desktop_menu_layout || self.snapshot.menu.is_some()
     }
-    pub(super) fn menu_row_offset(&self, first: usize, row: usize) -> f32 {
-        self.snapshot
-            .menu
-            .as_ref()
-            .map_or(4.0 + (row - first) as f32 * ROW_HEIGHT, |menu| menu.offset(first, row))
-    }
+
     pub(super) fn menu_height(&self, first: usize, count: usize) -> f32 {
         if count == 0 {
             return 0.0;
@@ -207,25 +202,7 @@ impl ComboBox {
         }
     }
     pub(super) fn menu_row_at_offset(&self, first: usize, count: usize, y: f32, revealed_height: f32) -> Option<ChoiceDisplayRow> {
-        // Binary search the prepared monotonic row starts. Dividers and padding
-        // remain outside every row; a partially revealed row has no target.
-        let (mut low, mut high) = (first, first + count);
-        while low < high {
-            let mid = low + (high - low) / 2;
-            if self.menu_row_offset(first, mid) <= y {
-                low = mid + 1;
-            } else {
-                high = mid;
-            }
-        }
-        let row = low.checked_sub(1)?;
-        if row < first {
-            return None;
-        }
-        let top = self.menu_row_offset(first, row);
-        (y < top + ROW_HEIGHT && top + ROW_HEIGHT <= revealed_height - 1.0)
-            .then(|| self.snapshot.display_row(row))
-            .flatten()
+        super::choice_rows::hit(&self.snapshot, first, count, y, revealed_height)
     }
 
     pub(crate) fn composite_selection_caption(&self, id: OptionId) -> Result<String, CompositeEditOutcome> {

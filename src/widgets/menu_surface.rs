@@ -26,6 +26,9 @@ use crate::{
     utils::id::TreeWidgetId,
 };
 
+mod presentation;
+mod retained_input;
+
 const SEPARATOR_HEIGHT: f32 = 7.0;
 const MENU_ROW_HEIGHT_MIN: f32 = 24.0;
 const MENU_PADDING_X_MIN: f32 = 8.0;
@@ -166,7 +169,8 @@ pub struct MenuSurfaceOverlay {
     projection: RefCell<Option<MenuProjection>>,
 
     /// Optional exact press identity, disarmed by exit or stale qualification.
-    active_press: Cell<Option<Press>>,
+    active_press:   Cell<Option<Press>>,
+    retained_hover: Cell<Option<usize>>,
 }
 
 impl MenuSurfaceOverlay {
@@ -176,8 +180,9 @@ impl MenuSurfaceOverlay {
     /// constructor does not register overlay hits, open a menu or grant input access.
     pub fn new() -> Self {
         Self {
-            projection:   RefCell::new(None),
-            active_press: Cell::new(None),
+            projection:     RefCell::new(None),
+            active_press:   Cell::new(None),
+            retained_hover: Cell::new(None),
         }
     }
 
@@ -399,16 +404,7 @@ impl MenuSurfaceOverlay {
             y = y.max(viewport.y).min((viewport.bottom() - height).max(viewport.y));
             let rect = RectF::new(x, y, width, height);
 
-            let mut cursor = y + key.padding_y;
-            let rows: Vec<_> = items
-                .iter()
-                .map(|item| {
-                    let h = if matches!(item, MenuItem::Separator) { SEPARATOR_HEIGHT } else { key.row_height };
-                    let row = RectF::new(x, cursor, width, h);
-                    cursor += h;
-                    row
-                })
-                .collect();
+            let rows = Self::row_rects(items, rect, key.row_height, key.padding_y);
 
             let children = items
                 .iter()
@@ -512,109 +508,7 @@ impl MenuSurfaceOverlay {
                 );
             }
 
-            cx.scene.push_rect(geometry.rect, cx.theme.menu_surface(), z + 1, None);
-            cx.scene
-                .push_border_rect(geometry.rect, cx.theme.menu_edge(), cx.one_px(), z + 3, None);
-
-            cx.scene.begin_clip(geometry.rect, None);
-            for (index, (item, row)) in surface.items_at_level(level).iter().zip(&geometry.rows).enumerate() {
-                match item {
-                    MenuItem::Separator => cx.scene.push_rect(
-                        RectF::new(row.x + 4.0, row.y + (row.height * 0.5).floor(), (row.width - 8.0).max(0.0), cx.one_px()),
-                        if cx.theme.desktop_menu() { cx.theme.desktop_separator() } else { cx.theme.colors.borders.default },
-                        z + 2,
-                        None,
-                    ),
-                    MenuItem::ActionRow {
-                        id,
-                        label,
-                        icon,
-                        shortcut,
-                        disabled,
-                        submenu,
-                    } => {
-                        let disabled = *disabled || submenu.as_ref().is_some_and(|items| items.is_empty());
-                        let selected = !disabled && surface.highlighted_at_level(level) == Some(index);
-                        let pressed = !disabled
-                            && self.active_press.get().is_some_and(|p| {
-                                p.session == surface.session()
-                                    && p.revision == surface.activation_revision()
-                                    && p.level == level
-                                    && p.index == index
-                                    && p.id == *id
-                            });
-
-                        if selected || pressed {
-                            cx.scene.push_rect(*row, cx.theme.colors.list.row_selected, z + 2, None);
-                            if cx.theme.desktop_menu() {
-                                let edge = cx.one_px();
-                                let marker = RectF::new(row.x + edge, row.y, 3.0_f32.min((row.width - edge).max(0.0)), row.height);
-                                cx.scene.push_rect(marker, cx.theme.desktop_selection_ink(), z + 3, None);
-                            }
-                        }
-                        let color = if disabled {
-                            cx.theme.disabled_control_ink()
-                        } else if selected || pressed {
-                            cx.theme.colors.list.text_selected
-                        } else {
-                            cx.theme.colors.list.text
-                        };
-
-                        let gutter = if geometry.has_branches { IconSize::S.logical_px() + 8.0 } else { 0.0 };
-                        let mark_icon = match surface.action_mark(*id) {
-                            ActionMark::On => Some(IconId::CHECK),
-                            ActionMark::Mixed => Some(IconId::MINUS),
-                            ActionMark::None | ActionMark::Off => None,
-                        };
-
-                        let mark_x = row.x + p.key.padding_x + gutter;
-                        if let Some(def) = mark_icon.and_then(|id| cx.icon_registry.get_for_size(id, p.key.font.size)) {
-                            cx.scene
-                                .push_icon(def, mark_x, row.y + (row.height - p.key.font.size) * 0.5, p.key.font.size, color, z + 5);
-                        }
-
-                        let icon_x = mark_x + geometry.leading_mark_width;
-                        if let Some(def) = icon.and_then(|icon| cx.icon_registry.get_for_size(icon, p.key.font.size)) {
-                            cx.scene
-                                .push_icon(def, icon_x, row.y + (row.height - p.key.font.size) * 0.5, p.key.font.size, color, z + 5);
-                        }
-
-                        let x = icon_x + geometry.leading_icon_width;
-                        let font = p.key.font;
-                        let hint = shortcut.as_ref().map(|hint| font.shape(cx.text_engine, hint));
-                        let hint_width = hint.as_ref().map_or(0.0, |run| run.width + 16.0);
-                        let right = row.right() - p.key.padding_x - gutter;
-
-                        cx.scene.begin_clip(RectF::new(x, row.y, (right - hint_width - x).max(0.0), row.height), None);
-                        let run = font.shape(cx.text_engine, label);
-                        cx.scene
-                            .push_text_with_backgrounds(&run, x, row.y + (row.height - run.height) * 0.5, color, vec![], z + 4, None);
-                        cx.scene.end_clip();
-
-                        if let Some(run) = hint {
-                            cx.scene
-                                .push_text_with_backgrounds(&run, right - run.width, row.y + (row.height - run.height) * 0.5, color, vec![], z + 6, None);
-                        }
-
-                        let left = geometry.children.get(index).and_then(|c| *c).is_some_and(|c| c.left);
-                        if submenu.is_some()
-                            && let Some(def) = cx.icon_registry.get(if left { IconId::CHEVRON_LEFT } else { IconId::CHEVRON_RIGHT })
-                        {
-                            let size = IconSize::S.logical_px();
-                            let def = cx.icon_registry.presentation(def, size);
-                            cx.scene.push_icon(
-                                def,
-                                if left { row.x + p.key.padding_x + 4.0 } else { row.right() - p.key.padding_x - gutter + 4.0 },
-                                row.y + (row.height - size) * 0.5,
-                                size,
-                                color,
-                                z + 5,
-                            );
-                        }
-                    }
-                }
-            }
-            cx.scene.end_clip();
+            self.paint_level(cx, surface, &p.key, level, geometry, (0.0, 0.0));
         }
         cx.scene.end_clip();
     }
@@ -624,7 +518,7 @@ impl MenuSurfaceOverlay {
         let projection = self.projection.borrow();
         let p = projection
             .as_ref()
-            .filter(|p| surface.is_open() && p.key.session == surface.session() && p.key.item_projection_revision == surface.item_projection_revision())?;
+            .filter(|p| surface.is_active() && p.key.session == surface.session() && p.key.item_projection_revision == surface.item_projection_revision())?;
 
         // The visible viewport is the outer hit boundary; deeper current levels take priority.
         if !p.key.viewport.contains(point) {
@@ -640,7 +534,11 @@ impl MenuSurfaceOverlay {
             }
 
             if geometry.rect.contains(point) {
-                return geometry.rows.iter().position(|row| row.contains(point)).map(|index| (level, index));
+                return geometry
+                    .rows
+                    .iter()
+                    .position(|row| row.contains(point) && (!surface.is_retained() || row.y >= geometry.rect.y && row.bottom() <= geometry.rect.bottom()))
+                    .map(|index| (level, index));
             }
         }
 
@@ -665,14 +563,38 @@ impl MenuSurfaceOverlay {
 
     /// Resets prior press, dismisses outside hits, and arms only a primary enabled leaf.
     fn down(&self, surface: &mut MenuSurface, point: Point, primary: bool, pointer: PointerId) -> bool {
-        self.reset_press();
+        self.down_hit(surface, self.hit(surface, point), primary, pointer)
+    }
 
-        let Some((level, index)) = self.hit(surface, point) else {
-            surface.dismiss();
+    pub(super) fn down_hit(&self, surface: &mut MenuSurface, hit: Option<(usize, usize)>, primary: bool, pointer: PointerId) -> bool {
+        if surface.is_retained() && !self.permits_pointer(pointer) {
+            return false;
+        }
+        self.reset_press();
+        let Some((level, index)) = hit else {
+            if surface.is_retained() {
+                self.clear_retained_hover();
+            } else {
+                surface.dismiss();
+            }
             return true;
         };
 
-        surface.hover_at_level(level, Some(index));
+        if surface.is_retained() {
+            self.retained_hover.set(
+                matches!(
+                    surface.items_at_level(level).get(index),
+                    Some(MenuItem::ActionRow {
+                        disabled: false,
+                        submenu: None,
+                        ..
+                    })
+                )
+                .then_some(index),
+            );
+        } else {
+            surface.hover_at_level(level, Some(index));
+        }
 
         if primary
             && let Some(MenuItem::ActionRow {
@@ -697,6 +619,13 @@ impl MenuSurfaceOverlay {
 
     /// Consumes the pending press and activates only its exact qualified primary release.
     fn up(&self, surface: &mut MenuSurface, point: Point, primary: bool, pointer: PointerId) -> bool {
+        self.up_hit(surface, self.hit(surface, point), primary, pointer)
+    }
+
+    pub(super) fn up_hit(&self, surface: &mut MenuSurface, hit: Option<(usize, usize)>, primary: bool, pointer: PointerId) -> bool {
+        if surface.is_retained() && !self.permits_pointer(pointer) {
+            return false;
+        }
         let press = self.active_press.replace(None);
 
         // Releasing cannot substitute another pointer, session, revision or leaf.
@@ -705,7 +634,7 @@ impl MenuSurfaceOverlay {
             && press.session == surface.session()
             && press.revision == surface.activation_revision()
             && press.pointer == pointer
-            && self.hit(surface, point) == Some((press.level, press.index))
+            && hit == Some((press.level, press.index))
             && matches!(surface.items_at_level(press.level).get(press.index),
                 Some(MenuItem::ActionRow { id, disabled: false, submenu: None, .. }) if *id == press.id)
         {
@@ -717,15 +646,29 @@ impl MenuSurfaceOverlay {
 
     /// Applies hover/path navigation and permanently disarms a press on its first exit.
     fn motion(&self, surface: &mut MenuSurface, point: Point) -> bool {
-        let hit = self.hit(surface, point);
+        self.motion_hit(surface, self.hit(surface, point))
+    }
 
+    pub(super) fn motion_hit(&self, surface: &mut MenuSurface, hit: Option<(usize, usize)>) -> bool {
         if let Some(press) = self.active_press.get()
             && (press.session != surface.session() || press.revision != surface.activation_revision() || hit != Some((press.level, press.index)))
         {
             self.reset_press();
         }
 
-        if let Some((level, index)) = hit {
+        if surface.is_retained() {
+            self.retained_hover.set(hit.and_then(|(level, index)| {
+                matches!(
+                    surface.items_at_level(level).get(index),
+                    Some(MenuItem::ActionRow {
+                        disabled: false,
+                        submenu: None,
+                        ..
+                    })
+                )
+                .then_some(index)
+            }));
+        } else if let Some((level, index)) = hit {
             surface.hover_at_level(level, Some(index));
         } else {
             surface.clear_hover();
@@ -768,7 +711,7 @@ impl MenuSurfaceOverlay {
     /// helper does not establish keyboard Capture or authorize a raw shortcut route.
     pub fn handle_key_down(&self, surface: &mut MenuSurface, key: KeyCode, navigation: bool) -> Option<bool> {
         match key {
-            KeyCode::Escape => {
+            KeyCode::Escape if surface.is_open() => {
                 self.reset_press();
                 surface.dismiss();
                 Some(true)
@@ -783,12 +726,12 @@ impl MenuSurfaceOverlay {
                 surface.navigate_highlight(false);
                 Some(true)
             }
-            KeyCode::Right if navigation => {
+            KeyCode::Right if navigation && !surface.is_retained() => {
                 self.reset_press();
                 surface.navigate_right();
                 Some(true)
             }
-            KeyCode::Left if navigation => {
+            KeyCode::Left if navigation && !surface.is_retained() => {
                 self.reset_press();
                 surface.navigate_left();
                 Some(true)
@@ -810,14 +753,41 @@ impl MenuSurfaceOverlay {
     /// EventContext capture effects remain with the existing host adapter.
     pub fn handle_event(&self, surface: &mut MenuSurface, event: &Event, navigation: bool) -> Option<bool> {
         match event {
-            Event::Pointer(pe) if pe.kind == PointerEventKind::Down => {
-                Some(self.down(surface, Point::new(pe.global_pos.0, pe.global_pos.1), pe.button == Some(PointerButton::Primary), pe.id))
+            Event::Pointer(pe) if pe.kind == PointerEventKind::Down => Some(self.down(
+                surface,
+                if surface.is_retained() {
+                    Point::new(pe.local_pos.0, pe.local_pos.1)
+                } else {
+                    Point::new(pe.global_pos.0, pe.global_pos.1)
+                },
+                pe.button == Some(PointerButton::Primary),
+                pe.id,
+            )),
+            Event::Pointer(pe) if pe.kind == PointerEventKind::Up => Some(self.up(
+                surface,
+                if surface.is_retained() {
+                    Point::new(pe.local_pos.0, pe.local_pos.1)
+                } else {
+                    Point::new(pe.global_pos.0, pe.global_pos.1)
+                },
+                pe.button == Some(PointerButton::Primary),
+                pe.id,
+            )),
+            Event::Pointer(pe) if pe.kind == PointerEventKind::Move => Some(self.motion(
+                surface,
+                if surface.is_retained() {
+                    Point::new(pe.local_pos.0, pe.local_pos.1)
+                } else {
+                    Point::new(pe.global_pos.0, pe.global_pos.1)
+                },
+            )),
+            Event::Key(key) if key.is_down => {
+                if surface.is_retained() && key.is_repeat && matches!(key.key_code, KeyCode::Enter | KeyCode::Space) {
+                    Some(true)
+                } else {
+                    self.handle_key_down(surface, key.key_code, navigation)
+                }
             }
-            Event::Pointer(pe) if pe.kind == PointerEventKind::Up => {
-                Some(self.up(surface, Point::new(pe.global_pos.0, pe.global_pos.1), pe.button == Some(PointerButton::Primary), pe.id))
-            }
-            Event::Pointer(pe) if pe.kind == PointerEventKind::Move => Some(self.motion(surface, Point::new(pe.global_pos.0, pe.global_pos.1))),
-            Event::Key(key) if key.is_down => self.handle_key_down(surface, key.key_code, navigation),
             _ => None,
         }
     }
@@ -833,6 +803,12 @@ impl MenuSurfaceOverlay {
     pub(crate) fn handle_event_observed(&self, cx: &mut EventContext, surface: &mut MenuSurface, event: &Event, navigation: bool) -> (Option<bool>, bool) {
         let before = (surface.visual_revision(), self.active_press.get());
         let reply = self.handle_event(surface, event, navigation);
+        self.settle_pointer_press(cx, event, before.1);
+
+        (reply, before != (surface.visual_revision(), self.active_press.get()))
+    }
+
+    fn settle_pointer_press(&self, cx: &mut EventContext, event: &Event, before: Option<Press>) {
         // Acquire/release only the real pointer session associated with this qualified press.
         if matches!(event, Event::Pointer(pe)
             if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary))
@@ -841,11 +817,9 @@ impl MenuSurfaceOverlay {
             // Keep the real press owner through InputFusion's drag lowering,
             // including the first motion outside the admitted leaf.
             cx.capture_pointer(PointerButton::Primary);
-        } else if before.1.is_some() && self.active_press.get().is_none() {
+        } else if before.is_some() && self.active_press.get().is_none() {
             cx.release_pointer();
         }
-
-        (reply, before != (surface.visual_revision(), self.active_press.get()))
     }
 
     /// Returns the last prepared root panel's natural height, or zero without a projection.
@@ -940,15 +914,16 @@ mod directional_tests {
             submenu: None,
         };
         let items = vec![leaf(1, "Task", Some(IconId::CHECK)), leaf(2, "The widest unchecked command", None)];
-        let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
-        let expected = text.measure("The widest unchecked command", theme.typography.font_size).0 + theme.typography.font_size + 6.0 + padding * 2.0;
+        let padding = theme.menu_padding().0.max(MENU_PADDING_X_MIN);
+        let request = theme.ui_body(theme.typography.font_size);
+        let expected = request.measure(&mut text, "The widest unchecked command").0 + theme.typography.font_size + 6.0 + padding * 2.0;
         let (width, _, leading, _) = MenuSurfaceOverlay::measure_items(&mut text, &theme, &items, 0.0, |_| ActionMark::None);
         assert_eq!(leading, theme.typography.font_size + 6.0);
         assert!((width - expected).abs() < 0.001);
         let flat = vec![leaf(3, "Plain command", None)];
         let (flat_width, _, leading, _) = MenuSurfaceOverlay::measure_items(&mut text, &theme, &flat, 0.0, |_| ActionMark::None);
         assert_eq!(leading, 0.0);
-        assert!((flat_width - text.measure("Plain command", theme.typography.font_size).0 - padding * 2.0).abs() < 0.001);
+        assert!((flat_width - request.measure(&mut text, "Plain command").0 - padding * 2.0).abs() < 0.001);
         let overlay = MenuSurfaceOverlay::new();
         let mut surface = MenuSurface::new(Rc::new(Cell::new(None)));
         surface.show(vec![MenuItem::ActionRow {

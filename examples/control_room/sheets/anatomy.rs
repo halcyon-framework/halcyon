@@ -379,100 +379,73 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     use halcyon::{model::selection_resolver::OptionId, widgets::combo_box::ChoiceMenuRow};
     let rows = [
         ChoiceMenuRow::Item {
-            id:       OptionId::from_raw(0),
+            id:       OptionId::from_raw(101),
             label:    "Flow control",
             trailing: Some("FIC"),
         },
         ChoiceMenuRow::Item {
-            id:       OptionId::from_raw(1),
+            id:       OptionId::from_raw(407),
             label:    "Pressure control",
             trailing: Some("PIC"),
         },
         ChoiceMenuRow::Item {
-            id:       OptionId::from_raw(2),
+            id:       OptionId::from_raw(907),
             label:    "Level control",
             trailing: Some("LIC"),
         },
         ChoiceMenuRow::Item {
-            id:       OptionId::from_raw(3),
+            id:       OptionId::from_raw(1501),
             label:    "Temperature control",
             trailing: Some("TIC"),
         },
         ChoiceMenuRow::Separator,
         ChoiceMenuRow::Item {
-            id:       OptionId::from_raw(4),
+            id:       OptionId::from_raw(2207),
             label:    "Ratio control",
             trailing: None,
         },
         ChoiceMenuRow::Unavailable { label: "Override" },
         ChoiceMenuRow::Item {
-            id:       OptionId::from_raw(5),
+            id:       OptionId::from_raw(4001),
             label:    "Manual output",
             trailing: None,
         },
     ];
-    let control = Fields {
+    let binding = Fields {
         shared,
         actions,
         ui,
         group: Group::Session,
     }
-    .menu_choice(&mut column, rect(13.0, 42.0, 230.0, 26.0), "menu.control", &rows, OptionId::from_raw(1));
-    let mut specimen = ui.menu_specimen(&mut column, rect(1.0, 59.0, 252.0, 208.0), move |tree| {
+    .menu_choice(&mut column, rect(13.0, 42.0, 230.0, 26.0), "menu.control", &rows, OptionId::from_raw(407));
+    let control = binding.control;
+    let offer = binding.offer;
+    let mut retained = ui.while_popup_closed(&mut column, rect(13.0, 71.0, 230.0, 182.0), move |tree| {
         tree.read_widget(&control, |combo| combo.is_popup_visible()).expect("current control menu")
     });
-    specimen.add(rect(1.0, 59.0, 252.0, 208.0), Fit::Fill, super::super::signals::MenuShadow::new(12.0, 10.0));
-    let mut menu = super::pane(&mut specimen, rect(13.0, 71.0, 230.0, 182.0), Surface::Menu);
-    menu.frame();
-    let mut y = 4.0;
-    for row in rows {
-        let (id, text, trailing) = match row {
-            ChoiceMenuRow::Item { id, label, trailing } => (Some(id), label, trailing),
-            ChoiceMenuRow::Unavailable { label } => (None, label, None),
-            ChoiceMenuRow::Separator => {
-                menu.seam(8.0, y + 3.0, 214.0, 1.0);
-                y += 6.0;
-                continue;
+    let send = actions.clone();
+    let requested = offer.clone();
+    let mut choices = halcyon::widgets::choice_list::ChoiceList::new(&rows)
+        .expect("ordinary choice offer")
+        .on_activate(move |id| {
+            if let Some(ordinal) = requested.ordinal(id) {
+                send(Command::Value(FieldKey("menu.control"), Value::Choice(ordinal)));
             }
-        };
-        let mut value = Button::with_text(text)
-            .with_caption_alignment(halcyon::core::paragraph::TextAlign::Left)
-            .with_inline_chrome()
-            .with_enabled(id.is_some());
-        if let Some(id) = id {
-            value = value.on_click(click(actions, Command::Value(FieldKey("menu.control"), Value::Choice(id.raw() as usize))));
-        }
-        let button = menu.add(rect(23.0, y, 203.0, 24.0), Fit::Fill, value);
-        let mark = menu.add(rect(5.0, y + 5.0, 14.0, 14.0), Fit::Fill, super::super::signals::Symbol::new(halcyon::core::icon::IconId::CHECK));
-        ui.projections.push(Box::new(move |tree, model| {
-            let selected = id.is_some_and(|id| model.fields[&FieldKey("menu.control")].value.choice() == id.raw() as usize);
-            tree.update_widget(&mark, |mark, effects| {
-                if mark.shown != selected {
-                    mark.shown = selected;
-                    effects.invalidate_paint();
-                }
-            })
-            .expect("menu selection check");
-            tree.update_widget(&button, |button, effects| {
-                if button.set_toolbar_chrome(
-                    halcyon::core::appearance::ToolbarButtonTone::Neutral,
-                    Some(halcyon::core::appearance::ProductSelectionFact {
-                        owner: halcyon::core::appearance::ProductAppearanceOwner(0x43524d),
-                        selected,
-                    }),
-                ) {
-                    effects.invalidate_paint();
-                }
-            })
-            .expect("menu specimen current choice");
-        }));
-        if let Some(detail) = trailing {
-            menu.add(rect(185.0, y, 38.0, 24.0), Fit::Fill, super::super::presentation::EndLabel::new(detail));
-        }
-        y += 24.0;
-    }
-    menu.finish();
-    specimen.finish();
+        });
+    choices
+        .set_current(Some(offer.id(shared.lock().expect("menu value").fields[&FieldKey("menu.control")].value.choice())))
+        .expect("initial menu choice");
+    let choices = retained.add(rect(13.0, 71.0, 230.0, 182.0), Fit::Fill, choices);
+    ui.projections.push(Box::new(move |tree, model| {
+        let current = offer.id(model.fields[&FieldKey("menu.control")].value.choice());
+        tree.update_widget(&choices, |list, effects| {
+            if list.set_current(Some(current)).expect("offered control identity") {
+                effects.invalidate_paint();
+            }
+        })
+        .expect("retained control list");
+    }));
+    retained.finish();
     column.finish();
     let commands = [
         ("Open faceplate", Command::Dialog(DialogKind::Setpoint)),
@@ -485,44 +458,35 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     let (controller, sink) = dropdown_menu_handle();
     let mut column = pane.rigid(rect(253.0, 42.0, 242.0, 225.0), Surface::None).with_offset(-253.0, -42.0);
     let mut trigger = DropdownMenu::new(controller.clone(), "Actions");
-    trigger.set_actions(
-        commands
-            .iter()
-            .enumerate()
-            .map(|(index, (label, _))| MenuItem::ActionRow {
-                id:       index as u32 + 1,
-                label:    (*label).into(),
-                icon:     None,
-                shortcut: (!SHORTCUTS[index].is_empty()).then(|| SHORTCUTS[index].into()),
-                disabled: index == 5,
-                submenu:  None,
-            })
-            .collect(),
-    );
+    let mut items = Vec::new();
+    for (index, (label, _)) in commands.iter().enumerate() {
+        if matches!(index, 2 | 4) {
+            items.push(MenuItem::Separator);
+        }
+        items.push(MenuItem::ActionRow {
+            id:       index as u32 + 1,
+            label:    (*label).into(),
+            icon:     None,
+            shortcut: (!SHORTCUTS[index].is_empty()).then(|| SHORTCUTS[index].into()),
+            disabled: index == 5,
+            submenu:  None,
+        });
+    }
+    trigger.set_actions(items.clone());
     column.add(rect(263.0, 42.0, 220.0, 26.0), Fit::Control, trigger);
     ui.menus.push((sink, commands.iter().map(|(_, command)| command.clone()).collect()));
-    let mut specimen = ui.menu_specimen(&mut column, rect(253.0, 59.0, 242.0, 208.0), move |_| controller.borrow().is_open());
-    specimen.add(rect(253.0, 59.0, 242.0, 208.0), Fit::Fill, super::super::signals::MenuShadow::new(10.0, 12.0));
-    let mut context = super::pane(&mut specimen, rect(263.0, 71.0, 220.0, 182.0), Surface::Menu);
-    context.frame();
-    for (index, (text, command)) in commands.into_iter().enumerate() {
-        let y = 3.0 + index as f32 * 26.0 + if index >= 2 { 5.0 } else { 0.0 } + if index >= 4 { 5.0 } else { 0.0 };
-        context.add(
-            rect(4.0, y, 212.0, 26.0),
-            Fit::Fill,
-            Button::with_text(text)
-                .with_caption_alignment(halcyon::core::paragraph::TextAlign::Left)
-                .with_inline_chrome()
-                .with_enabled(index != 5)
-                .on_click(click(actions, command)),
-        );
-        context.add(rect(143.0, y, 73.0, 26.0), Fit::Fill, super::super::presentation::EndLabel::new(SHORTCUTS[index]));
-    }
-
-    context.seam(8.0, 56.0, 204.0, 1.0);
-    context.seam(8.0, 113.0, 204.0, 1.0);
-    context.finish();
-    specimen.finish();
+    let mut retained = ui.while_popup_closed(&mut column, rect(263.0, 71.0, 220.0, 164.0), move |_| controller.borrow().is_open());
+    let send = actions.clone();
+    let commands = commands.map(|(_, command)| command);
+    let list = halcyon::widgets::menu_list::MenuList::new(&items)
+        .expect("ordinary command offer")
+        .on_activate(move |id| {
+            if let Some(command) = id.checked_sub(1).and_then(|index| commands.get(index as usize)) {
+                send(command.clone());
+            }
+        });
+    retained.add(rect(263.0, 71.0, 220.0, 164.0), Fit::Fill, list);
+    retained.finish();
     column.finish();
     let mut tooltip = pane.rigid(rect(503.0, 42.0, 305.0, 143.0), Surface::Well);
     tooltip.frame();

@@ -197,31 +197,17 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                 }
 
                 if page == Page::Anatomy && width >= 1440.0 {
-                    let mut shadows: Vec<_> = tree
-                        .iter_nodes()
-                        .filter_map(|(id, node)| {
-                            node.widget().as_any().downcast_ref::<signals::MenuShadow>().map(|shadow| {
-                                let allocation = tree.get_absolute_paint_rect(id).unwrap();
-                                (allocation, shadow.face_rect(allocation))
-                            })
-                        })
-                        .collect();
-                    shadows.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-                    assert_eq!(shadows.len(), 2);
-                    assert!(shadows[0].0.right() <= shadows[1].0.x);
                     let mut faces: Vec<_> = tree
                         .iter_nodes()
                         .filter_map(|(id, node)| {
-                            node.widget()
-                                .as_any()
-                                .downcast_ref::<layout::Grid>()
-                                .filter(|grid| grid.framed)
-                                .and_then(|_| tree.get_absolute_paint_rect(id))
-                                .filter(|rect| rect.height == 182.0)
+                            let widget = node.widget().as_any();
+                            (widget.is::<halcyon::widgets::choice_list::ChoiceList>() || widget.is::<halcyon::widgets::menu_list::MenuList>())
+                                .then(|| tree.get_absolute_paint_rect(id).unwrap())
                         })
                         .collect();
                     faces.sort_by(|a, b| a.x.total_cmp(&b.x));
-                    assert_eq!(faces, shadows.iter().map(|(_, face)| *face).collect::<Vec<_>>(), "each shadow is derived from its actual opaque face");
+                    assert_eq!(faces.len(), 2);
+                    assert!(faces[0].right() < faces[1].x);
                     for (face, expected_width) in faces.iter().zip([230.0, 220.0]) {
                         assert_eq!(face.width, expected_width);
                         let trigger = tree

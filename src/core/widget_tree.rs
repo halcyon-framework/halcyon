@@ -4912,6 +4912,26 @@ impl WidgetTree {
 
     /// Captured document-strip input uses the current allocated host and ancestor clips.
     pub(crate) fn tab_strip_visible_at(&self, owner: TreeWidgetId, local: (f32, f32)) -> bool {
+        self.point_visible_in_ancestor_clips(owner, local)
+    }
+
+    /// Current owner-local containment using the existing canonical hit/clip basis.
+    pub(crate) fn point_visible_in_ancestor_clips(&self, owner: TreeWidgetId, local: (f32, f32)) -> bool {
+        self.allocated_input_regions(owner).is_some_and(|(abs, region, scroll)| {
+            let point = Point::new(abs.x + local.0 - scroll.0, abs.y + local.1 - scroll.1);
+            Self::hit_test_region_contains(abs.translate(-scroll.0, -scroll.1), point) && Self::hit_test_region_contains(region, point)
+        })
+    }
+
+    /// The current canonical input region, expressed in the owner's local coordinates.
+    pub(crate) fn local_input_region(&self, owner: TreeWidgetId) -> Option<RectF> {
+        let (abs, region, scroll) = self.allocated_input_regions(owner)?;
+        let bounds = abs.translate(-scroll.0, -scroll.1);
+
+        bounds.intersection(&region).map(|visible| visible.translate(-bounds.x, -bounds.y))
+    }
+
+    fn allocated_input_regions(&self, owner: TreeWidgetId) -> Option<(RectF, RectF, (f32, f32))> {
         fn child_clip(tree: &WidgetTree, node: NodeId, allocation_root: Option<NodeId>) -> Option<RectF> {
             let parent = tree.node(node)?.parent.filter(|_| Some(node) != allocation_root);
             let inherited = match parent {
@@ -4921,23 +4941,21 @@ impl WidgetTree {
             tree.hit_test_regions(node, tree.cumulative_scroll_offset(node), inherited)
                 .map(|(_, clip)| clip)
         }
-        let Some(node) = self.find_by_id(owner) else { return false };
-        let Some(abs) = self.get_absolute_paint_rect(node) else { return false };
+        let node = self.find_by_id(owner)?;
+        let abs = self.get_absolute_paint_rect(node)?;
         // Window hosts are laid out independently; their topology parent is not a clip.
         let allocation_root = self.allocated_host(node);
         let inherited = match self.node(node).and_then(|n| n.parent).filter(|_| Some(node) != allocation_root) {
             Some(parent) => match child_clip(self, parent, allocation_root) {
                 Some(clip) => Some(clip),
-                None => return false,
+                None => return None,
             },
             None => None,
         };
         let scroll = self.cumulative_scroll_offset(node);
-        let point = Point::new(abs.x + local.0 - scroll.0, abs.y + local.1 - scroll.1);
-        Self::hit_test_region_contains(abs.translate(-scroll.0, -scroll.1), point)
-            && self
-                .hit_test_regions(node, scroll, inherited)
-                .is_some_and(|(region, _)| Self::hit_test_region_contains(region, point))
+        let (region, _) = self.hit_test_regions(node, scroll, inherited)?;
+
+        Some((abs, region, scroll))
     }
 
     /// Canonical presented containment shared by DFS and conservative grid collection.

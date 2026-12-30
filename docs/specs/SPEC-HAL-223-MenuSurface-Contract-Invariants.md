@@ -367,3 +367,13 @@ Do not retarget a cached row to another item after filtering. Preserve
 cascading levels, actual dismissal/selection result and the current
 owner-qualified continuation under HAL-020B. No new MenuItem variant,
 selection policy or parallel popup path.
+
+## Retained command lists — scoped binding adoption, 2026-12-30
+
+**INV-223-MENU-LIST.** MenuList is a public retained command list independent of a trigger. It presents a flat MenuItem offer, including separators, disabled commands, icons and hint text. Accept unambiguous leaf IDs. Reject duplicate IDs, submenus and invalid leading, trailing or consecutive separators with a typed error before installing or replacing a declaration. An empty offer has no activations. It owns no current value. Only a qualified enabled leaf emits its original MenuItemId once to the owner's callback. Successful activation leaves the retained declaration mounted. A hint does not create a shortcut.
+
+**INV-223-RETAINED-SURFACE.** This is an ordinary in-flow hosting policy for the common flat menu machinery. Share MenuSurface row identity, navigation, qualification and activation rules and MenuSurfaceOverlay measurement, row geometry and painting with popup roots. Factor existing operations as needed. Do not copy the machinery, run a synthetic popup session or reopen after activation. Popup-only window confinement, Capture, overlay publication, cascade, dismiss and outside-click rules apply only to transient hosts. Preserve existing MenuSurface::show, sink clearing, managed marks, submenus and dismissal. Use actual local bounds, ordinary clip and layer order, natural content measurement and ordinary ScrollArea containment. Never register overlay regions or capture outside input for a retained list.
+
+**INV-223-RETAINED-INPUT.** One focus target owns the retained list. Use normal scoped key routing for Up and Down, skipping separators and disabled items, and Enter or Space on the actual highlighted enabled command. Qualify activation by original pointer, live offer and enabled leaf through release. First exit disarms. Loss, cancellation and replacement retire stale press state without execution. Hover, padding, decoration and inert rows never activate. Preserve structural cancellation. No global command handling or additional keyboard domain.
+
+**REQ-223-MENU-LIST.** Exercise retained and popup presentations of the same flat declaration, with identical row measurement and rendering in equal offers in both palettes. Prove independent usage, keyboard and pointer qualification, replacement, cancellation, disabled content, separators and repeated use. Existing cascading hosts and managed command behavior remain intact.

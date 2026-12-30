@@ -21,8 +21,10 @@ use crate::{
 /// Managed provider facts are projected by their existing owner, not inferred here.
 /// The overlay resolves coordinates against prepared geometry before using indices.
 pub struct MenuSurface {
+    /// Ordinary retained hosting has no transient opening or dismissal rights.
+    retained: bool,
     /// Whether the root session currently accepts menu interaction.
-    open: bool,
+    open:     bool,
 
     /// Current effective root declarations, including projected action facts.
     items: Vec<MenuItem>,
@@ -82,6 +84,7 @@ impl MenuSurface {
     /// Construction does not clear a preexisting mailbox value or open a session.
     pub fn new(selection_sink: Rc<Cell<Option<MenuItemId>>>) -> Self {
         Self {
+            retained: false,
             open: false,
             items: Vec::new(),
             highlighted_index: None,
@@ -134,7 +137,7 @@ impl MenuSurface {
     /// nothing. Accepted selection dismisses the full chain first, then publishes its
     /// legacy ID or opaque managed activation token. It does not execute the command.
     pub fn select_id(&mut self, id: MenuItemId) {
-        if !self.open
+        if !self.is_active()
             || !(0..self.level_count()).any(|level| {
                 self.items_at_level(level)
                     .iter()
@@ -144,7 +147,9 @@ impl MenuSurface {
             return;
         }
 
-        if let Some(projection) = self.action_projections.get(&id) {
+        if self.retained {
+            self.selection_sink.set(Some(id));
+        } else if let Some(projection) = self.action_projections.get(&id) {
             let Some(token) = projection.as_ref().map(|p| p.activation) else { return };
             self.dismiss();
             self.action_activation = Some(token);
@@ -334,6 +339,28 @@ impl MenuSurface {
         self.open
     }
 
+    pub(crate) fn retained(items: Vec<MenuItem>, sink: Rc<Cell<Option<MenuItemId>>>) -> Self {
+        let mut surface = Self::new(sink);
+        surface.retained = true;
+        surface.items = items;
+        surface
+    }
+
+    pub(crate) fn replace_retained(&mut self, items: Vec<MenuItem>) {
+        debug_assert!(self.retained);
+        self.replace_items(items, HashMap::new());
+        self.highlighted_index = None;
+        self.selection_sink.set(None);
+        self.bump_revision();
+    }
+
+    pub(crate) fn is_retained(&self) -> bool {
+        self.retained
+    }
+    pub(crate) fn is_active(&self) -> bool {
+        self.open || self.retained
+    }
+
     /// Borrows the current effective root rows, excluding managed rows filtered by projection.
     pub fn items(&self) -> &[MenuItem] {
         &self.items
@@ -349,6 +376,11 @@ impl MenuSurface {
     /// Skips separators, disabled rows and empty branches. An empty level is unchanged;
     /// if no eligible row exists, the previous highlight is retained.
     pub fn navigate_highlight(&mut self, forward: bool) {
+        self.navigate_highlight_where(forward, |_| true);
+    }
+
+    /// Retained hosts qualify the existing navigation against their visible rows.
+    pub(crate) fn navigate_highlight_where(&mut self, forward: bool, visible: impl Fn(usize) -> bool) {
         let level = self.chain.len();
         let items = self.items_at_level(level);
         let len = items.len();
@@ -376,10 +408,13 @@ impl MenuSurface {
 
         for step in 0..len {
             let idx = if forward { (start + step) % len } else { (start + len - step) % len };
-            if Self::enabled(&items[idx]) {
+            if Self::enabled(&items[idx]) && visible(idx) {
                 self.set_level_highlight(level, Some(idx));
                 return;
             }
+        }
+        if self.retained {
+            self.set_level_highlight(level, None);
         }
     }
 
@@ -442,7 +477,7 @@ impl MenuSurface {
 
     /// Returns active root-plus-child depth, or zero when closed.
     pub(crate) fn level_count(&self) -> usize {
-        if self.open { self.chain.len() + 1 } else { 0 }
+        if self.is_active() { self.chain.len() + 1 } else { 0 }
     }
 
     /// Finds the owning branch index of a child level.
@@ -556,7 +591,7 @@ impl MenuSurface {
     /// Rechecks a level/index and either navigates a branch or selects its leaf.
     pub(crate) fn activate_at_level(&mut self, level: usize, index: usize) {
         // Recheck the live level before interpreting an index as navigation or intent.
-        if !self.open {
+        if !self.is_active() {
             return;
         }
 
