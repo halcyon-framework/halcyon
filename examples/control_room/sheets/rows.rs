@@ -5,7 +5,7 @@ use super::{
         commands::{Actions, Command},
         layout::{Fit, GridBuilder, Surface},
         model::{Group, Shared},
-        presentation::{self, EndLabel, RangeMark, Tone},
+        presentation::{self, EndLabel, Tone},
         ui::{self, Fields, Ui, rect},
     },
     pane, row_caption,
@@ -425,14 +425,14 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     ui::button(&mut pane, rect(520.0, 216.0, 128.0, 26.0), "Revert", actions, Command::Revert(Group::Parameters));
 
     ui::header(&mut pane, 264.0, 660.0, "Live values and alarm states", "");
-    for (index, (caption, value, unit, position, limit, priority)) in [
-        ("Suction pressure", "12.40", "bar", Some(0.55), "10–16", 0),
-        ("Discharge pressure", "▲ 72.60", "bar", Some(0.94), "H 68", 1),
-        ("Bearing temp.", "▲ 86.4", "°C", Some(0.91), "H 85", 2),
-        ("Lube oil flow", "31.2", "L/min", Some(0.58), "20–45", 0),
-        ("Shaft speed", "1420", "rpm", Some(0.67), "H 1500", 0),
-        ("Seal gas ΔP", "6.85", "bar", Some(0.62), "4–10", 0),
-        ("Vibration DE", "—", "mm/s", None, "stale", 0),
+    for (index, (caption, value, unit, reading, domain, interval, limit, priority)) in [
+        ("Suction pressure", "12.40", "bar", Some(12.40), (0.0, 20.0), (10.0, 16.0), "10–16", 0),
+        ("Discharge pressure", "▲ 72.60", "bar", Some(72.60), (0.0, 80.0), (40.0, 68.0), "H 68", 1),
+        ("Bearing temp.", "▲ 86.4", "°C", Some(86.4), (0.0, 100.0), (0.0, 85.0), "H 85", 2),
+        ("Lube oil flow", "31.2", "L/min", Some(31.2), (0.0, 60.0), (20.0, 45.0), "20–45", 0),
+        ("Shaft speed", "1420", "rpm", Some(1420.0), (0.0, 1800.0), (0.0, 1500.0), "H 1500", 0),
+        ("Seal gas ΔP", "6.85", "bar", Some(6.85), (0.0, 12.0), (4.0, 10.0), "4–10", 0),
+        ("Vibration DE", "—", "mm/s", None, (0.0, 6.0), (0.0, 4.5), "stale", 0),
     ]
     .into_iter()
     .enumerate()
@@ -448,7 +448,16 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             2 => Some(Tone::Warning),
             _ => None,
         };
-        pane.add(rect(309.0, y + 8.0, 132.0, 10.0), Fit::Fill, RangeMark::new(position, tone));
+        let marker = match priority {
+            1 => halcyon::widgets::linear_gauge::RangeMarkerInk::Critical,
+            2 => halcyon::widgets::linear_gauge::RangeMarkerInk::Warning,
+            _ => halcyon::widgets::linear_gauge::RangeMarkerInk::Primary,
+        };
+        let range = halcyon::widgets::linear_gauge::RangePresentation::new(domain, Some(interval), reading)
+            .expect("explicit sample limits")
+            .with_marker_ink(marker)
+            .expect("stock state role");
+        pane.add(rect(309.0, y + 8.0, 132.0, 10.0), Fit::Fill, halcyon::widgets::linear_gauge::RangeIndicator::new(range));
         ui::muted(&mut pane, rect(449.0, y, 66.0, 26.0), limit);
         let mut number = EndLabel::new(value);
         number.solid = tone;

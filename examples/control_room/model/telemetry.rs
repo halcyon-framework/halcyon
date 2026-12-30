@@ -1,4 +1,5 @@
-use std::collections::VecDeque;
+use halcyon::widgets::sparkline::LineSeries;
+use std::{collections::VecDeque, sync::Arc};
 
 const HISTORY_SECONDS: f64 = 7200.0;
 const ARCHIVE_STEP: f64 = 20.0;
@@ -89,7 +90,9 @@ pub(crate) struct Sample {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Telemetry {
-    pub samples:        VecDeque<Sample>,
+    pub samples:        Arc<VecDeque<Sample>>,
+    pub series:         [LineSeries; 4],
+    pub revision:       u64,
     pub paused:         bool,
     pub window_seconds: f64,
     pub elapsed:        f64,
@@ -98,7 +101,7 @@ pub(crate) struct Telemetry {
 
 impl Default for Telemetry {
     fn default() -> Self {
-        let samples = (0..=ARCHIVE_INTERVALS)
+        let samples: VecDeque<Sample> = (0..=ARCHIVE_INTERVALS)
             .map(|i| {
                 let relative = -((ARCHIVE_INTERVALS - i) as f64) * ARCHIVE_STEP;
                 Sample {
@@ -107,8 +110,13 @@ impl Default for Telemetry {
                 }
             })
             .collect();
+        let series = std::array::from_fn(|channel| {
+            LineSeries::new(samples.iter().map(|sample| (sample.seconds, sample.values[channel])).collect::<Vec<_>>()).expect("finite ordered local samples")
+        });
         Self {
-            samples,
+            samples: Arc::new(samples),
+            series,
+            revision: 1,
             paused: false,
             window_seconds: 1800.0,
             elapsed: 0.0,
@@ -133,8 +141,9 @@ impl Telemetry {
             return false;
         }
 
+        let samples = Arc::make_mut(&mut self.samples);
         if self.live_tail {
-            self.samples.pop_back();
+            samples.pop_back();
         }
 
         let last_bucket = (next / ARCHIVE_STEP).floor();
@@ -143,7 +152,7 @@ impl Telemetry {
             let count = ((last_bucket - first_bucket) as usize).min(ARCHIVE_INTERVALS);
             for index in 0..=count {
                 let relative = (first_bucket + index as f64) * ARCHIVE_STEP;
-                self.samples.push_back(Sample {
+                samples.push_back(Sample {
                     seconds: START + relative,
                     values:  values_at(relative),
                 });
@@ -151,9 +160,9 @@ impl Telemetry {
         }
 
         self.elapsed = next;
-        self.live_tail = self.samples.back().expect("archive history").seconds < seconds;
+        self.live_tail = samples.back().expect("archive history").seconds < seconds;
         if self.live_tail {
-            self.samples.push_back(Sample {
+            samples.push_back(Sample {
                 seconds,
                 values: values_at(next),
             });
@@ -162,11 +171,15 @@ impl Telemetry {
         // Keep the sample on or just before the rolling left boundary, so all
         // three views can interpolate it. Fast ticks replace only the live tail.
         let start = seconds - HISTORY_SECONDS;
-        while self.samples.len() > 1 && self.samples[1].seconds <= start {
-            self.samples.pop_front();
+        while samples.len() > 1 && samples[1].seconds <= start {
+            samples.pop_front();
         }
 
-        debug_assert!(self.samples.len() <= CAPACITY);
+        debug_assert!(samples.len() <= CAPACITY);
+        self.series = std::array::from_fn(|channel| {
+            LineSeries::new(samples.iter().map(|sample| (sample.seconds, sample.values[channel])).collect::<Vec<_>>()).expect("finite ordered local history")
+        });
+        self.revision += 1;
         true
     }
 

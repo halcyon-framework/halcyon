@@ -81,23 +81,15 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
 
     {
         let mut trends = GridBuilder::new(pane.tree, pages[2], 820.0, 370.0, Surface::Well);
-        let samples: Vec<_> = shared.lock().expect("trend data").telemetry.samples.iter().copied().collect();
-        for (channel, caption, threshold) in [(0, "Bearing temperature · °C", Some(85.0)), (1, "Discharge pressure · bar", None)] {
-            let (low, high) = super::super::model::DISPLAY_DOMAINS[channel];
+        for (channel, caption) in [(0, "Bearing temperature · °C"), (1, "Discharge pressure · bar")] {
+            let presentation = {
+                let model = shared.lock().expect("trend data");
+                super::super::charts::presentation(&model, channel, model.telemetry.window_seconds)
+            };
             ui::muted(&mut trends, rect(12.0, channel as f32 * 180.0, 796.0, 26.0), caption);
-            let handle = trends.add(
-                rect(12.0, 30.0 + channel as f32 * 180.0, 796.0, 135.0),
-                Fit::Fill,
-                super::super::charts::Trend::new(samples.clone(), channel, 1800.0, low, high, threshold),
-            );
-            ui.projections.push(Box::new(move |tree, model| {
-                tree.update_widget(&handle, |chart, effects| {
-                    chart.samples = model.telemetry.samples.iter().copied().collect();
-                    chart.window = model.telemetry.window_seconds;
-                    effects.invalidate_paint();
-                })
-                .expect("retained workbench trend");
-            }));
+            let handle =
+                trends.add(rect(12.0, 30.0 + channel as f32 * 180.0, 796.0, 135.0), Fit::Fill, halcyon::widgets::sparkline::LineChart::new(presentation));
+            super::super::charts::bind(ui, handle, channel, |model| model.telemetry_visible());
         }
 
         trends.finish();

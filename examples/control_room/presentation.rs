@@ -168,61 +168,6 @@ pub(super) fn line_tone(ui: &mut Ui, handle: WidgetHandle<Label>, tone: impl Fn(
     }));
 }
 
-pub(super) struct RangeMark {
-    id:        WidgetInternalId,
-    pub value: Option<f32>,
-    pub tone:  Option<Tone>,
-}
-
-impl RangeMark {
-    pub fn new(value: Option<f32>, tone: Option<Tone>) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            value,
-            tone,
-        }
-    }
-}
-
-impl WidgetDowncast for RangeMark {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for RangeMark {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn layout(&mut self, _: &mut LayoutContext, c: Constraints, _: &[NodeId]) -> LayoutResult {
-        LayoutResult::fit(c.constrain(Size::new(132.0, 10.0)))
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        cx.scene.push_rect(rect, cx.theme.colors.gauge.track, 1, None);
-        cx.scene
-            .push_rect(RectF::new(rect.x, rect.y + 3.0, rect.width * 0.78, (rect.height - 6.0).max(0.0)), cx.theme.colors.borders.strong, 2, None);
-        if let Some(value) = self.value {
-            let x = rect.x + (rect.width - 3.0).max(0.0) * value.clamp(0.0, 1.0);
-            cx.scene.push_rect(
-                RectF::new(x, rect.y, 3.0, rect.height),
-                self.tone.map(|tone| tone.color(cx.theme)).unwrap_or(cx.theme.colors.typography.primary),
-                3,
-                None,
-            );
-        }
-    }
-}
-
 /// A measured ordinary Label with an explicit trailing edge, also used in readouts.
 pub(super) struct EndLabel {
     id:        WidgetInternalId,

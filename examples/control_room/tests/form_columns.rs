@@ -12,7 +12,7 @@ use halcyon::{
     widgets::{combo_box::ComboBox, text_field::TextField},
 };
 
-fn close(a: f32, b: f32) {
+pub(super) fn close(a: f32, b: f32) {
     assert!((a - b).abs() < 0.03, "{a} differs from {b}");
 }
 
@@ -67,10 +67,8 @@ fn measure(theme: &Theme, text: &mut FontManagerTextEngine, names: &[&str], size
         .fold(0.0, f32::max)
 }
 
-fn paired_plan(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
-    let patient = field(tree, "RT-26-08814");
-    let parent = tree.parent(patient).unwrap();
-    let left_names = [
+const PAIRED_PLAN_CAPTIONS: [[&str; 9]; 2] = [
+    [
         "Patient ID",
         "Plan name",
         "Treatment site",
@@ -80,8 +78,8 @@ fn paired_plan(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngin
         "Machine",
         "Energy",
         "Technique",
-    ];
-    let right_names = [
+    ],
+    [
         "Intent",
         "Physician",
         "Planner",
@@ -91,10 +89,19 @@ fn paired_plan(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngin
         "Dose engine",
         "Dose grid",
         "Isocenter",
-    ];
-    let names: Vec<_> = left_names.into_iter().chain(right_names).collect();
-    let width = measure(theme, text, &names, ui::CAPTION_SIZE);
-    let columns = [left_names, right_names];
+    ],
+];
+
+pub(super) fn paired_plan_caption_width(theme: &Theme, text: &mut FontManagerTextEngine) -> f32 {
+    let names: Vec<_> = PAIRED_PLAN_CAPTIONS.into_iter().flatten().collect();
+    measure(theme, text, &names, ui::CAPTION_SIZE)
+}
+
+fn paired_plan(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
+    let patient = field(tree, "RT-26-08814");
+    let parent = tree.parent(patient).unwrap();
+    let width = paired_plan_caption_width(theme, text);
+    let columns = PAIRED_PLAN_CAPTIONS;
     let mut edges = Vec::new();
     let right_caption = abs(tree, label(tree, "Intent")).x;
     for (index, column) in columns.into_iter().enumerate() {

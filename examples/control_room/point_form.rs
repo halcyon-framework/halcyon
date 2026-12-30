@@ -6,10 +6,7 @@ mod tests;
 
 use super::{
     commands::{Actions, Command},
-    data::{
-        PointColumn,
-        paint::{PointMarks, PointPainter, Prepared},
-    },
+    data::{PointColumn, paint::Prepared},
     layout::{Fit, Grid, GridBuilder, Surface},
     model::{InspectorProperty, MODES, Model, Point, PointField, PointId, Shared},
     numeric::{self, Subject},
@@ -28,32 +25,38 @@ use halcyon::{
         combo_box::ComboBox,
         flex::Flex,
         label::{Label, LabelColorRole},
-        tabular_view::{column::ColumnId, row::RowId},
+        tabular_view::column::ColumnId,
     },
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     rc::Rc,
 };
 
 struct Row {
-    root:  WidgetHandle<Grid>,
-    ui:    Ui,
-    marks: Vec<WidgetHandle<PointMarks>>,
+    root:     WidgetHandle<Grid>,
+    ui:       Ui,
+    displays: Vec<Display>,
+    placed:   bool,
+}
+
+enum Display {
+    Range(WidgetHandle<halcyon::widgets::linear_gauge::RangeIndicator>),
+    Line(WidgetHandle<halcyon::widgets::sparkline::LineChart>),
 }
 
 pub(super) struct PointForm {
-    body:              WidgetHandle<Flex>,
-    header:            WidgetHandle<Grid>,
-    rows:              BTreeMap<PointId, Row>,
-    columns:           Vec<(ColumnId, PointColumn, Rc<Cell<bool>>)>,
-    shared:            Shared,
-    actions:           Actions,
-    painter:           Rc<PointPainter>,
-    prepared_revision: u64,
-    configuration:     u64,
-    applied:           Option<(u64, u64)>,
+    body:          WidgetHandle<Flex>,
+    header:        WidgetHandle<Grid>,
+    rows:          BTreeMap<PointId, Row>,
+    columns:       Vec<(ColumnId, PointColumn, Rc<Cell<bool>>)>,
+    shared:        Shared,
+    actions:       Actions,
+    prepared:      Rc<RefCell<Prepared>>,
+    configuration: u64,
+    applied:       Option<(u64, u64)>,
+    visible_rows:  Vec<PointId>,
 }
 
 impl PointForm {
@@ -80,10 +83,7 @@ impl PointForm {
         let viewport = grid.reserve(rect(0.0, 92.0, 1540.0, 332.0), Fit::Fill);
         let body = mount(grid.tree, viewport, scroll_area(widget(Flex::column().with_spacing(0.0).with_align_items(Alignment::Stretch)).capture()))
             .expect("ordinary point row viewport");
-        let painter = Rc::new(PointPainter {
-            columns:  columns.iter().map(|(id, kind, _)| (*id, *kind)).collect::<HashMap<_, _>>(),
-            prepared: Rc::new(RefCell::new(Prepared::new(&shared.lock().expect("point presentation")))),
-        });
+        let prepared = Rc::new(RefCell::new(Prepared::new(&shared.lock().expect("point presentation"))));
         let mut form = Self {
             body,
             header,
@@ -91,10 +91,10 @@ impl PointForm {
             columns,
             shared: shared.clone(),
             actions: actions.clone(),
-            painter,
-            prepared_revision: 0,
+            prepared,
             configuration: 0,
             applied: None,
+            visible_rows: Vec::new(),
         };
         let snapshot = shared.lock().expect("point row installation").clone();
         form.project(grid.tree, &snapshot);
@@ -143,6 +143,7 @@ impl PointForm {
     }
 
     pub fn project(&mut self, tree: &mut WidgetTree, model: &Model) {
+        let changed = self.prepared.borrow_mut().update(model);
         let removed: Vec<_> = self.rows.keys().filter(|id| model.point(**id).is_none()).copied().collect();
         for id in removed {
             let row = self.rows.remove(&id).expect("owned point row");
@@ -157,39 +158,52 @@ impl PointForm {
             }
         }
 
-        if self.prepared_revision != model.data_revision {
-            let next = Prepared::new(model);
-            let changed = if self.prepared_revision == 0 {
-                model.points.iter().map(|point| point.id.0).collect()
-            } else {
-                self.painter.prepared.borrow().changed_rows(&next)
-            };
-            *self.painter.prepared.borrow_mut() = next;
-            for id in changed {
-                if let Some(row) = self.rows.get(&PointId(id)) {
-                    for mark in &row.marks {
-                        tree.update_widget(mark, |_, effects| effects.invalidate_paint())
-                            .expect("changed point range or history");
+        for id in changed {
+            if let Some(row) = self.rows.get(&PointId(id)) {
+                for display in &row.displays {
+                    match display {
+                        Display::Range(handle) => {
+                            let presentation = self.prepared.borrow().range(id).expect("current range").clone();
+                            tree.update_widget(handle, |widget, effects| {
+                                if widget.set_presentation(presentation) {
+                                    effects.invalidate_paint();
+                                }
+                            })
+                            .expect("retained stock range");
+                        }
+                        Display::Line(handle) => {
+                            let presentation = self.prepared.borrow().line(id).expect("current history").clone();
+                            tree.update_widget(handle, |widget, effects| {
+                                if widget.set_presentation(presentation) {
+                                    effects.invalidate_paint();
+                                }
+                            })
+                            .expect("retained stock history");
+                        }
                     }
                 }
             }
-
-            self.prepared_revision = model.data_revision;
         }
 
         let geometry = (model.data_revision, self.configuration);
         if self.applied != Some(geometry) {
             let placements = self.placements();
-            tree.update_widget(&self.header, |header, effects| {
-                header.column_placements(&placements, 26.0);
-                effects.invalidate_layout();
-            })
-            .expect("shared point headings");
+            let columns_changed = self.applied.map(|(_, config)| config) != Some(self.configuration);
+            if columns_changed {
+                tree.update_widget(&self.header, |header, effects| {
+                    header.column_placements(&placements, 26.0);
+                    effects.invalidate_layout();
+                })
+                .expect("shared point headings");
+            }
+
             let visible = model.visible_points();
+            let order_changed = self.visible_rows != visible;
             for (id, row) in &mut self.rows {
                 tree.update_widget(&row.root, |grid, effects| {
                     let shown = visible.contains(id);
                     let selected = model.selected_point == Some(*id);
+                    let visibility_changed = grid.visible != shown;
                     let changed = grid.visible != shown || grid.selected != selected;
                     grid.visible = shown;
                     grid.selected = selected;
@@ -200,16 +214,23 @@ impl PointForm {
                     } else {
                         Surface::TableEven
                     });
-                    grid.column_placements(&placements, 24.0);
-                    if changed || self.applied.map(|(_, config)| config) != Some(self.configuration) {
+                    if columns_changed || !row.placed {
+                        grid.column_placements(&placements, 24.0);
+                    }
+
+                    if visibility_changed || columns_changed || !row.placed {
                         effects.invalidate_layout();
                     }
 
-                    effects.invalidate_paint();
+                    if changed || order_changed || columns_changed || !row.placed {
+                        effects.invalidate_paint();
+                    }
                 })
                 .expect("retained point row geometry");
+                row.placed = true;
             }
 
+            self.visible_rows = visible;
             self.applied = Some(geometry);
         }
 
@@ -222,7 +243,7 @@ impl PointForm {
         let id = point.id;
         let mut grid = GridBuilder::new(tree, parent, 1540.0, 24.0, Surface::Pane);
         let mut ui = Ui::default();
-        let mut marks = Vec::new();
+        let mut displays = Vec::new();
         for (column, _, width) in PointColumn::ALL {
             let bounds = rect(0.0, 0.0, width, 24.0);
             let visible = self.columns.iter().find(|(_, kind, _)| *kind == column).expect("owned point column").2.clone();
@@ -284,18 +305,13 @@ impl PointForm {
                 }
 
                 PointColumn::Mode => mount_mode(grid, bounds, id, &self.actions, &mut ui, point),
-                PointColumn::Range | PointColumn::Trend => {
-                    let col = self.columns.iter().find(|(_, kind, _)| *kind == column).expect("point display column").0;
-                    marks.push(grid.add(
-                        bounds,
-                        Fit::Fill,
-                        PointMarks {
-                            id:      halcyon::utils::id::WidgetInternalId::new(),
-                            painter: self.painter.clone(),
-                            row:     RowId::from_raw(id.0),
-                            column:  col,
-                        },
-                    ));
+                PointColumn::Range => {
+                    let presentation = self.prepared.borrow().range(id.0).expect("current row range").clone();
+                    displays.push(Display::Range(grid.add(bounds, Fit::Fill, halcyon::widgets::linear_gauge::RangeIndicator::new(presentation))));
+                }
+                PointColumn::Trend => {
+                    let presentation = self.prepared.borrow().line(id.0).expect("current row history").clone();
+                    displays.push(Display::Line(grid.add(bounds, Fit::Fill, halcyon::widgets::sparkline::LineChart::new(presentation))));
                 }
 
                 PointColumn::Value => {
@@ -308,7 +324,7 @@ impl PointForm {
                             format!("{}{}", if point.alarm() { "▲ " } else { "" }, value_text(point))
                         };
                         tree.update_widget(&label, |label, effects| {
-                            let warning = id == PointId(4) && point.alarm();
+                            let warning = point.alarm();
                             if label.text != text || label.solid.is_some() != warning {
                                 label.text = text;
                                 label.solid = warning.then_some(Tone::Warning);
@@ -361,7 +377,8 @@ impl PointForm {
         Row {
             root: grid.finish(),
             ui,
-            marks,
+            displays,
+            placed: false,
         }
     }
 }

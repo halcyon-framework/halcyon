@@ -598,12 +598,16 @@ fn control_room_restored_plan_rows_use_the_global_board_grid() {
     let snapshot = model.lock().unwrap().clone();
     ui.project(&mut tree, &snapshot);
     ui.project_theme(&mut tree, &halcyon::core::theme::Theme::dark(), &snapshot);
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
     {
         let _layout = LayoutAuthorityGuard::enter();
-        layout_tree(&mut tree, root, Constraints::tight(Size::new(1920.0, 1016.0)), &Theme::dark(), &mut FontManagerTextEngine::new(), None);
+        layout_tree(&mut tree, root, Constraints::tight(Size::new(1920.0, 1016.0)), &theme, &mut text_engine, None);
         compute_absolute_positions(&mut tree, root, Point::zero());
     }
 
+    let expected_start = 560.0 + 17.0 + form_columns::paired_plan_caption_width(&theme, &mut text_engine) + 10.0;
+    let expected_right = 560.0 + 395.0;
     for (text, global_y) in [("RT-26-08814", 134.0), ("HN_VMAT_60Gy", 166.0), ("Head and neck · oropharynx", 198.0)] {
         let (id, _) = tree
             .iter_nodes()
@@ -611,9 +615,11 @@ fn control_room_restored_plan_rows_use_the_global_board_grid() {
             .expect("the actual worksheet input");
         let rect = tree.get_rect(id).unwrap();
         let position = tree.get_absolute_xy(id).unwrap();
-        assert_eq!(position.x, 699.0);
+        form_columns::close(position.x, expected_start);
+        form_columns::close(position.x + rect.width, expected_right);
+        form_columns::close(rect.width, expected_right - expected_start);
         assert_eq!(position.y + 40.0, global_y);
-        assert_eq!((rect.width, rect.height), (256.0, 26.0));
+        assert_eq!(rect.height, 26.0);
     }
 
     let state = model.lock().unwrap();

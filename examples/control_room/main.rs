@@ -126,6 +126,7 @@ struct Workspace {
     clock:           Option<clock::Clock>,
     revision:        u64,
     navigation:      bool,
+    snapshot:        Option<Rc<Model>>,
 }
 
 impl Workspace {
@@ -201,6 +202,7 @@ impl Workspace {
             clock,
             revision: 0,
             navigation: false,
+            snapshot: None,
         }
     }
 
@@ -493,7 +495,13 @@ impl Workspace {
         let Some(tree) = cx.tree.as_deref_mut() else {
             return LocalCommandProjection::Refused;
         };
-        let snapshot = self.model.lock().expect("application model").clone();
+        let snapshot = {
+            let model = self.model.lock().expect("application model");
+            if self.snapshot.as_ref().is_none_or(|snapshot| snapshot.revision != model.revision) {
+                self.snapshot = Some(Rc::new(model.clone()));
+            }
+            self.snapshot.as_ref().expect("current immutable projection").clone()
+        };
         // Only the visible live sheet owns a producer; projection retains its
         // mounted controls independently of whether that producer is running.
         if snapshot.telemetry_visible() && !snapshot.telemetry.paused {

@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.311.0-beta] - 2026-12-30
+
+- Add immutable `LineSeries`, `SeriesStyle` and `LinePresentation`, the retained `LineChart`, and independent `AxisLabels` in the Sparkline family. Share validated scaling, window interpolation and ordinary vector strokes between widgets and real table cells, preserving legacy Sparkline behavior.
+- Add the compact `RangeIndicator` and shared `RangePresentation` in the linear gauge family, with finite domains, optional intervals and readings, theme ink and constrained geometry.
+- Compose Control Room's histories, telemetry, axes and range displays from these public components. Share unchanged sample buffers, retain presenters through ordinary edits, and rebuild histories only when their actual data dependencies change. Keep authored finite extreme limits when optional range padding cannot be represented.
+
 ## [0.310.0-beta] - 2026-12-30
 
 - Add reusable retained `ChoiceList` and `MenuList` controls sharing the framework selector and command popup row owners, with atomic offers, ordinary focus and qualified identity activation. Use them for Control Room's inline menus, retaining the real triggers and shared values and commands.

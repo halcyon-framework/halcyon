@@ -3,6 +3,16 @@
 //! Values and raw configuration come from the caller; the widget delegates paint
 //! to the shared function without adding sampling, easing or input. SPEC-HAL-311
 //! is Draft design context and does not establish additional behavior here.
+//! The additive compact RangeIndicator follows the HAL-012 scoped adoption.
+//!
+//! ```
+//! use halcyon::widgets::linear_gauge::{RangeIndicator, RangePresentation};
+//! let presentation = RangePresentation::new((0.0, 200.0), Some((40.0, 120.0)), Some(90.0))?;
+//! let widget = RangeIndicator::new(presentation.clone());
+//! // A CellPainter uses the same presentation.paint(cx, allocated_cell, layer).
+//! # let _ = widget;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use crate::{
     core::{
@@ -14,6 +24,10 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 use std::sync::Arc;
+
+mod range_indicator;
+
+pub use range_indicator::{RangeIndicator, RangeIndicatorError, RangeMarkerInk, RangePresentation};
 
 // SPEC-HAL-311 INV-311-3 (draft) uses the radial gauge's shared configuration types.
 /// Shared gauge value/configuration types, with painter-specific interpretation.
@@ -609,7 +623,8 @@ fn paint_linear_gauge_vertical(
         let offset = if cfg.show_value { line_h + 4.0 } else { 0.0 };
         let ty = bar_rect.y + bar_rect.height + 4.0 + offset;
 
-        cx.text_engine.draw(&run, tx, ty, cx.theme.colors.typography.secondary, LAYER_CONTENT + 6, cx.scene);
+        cx.text_engine
+            .draw(&run, tx, ty, cx.theme.colors.typography.secondary, LAYER_CONTENT + 6, cx.scene);
     }
 }
 

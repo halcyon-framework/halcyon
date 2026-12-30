@@ -4,10 +4,10 @@ mod assets;
 
 use super::{
     super::{
-        charts::Trend,
+        charts::{self},
         commands::{Actions, Command, DialogKind, click},
         layout::{Fit, GridBuilder, Surface},
-        model::{CHANNEL_POINTS, DISPLAY_DOMAINS, Filter, Group, Shared},
+        model::{CHANNEL_POINTS, Filter, Group, Shared},
         ui::{self, Fields, Ui, rect},
     },
     pane,
@@ -84,7 +84,6 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         })
         .expect("live status square");
     }));
-    let mut axis_chart = None;
     for (channel, (caption, code, unit)) in [
         ("Bearing temp.", "TI-2102B · H85", "°C"),
         ("Discharge", "PT-2102 · 40–68", "bar"),
@@ -95,8 +94,22 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
     .enumerate()
     {
         let y = 43.0 + channel as f32 * 111.0;
-        let heading = ui::muted(&mut trend, rect(25.0, y, 160.0, 18.0), caption);
-        trend.add(rect(12.0, y + 6.0, 6.0, 6.0), Fit::Fill, super::super::signals::SeriesSquare::new(channel));
+        let row_parent = trend.reserve(rect(0.0, y, 652.0, 85.0), Fit::Fill);
+        let columns = halcyon::core::composition::mount(
+            trend.tree,
+            row_parent,
+            halcyon::core::composition::widget(
+                halcyon::widgets::flex::Flex::row()
+                    .with_spacing(0.0)
+                    .with_align_items(halcyon::core::layout::Alignment::Stretch),
+            )
+            .capture(),
+        )
+        .expect("shared telemetry columns");
+        let columns_node = trend.tree.resolve_widget(&columns).expect("telemetry column identity");
+        let mut readout = GridBuilder::new(trend.tree, columns_node, charts::READOUT_WIDTH, 85.0, Surface::Well);
+        let heading = ui::muted(&mut readout, rect(25.0, 0.0, 160.0, 18.0), caption);
+        readout.add(rect(12.0, 0.0 + 6.0, 6.0, 6.0), Fit::Fill, super::super::signals::SeriesSquare::new(channel));
         ui.theme.push(Box::new(move |tree, theme, _| {
             tree.update_widget(&heading, |label, effects| {
                 let ink = super::super::charts::series_color(theme, channel);
@@ -107,7 +120,7 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             })
             .expect("series label ink");
         }));
-        let code_label = ui::muted(&mut trend, rect(12.0, y + 18.0, 173.0, 18.0), code);
+        let code_label = ui::muted(&mut readout, rect(12.0, 0.0 + 18.0, 173.0, 18.0), code);
         ui.dynamic(code_label, move |model| {
             model
                 .point(CHANNEL_POINTS[channel])
@@ -117,7 +130,7 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 })
                 .unwrap_or_else(|| "Removed point".into())
         });
-        let value = trend.add(rect(12.0, y + 39.0, 173.0, 40.0), Fit::Fill, super::super::signals::Metric::new("", unit, 30.0));
+        let value = readout.add(rect(12.0, 0.0 + 39.0, 173.0, 40.0), Fit::Fill, super::super::signals::Metric::new("", unit, 30.0));
         ui.projections.push(Box::new(move |tree, model| {
             let point = model.point(CHANNEL_POINTS[channel]);
             let text = point
@@ -138,7 +151,7 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             .expect("live channel value");
         }));
         if channel == 0 {
-            let mut badge = pane(&mut trend, rect(157.0, y + 1.0, 22.0, 22.0), Surface::None);
+            let mut badge = pane(&mut readout, rect(157.0, 0.0 + 1.0, 22.0, 22.0), Surface::None);
             badge.add(rect(0.0, 0.0, 22.0, 22.0), Fit::Fill, super::super::signals::PriorityMark::new(2));
             let badge = badge.finish();
             ui.projections.push(Box::new(move |tree, model| {
@@ -153,45 +166,44 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             }));
         }
 
-        let model = shared.lock().expect("telemetry model");
-        let (low, high) = DISPLAY_DOMAINS[channel];
-        let threshold = (channel == 0 || channel == 3)
-            .then(|| model.point(CHANNEL_POINTS[channel]).map(|point| point.high))
-            .flatten();
-        let handle = trend.add(
-            rect(197.0, y, 441.0, 85.0),
-            Fit::Fill,
-            Trend::new(model.telemetry.visible(), channel, model.telemetry.window_seconds, low, high, threshold),
-        );
-        if channel == 0 {
-            axis_chart = Some(handle.clone());
-        }
-        drop(model);
-        ui.projections.push(Box::new(move |tree, model| {
-            tree.update_widget(&handle, |chart, effects| {
-                chart.samples = if model.point(CHANNEL_POINTS[channel]).is_some() { model.telemetry.visible() } else { Vec::new() };
-                chart.window = model.telemetry.window_seconds;
-                chart.threshold = if channel == 0 || channel == 3 {
-                    model.point(CHANNEL_POINTS[channel]).map(|point| point.high)
-                } else {
-                    None
-                };
-                effects.invalidate_paint();
-            })
-            .expect("live trend");
-        }));
+        let readout = readout.finish();
+        let readout_node = trend.tree.resolve_widget(&readout).expect("shared readout column");
+        trend.tree.set_flex(readout_node, FlexParams::fixed(charts::READOUT_WIDTH));
+        let presentation = {
+            let model = shared.lock().expect("telemetry model");
+            charts::presentation(&model, channel, model.telemetry.window_seconds)
+        };
+        let chart = halcyon::core::composition::mount(
+            trend.tree,
+            columns_node,
+            halcyon::core::composition::widget(halcyon::widgets::sparkline::LineChart::new(presentation))
+                .with_flex(FlexParams::flexible(1.0))
+                .capture(),
+        )
+        .expect("stock telemetry chart");
+        halcyon::core::composition::mount(
+            trend.tree,
+            columns_node,
+            halcyon::core::composition::widget(halcyon::widgets::fixed_spacer::FixedSpacer::new(charts::TRAILING_INSET, 0.0))
+                .with_flex(FlexParams::fixed(charts::TRAILING_INSET)),
+        )
+        .expect("telemetry trailing inset");
+        charts::bind(ui, chart, channel, |model| model.telemetry_visible());
     }
 
-    let axis = trend.add(rect(0.0, 488.0, 652.0, 24.0), Fit::Fill, super::super::charts::TimeAxis::new(axis_chart.expect("four shared trend allocations")));
-    ui.projections.push(Box::new(move |tree, model| {
-        tree.update_widget(&axis, |axis, effects| {
-            let end = model.telemetry.samples.back().expect("seeded telemetry").seconds;
-            if axis.set_window(end, model.telemetry.window_seconds) {
-                effects.invalidate_layout();
-            }
-        })
-        .expect("retained chart axis");
-    }));
+    let captions = {
+        let model = shared.lock().expect("axis model");
+        charts::axis_captions(model.telemetry.samples.back().expect("seeded history").seconds, model.telemetry.window_seconds)
+    };
+    let axis = trend.add(
+        rect(0.0, 488.0, 652.0, 24.0),
+        Fit::Fill,
+        halcyon::widgets::sparkline::AxisLabels::new(captions)
+            .expect("local axis captions")
+            .with_span_insets(charts::READOUT_WIDTH, charts::TRAILING_INSET)
+            .expect("shared chart column bounds"),
+    );
+    charts::bind_axis(ui, axis);
 
     trend.finish();
 }

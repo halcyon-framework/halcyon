@@ -5,6 +5,21 @@
 //! tessellate and execute on the GPU. SPEC-HAL-308 remains Draft design context:
 //! its line-only, single-sample and centered-constant-data proposals are not
 //! implemented by this source. The widget has no input, focus or event behavior.
+//! The separate LineChart, LinePresentation and AxisLabels implement adopted
+//! HAL-308A without changing that legacy Sparkline contract.
+//!
+//! Sampled lines and axes compose independently of an application or clock:
+//!
+//! ```
+//! use halcyon::widgets::sparkline::{AxisCaption, AxisLabels, LineChart, LinePresentation, LineSeries, SeriesStyle};
+//! let samples = LineSeries::new(vec![(1000.0, 4.0), (1000.2, 6.0), (1002.0, 5.0)])?;
+//! let presentation = LinePresentation::new(samples, SeriesStyle::default())?;
+//! let chart = LineChart::new(presentation.clone());
+//! let axis = AxisLabels::new(vec![AxisCaption::new(0.0, "Begin"), AxisCaption::new(1.0, "End")])?;
+//! // A CellPainter uses the same presentation.paint(cx, allocated_cell, layer).
+//! # let _ = (chart, axis);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use crate::{
     core::{
@@ -17,6 +32,15 @@ use crate::{
     renderer::path::Path,
     utils::id::WidgetInternalId,
 };
+
+mod axis;
+mod sampled;
+
+#[cfg(test)]
+mod tests;
+
+pub use axis::{AxisCaption, AxisLabels};
+pub use sampled::{LineChart, LinePresentation, LineSeries, SeriesError, SeriesInk, SeriesReference, SeriesStyle};
 
 /// Raw display inputs owned by a [`Sparkline`], without validation.
 ///

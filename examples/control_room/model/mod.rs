@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex},
 };
-pub(super) use telemetry::{CHANNEL_POINTS, DISPLAY_DOMAINS, Sample, Telemetry};
+pub(super) use telemetry::{CHANNEL_POINTS, DISPLAY_DOMAINS, Telemetry};
 
 pub(super) type Shared = Arc<Mutex<Model>>;
 

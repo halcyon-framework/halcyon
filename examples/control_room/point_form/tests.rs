@@ -15,6 +15,187 @@ use halcyon::{
     widgets::text_field::TextField,
 };
 
+#[test]
+fn control_room_series_unrelated_edits_retain_graphs_and_extreme_limits_project() {
+    use crate::{
+        model::{FieldKey, Setting, Value},
+        sheets,
+    };
+    use halcyon::{core::widget::Widget, widgets::sparkline::LineChart};
+
+    let shared = Model::shared(Page::Console);
+    let actions: Actions = Rc::new(|_| {});
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut ui = sheets::mount(&mut tree, root, &shared, &actions);
+    let snapshot = shared.lock().unwrap().clone();
+    ui.project(&mut tree, &snapshot);
+    let mut graph_tree = WidgetTree::new();
+    let graph_root = graph_tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut graph_ui = Ui::default();
+    for channel in 0..4 {
+        let handle = halcyon::core::composition::mount(
+            &mut graph_tree,
+            graph_root,
+            halcyon::core::composition::widget(LineChart::new(crate::charts::presentation(&snapshot, channel, snapshot.telemetry.window_seconds))).capture(),
+        )
+        .unwrap();
+        crate::charts::bind(&mut graph_ui, handle, channel, |model| model.telemetry_visible());
+    }
+    let range = ui.point_form.as_ref().unwrap().prepared.borrow().range(6).unwrap().clone();
+    let range = halcyon::core::composition::mount(
+        &mut graph_tree,
+        graph_root,
+        halcyon::core::composition::widget(halcyon::widgets::linear_gauge::RangeIndicator::new(range)).capture(),
+    )
+    .unwrap();
+    graph_ui.project(&mut graph_tree, &snapshot);
+    let mut ticker = EngineTicker::new(web_time::Instant::now());
+    let mut text = FontManagerTextEngine::new();
+    let mut settle = |tree: &mut WidgetTree| {
+        ticker.begin_frame();
+        halcyon::core::app::build_scene(
+            tree,
+            graph_root,
+            Constraints::tight(Size::new(640.0, 350.0)),
+            &Theme::dark(),
+            &mut text,
+            &halcyon::core::icon::IconRegistry::new(&[]),
+            0,
+            0.0,
+            &mut Default::default(),
+            &mut Default::default(),
+            None,
+            2.0,
+            None,
+            None,
+            false,
+            &mut Vec::new(),
+            None,
+            None,
+            halcyon::core::event::KeyboardAuthorityMode::Navigation,
+        );
+    };
+    settle(&mut graph_tree);
+    let presentations = |tree: &WidgetTree| {
+        tree.iter_nodes()
+            .filter_map(|(id, node)| {
+                node.widget()
+                    .as_any()
+                    .downcast_ref::<LineChart>()
+                    .map(|chart| (id, chart.id(), chart.presentation().clone()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let initial = presentations(&tree);
+    assert_eq!(initial.len(), 68, "four actual telemetry widgets and 64 retained row histories");
+    let builds = ui.point_form.as_ref().unwrap().prepared.borrow().history_builds;
+    let ranges = ui.point_form.as_ref().unwrap().prepared.borrow().range_builds;
+    let samples = shared.lock().unwrap().telemetry.samples.clone();
+    let graph_ids: Vec<_> = graph_tree
+        .iter_nodes()
+        .filter_map(|(id, node)| node.widget().as_any().is::<LineChart>().then_some(id))
+        .collect();
+    let dirty = |tree: &WidgetTree| {
+        graph_ids
+            .iter()
+            .map(|id| {
+                let node = tree.node(*id).unwrap();
+                (node.dirty_layout, node.dirty_paint)
+            })
+            .collect::<Vec<_>>()
+    };
+    let clean = dirty(&graph_tree);
+    assert!(clean.iter().filter(|(_, paint)| !paint).count() >= 4, "ordinary Build settles visible chart paints");
+
+    for step in 0..8 {
+        let snapshot = {
+            let mut model = shared.lock().unwrap();
+            model.set_value(FieldKey("console.bias"), Value::Number(5.0 + f64::from(step))).unwrap();
+            model
+                .edit_inspector_value(PointId(6), InspectorProperty::Setting(Setting::Output), Value::Number(48.0 + f64::from(step)))
+                .unwrap();
+            model.clone()
+        };
+        ui.project(&mut tree, &snapshot);
+        graph_ui.project(&mut graph_tree, &snapshot);
+        assert_eq!(presentations(&tree), initial);
+        assert_eq!(ui.point_form.as_ref().unwrap().prepared.borrow().history_builds, builds);
+        assert_eq!(ui.point_form.as_ref().unwrap().prepared.borrow().range_builds, ranges);
+        assert!(std::sync::Arc::ptr_eq(&samples, &snapshot.telemetry.samples));
+        assert_eq!(dirty(&graph_tree), clean, "unrelated edits do not invalidate graph layout or paint");
+        settle(&mut graph_tree);
+    }
+
+    // The real finite numeric ingress accepts these limits. Presentation padding
+    // must not change their values, overflow, or reject an otherwise valid edit.
+    for (field, raw) in [(PointField::High, "1.7e308"), (PointField::Low, "-1.7e308")] {
+        let key = NumericKey {
+            point:    PointId(6),
+            property: InspectorProperty::Point(field),
+        };
+        let snapshot = {
+            let mut model = shared.lock().unwrap();
+            model.submit_numeric(key, NumericOrigin::PointRow, raw.into()).unwrap();
+            assert_eq!(model.point(PointId(6)).unwrap().number(field), raw.parse::<f64>().unwrap());
+            model.clone()
+        };
+        ui.project(&mut tree, &snapshot);
+        let presentation = ui.point_form.as_ref().unwrap().prepared.borrow().range(6).unwrap().clone();
+        graph_tree
+            .update_widget(&range, |range, effects| {
+                if range.set_presentation(presentation) {
+                    effects.invalidate_paint();
+                }
+            })
+            .unwrap();
+        settle(&mut graph_tree);
+        let cache = ui.point_form.as_ref().unwrap().prepared.borrow();
+        let range = cache.range(6).unwrap();
+        assert_eq!(range.interval(), Some((snapshot.point(PointId(6)).unwrap().number(PointField::Low), 1.7e308)));
+        assert!(range.domain().0.is_finite() && range.domain().1.is_finite());
+        assert_eq!(range.value(), Some(408.0));
+        assert_eq!(cache.history_builds, builds);
+    }
+
+    let snapshot = {
+        let mut model = shared.lock().unwrap();
+        assert!(model.telemetry.tick(0.25));
+        model.data_changed();
+        model.clone()
+    };
+    ui.project(&mut tree, &snapshot);
+    assert_ne!(presentations(&tree), initial);
+    assert_eq!(ui.point_form.as_ref().unwrap().prepared.borrow().history_builds, builds + 64);
+
+    let before = presentations(&tree);
+    let snapshot = {
+        let mut model = shared.lock().unwrap();
+        model.edit_point(PointId(4), PointField::High, crate::model::Edit::Number(90.0)).unwrap();
+        model.apply_points().unwrap();
+        assert!(!model.point(PointId(4)).unwrap().alarm());
+        model.clone()
+    };
+    ui.project(&mut tree, &snapshot);
+    assert_ne!(presentations(&tree), before, "accepted alarm and limit changes update their presentation");
+    assert_eq!(ui.point_form.as_ref().unwrap().prepared.borrow().history_builds, builds + 64);
+    graph_ui.project(&mut graph_tree, &snapshot);
+    settle(&mut graph_tree);
+    assert!(!std::sync::Arc::ptr_eq(&samples, &snapshot.telemetry.samples));
+
+    let before = presentations(&tree);
+    let snapshot = {
+        let mut model = shared.lock().unwrap();
+        model.telemetry.window_seconds = 300.0;
+        model.changed();
+        model.clone()
+    };
+    ui.project(&mut tree, &snapshot);
+    let after = presentations(&tree);
+    assert_eq!(before.iter().zip(&after).filter(|(before, after)| before != after).count(), 4, "window selection changes telemetry only");
+    assert_eq!(ui.point_form.as_ref().unwrap().prepared.borrow().history_builds, builds + 64);
+}
+
 fn inside_row(tree: &WidgetTree, mut node: halcyon::core::widget_tree::NodeId, root: halcyon::core::widget_tree::NodeId) -> bool {
     while let Some(parent) = tree.parent(node) {
         if parent == root {

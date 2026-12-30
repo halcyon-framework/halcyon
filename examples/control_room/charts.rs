@@ -1,101 +1,123 @@
-//! Read-only time-aligned application plots, using bounded real sample history.
+//! Application data, caption formatting and composition for the stock displays.
 
+use super::{
+    model::{CHANNEL_POINTS, DISPLAY_DOMAINS, Model},
+    ui::Ui,
+};
 use halcyon::{
-    core::{
-        layout::{Constraints, LayoutResult},
-        math::{RectF, Size},
-        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::{NodeId, WidgetHandle},
-    },
-    utils::id::WidgetInternalId,
-    widgets::label::{Label, LabelColorRole},
+    core::{layout::Padding, paint::Color, theme::Theme, widget_tree::WidgetHandle},
+    widgets::sparkline::{AxisCaption, AxisLabels, LineChart, LinePresentation, LineSeries, SeriesInk, SeriesReference, SeriesStyle},
 };
 
-use super::model::Sample;
+pub(super) const READOUT_WIDTH: f32 = 197.0;
+pub(super) const TRAILING_INSET: f32 = 14.0;
 
-/// Axis captions follow the chart's resolved allocation, not the header's
-/// independently sized buttons. Ordinary Labels own the active text runs.
-pub(super) struct TimeAxis {
-    id:     WidgetInternalId,
-    chart:  WidgetHandle<Trend>,
-    labels: [Label; 7],
-    bounds: [RectF; 7],
-    count:  usize,
+const CHANNEL_INKS: [(u32, u32); 4] = [(0xe0a526, 0x986700), (0x7fb0c8, 0x276b88), (0x62b077, 0x28733d), (0xa393c7, 0x72519b)];
+
+pub(super) fn series_color(theme: &Theme, channel: usize) -> Color {
+    let (dark, light) = CHANNEL_INKS[channel];
+    Color::from_hex(if theme.is_dark() { dark } else { light })
 }
 
-impl TimeAxis {
-    pub fn new(chart: WidgetHandle<Trend>) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            chart,
-            labels: std::array::from_fn(|_| Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary)),
-            bounds: [RectF::new(0.0, 0.0, 0.0, 0.0); 7],
-            count: 7,
-        }
+fn series_ink(channel: usize) -> SeriesInk {
+    let (dark, light) = CHANNEL_INKS[channel];
+    SeriesInk::Palette {
+        dark:  Color::from_hex(dark),
+        light: Color::from_hex(light),
+    }
+}
+
+pub(super) fn presentation(model: &Model, channel: usize, window: f64) -> LinePresentation {
+    let point = model.point(CHANNEL_POINTS[channel]).filter(|point| point.available);
+    let samples = if point.is_some() { model.telemetry.series[channel].clone() } else { LineSeries::empty() };
+    let end = model.telemetry.samples.back().expect("seeded local time").seconds;
+    let mut style = SeriesStyle {
+        domain: Some((end - window, end)),
+        vertical_extent: Some(DISPLAY_DOMAINS[channel]),
+        width: 1.3,
+        ink: series_ink(channel),
+        surface: true,
+        grid: Some((4, 4)),
+        insets: Padding {
+            left:   0.0,
+            right:  0.0,
+            top:    1.3,
+            bottom: 1.3,
+        },
+        ..SeriesStyle::default()
+    };
+    if matches!(channel, 0 | 3)
+        && let Some(point) = point
+    {
+        style.references.push(SeriesReference {
+            value: point.high,
+            width: 1.0,
+            ink:   SeriesInk::Warning,
+            dash:  Some((4.0, 4.0)),
+        });
     }
 
-    pub fn set_window(&mut self, end: f64, window: f64) -> bool {
-        let count = if window == 300.0 { 6 } else { 7 };
-        let mut changed = self.count != count;
-        self.count = count;
-        for (index, label) in self.labels.iter_mut().enumerate() {
-            let text = if index < count {
-                let seconds = (end - window * (count - 1 - index) as f64 / (count - 1) as f64).max(0.0) as u32;
-                format!("{:02}:{:02}", seconds / 3600, seconds / 60 % 60)
-            } else {
-                String::new()
-            };
-            if label.text != text {
-                label.set_text(text);
-                changed = true;
+    LinePresentation::new(samples, style).expect("validated local series and window")
+}
+
+pub(super) fn bind(ui: &mut Ui, handle: WidgetHandle<LineChart>, channel: usize, visible: fn(&Model) -> bool) {
+    let mut last = None;
+    ui.projections.push(Box::new(move |tree, model| {
+        if !visible(model) {
+            return;
+        }
+
+        let point = model.point(CHANNEL_POINTS[channel]).filter(|point| point.available);
+        let key = (
+            model.telemetry.series[channel].clone(),
+            model.telemetry.window_seconds,
+            matches!(channel, 0 | 3).then(|| point.map(|point| point.high)).flatten(),
+            point.is_some(),
+        );
+        if last.as_ref() == Some(&key) {
+            return;
+        }
+
+        let next = presentation(model, channel, model.telemetry.window_seconds);
+        tree.update_widget(&handle, |chart, effects| {
+            if chart.set_presentation(next) {
+                effects.invalidate_paint();
             }
-        }
-        changed
-    }
+        })
+        .expect("retained stock line chart");
+        last = Some(key);
+    }));
 }
 
-impl WidgetDowncast for TimeAxis {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
+pub(super) fn axis_captions(end: f64, window: f64) -> Vec<AxisCaption> {
+    let count = if window == 300.0 { 6 } else { 7 };
+    (0..count)
+        .map(|index| {
+            let t = index as f64 / (count - 1) as f64;
+            let seconds = (end - window * (1.0 - t)).max(0.0) as u32;
+            AxisCaption::new(t, format!("{:02}:{:02}", seconds / 3600, seconds / 60 % 60))
+        })
+        .collect()
 }
 
-impl Widget for TimeAxis {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-    fn hit_testable(&self) -> bool {
-        false
-    }
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
-        let size = constraints.constrain(Size::new(652.0, 24.0));
-        let chart_node = cx.tree.resolve_widget(&self.chart).expect("current chart identity");
-        let chart = cx.tree.get_rect(chart_node).expect("current preceding chart allocation");
-        self.bounds.fill(RectF::new(0.0, 0.0, 0.0, 0.0));
-        let measured: Vec<_> = self
-            .labels
-            .iter_mut()
-            .take(self.count)
-            .map(|label| label.layout(cx, Constraints::new(0.0, size.width, 0.0, size.height), &[]).size)
-            .collect();
-        let half = measured.iter().map(|size| size.width * 0.5).fold(0.0, f32::max);
-        let right = (size.width - half).max(half);
-        let start = chart.x.clamp(half, right);
-        let end = chart.right().clamp(start, right);
-        for (index, measured) in measured.into_iter().enumerate() {
-            let center = start + (end - start) * index as f32 / (self.count - 1) as f32;
-            self.bounds[index] = RectF::new(center - measured.width * 0.5, (size.height - measured.height) * 0.5, measured.width, measured.height);
+pub(super) fn bind_axis(ui: &mut Ui, handle: WidgetHandle<AxisLabels>) {
+    let mut last = None;
+    ui.projections.push(Box::new(move |tree, model| {
+        let end = model.telemetry.samples.back().expect("seeded local time").seconds;
+        let key = (end, model.telemetry.window_seconds);
+        if last == Some(key) {
+            return;
         }
-        LayoutResult::fit(size)
-    }
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        for (label, bounds) in self.labels.iter().zip(self.bounds).take(self.count) {
-            label.paint(cx, RectF::new(rect.x + bounds.x, rect.y + bounds.y, bounds.width, bounds.height), &[]);
-        }
-    }
+
+        let captions = axis_captions(key.0, key.1);
+        tree.update_widget(&handle, |axis, effects| {
+            if axis.set_captions(captions).expect("ordered local timestamps") {
+                effects.invalidate_layout();
+            }
+        })
+        .expect("retained stock axis captions");
+        last = Some(key);
+    }));
 }
 
 #[cfg(test)]
@@ -109,6 +131,8 @@ mod axis_tests {
     use halcyon::{
         core::{
             app::{EngineTicker, layout_tree},
+            layout::Constraints,
+            math::Size,
             rect_authority::LayoutAuthorityGuard,
             theme::Theme,
             widget_tree::WidgetTree,
@@ -129,9 +153,9 @@ mod axis_tests {
         ui.project(&mut tree, &snapshot);
         let node = tree
             .iter_nodes()
-            .find_map(|(id, node)| node.widget().as_any().is::<TimeAxis>().then_some(id))
+            .find_map(|(id, node)| node.widget().as_any().is::<AxisLabels>().then_some(id))
             .unwrap();
-        let handle = tree.widget_handle::<TimeAxis>(node).unwrap();
+        let handle = tree.widget_handle::<AxisLabels>(node).unwrap();
         let identity = tree.widget_id_for_node(node);
         let mut text = FontManagerTextEngine::new();
         let mut ticker = EngineTicker::new(web_time::Instant::now());
@@ -143,7 +167,7 @@ mod axis_tests {
                     (7200.0, vec!["10:55", "11:15", "11:35", "11:55", "12:15", "12:35", "12:55"]),
                 ] {
                     tree.update_widget(&handle, |axis, effects| {
-                        axis.set_window(46500.0, window);
+                        axis.set_captions(axis_captions(46500.0, window)).unwrap();
                         effects.invalidate_layout();
                     })
                     .unwrap();
@@ -151,8 +175,9 @@ mod axis_tests {
                     let _layout = LayoutAuthorityGuard::enter();
                     layout_tree(&mut tree, root, Constraints::tight(size), &theme, &mut text, None);
                     tree.read_widget(&handle, |axis| {
-                        assert_eq!(axis.labels.iter().take(axis.count).map(|label| label.text.as_str()).collect::<Vec<_>>(), expected);
-                        let bounds = &axis.bounds[..axis.count];
+                        assert_eq!(axis.captions().iter().map(|label| label.text.as_str()).collect::<Vec<_>>(), expected);
+                        let bounds: Vec<_> = axis.label_bounds().iter().flatten().copied().collect();
+                        assert_eq!(bounds.len(), expected.len());
                         let spacing = bounds[1].center().x - bounds[0].center().x;
                         for pair in bounds.windows(2) {
                             assert!(pair[0].right() < pair[1].x, "actual timestamp ink has a distinct slot");
@@ -164,107 +189,5 @@ mod axis_tests {
                 }
             }
         }
-    }
-}
-
-pub(super) fn series_color(theme: &halcyon::core::theme::Theme, channel: usize) -> halcyon::core::paint::Color {
-    halcyon::core::paint::Color::from_hex(if theme.is_dark() {
-        [0xe0a526, 0x7fb0c8, 0x62b077, 0xa393c7][channel]
-    } else {
-        [0x986700, 0x276b88, 0x28733d, 0x72519b][channel]
-    })
-}
-
-pub(super) struct Trend {
-    id:            WidgetInternalId,
-    pub samples:   Vec<Sample>,
-    pub channel:   usize,
-    pub window:    f64,
-    pub low:       f64,
-    pub high:      f64,
-    pub threshold: Option<f64>,
-}
-
-impl Trend {
-    pub fn new(samples: Vec<Sample>, channel: usize, window: f64, low: f64, high: f64, threshold: Option<f64>) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            samples,
-            channel,
-            window,
-            low,
-            high,
-            threshold,
-        }
-    }
-}
-
-impl WidgetDowncast for Trend {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for Trend {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn layout(&mut self, _: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
-        LayoutResult::fit(constraints.constrain(Size::new(440.0, 85.0)))
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        cx.scene.push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
-        for index in 0..=4 {
-            let x = rect.x + rect.width * index as f32 / 4.0;
-            let y = rect.y + rect.height * index as f32 / 4.0;
-            cx.scene
-                .push_rect(RectF::new(x, rect.y, 1.0, rect.height), cx.theme.colors.borders.subtle.with_alpha(0.5), 1, None);
-            cx.scene
-                .push_rect(RectF::new(rect.x, y, rect.width, 1.0), cx.theme.colors.borders.subtle.with_alpha(0.5), 1, None);
-        }
-
-        let low = self.samples.iter().map(|sample| sample.values[self.channel]).fold(self.low, f64::min);
-        let high = self.samples.iter().map(|sample| sample.values[self.channel]).fold(self.high, f64::max);
-        let y = |value: f64| rect.bottom() - 1.3 - (((value - low) / (high - low)).clamp(0.0, 1.0) as f32 * (rect.height - 2.6).max(0.0));
-        if let Some(limit) = self.threshold {
-            let mut x = rect.x;
-            while x < rect.right() {
-                cx.scene
-                    .push_rect(RectF::new(x, y(limit), 4.0_f32.min(rect.right() - x), 1.0), cx.theme.colors.semantic.warning, 2, None);
-                x += 8.0;
-            }
-        }
-
-        let Some(last) = self.samples.last() else { return };
-        let start = last.seconds - self.window;
-        let color = series_color(cx.theme, self.channel);
-        let mut stroke = Vec::new();
-        for pair in self.samples.windows(2).filter(|pair| pair[1].seconds >= start) {
-            let x0 = rect.x + (((pair[0].seconds - start) / self.window).clamp(0.0, 1.0) as f32) * rect.width;
-            let x1 = rect.x + (((pair[1].seconds - start) / self.window).clamp(0.0, 1.0) as f32) * rect.width;
-            let y0 = y(pair[0].values[self.channel]);
-            let y1 = y(pair[1].values[self.channel]);
-            let steps = ((x1 - x0).abs().max((y1 - y0).abs()).ceil() as usize).max(1);
-            for step in 0..=steps {
-                let t = step as f32 / steps as f32;
-                stroke.push(RectF::new(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 1.3, 1.3));
-            }
-        }
-
-        cx.scene.push_rect_mesh(&stroke, color, 3);
-    }
-
-    fn debug_type_name(&self) -> &'static str {
-        "ControlRoomTrend"
     }
 }

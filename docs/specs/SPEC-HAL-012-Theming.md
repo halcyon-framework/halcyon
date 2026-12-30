@@ -3043,3 +3043,9 @@ appearance needs correction. Preserve unrelated public configurations.
 Exercise real retained values and explicit styles, both palettes, scaling,
 clipping and native application use. The audit is an evidence record,
 not a new registry or a replacement for visible corrections.
+
+## Compact range indicator — binding scoped adoption, 2026-12-30
+
+The existing linear gauge family admits a reusable noninteractive RangeIndicator and one shared presentation for cells. Keep all existing gauges and their contracts. Provide typed, independently configurable finite increasing domain, optional interval, optional actual value and marker ink. Refuse invalid domains and reversed or nonfinite intervals before replacement. The highlighted zone is the intersection of the interval and the domain. No visible intersection means no zone. Missing readings have no marker. Keep an actual reading unchanged when clamping its marker to the track. Use the active theme and support a separate explicit marker tone. Do not deduce authority, alarm state, units or commands from a position. The application supplies corresponding readable information.
+
+Use the actual allocation and a single transform for track, interval and marker. Stock track height is ten logical pixels and marker width three. Adapt to smaller allocations, handle nonzero origins and respect the enclosing clip. A real retained widget and the shared cell presenter must coincide for equal inputs. No hit, focus, animation demand or product-specific assumptions. Cover missing, out-of-range and boundary readings, disjoint and partial intervals, validation, narrow space and both palettes.

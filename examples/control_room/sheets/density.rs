@@ -136,9 +136,9 @@ fn grouping(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
     plot.add(rect(10.0, 4.0, 165.0, 36.0), Fit::Fill, super::super::signals::Metric::new("64.3", "bar", 24.0));
     let history = {
         let model = shared.lock().expect("depth plot sample");
-        model.telemetry.window(1800.0)
+        super::super::charts::presentation(&model, 1, 1800.0)
     };
-    plot.add(rect(8.0, 52.0, 169.0, 80.0), Fit::Fill, super::super::charts::Trend::new(history, 1, 1800.0, 62.6, 65.75, None));
+    plot.add(rect(8.0, 52.0, 169.0, 80.0), Fit::Fill, halcyon::widgets::sparkline::LineChart::new(history));
     for y in [46.0, 86.0, 126.0] {
         plot.seam(8.0, y, 169.0, 1.0);
     }

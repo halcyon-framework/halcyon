@@ -92,7 +92,12 @@ Escape or a click outside dismisses it without changing the current sheet.
   three ranges. Independent display domains make each irregular local signal
   readable without changing its operating limits. The four matching point rows
   share those exact timed samples; other rows use independent stable point paths.
-  Range wells show the admitted interval and a current-value marker. The list
+   The public Sparkline-family `LineChart` and immutable `LinePresentation` share
+   vector traces between telemetry, smaller histories and real table cells.
+   Caller-authored `AxisLabels` use the same parent column allocation. Public
+   `RangeIndicator` and `RangePresentation` show the admitted interval and a
+   current-value marker. Unchanged samples share immutable storage; unrelated
+   Bias and Output edits retain chart inputs and do not rebuild histories. The list
   shows real alarm/edited counts and equipment-specific readouts. Low-flow cut-off
   is a Boolean inspector setting.
 - **05 Density and nesting** keeps three comparisons visible together. Select

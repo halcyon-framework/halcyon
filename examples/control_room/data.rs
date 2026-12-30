@@ -262,7 +262,7 @@ pub(super) fn point_table(model: &Shared, actions: &Actions, ui: &mut super::ui:
         prepared: cache.clone(),
     }));
     ui.projections.push(Box::new(move |_, model| {
-        *cache.borrow_mut() = paint::Prepared::new(model);
+        cache.borrow_mut().update(model);
     }));
     list.set_footer_height(0.0);
     list.finalize_config();
