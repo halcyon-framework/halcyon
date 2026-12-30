@@ -95,10 +95,7 @@ pub(super) fn mount(
         } else {
             halcyon::core::theme::ControlValidationState::Neutral
         };
-        let pending = key.is_some_and(|key| {
-            model.inspector.raw.contains_key(&(key.point, key.property))
-                || matches!(key.property,InspectorProperty::Point(field) if model.point(key.point).is_some_and(|point|point.draft.contains_key(&field)))
-        });
+        let pending = key.is_some_and(|key| model.numeric_pending(key));
         tree.update_widget(&feedback, |field, effects| {
             if field.set_feedback(validation, pending) {
                 effects.invalidate_paint();

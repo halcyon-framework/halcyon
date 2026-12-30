@@ -280,7 +280,7 @@ impl DataSource for PointSource {
             } else {
                 halcyon::core::theme::ControlValidationState::Neutral
             },
-            pending:               model.inspector.raw.contains_key(&(key.point, key.property)) || point.draft.contains_key(&field),
+            pending:               model.numeric_pending_for_point(point, property),
             initial_focus:         model.page == super::model::Page::Console && point.id == PointId(11) && field == PointField::Low,
         })
     }

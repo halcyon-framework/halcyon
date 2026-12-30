@@ -200,6 +200,91 @@ fn source() -> (Shared, PointSource, HashMap<PointColumn, ColumnId>) {
 }
 
 #[test]
+fn control_room_numeric_point_table_exact_return_retires_edited_row_and_reprojects_pending() {
+    let (shared, mut source, columns) = source();
+    source.columns = columns.iter().map(|(kind, id)| (*id, *kind)).collect();
+    let row = RowId::from_raw(6);
+    let column = columns[&PointColumn::Setpoint];
+    let key = NumericKey {
+        point:    PointId(6),
+        property: InspectorProperty::Point(PointField::Setpoint),
+    };
+    let initial = source.text_cell_editor(row, column).unwrap();
+    assert_eq!(initial.text, "410.00");
+    assert!(!initial.pending);
+    assert!(source.edit_text_cell(row, column, TextCellEdit::Change("410.006".into())));
+    source.drain_invalidation_events();
+    let changed = source.text_cell_editor(row, column).unwrap();
+    assert_eq!(changed.text, "410.006");
+    assert!(changed.pending);
+
+    {
+        let mut model = shared.lock().unwrap();
+        model.point_filter = crate::model::Filter::Edited;
+        model.data_changed();
+    }
+    source.drain_invalidation_events();
+    assert_eq!(source.row_ids(), [row, RowId::from_raw(7)]);
+    assert!(source.edit_text_cell(row, column, TextCellEdit::Change(initial.text.clone())));
+    assert!(matches!(source.drain_invalidation_events().as_slice(), [DataInvalidationEvent::BaseOrderReplaced]));
+    assert_eq!(source.row_ids(), [RowId::from_raw(7)]);
+    assert!(source.text_cell_editor(row, column).is_none());
+    assert!(!source.edit_text_cell(row, column, TextCellEdit::Submit("411".into())), "a retired role cannot address the new visible occupant");
+    {
+        let mut model = shared.lock().unwrap();
+        assert_eq!(model.selected_point, Some(key.point));
+        assert_eq!(model.pending_points(), 1);
+        assert!(!model.numeric_pending(key));
+        assert_eq!(model.inspector_text(key.point, key.property), initial.text);
+        assert_eq!(model.point(key.point).unwrap().number(PointField::Setpoint), 410.0);
+        model.input_numeric(key, NumericOrigin::Inspector, "410.006".into()).unwrap();
+    }
+    source.drain_invalidation_events();
+    let restored = source.text_cell_editor(row, column).unwrap();
+    assert_eq!(restored.text, "410.006");
+    assert!(restored.pending, "Inspector Redo re-enters Edited with the same full subject");
+
+    assert!(!source.edit_text_cell(row, column, TextCellEdit::Submit("-".into())));
+    source.drain_invalidation_events();
+    assert_eq!(source.text_cell_editor(row, column).unwrap().validation, halcyon::core::theme::ControlValidationState::Error);
+    let revision = shared.lock().unwrap().data_revision;
+    assert!(source.edit_text_cell(row, column, TextCellEdit::Change("-".into())));
+    assert_eq!(shared.lock().unwrap().data_revision, revision);
+    assert!(source.drain_invalidation_events().is_empty());
+    let rejected = source.text_cell_editor(row, column).unwrap();
+    assert_eq!(rejected.text, "-");
+    assert!(rejected.pending);
+    assert_eq!(rejected.validation, halcyon::core::theme::ControlValidationState::Error);
+
+    assert!(source.edit_text_cell(row, column, TextCellEdit::Change(initial.text)));
+    source.drain_invalidation_events();
+    {
+        let mut model = shared.lock().unwrap();
+        model.point_filter = crate::model::Filter::All;
+        model.data_changed();
+    }
+    source.drain_invalidation_events();
+    let accepted = source.text_cell_editor(row, column).unwrap();
+    assert_eq!(accepted.text, "410.00");
+    assert!(!accepted.pending);
+    assert_eq!(accepted.validation, halcyon::core::theme::ControlValidationState::Neutral);
+    let revision = shared.lock().unwrap().data_revision;
+    assert!(source.edit_text_cell(row, column, TextCellEdit::Change(accepted.text)));
+    assert_eq!(shared.lock().unwrap().data_revision, revision);
+    assert!(source.drain_invalidation_events().is_empty());
+
+    assert!(source.edit_text_cell(row, column, TextCellEdit::Submit("420.123".into())));
+    source.drain_invalidation_events();
+    assert!(source.edit_text_cell(row, column, TextCellEdit::Change("420.12".into())));
+    source.drain_invalidation_events();
+    let staged = source.text_cell_editor(row, column).unwrap();
+    assert_eq!(staged.text, "420.12");
+    assert!(staged.pending);
+    assert!(shared.lock().unwrap().numeric_pending(key));
+    assert_eq!(shared.lock().unwrap().point(key.point).unwrap().number(PointField::Setpoint), 420.123);
+}
+
+#[test]
 fn control_room_text_cell_source_keeps_exact_subject_drafts_and_round_tripping_numbers() {
     let (shared, mut source, columns) = source();
     source.columns = columns.iter().map(|(kind, id)| (*id, *kind)).collect();

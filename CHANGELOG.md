@@ -12,6 +12,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.314.2-beta] - 2026-12-30
+
+- Restore Control Room numeric pending state when Undo returns to the exact accepted display. Point cells and Inspector inputs share pending status for raw and staged changes, preserving alternate spellings and the precision of unchanged accepted values.
+
 ## [0.314.1-beta] - 2026-12-30
 
 - Qualify TextField caret-motion geometry before reading aligned text boundaries after Undo, Redo or a silent text projection. Retire stale motion until the ordinary Layout rebuilds, preserving history, selection, notifications and subsequent smooth navigation.

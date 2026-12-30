@@ -1,6 +1,159 @@
 use super::*;
 
 #[test]
+fn control_room_numeric_undo_exact_return_preserves_spelling_and_other_subjects() {
+    use crate::commands::{NumericKey, NumericOrigin};
+
+    for origin in [NumericOrigin::Inspector, NumericOrigin::PointRow] {
+        for field in [PointField::Setpoint, PointField::High] {
+            let mut model = Model::new(Page::Console);
+            let key = NumericKey {
+                point:    PointId(6),
+                property: InspectorProperty::Point(field),
+            };
+            let other = NumericKey {
+                point:    PointId(2),
+                property: InspectorProperty::Point(PointField::Low),
+            };
+            assert!(model.submit_numeric(other, NumericOrigin::PointRow, "-".into()).is_err());
+            let pending = model.pending_points();
+            let initial_draft = model.point(PointId(7)).unwrap().draft.clone();
+            let accepted = model.inspector_text(key.point, key.property);
+            let typed_value = model.point(key.point).unwrap().number(field);
+            let changed = format!("{accepted}6");
+            let revision = model.data_revision;
+            model.input_numeric(key, origin, accepted.clone()).unwrap();
+            assert_eq!(model.data_revision, revision, "an identical initial projection is inert");
+
+            model.input_numeric(key, origin, changed.clone()).unwrap();
+            assert_eq!(model.inspector_text(key.point, key.property), changed);
+            assert!(model.numeric_pending(key));
+            assert_eq!(model.pending_points(), pending + 1);
+            model.point_filter = Filter::Edited;
+            assert!(model.visible_points().contains(&key.point));
+
+            model.input_numeric(key, origin, accepted.clone()).unwrap();
+            assert!(!model.inspector.raw.contains_key(&(key.point, key.property)));
+            assert!(!model.numeric_pending(key));
+            assert_eq!(model.pending_points(), pending);
+            assert!(!model.visible_points().contains(&key.point));
+            assert_eq!(model.point(key.point).unwrap().number(field), typed_value);
+            let revision = model.data_revision;
+            model.input_numeric(key, origin, accepted.clone()).unwrap();
+            assert_eq!(model.data_revision, revision, "an identical Undo echo is inert");
+
+            model.input_numeric(key, origin, changed.clone()).unwrap();
+            assert!(model.numeric_pending(key), "Redo is an ordinary distinct raw change");
+            assert!(model.visible_points().contains(&key.point));
+            let revision = model.data_revision;
+            model.input_numeric(key, origin, changed).unwrap();
+            assert_eq!(model.data_revision, revision, "a repeated raw echo is inert");
+            for raw in [typed_value.to_string(), format!("{accepted}0"), "-".into()] {
+                model.input_numeric(key, origin, raw.clone()).unwrap();
+                assert_eq!(model.inspector_text(key.point, key.property), raw);
+                assert!(model.numeric_pending(key), "alternate spellings and partial input stay raw");
+                assert_eq!(model.point(key.point).unwrap().number(field), typed_value);
+            }
+
+            assert!(model.submit_numeric(key, origin, "bad".into()).is_err());
+            let rejection = model.numeric_error(key).unwrap().to_owned();
+            let revision = (model.revision, model.data_revision);
+            model.input_numeric(key, origin, "bad".into()).unwrap();
+            assert_eq!(model.numeric_error(key), Some(rejection.as_str()), "an unchanged rejected spelling keeps its current rejection");
+            assert!(model.numeric_pending(key));
+            assert_eq!(model.pending_points(), pending + 1);
+            assert_eq!((model.revision, model.data_revision), revision, "an identical rejected raw echo is inert");
+
+            model.input_numeric(key, origin, "different".into()).unwrap();
+            assert!(model.numeric_error(key).is_none(), "a different spelling clears the stale rejection");
+            assert!(model.numeric_pending(key));
+            assert!(model.submit_numeric(key, origin, "bad".into()).is_err());
+            model.input_numeric(key, origin, accepted.clone()).unwrap();
+            assert!(model.numeric_error(key).is_none());
+            assert!(!model.numeric_pending(key));
+            assert_eq!(model.inspector_text(key.point, key.property), accepted);
+            assert_eq!(model.pending_points(), pending);
+            assert_eq!(model.inspector_text(other.point, other.property), "-");
+            assert!(model.numeric_error(other).is_some());
+            assert_eq!(model.point(PointId(7)).unwrap().draft, initial_draft);
+        }
+    }
+}
+
+#[test]
+fn control_room_numeric_undo_to_staged_point_and_setting_keeps_real_pending() {
+    use crate::commands::{NumericKey, NumericOrigin};
+
+    let mut model = Model::new(Page::Console);
+    let point = NumericKey {
+        point:    PointId(6),
+        property: InspectorProperty::Point(PointField::Setpoint),
+    };
+    let setting = NumericKey {
+        point:    PointId(6),
+        property: InspectorProperty::Setting(Setting::Output),
+    };
+    model.submit_numeric(point, NumericOrigin::PointRow, "420.123".into()).unwrap();
+    model.submit_numeric(setting, NumericOrigin::Inspector, "52.567".into()).unwrap();
+    for (key, origin, accepted) in [(point, NumericOrigin::PointRow, "420.12"), (setting, NumericOrigin::Inspector, "52.6")] {
+        assert_eq!(model.inspector_text(key.point, key.property), accepted);
+        assert!(model.numeric_pending(key));
+        model.input_numeric(key, origin, format!("{accepted}7")).unwrap();
+        model.input_numeric(key, origin, accepted.into()).unwrap();
+        assert!(!model.inspector.raw.contains_key(&(key.point, key.property)));
+        assert!(model.numeric_pending(key), "the accepted staged value still differs from committed data");
+        let revision = model.data_revision;
+        model.input_numeric(key, origin, accepted.into()).unwrap();
+        assert_eq!(model.data_revision, revision);
+    }
+
+    model.point_filter = Filter::Edited;
+    assert_eq!(model.visible_points(), [PointId(6), PointId(7)]);
+    assert_eq!(model.pending_points(), 2);
+    assert_eq!(model.apply_points().unwrap(), 2);
+    assert_eq!(model.point(point.point).unwrap().setpoint, 420.123);
+    assert_eq!(model.inspector.value(setting.point, Setting::Output), Value::Number(52.567));
+    assert!(!model.numeric_pending(point));
+    assert!(!model.numeric_pending(setting));
+    assert_eq!(model.pending_points(), 0);
+}
+
+#[test]
+fn control_room_numeric_undo_then_apply_keeps_hidden_accepted_precision() {
+    use crate::commands::{NumericKey, NumericOrigin};
+
+    let mut model = Model::new(Page::Console);
+    let point = NumericKey {
+        point:    PointId(6),
+        property: InspectorProperty::Point(PointField::High),
+    };
+    let setting = NumericKey {
+        point:    PointId(6),
+        property: InspectorProperty::Setting(Setting::Output),
+    };
+    model.submit_numeric(point, NumericOrigin::PointRow, "480.0031".into()).unwrap();
+    model.submit_numeric(setting, NumericOrigin::Inspector, "52.567".into()).unwrap();
+    model.apply_points().unwrap();
+    for (key, origin, accepted) in [(point, NumericOrigin::PointRow, "480.00"), (setting, NumericOrigin::Inspector, "52.6")] {
+        assert_eq!(model.inspector_text(key.point, key.property), accepted);
+        model.input_numeric(key, origin, format!("{accepted}9")).unwrap();
+        model.input_numeric(key, origin, accepted.into()).unwrap();
+        assert!(!model.numeric_pending(key));
+    }
+
+    let revision = (model.revision, model.data_revision, model.point(point.point).unwrap().revision, model.events.len());
+    assert_eq!(model.apply_points().unwrap(), 0);
+    assert_eq!(model.point(point.point).unwrap().high.to_bits(), 480.0031_f64.to_bits());
+    assert_eq!(model.inspector.value(setting.point, Setting::Output), Value::Number(52.567));
+    assert_eq!((model.revision, model.data_revision, model.point(point.point).unwrap().revision, model.events.len()), revision);
+
+    // Explicit submission retains its own authority to stage the displayed number.
+    model.submit_numeric(point, NumericOrigin::PointRow, "480.00".into()).unwrap();
+    assert_eq!(model.point(point.point).unwrap().number(PointField::High), 480.0);
+    assert!(model.numeric_pending(point));
+}
+
+#[test]
 fn control_room_restored_dialog_target_is_independent_of_the_table_point() {
     let mut model = Model::new(Page::Forms);
     let table_target = model.point(PointId(2)).unwrap().setpoint;

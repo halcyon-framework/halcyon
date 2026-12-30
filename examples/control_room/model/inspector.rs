@@ -78,9 +78,13 @@ impl InspectorState {
     pub fn dirty(&self, id: PointId) -> bool {
         self.values
             .iter()
-            .any(|(&(subject, setting), value)| subject == id && *value != self.committed.get(&(id, setting)).cloned().unwrap_or_else(|| setting.initial()))
+            .any(|(&(subject, setting), _)| subject == id && self.setting_pending(id, setting))
             || self.errors.keys().any(|(subject, _)| *subject == id)
             || self.raw.keys().any(|(subject, _)| *subject == id)
+    }
+
+    fn setting_pending(&self, id: PointId, setting: Setting) -> bool {
+        self.value(id, setting) != self.committed.get(&(id, setting)).cloned().unwrap_or_else(|| setting.initial())
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -117,23 +121,39 @@ impl Model {
     }
 
     pub fn inspector_text_for_point(&self, point: &super::Point, property: InspectorProperty) -> String {
-        let id = point.id;
-        if let Some(raw) = self.inspector.raw.get(&(id, property)) {
+        if let Some(raw) = self.inspector.raw.get(&(point.id, property)) {
             return raw.clone();
         }
 
+        self.inspector_accepted_text_for_point(point, property)
+    }
+
+    pub(super) fn inspector_accepted_text_for_point(&self, point: &super::Point, property: InspectorProperty) -> String {
         let value = match property {
             InspectorProperty::Point(PointField::Mode) => return point.mode().into(),
             InspectorProperty::Point(PointField::Setpoint) if !point.has_setpoint() => return "—".into(),
             InspectorProperty::Point(field) => point.number(field),
             InspectorProperty::Setting(setting) => {
-                return match self.inspector.value(id, setting) {
+                return match self.inspector.value(point.id, setting) {
                     Value::Number(number) => numeric_display(number, 1),
                     _ => String::new(),
                 };
             }
         };
+
         numeric_display(value, 2)
+    }
+
+    pub fn numeric_pending(&self, key: super::super::commands::NumericKey) -> bool {
+        self.point(key.point).is_some_and(|point| self.numeric_pending_for_point(point, key.property))
+    }
+
+    pub fn numeric_pending_for_point(&self, point: &super::Point, property: InspectorProperty) -> bool {
+        self.inspector.raw.contains_key(&(point.id, property))
+            || match property {
+                InspectorProperty::Point(field) => point.draft.contains_key(&field),
+                InspectorProperty::Setting(setting) => self.inspector.setting_pending(point.id, setting),
+            }
     }
 
     pub fn edit_inspector_value(&mut self, subject: PointId, property: InspectorProperty, value: Value) -> Result<(), String> {
