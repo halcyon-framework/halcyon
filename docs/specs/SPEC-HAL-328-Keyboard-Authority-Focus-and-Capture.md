@@ -1737,3 +1737,11 @@ mount's ordinary focus reveal. Real Close focus follows the same owner.
 This is visibility-only work under section 4, not selection or another
 scroll authority. Owner-correct invalidation and cue eligibility remain
 under sections 12/15. Source and native qualification remain separate.
+
+## TextField cancellation cause — scoped binding adoption, 2026-12-30
+
+**INV-328-TEXT-CANCEL-CAUSE.** A single-line TextField may distinguish an unsubmitted exit caused by the framework's actual structural Escape from other unsubmitted exits. Expose a typed TextFieldCancelCause with Escape and CaptureLeave. A new set_on_cancel_with_cause callback and existing set_on_cancel configure the same notification slot. The existing setter discards the cause. The last setter wins. Preserve the existing invocation points, ordering and Enter suppression. An admitted direct widget Escape, if delivered, reports Escape exactly where it used to notify cancellation. Neither setter mutates text or adds a command, input target or keyboard owner.
+
+Only the existing structural Escape branch of the keyboard authority transition supplies the explicit cause during that synchronous Capture-leave delivery. The actual Captured owner in the active domain is notified after transition to Navigation. Other releases including explicit RELEASE_CAPTURE commands without a structural Escape, blur, focus traversal, availability and structural retirement are never reported as an Escape. Do not retain a last event, infer cause from the absence of a command, replay a key, run the Screen first, or allow the widget to intercept the transition. No cause leaks to secondary domains, nested lifecycle operations, child editors or another release. Keep all capture, action, coherent emission and callback restrictions in force.
+
+**REQ-328-TEXT-CANCEL-CAUSE.** Cover actual ordinary routed Escape once in an editing session, repeated Escape after release, Tab, pointer, availability, explicit release and scoped hiding, Enter and setter replacement. Demonstrate that drafts can be retained across ordinary exits while just the subject being edited on Escape is canceled. Preserve legacy callbacks and composite editor behavior.

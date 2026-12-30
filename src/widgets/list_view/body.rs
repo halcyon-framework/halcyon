@@ -16,7 +16,7 @@ use crate::{
         math::{Point, RectF, Size, snap_to_physical},
         paint::{LAYER_CONTENT, LAYER_FOCUS},
         widget::{CompositeChoiceOwnerHandle, EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::{NodeId, WidgetKey},
+        widget_tree::NodeId,
     },
     engines::{
         cell_mechanics::{
@@ -37,7 +37,7 @@ use crate::{
     },
 };
 
-use super::core::{ChoiceWindowBasis, ListViewCore, RowId};
+use super::core::{ChoiceWindowBasis, ListViewCore, RowId, resident_widget_key};
 
 #[cfg(test)]
 std::thread_local! {
@@ -513,7 +513,9 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                         core.combo_box_options.contains_key(column_id) && !matches!(&value, ValueState::Ready(value) if !matches!(value, CellValue::String(_)));
                     let date = matches!(&value, ValueState::Ready(CellValue::DateTime(_)))
                         || (!matches!(&value, ValueState::Ready(_)) && core.cms.resident_family(key) == Some(ResidentCellFamily::DateTime));
-                    if !choice && !date {
+                    let text = core.realized_text_editors.contains_key(&(row.node_id, *column_id))
+                        || (!matches!(&value, ValueState::Ready(_)) && core.cms.resident_family(key) == Some(ResidentCellFamily::Text));
+                    if !choice && !date && !text {
                         continue;
                     }
 
@@ -525,7 +527,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
 
                     roles.push(CompositeChoiceRole {
                         key,
-                        widget_key: WidgetKey::U64(((row.node_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((slot_idx as u64 & 0x3FFF) << 2) | 0b10),
+                        widget_key: resident_widget_key(key, slot_idx, text.then_some(ResidentCellFamily::Text).or_else(|| core.cms.resident_family(key))),
                         rect: cell_rect(vi, *x, *width),
                     });
                 }
@@ -751,7 +753,7 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
             let (phase, layout) = counts.get();
             counts.set((phase + 1, layout));
         });
-        if window.is_none() && manifest.as_ref().is_none_or(|manifest| manifest.roles.is_empty()) && !self.core.borrow().cms.has_composite_choice_roles() {
+        if window.is_none() && manifest.is_none() && !self.core.borrow().cms.has_composite_choice_roles() {
             return Vec::new();
         }
 
@@ -765,11 +767,13 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
                     }
                 }
                 ResidentCellCommit::DateTime(value) => core.commit_resident_date(role, value),
+                ResidentCellCommit::Text { mount, edit } => core.pending_text_edits.push_back((role, mount, edit)),
             }
         });
 
         let mut core = self.core.borrow_mut();
         core.sync_data_source();
+        core.deliver_resident_text_edits(mounts);
         let prepared = window.zip(self.choice_window_basis.as_ref()).and_then(|(window, (basis, layout))| {
             if window.visual_y == layout.visual_y || core.choice_window_basis() != Some(*basis) {
                 return None;
@@ -780,7 +784,13 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
             Some((*basis, core.choice_source_revision, window, rows))
         });
 
-        let work = core.collect_composite_choice_work_for_rows(manifest, mounts, on_commit, prepared.as_ref().map(|(_, _, _, rows)| rows.as_slice()));
+        let work = core.collect_composite_choice_work_for_rows(
+            manifest,
+            mounts,
+            on_commit,
+            prepared.as_ref().map(|(_, _, _, rows)| rows.as_slice()),
+            window.map(|window| window.viewport),
+        );
         self.choice_sync_source_revision = Some(core.choice_source_revision);
         self.prepared_choice_rows = prepared;
 

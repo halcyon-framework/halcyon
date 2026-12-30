@@ -333,6 +333,55 @@ pub struct DateTimeCellEditorSpec {
 
 // Explicit Widget construction and owner-qualified resident synchronization.
 
+/// Provider-owned display and feedback for an explicitly offered direct text cell.
+/// The typed cell value remains independent; HAL391 §26 grants no implicit commit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextCellEditorSpec {
+    /// Exact provider spelling, including incomplete or invalid drafts.
+    pub text: String,
+
+    /// Alignment within the ordinary TextField text viewport.
+    pub alignment: crate::core::paragraph::TextAlign,
+
+    /// Optional UTF-8 byte limit. An over-capacity projection is unavailable, not truncated.
+    pub max_len_bytes: Option<usize>,
+
+    /// Ordinary selection policy upon genuine Capture entry.
+    pub select_all_on_capture: bool,
+
+    /// Presentation only; an invalid draft can remain ready and editable.
+    pub validation: crate::core::theme::ControlValidationState,
+
+    /// Independent pending cue, without manufactured focus.
+    pub pending: bool,
+
+    /// One initial visible-mount focus request, consumed by the table lifetime owner.
+    pub initial_focus: bool,
+}
+
+/// Ordered owned requests from one qualified direct text-cell session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextCellEdit {
+    /// Publish this exact raw buffer without interpreting it as a typed value.
+    Change(String),
+
+    /// Explicitly validate and stage this exact buffer.
+    Submit(String),
+
+    /// Explicit Escape cancellation of this subject's raw draft only.
+    Cancel,
+}
+
+/// Local invalidation returned by an optional resident text factory synchronization.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextCellEditorSync {
+    /// Actual text or effective text-layout inputs changed.
+    pub layout: bool,
+
+    /// Actual text, feedback or other visible input changed.
+    pub paint: bool,
+}
+
 /// Explicit editor-construction contract returning [`Widget`] values.
 ///
 /// `cell_key` is `(row_id, ColumnId)` supplied by the consumer, not a global
@@ -344,6 +393,18 @@ pub struct DateTimeCellEditorSpec {
 /// synchronization. Concrete widget recognition and supported-variant/panic
 /// behavior belong to each implementation.
 pub trait CellEditorFactory {
+    /// Optionally constructs one direct TextField for a provider-owned raw draft.
+    /// The callback submits owned requests; construction grants no mount or write rights.
+    fn create_text_editor(&self, _spec: &TextCellEditorSpec, _cell_key: (u64, ColumnId), _on_edit: Box<dyn Fn(TextCellEdit)>) -> Option<Box<dyn Widget>> {
+        None
+    }
+
+    /// Optionally synchronizes the qualified direct text mount without emitting edits.
+    /// Equal text must preserve selection, composition, history and motion state.
+    fn sync_text_editor(&self, _widget: &mut dyn Widget, _spec: &TextCellEditorSpec) -> Option<TextCellEditorSync> {
+        None
+    }
+
     /// Optionally constructs a typed date/time editor and wires its typed commit callback.
     ///
     /// The default returns `None` without constructing a widget. A returned widget

@@ -4,7 +4,7 @@
 
 use std::{
     cell::{Cell as StdCell, Ref},
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
 };
 
@@ -49,6 +49,22 @@ use crate::{
 };
 
 use super::cell_painter::{CellPainter, DefaultCellPainter};
+
+// Text roles retain their full provider address through every preparation path,
+// including a temporarily unresolved observation and a reordered body slot.
+pub(super) fn resident_widget_key(
+    key: CompositeChoiceRoleKey,
+    slot: usize,
+    family: Option<crate::engines::cell_mechanics::ResidentCellFamily>,
+) -> crate::core::widget_tree::WidgetKey {
+    use crate::{core::widget_tree::WidgetKey, engines::cell_mechanics::ResidentCellFamily};
+
+    if family == Some(ResidentCellFamily::Text) {
+        WidgetKey::String(format!("text-cell:{}:{}", key.row_id, key.column_id.raw()))
+    } else {
+        WidgetKey::U64(((key.row_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((slot as u64 & 0x3FFF) << 2) | 0b10)
+    }
+}
 
 // Geometry/configuration stamp for the existing Choice window reuse path;
 // it qualifies this cache's basis, not global provider freshness.
@@ -287,10 +303,13 @@ pub struct ListViewCore<S: DataSource> {
     pub custom_cell_painter: bool,
 
     // Inert projections refreshed together at the existing realization boundary.
-    realized_cell_values:        HashMap<(u64, ColumnId), ValueState<CellValue>>,
-    realized_date_presentations: HashMap<(u64, ColumnId), crate::engines::cell_source::DateTimeCellPresentation>,
-    realized_readonly_dates:     HashSet<(u64, ColumnId)>,
-    realized_row_presentations:  HashMap<u64, ListViewRowPresentation>,
+    realized_cell_values:             HashMap<(u64, ColumnId), ValueState<CellValue>>,
+    realized_date_presentations:      HashMap<(u64, ColumnId), crate::engines::cell_source::DateTimeCellPresentation>,
+    realized_readonly_dates:          HashSet<(u64, ColumnId)>,
+    realized_row_presentations:       HashMap<u64, ListViewRowPresentation>,
+    pub(super) realized_text_editors: HashMap<(u64, ColumnId), crate::engines::cell_source::TextCellEditorSpec>,
+    pub(super) pending_text_edits:    VecDeque<(CompositeChoiceRoleKey, crate::core::widget_tree::WidgetMountToken, crate::engines::cell_source::TextCellEdit)>,
+    text_initial_window_consumed:     bool,
 
     /// Per-column `(label, value)` options for inline string ComboBox editors.
     ///
@@ -394,6 +413,9 @@ impl<S: DataSource> ListViewCore<S> {
             realized_date_presentations: HashMap::new(),
             realized_readonly_dates: HashSet::new(),
             realized_row_presentations: HashMap::new(),
+            realized_text_editors: HashMap::new(),
+            pending_text_edits: VecDeque::new(),
+            text_initial_window_consumed: false,
             combo_box_options: HashMap::new(),
             activation_callback: None,
             focused_row_callback: None,
@@ -1417,10 +1439,9 @@ impl<S: DataSource> ListViewCore<S> {
     /// Refreshes the core's inert projections and CMS cells for the supplied rows.
     ///
     /// Clears the previous value, date-presentation, read-only-date and row-style
-    /// maps, then reads current columns and visible rows. DateTime values receive
-    /// the existing visible/readable/redacted gate before lowering; admitted dates
-    /// may carry prepared presentation and a read-only marker. Other value families
-    /// retain their existing lowering.
+    /// maps, then reads current columns and visible rows. All values receive the
+    /// visible/readable/redacted gate before lowering; admitted dates may carry
+    /// prepared presentation and a read-only marker.
     ///
     /// Stores the actual value state separately from CMS placeholder text. The
     /// caller owns the realization boundary and tree scheduling.
@@ -1431,6 +1452,7 @@ impl<S: DataSource> ListViewCore<S> {
         self.realized_date_presentations.clear();
         self.realized_readonly_dates.clear();
         self.realized_row_presentations.clear();
+        self.realized_text_editors.clear();
 
         let column_ids: Vec<ColumnId> = self.cms.hts().column_layout().body_slots().map(|slot| slot.column_id).collect();
         let mut cells: HashMap<(u64, ColumnId), Option<DataCell>> = HashMap::new();
@@ -1442,20 +1464,25 @@ impl<S: DataSource> ListViewCore<S> {
 
             for column_id in &column_ids {
                 let value = self.adapter.read_cell(row_id, *column_id);
-                // DateTime presentation applies its current visibility/readability
-                // gate before CMS lowering; editor refusal alone is insufficient.
-                let date_policy = matches!(&value, ValueState::Ready(CellValue::DateTime(_))).then(|| self.adapter.capabilities(row_id, *column_id));
-                let value = if let Some(policy) = &date_policy {
-                    if !policy.visible {
-                        ValueState::Missing
-                    } else if !policy.readable || policy.redacted {
-                        ValueState::Denied { reason: None }
-                    } else {
-                        value
-                    }
+
+                // A refused editor must not expose denied source content through
+                // the cached fallback. Apply policy before CMS lowering as well.
+                let text_value = !self.combo_box_options.contains_key(column_id)
+                    && matches!(&value, ValueState::Ready(CellValue::String(_) | CellValue::Int(_) | CellValue::Float(_)));
+                let policy = self.adapter.capabilities(row_id, *column_id);
+                let value = if !policy.visible {
+                    ValueState::Missing
+                } else if !policy.readable || policy.redacted {
+                    ValueState::Denied { reason: None }
                 } else {
                     value
                 };
+
+                if text_value
+                    && let Some(spec) = self.adapter.prepare_observed_text_cell(row_id, *column_id, self.adapter.order_revision(), policy, &value)
+                {
+                    self.realized_text_editors.insert((row.node_id, *column_id), spec);
+                }
 
                 if let ValueState::Ready(CellValue::DateTime(date)) = &value
                     && let Some(presentation) = self
@@ -1464,7 +1491,7 @@ impl<S: DataSource> ListViewCore<S> {
                         .and_then(|spec| spec.presentation)
                 {
                     self.realized_date_presentations.insert((row.node_id, *column_id), presentation);
-                    if date_policy.as_ref().is_some_and(|policy| !policy.editable || !policy.committable) {
+                    if !policy.editable || !policy.committable {
                         self.realized_readonly_dates.insert((row.node_id, *column_id));
                     }
                 }
@@ -1486,14 +1513,24 @@ impl<S: DataSource> ListViewCore<S> {
         mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
         on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
         current_rows: Option<&[VisibleRow]>,
+        viewport: Option<crate::core::math::Size>,
     ) -> Vec<CompositeChoiceWork> {
+        let revision = self.adapter.order_revision();
+        let confirmed_empty =
+            self.row_count() == 0 && matches!(self.adapter.extent(), Extent::Exact(0) | Extent::UpperBound(0) | Extent::Bounded { lower: 0, upper: 0 });
+        let qualified_window = viewport
+            .is_some_and(|viewport| viewport.width.is_finite() && viewport.height.is_finite() && viewport.width > 0.0 && viewport.height > 0.0)
+            && self.cms.hts().try_column_layout().is_some()
+            && self.adapter.source().order_revision() == revision
+            && (!self.adapter.uses_windowed_order() || self.adapter.cached_order_window().is_some() || confirmed_empty)
+            && (current_rows.is_some() || manifest.as_ref().is_some_and(|manifest| manifest.provider_revision == revision));
         if manifest.as_ref().is_none_or(|manifest| manifest.roles.is_empty()) && !self.cms.has_composite_choice_roles() {
             if current_rows.is_none() {
+                self.text_initial_window_consumed |= qualified_window;
                 return Vec::new();
             }
         }
 
-        let revision = self.adapter.order_revision();
         let columns: HashMap<_, _> = self
             .cms
             .hts()
@@ -1526,26 +1563,30 @@ impl<S: DataSource> ListViewCore<S> {
 
             // Current visibility/readability and editable/committable facts qualify a family.
             let capabilities = adapter.capabilities(row, role.column_id);
-            if !(visible_column && capabilities.visible && capabilities.readable) {
+            if !(visible_column && capabilities.visible && capabilities.readable && !capabilities.redacted) {
                 return NonReady(CompositeChoiceReadiness::PolicyDenied);
             }
 
-            match adapter.read_cell(row, role.column_id) {
+            let value = adapter.read_cell(row, role.column_id);
+            match &value {
                 _ if !(capabilities.editable && capabilities.committable) => NonReady(CompositeChoiceReadiness::PolicyDenied),
                 ValueState::Ready(CellValue::String(current_value)) => {
-                    let Some(options) = options.get(&role.column_id) else {
-                        return Retired;
-                    };
-                    Ready(ResidentCellSpec::Choice(ComboBoxCellEditorSpec {
-                        current_value,
-                        options: options.clone(),
-                    }))
+                    if let Some(options) = options.get(&role.column_id) {
+                        Ready(ResidentCellSpec::Choice(ComboBoxCellEditorSpec { current_value: current_value.clone(), options: options.clone() }))
+                    } else if let Some(spec) = adapter.prepare_observed_text_cell(row, role.column_id, revision, capabilities, &value) {
+                        Ready(ResidentCellSpec::Text(spec))
+                    } else {
+                        Retired
+                    }
+                }
+                ValueState::Ready(CellValue::Int(_) | CellValue::Float(_)) if !options.contains_key(&role.column_id) => {
+                    adapter.prepare_observed_text_cell(row, role.column_id, revision, capabilities, &value).map(|spec| Ready(ResidentCellSpec::Text(spec))).unwrap_or(Retired)
                 }
                 ValueState::Ready(CellValue::DateTime(value)) => {
                     if capabilities.redacted {
                         return NonReady(CompositeChoiceReadiness::PolicyDenied);
                     }
-                    match adapter.prepare_date_time_cell(row, role.column_id, value) {
+                    match adapter.prepare_date_time_cell(row, role.column_id, *value) {
                         Some(spec) => Ready(ResidentCellSpec::DateTime(spec)),
                         None => NonReady(CompositeChoiceReadiness::Error),
                     }
@@ -1559,6 +1600,32 @@ impl<S: DataSource> ListViewCore<S> {
         };
 
         let mut prepared = HashMap::new();
+        let initial_window = !self.text_initial_window_consumed && qualified_window;
+        let mut reading_order = Vec::new();
+        let visible_y = self.cms.hts().scroll_offset() as f32;
+        let scroll_x = self.horizontal_scroll_link.as_ref().map_or(0.0, |link| link.get());
+        let initial_geometry = initial_window
+            .then(|| {
+                let hts = self.cms.hts();
+                hts.try_column_layout()
+                    .map(|layout| (layout.pinned_slots().map(|slot| slot.column_id).collect::<HashSet<_>>(), layout.pinned_width()))
+            })
+            .flatten();
+        let initial_visible = |key: CompositeChoiceRoleKey, rect: crate::core::math::RectF| {
+            if rect.width <= 0.0 || rect.height <= 0.0 {
+                return false;
+            }
+            initial_geometry.as_ref().zip(viewport).is_some_and(|((pinned, pinned_width), viewport)| {
+                let (x, left, right) = if pinned.contains(&key.column_id) {
+                    (rect.x, 0.0, pinned_width.min(viewport.width))
+                } else {
+                    (rect.x - scroll_x, *pinned_width, viewport.width)
+                };
+                crate::core::math::RectF::new(x, rect.y, rect.width, rect.height)
+                    .intersection(&crate::core::math::RectF::new(left, visible_y, (right - left).max(0.0), viewport.height))
+                    .is_some()
+            })
+        };
         let identities = if let Some(rows) = current_rows {
             // Cover configured Choice columns and every already known resident
             // family. A new family in an unknown column remains Layout discovery.
@@ -1574,36 +1641,36 @@ impl<S: DataSource> ListViewCore<S> {
                 .column_layout()
                 .body_slots()
                 .enumerate()
-                .filter_map(|(i, slot)| covered.contains(&slot.column_id).then_some((i, slot.column_id)))
+                .filter_map(|(i, slot)| covered.contains(&slot.column_id).then_some((i, slot)))
                 .collect();
 
             // This complete current-window set becomes CMS's desired map in
             // the same operation. Do not materialize an intermediate role Vec.
             let capacity = rows.len().saturating_mul(slots.len());
             let mut roles = HashMap::new();
-            for row in rows {
-                for &(slot, column_id) in &slots {
+            for (row, projection) in rows.iter().zip(self.project_visible_rows(rows)) {
+                for &(slot, geometry) in &slots {
+                    let column_id = geometry.column_id;
                     let key = CompositeChoiceRoleKey {
                         row_id: row.node_id,
                         column_id,
                     };
-                    let admission = read_current(key, true);
+                    let mut admission = read_current(key, true);
+                    if let CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec)) = &mut admission {
+                        let rect = crate::core::math::RectF::new(geometry.x, projection.y_offset, geometry.width, self.collapsed_height_at(projection.row_index));
+                        spec.initial_focus &= initial_visible(key, rect);
+                    }
                     if !matches!(admission, CompositeChoiceAdmission::Retired) {
                         if roles.is_empty() {
                             roles.reserve(capacity);
                             prepared.reserve(capacity);
                         }
 
-                        roles.insert(
-                            key,
-                            CompositeChoiceIdentity {
-                                key,
-                                widget_key: crate::core::widget_tree::WidgetKey::U64(
-                                    ((row.node_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((slot as u64 & 0x3FFF) << 2) | 0b10,
-                                ),
-                            },
-                        );
+                        let family = match &admission { CompositeChoiceAdmission::Ready(spec) => Some(spec.family()), _ => self.cms.resident_family(key) };
+                        let widget_key = resident_widget_key(key, slot, family);
+                        roles.insert(key, CompositeChoiceIdentity { key, widget_key });
                         prepared.insert(key, admission);
+                        reading_order.push(key);
                     }
                 }
             }
@@ -1611,6 +1678,16 @@ impl<S: DataSource> ListViewCore<S> {
             Some((revision, roles))
         } else {
             manifest.map(|manifest| {
+                let realized = manifest.provider_revision == revision;
+                for role in &manifest.roles {
+                    let mut admission = read_current(role.key, realized);
+                    if let CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec)) = &mut admission {
+                        spec.initial_focus &= initial_visible(role.key, role.rect);
+                    }
+                    prepared.insert(role.key, admission);
+                    reading_order.push(role.key);
+                }
+
                 (
                     manifest.provider_revision,
                     manifest
@@ -1630,6 +1707,24 @@ impl<S: DataSource> ListViewCore<S> {
             })
         };
 
+        let initial = initial_window
+            .then(|| {
+                reading_order
+                    .iter()
+                    .find(|key| matches!(prepared.get(key), Some(CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec))) if spec.initial_focus))
+                    .copied()
+            })
+            .flatten();
+        for (key, admission) in &mut prepared {
+            if let CompositeChoiceAdmission::Ready(ResidentCellSpec::Text(spec)) = admission {
+                spec.initial_focus = Some(*key) == initial;
+            }
+        }
+
+        if qualified_window {
+            self.text_initial_window_consumed = true;
+        }
+
         self.cms.collect_composite_choice_identities(
             identities,
             revision,
@@ -1637,6 +1732,30 @@ impl<S: DataSource> ListViewCore<S> {
             |role, realized| prepared.remove(&role).unwrap_or_else(|| read_current(role, realized)),
             on_commit,
         )
+    }
+
+    pub(super) fn deliver_resident_text_edits(&mut self, mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>) {
+        while let Some((role, mount, edit)) = self.pending_text_edits.pop_front() {
+            self.sync_data_source();
+            let current_mount = mounts
+                .get(&role)
+                .is_some_and(|facts| facts.target == crate::engines::cell_mechanics::ResidentCellTarget::Text(mount.clone()));
+            let visible = self
+                .cms
+                .hts()
+                .column_model()
+                .columns()
+                .iter()
+                .any(|column| column.id == role.column_id && column.visible);
+            if !current_mount || !visible || self.combo_box_options.contains_key(&role.column_id) || !self.cms.resident_text_target_current(role, &mount) {
+                continue;
+            }
+
+            // The adapter requalifies current membership, policy, Ready value
+            // and the live offer for every ordered proposal, including refusal.
+            self.adapter.edit_text_cell(RowId::from_raw(role.row_id), role.column_id, edit);
+            self.sync_data_source();
+        }
     }
 
     // Revalidate the exact resident date role against current source/column/value

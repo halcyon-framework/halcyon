@@ -40,7 +40,10 @@ use crate::{
 };
 use web_time::Instant;
 
+mod cell_choice;
+mod cell_value;
 mod resident_date_time;
+mod resident_text;
 mod row_presentation;
 
 const ROW_COUNT: usize = 80;
@@ -69,6 +72,16 @@ struct Provider {
     locator_reply:           Option<(RowId, ValueState<Option<usize>>)>,
     writes:                  Vec<(RowId, ColumnId, CellValue)>,
     events:                  Vec<DataInvalidationEvent>,
+    text_column:             Option<ColumnId>,
+    text_raw:                HashMap<RowId, String>,
+    text_invalid:            std::collections::HashSet<RowId>,
+    text_requests:           Vec<(RowId, ColumnId, crate::engines::cell_source::TextCellEdit)>,
+    text_value:              ValueState<CellValue>,
+    text_policy:             Option<CellCapabilities>,
+    text_offer_reads:        std::cell::Cell<usize>,
+    refuse_text:             bool,
+    text_initial:            bool,
+    text_initial_row:        Option<RowId>,
 }
 
 impl Provider {
@@ -94,6 +107,16 @@ impl Provider {
             locator_reply:           None,
             writes:                  Vec::new(),
             events:                  Vec::new(),
+            text_column: None,
+            text_raw: HashMap::new(),
+            text_invalid: Default::default(),
+            text_requests: Vec::new(),
+            text_value: ValueState::Ready(CellValue::Float(18.25)),
+            text_policy: None,
+            text_offer_reads: std::cell::Cell::new(0),
+            refuse_text: false,
+            text_initial: false,
+            text_initial_row: None,
         }
     }
 }
@@ -149,6 +172,9 @@ impl DataSource for Provider {
 
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         self.read_count.set(self.read_count.get() + 1);
+        if self.text_column == Some(column) {
+            return self.text_value.clone();
+        }
         if let Some((_, _, value)) = self
             .writes
             .iter()
@@ -172,6 +198,11 @@ impl DataSource for Provider {
 
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
         self.policy_count.set(self.policy_count.get() + 1);
+        if self.text_column == Some(column)
+            && let Some(policy) = self.text_policy
+        {
+            return policy;
+        }
         if self.date_column == Some(column)
             && let Some(policy) = self.date_capabilities
         {
@@ -204,6 +235,70 @@ impl DataSource for Provider {
         }
         self.date_presentation_reads.set(self.date_presentation_reads.get() + 1);
         self.date_caption.clone()
+    }
+
+    fn text_cell_editor(&self, row: RowId, column: ColumnId) -> Option<crate::engines::cell_source::TextCellEditorSpec> {
+        if self.text_column != Some(column) {
+            return None;
+        }
+        self.text_offer_reads.set(self.text_offer_reads.get() + 1);
+        Some(crate::engines::cell_source::TextCellEditorSpec {
+            text:                  self.text_raw.get(&row).cloned().unwrap_or_else(|| match &self.text_value {
+                ValueState::Ready(CellValue::Float(value)) => format!("{value:.2}"),
+                ValueState::Ready(CellValue::Int(value)) => value.to_string(),
+                ValueState::Ready(CellValue::String(value)) => value.clone(),
+                _ => unreachable!("the adapter qualifies a ready text-like value first"),
+            }),
+            alignment:             crate::core::paragraph::TextAlign::Right,
+            max_len_bytes:         Some(128),
+            select_all_on_capture: true,
+            validation:            if self.text_invalid.contains(&row) {
+                crate::core::theme::ControlValidationState::Error
+            } else {
+                crate::core::theme::ControlValidationState::Neutral
+            },
+            pending:               self.text_raw.contains_key(&row),
+            initial_focus:         self.text_initial && self.text_initial_row.is_none_or(|target| target == row),
+        })
+    }
+
+    fn edit_text_cell(&mut self, row: RowId, column: ColumnId, edit: crate::engines::cell_source::TextCellEdit) -> bool {
+        use crate::engines::cell_source::TextCellEdit;
+        self.text_requests.push((row, column, edit.clone()));
+        if self.refuse_text {
+            return false;
+        }
+
+        let accepted = match edit {
+            TextCellEdit::Change(raw) => {
+                self.text_raw.insert(row, raw);
+                self.text_invalid.remove(&row);
+                true
+            }
+            TextCellEdit::Submit(raw) => {
+                self.text_raw.insert(row, raw.clone());
+                if let Ok(value) = raw.parse::<f64>()
+                    && value.is_finite()
+                {
+                    self.text_value = ValueState::Ready(CellValue::Float(value));
+                    self.text_invalid.remove(&row);
+                    true
+                } else {
+                    self.text_invalid.insert(row);
+                    false
+                }
+            }
+            TextCellEdit::Cancel => {
+                self.text_raw.remove(&row);
+                self.text_invalid.remove(&row);
+                true
+            }
+        };
+        self.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    vec![row],
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
+        accepted
     }
 
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {

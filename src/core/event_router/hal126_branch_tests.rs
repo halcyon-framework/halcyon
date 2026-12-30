@@ -290,6 +290,11 @@ fn hal126_branch_actual_text_field_keeps_its_partial_document_and_mount() {
         .add_child(f.inner, Box::new(TextField::new().with_text("4e").with_text_align(crate::core::paragraph::TextAlign::Right)), None, 0);
     let owner = f.owner(field);
     let handle = f.tree.widget_handle::<TextField>(field).unwrap();
+    let causes = Rc::new(RefCell::new(Vec::new()));
+    let sink = causes.clone();
+    f.tree
+        .update_widget(&handle, |field, _| field.set_on_cancel_with_cause(move |cause| sink.borrow_mut().push(cause)))
+        .unwrap();
     f.visible.set(true);
     let mut ticker = EngineTicker::new(web_time::Instant::now());
     ticker.begin_frame();
@@ -310,6 +315,7 @@ fn hal126_branch_actual_text_field_keeps_its_partial_document_and_mount() {
     f.router
         .ensure_focus_within_active_scope_with_text_engine(&mut f.tree, &mut f.state, Some(&mut f.text));
     assert_eq!(f.state.focus_manager.focused(), None);
+    assert_eq!(*causes.borrow(), [crate::widgets::text_field::TextFieldCancelCause::CaptureLeave]);
     f.visible.set(true);
     f.state.focus_manager.rebuild_focus_chain(&f.tree, f.root);
     assert!(f.state.focus_manager.focus_chain().contains(&owner));

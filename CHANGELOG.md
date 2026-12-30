@@ -12,6 +12,13 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.312.0-beta] - 2026-12-30
+
+- Add provider-owned text drafts to ListView through optional `TextCellEditorSpec` and ordered `TextCellEdit` requests. Real resident TextFields share bounded realization, current cell qualification and factory ownership with existing cell controls; partial input survives virtualization without implicit submission.
+- Add typed TextField cancellation causes and changed-only validation/pending feedback. Structural Escape is distinct from ordinary Capture leave, preserving drafts and live editor identity without replacing controls.
+- Use one real point ListView on Control Room 01 and 04, with decimal Low, High and Setpoint editors sharing drafts with the Inspector, read-only live values, actual Mode choices and selection checks. Preserve compact ordinary numbers and round-tripping scientific text for finite extreme values.
+- Extend the stock desktop Choice menu to integrated selectors and bind their accepted identity to the provider's unique committed value. Add the reusable stock `ValuePresentation` for aligned, preformatted numeric cell readouts with directional semantic faces; gate prepared content on current read admission.
+
 ## [0.311.0-beta] - 2026-12-30
 
 - Add immutable `LineSeries`, `SeriesStyle` and `LinePresentation`, the retained `LineChart`, and independent `AxisLabels` in the Sparkline family. Share validated scaling, window interpolation and ordinary vector strokes between widgets and real table cells, preserving legacy Sparkline behavior.

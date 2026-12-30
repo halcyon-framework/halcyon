@@ -53,6 +53,7 @@ use crate::{
     },
 };
 
+mod cell_projection;
 mod choice_menu;
 mod choice_presentation;
 pub(crate) mod choice_rows;
@@ -1445,25 +1446,15 @@ impl ComboBox {
     /// Synchronize typed cell options, preserving the existing ordinal-ID/value rules.
     pub(crate) fn composite_sync_options(&mut self, spec: &crate::engines::cell_source::ComboBoxCellEditorSpec) -> bool {
         let equal = self.snapshot.items.len() == spec.options.len()
-            && (self.option_values.is_empty() || self.option_values.len() == self.snapshot.items.len())
-            && self
-                .snapshot
-                .items
-                .iter()
-                .zip(&spec.options)
-                .enumerate()
-                .all(|(index, ((id, label), (next_label, next_value)))| {
-                    let value = self
-                        .option_values
-                        .iter()
-                        .find(|(value_id, _)| value_id == id)
-                        .map(|(_, value)| value.as_str())
-                        .filter(|value| !value.is_empty())
-                        .unwrap_or(label);
-                    *id == OptionId::from_raw(index as u64)
-                        && label == next_label
-                        && value == if next_value.is_empty() { next_label.as_str() } else { next_value.as_str() }
-                });
+            && self.cell_value_projection().is_some_and(|projection| {
+                projection.zip(&spec.options).enumerate().all(|(index, (pair, (next_label, next_value)))| {
+                    pair.is_some_and(|(id, label, value)| {
+                        id == OptionId::from_raw(index as u64)
+                            && label == next_label
+                            && value == if next_value.is_empty() { next_label.as_str() } else { next_value.as_str() }
+                    })
+                })
+            });
 
         if equal {
             return false;

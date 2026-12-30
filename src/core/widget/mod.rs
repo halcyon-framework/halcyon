@@ -1438,7 +1438,7 @@ impl<'a> PaintContext<'a> {
         };
         // Each physical grid segment has one owner, including shared row edges.
         // The selected state precedence also determines intersections deterministically.
-        let mut segments = std::collections::BTreeMap::<[u32; 4], (u8, u8, State)>::new();
+        let mut segments = std::collections::BTreeMap::<[u32; 4], (u8, u8, State, crate::core::theme::ControlValidationState)>::new();
         for (row, column, rect, selected, hovered) in allocations {
             let Some(state) = self.prepared_cell_edge_state(row, column) else {
                 continue;
@@ -1447,7 +1447,12 @@ impl<'a> PaintContext<'a> {
                 continue;
             }
             let state = crate::core::appearance::cell_edge_state(state, selected, hovered);
-            let priority = crate::core::appearance::cell_edge_priority(state);
+            let validation = self.tree.cell_edges.get(&owner).and_then(|edges| edges.get(&(row, column)))
+                .filter(|edge| edge.editor.is_live() && edge.consumer.is_live() && edge.window == facts.window() && edge.domain == facts.interaction_domain())
+                .map_or(crate::core::theme::ControlValidationState::Neutral, |edge| edge.validation);
+            let priority = crate::core::appearance::cell_edge_priority(state).max(
+                if validation != crate::core::theme::ControlValidationState::Neutral { 3 } else { 0 }
+            );
             let sf = self.scale_factor;
             let x0 = crate::core::math::snap_to_physical(rect.x, sf);
             let y0 = crate::core::math::snap_to_physical(rect.y, sf);
@@ -1462,24 +1467,33 @@ impl<'a> PaintContext<'a> {
                 ([1, x0.to_bits(), y0.to_bits(), y1.to_bits()], 1),
                 ([1, x1.to_bits(), y0.to_bits(), y1.to_bits()], 2),
             ] {
-                let entry = segments.entry(key).or_insert((0, priority, state));
+                let entry = segments.entry(key).or_insert((0, priority, state, validation));
                 entry.0 |= side;
                 if priority > entry.1 {
                     entry.1 = priority;
                     entry.2 = state;
+                    entry.3 = validation;
                 }
             }
         }
         let mut segments: Vec<_> = segments.into_iter().collect();
-        segments.sort_by_key(|(key, (_, priority, _))| (*priority, *key));
-        for (key, (sides, priority, state)) in segments {
-            let chrome = self.theme.input_chrome(state).chrome;
+        segments.sort_by_key(|(key, (_, priority, _, _))| (*priority, *key));
+        for (key, (sides, priority, state, validation)) in segments {
+            let mut input = self.theme.input_chrome(state);
+            if state != State::Disabled {
+                self.theme.apply_text_field_feedback(&mut input, state, validation);
+            }
+            let chrome = input.chrome;
             let width = if matches!(state, State::Captured | State::Focused) {
                 (chrome.border_width * self.scale_factor).round().max(1.0) / self.scale_factor
             } else {
                 self.one_px()
             };
-            let color = if state == State::Idle { self.theme.colors.borders.subtle } else { chrome.border_color };
+            let color = if state == State::Idle && validation == crate::core::theme::ControlValidationState::Neutral {
+                self.theme.colors.borders.subtle
+            } else {
+                chrome.border_color
+            };
             let fixed = f32::from_bits(key[1]);
             let start = f32::from_bits(key[2]);
             let end = f32::from_bits(key[3]);
@@ -2317,14 +2331,15 @@ impl EventContextEffects {
 /// whose valid scoped lifetimes and borrow discipline must be upheld by the constructor's
 /// caller. Some methods require a non-null tree rather than treating its absence as optional.
 pub struct EventContext<'a> {
-    tab_strip_reveal:         Option<crate::widgets::tab_bar::TabId>,
-    composite_request:        Option<crate::core::composite_text_edit::CompositeEditRequest>,
-    composite_authority:      Option<crate::core::composite_text_edit::CompositeEditorId>,
-    composite_origin:         Option<crate::core::composite_text_edit::CompositeEditOrigin>,
-    composite_host_capture:   bool,
-    composite_local_position: Option<(f32, f32)>,
-    availability_transition:  bool,
-    availability_owner:       TreeWidgetId,
+    tab_strip_reveal:          Option<crate::widgets::tab_bar::TabId>,
+    composite_request:         Option<crate::core::composite_text_edit::CompositeEditRequest>,
+    composite_authority:       Option<crate::core::composite_text_edit::CompositeEditorId>,
+    composite_origin:          Option<crate::core::composite_text_edit::CompositeEditOrigin>,
+    composite_host_capture:    bool,
+    composite_local_position:  Option<(f32, f32)>,
+    availability_transition:   bool,
+    availability_owner:        TreeWidgetId,
+    structural_capture_escape: bool,
 
     /// Current dispatch widget identity used by the existing helpers.
     /// Mutating this public value does not retarget the original availability owner or grant
@@ -2452,6 +2467,7 @@ impl<'a> EventContext<'a> {
         Self {
             availability_transition: false,
             availability_owner: widget_id,
+            structural_capture_escape: false,
             widget_id,
             tab_strip_reveal: None,
             capture_requested: None,
@@ -2502,6 +2518,16 @@ impl<'a> EventContext<'a> {
     /// itself admit an event or execute an activation.
     pub fn keyboard_activation_key(&self) -> Option<&crate::core::event::KeyEvent> {
         self.keyboard_activation_key.as_ref()
+    }
+
+    // HAL328: an ephemeral fact supplied only to the actual synchronous owner
+    // notification. New child/nested lifecycle contexts start without it.
+    pub(crate) fn set_structural_capture_escape(&mut self) {
+        self.structural_capture_escape = true;
+    }
+
+    pub(crate) fn is_structural_capture_escape(&self) -> bool {
+        self.structural_capture_escape
     }
 
     pub(crate) fn set_keyboard_activation_key(&mut self, key: Option<&crate::core::event::KeyEvent>) {

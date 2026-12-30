@@ -113,19 +113,22 @@ pub(crate) enum CompositeChoiceAdmission {
 pub(crate) enum ResidentCellFamily {
     Choice,
     DateTime,
+    Text,
 }
 
 #[derive(Clone)]
 pub(crate) enum ResidentCellSpec {
     Choice(ComboBoxCellEditorSpec),
     DateTime(crate::engines::cell_source::DateTimeCellEditorSpec),
+    Text(crate::engines::cell_source::TextCellEditorSpec),
 }
 
 impl ResidentCellSpec {
-    fn family(&self) -> ResidentCellFamily {
+    pub(crate) fn family(&self) -> ResidentCellFamily {
         match self {
             Self::Choice(_) => ResidentCellFamily::Choice,
             Self::DateTime(_) => ResidentCellFamily::DateTime,
+            Self::Text(_) => ResidentCellFamily::Text,
         }
     }
 }
@@ -134,13 +137,14 @@ impl ResidentCellSpec {
 pub(crate) enum ResidentCellTarget {
     Choice(CompositeEditorId),
     DateTime(crate::core::widget_tree::WidgetMountToken),
+    Text(crate::core::widget_tree::WidgetMountToken),
 }
 
 impl ResidentCellTarget {
     pub(crate) fn owner(&self) -> TreeWidgetId {
         match self {
             Self::Choice(id) => id.host,
-            Self::DateTime(mount) => mount.owner(),
+            Self::DateTime(mount) | Self::Text(mount) => mount.owner(),
         }
     }
 
@@ -148,13 +152,14 @@ impl ResidentCellTarget {
         match self {
             Self::Choice(_) => ResidentCellFamily::Choice,
             Self::DateTime(_) => ResidentCellFamily::DateTime,
+            Self::Text(_) => ResidentCellFamily::Text,
         }
     }
 
     pub(crate) fn valid(&self, tree: &WidgetTree) -> bool {
         match self {
             Self::Choice(id) => tree.validate_composite_editor(id).is_ok(),
-            Self::DateTime(mount) => mount.is_live() && tree.concrete_mount(mount.owner()).as_ref() == Some(mount),
+            Self::DateTime(mount) | Self::Text(mount) => mount.is_live() && tree.concrete_mount(mount.owner()).as_ref() == Some(mount),
         }
     }
 
@@ -168,6 +173,11 @@ impl ResidentCellTarget {
                         .and_then(|node| tree.node(node))
                         .is_some_and(|node| matches!(node.resident_cell_host, crate::core::widget_tree::ResidentCellHost::DateTime { ready: true }))
             }
+            Self::Text(mount) => {
+                self.valid(tree)
+                    && tree.find_by_id(mount.owner()).and_then(|node| tree.node(node))
+                        .is_some_and(|node| matches!(node.resident_cell_host, crate::core::widget_tree::ResidentCellHost::Text { ready: true }))
+            }
         }
     }
 }
@@ -175,6 +185,10 @@ impl ResidentCellTarget {
 pub(crate) enum ResidentCellCommit {
     Choice(String),
     DateTime(crate::model::date_time::DateTimeSelection),
+    Text {
+        mount: crate::core::widget_tree::WidgetMountToken,
+        edit:  crate::engines::cell_source::TextCellEdit,
+    },
 }
 
 /// Current Phase-2 facts for an exact mount in the data owner's bounded set.
@@ -186,10 +200,11 @@ pub(crate) struct CompositeChoiceMountFacts {
 /// Phase-2 work is consumed immediately after the data-owner borrow ends.
 pub(crate) enum CompositeChoiceWork {
     Mount {
-        role:   CompositeChoiceRoleKey,
-        key:    WidgetKey,
-        widget: Box<dyn Widget>,
-        family: ResidentCellFamily,
+        role:         CompositeChoiceRoleKey,
+        key:          WidgetKey,
+        widget:       Box<dyn Widget>,
+        family:       ResidentCellFamily,
+        text_binding: Option<Rc<RefCell<Option<crate::core::widget_tree::WidgetMountToken>>>>,
     },
     Sync {
         role:    CompositeChoiceRoleKey,
@@ -1303,6 +1318,7 @@ impl CellMechanicsSubstrate {
             } else {
                 let callback = on_commit.clone();
                 let family = spec.family();
+                let mut text_binding = None;
                 let widget = match spec {
                     ResidentCellSpec::Choice(spec) => Some(factory.create_combo_box_editor(
                         &spec,
@@ -1314,6 +1330,17 @@ impl CellMechanicsSubstrate {
                         (role.row_id, role.column_id),
                         Box::new(move |value| callback(role, ResidentCellCommit::DateTime(value))),
                     ),
+                    ResidentCellSpec::Text(spec) => {
+                        let binding = Rc::new(RefCell::new(None));
+                        let current = binding.clone();
+                        text_binding = Some(binding);
+                        factory.create_text_editor(&spec, (role.row_id, role.column_id), Box::new(move |edit| {
+                            let mount = current.borrow().clone();
+                            if let Some(mount) = mount {
+                                callback(role, ResidentCellCommit::Text { mount, edit });
+                            }
+                        }))
+                    }
                 };
                 let Some(widget) = widget else {
                     work.push(CompositeChoiceWork::NonReady {
@@ -1329,6 +1356,7 @@ impl CellMechanicsSubstrate {
                     key: self.composite_choice_desired[&role].widget_key.clone(),
                     widget,
                     family,
+                    text_binding,
                 });
             }
         }
@@ -1446,6 +1474,12 @@ impl CellMechanicsSubstrate {
 
     pub(crate) fn resident_family(&self, key: CompositeChoiceRoleKey) -> Option<ResidentCellFamily> {
         self.always_mounted_combo_box_editors.get(&key).map(|mounted| mounted.target.family())
+    }
+
+    pub(crate) fn resident_text_target_current(&self, key: CompositeChoiceRoleKey, mount: &crate::core::widget_tree::WidgetMountToken) -> bool {
+        self.always_mounted_combo_box_editors.get(&key).is_some_and(|mounted| {
+            mounted.ready && mounted.target == ResidentCellTarget::Text(mount.clone()) && !self.composite_choice_waiting_manifest.contains(&key)
+        })
     }
 
     // Check stored revision/role/readiness/family only; permission and domain admission remain external.

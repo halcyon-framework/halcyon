@@ -1,0 +1,147 @@
+//! Stock, inert numeric readouts for prepared cell content (HAL-012).
+
+use crate::{
+    core::{math::RectF, paint::Color, text_engine::compute_control_text_baseline_y, widget::PaintContext},
+    platform::font_manager::DesktopFont,
+};
+use std::sync::Arc;
+
+/// An application-supplied direction; the presenter does not infer a limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ValueDirection {
+    /// No directional mark.
+    #[default]
+    None,
+
+    /// An upward triangle before the reading.
+    Above,
+
+    /// A downward triangle before the reading.
+    Below,
+}
+
+/// Stock value material, independent of selection and alarm policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ValueTone {
+    /// Ordinary text without a semantic face.
+    #[default]
+    Neutral,
+
+    /// Solid warning face with contrasting dark text.
+    Warning,
+
+    /// Solid error face with contrasting light text.
+    Error,
+}
+
+/// An immutable, preformatted value drawn through the stock table readout path.
+///
+/// The application owns formatting, direction and tone. This presentation owns
+/// right alignment, typography, clipping and stock palette materials. It reads no
+/// provider and has no interaction or scheduling authority. Semantic faces take
+/// precedence over row selection. Use the same presenter for ordinary values.
+///
+/// ```
+/// use halcyon::{
+///     core::{math::RectF, widget::PaintContext},
+///     widgets::list_view::cell_painter::{ValueDirection, ValuePresentation, ValueTone},
+/// };
+///
+/// fn draw_reading(cx: &mut PaintContext, allocation: RectF) {
+///     let reading = ValuePresentation::new("18.7", ValueDirection::Below, ValueTone::Warning);
+///     reading.paint(cx, allocation, false, 13.0, 6.0);
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValuePresentation {
+    text:      Arc<str>,
+    caption:   Arc<str>,
+    direction: ValueDirection,
+    tone:      ValueTone,
+    subdued:   bool,
+}
+
+impl ValuePresentation {
+    /// Copy the exact display text and the separately authored directional cue.
+    pub fn new(text: impl Into<String>, direction: ValueDirection, tone: ValueTone) -> Self {
+        let text: Arc<str> = text.into().into();
+        let caption = match direction {
+            ValueDirection::None => text.clone(),
+            ValueDirection::Above => format!("▲ {text}").into(),
+            ValueDirection::Below => format!("▼ {text}").into(),
+        };
+
+        Self {
+            text,
+            caption,
+            direction,
+            tone,
+            subdued: false,
+        }
+    }
+
+    /// Use the secondary text role for an ordinary unavailable readout.
+    pub fn with_subdued(mut self, subdued: bool) -> Self {
+        self.subdued = subdued;
+        self
+    }
+
+    /// The caller's exact display string, without the directional mark.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The separately authored directional cue.
+    pub fn direction(&self) -> ValueDirection {
+        self.direction
+    }
+
+    /// The stock semantic material.
+    pub fn tone(&self) -> ValueTone {
+        self.tone
+    }
+
+    /// Draw within the allocated cell and its ancestor clip, using the active palette.
+    ///
+    /// Invalid or empty geometry emits nothing. Normal text uses Medium, semantic
+    /// text SemiBold. All values align to the trailing padding in both palettes.
+    pub fn paint(&self, cx: &mut PaintContext, rect: RectF, selected: bool, font_size: f32, padding: f32) {
+        if rect.width <= 0.0
+            || rect.height <= 0.0
+            || ![rect.x, rect.y, rect.right(), rect.bottom(), font_size, padding]
+                .into_iter()
+                .all(f32::is_finite)
+            || font_size <= 0.0
+        {
+            return;
+        }
+
+        let (face, ink) = match self.tone {
+            ValueTone::Warning => (Some(cx.theme.colors.semantic.warning), Color::BLACK),
+            ValueTone::Error => (Some(cx.theme.colors.semantic.error), Color::WHITE),
+            ValueTone::Neutral => (
+                None,
+                if self.subdued {
+                    cx.theme.colors.typography.secondary
+                } else if selected {
+                    cx.theme.colors.list.text_selected
+                } else {
+                    cx.theme.colors.list.text
+                },
+            ),
+        };
+        let font = cx
+            .theme
+            .ui_text(font_size, if face.is_some() { DesktopFont::SemiBold } else { DesktopFont::Medium });
+        let run = font.shape(cx.text_engine, &self.caption);
+        let x = rect.right() - padding.max(0.0).min(rect.width) - run.width;
+        let y = rect.y + compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset) - run.ascent;
+
+        cx.scene.begin_clip(rect, None);
+        if let Some(face) = face {
+            cx.scene.push_rect(rect, face, 2, None);
+        }
+        cx.scene.push_text_with_backgrounds(&run, x, y, ink, Vec::new(), 3, None);
+        cx.scene.end_clip();
+    }
+}

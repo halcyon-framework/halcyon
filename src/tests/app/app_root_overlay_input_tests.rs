@@ -621,6 +621,9 @@ mod dropdown_menu_capture_tests;
 #[path = "date_time_picker_capture_tests.rs"]
 mod date_time_picker_capture_tests;
 
+#[path = "text_field_cancel_cause_tests.rs"]
+mod text_field_cancel_cause_tests;
+
 #[path = "node_flow_action_tests.rs"]
 mod node_flow_action_tests;
 

@@ -15,7 +15,8 @@ fn control_room_retained_lists_are_real_leaf_controls_from_the_shared_offers() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let mut ui = sheets::mount(&mut tree, root, &shared, &actions);
-    ui.project(&mut tree, &shared.lock().unwrap().clone());
+    let snapshot = shared.lock().unwrap().clone();
+    ui.project(&mut tree, &snapshot);
     let lists: Vec<_> = tree
         .iter_nodes()
         .filter(|(_, node)| node.widget().as_any().is::<ChoiceList>() || node.widget().as_any().is::<MenuList>())
@@ -717,7 +718,7 @@ fn control_room_point_selection_refreshes_the_existing_resident_checks() {
         checks.sort_by(|a, b| a.1.total_cmp(&b.1));
         assert!(checks.len() >= 14, "real visible point checks: {checks:?}");
         assert_eq!(checks.iter().filter(|check| check.2).count(), 1);
-        assert!(checks[selected as usize - 1].2);
+        assert!(checks[selected as usize - 1].2, "selected {selected}, actual mounted check positions: {checks:?}");
         let current: Vec<_> = checks.iter().map(|check| check.0).collect();
         if identities.is_empty() {
             identities = current;

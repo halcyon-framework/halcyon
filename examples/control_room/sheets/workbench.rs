@@ -76,7 +76,13 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
 
     {
         let list = super::super::data::point_table(shared, actions, ui);
-        install(pane.tree, pages[1], list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0))).expect("live alarm point table");
+        let table = halcyon::core::composition::mount(
+            pane.tree,
+            pages[1],
+            list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture(),
+        )
+        .expect("live alarm point table");
+        super::super::data::bind_point_table(ui, table);
     }
 
     {

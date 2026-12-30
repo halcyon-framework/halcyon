@@ -8,6 +8,21 @@
 //! HAL383's handoff carries owned committed text and cursor/selection data to a
 //! fresh field, with target shaping validated by the tree's pre-Layout owner.
 //! Neither that value nor the transient paint projection transfers input authority.
+//!
+//! Feedback and explicit cancellation can be projected without replacing a field:
+//! ```
+//! use halcyon::{core::theme::ControlValidationState, widgets::text_field::{TextField, TextFieldCancelCause}};
+//! use std::{cell::RefCell, rc::Rc};
+//! let exits: Rc<RefCell<Vec<TextFieldCancelCause>>> = Rc::new(RefCell::new(Vec::new()));
+//! let sink = exits.clone();
+//! let mut field = TextField::new().with_text("3.")
+//!     .with_feedback(ControlValidationState::Neutral, true);
+//! field.set_on_cancel_with_cause(move |cause| sink.borrow_mut().push(cause));
+//! assert!(field.set_feedback(ControlValidationState::Error, true));
+//! assert!(!field.set_feedback(ControlValidationState::Error, true));
+//! assert_eq!(field.text(), "3.");
+//! assert!(exits.borrow().is_empty());
+//! ```
 
 use crate::core::{
     animation::{Animation, AnimationSample, Easing, TransitionHandle},
@@ -30,7 +45,7 @@ use crate::{
         text_edit_delegate as delegate,
         text_edit_policy::{PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy},
         text_engine::{GlyphRun, TextBinding, TextEngine, compute_control_text_baseline_y},
-        theme::{ControlChromeCategory, ControlChromeState},
+        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
@@ -40,6 +55,21 @@ use crate::{
 use std::cell::Cell;
 
 mod edit_projection;
+mod resident;
+
+#[cfg(test)]
+mod feedback_tests;
+
+/// Cause of an existing single-line cancellation notification (HAL328).
+/// This observation grants no input or rollback authority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextFieldCancelCause {
+    /// The framework's actual structural Escape released this owner's Capture.
+    Escape,
+
+    /// Any other unsubmitted Capture exit, including blur or structural hiding.
+    CaptureLeave,
+}
 
 const PASSWORD_MASK_TEXT: &str = "•";
 
@@ -480,7 +510,10 @@ pub struct TextField {
     on_submit: Option<Box<dyn FnMut(&str)>>,
 
     /// Cancellation notification, not a document rollback operation.
-    on_cancel: Option<Box<dyn FnMut()>>,
+    on_cancel: Option<Box<dyn FnMut(TextFieldCancelCause)>>,
+
+    validation: ControlValidationState,
+    pending:    bool,
 
     /// One-shot Layout request for deferred focus initialization.
     start_captured: bool,
@@ -727,6 +760,10 @@ struct CaretBoundary {
 }
 
 impl TextField {
+    pub(crate) fn cell_feedback(&self) -> ControlValidationState {
+        self.validation
+    }
+
     /// Copies current focus, hover, and read-only facts for the owning cell's visual projection.
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
@@ -898,6 +935,8 @@ impl TextField {
             composite_delegation:     None,
             on_submit:                None,
             on_cancel:                None,
+            validation:               ControlValidationState::Neutral,
+            pending:                  false,
             start_captured:           false,
             input_filter:             None,
             on_change:                None,
@@ -1147,8 +1186,32 @@ impl TextField {
     /// An uncommitted Capture leave calls it; an Enter commit suppresses that leave
     /// notification. A directly delivered Escape can also call it, subject to the
     /// framework's existing Escape routing. Capture only an owned-value emission sink.
-    pub fn set_on_cancel<F: FnMut() + 'static>(&mut self, f: F) {
+    pub fn set_on_cancel<F: FnMut() + 'static>(&mut self, mut f: F) {
+        self.on_cancel = Some(Box::new(move |_| f()));
+    }
+
+    /// Replaces the same cancellation slot while exposing the actual exit cause.
+    /// Enter suppression and ordinary notification ordering remain unchanged.
+    pub fn set_on_cancel_with_cause<F: FnMut(TextFieldCancelCause) + 'static>(&mut self, f: F) {
         self.on_cancel = Some(Box::new(f));
+    }
+
+    /// Projects validation and independent pending feedback without editing or Layout.
+    /// Returns true only when the presentation changes; the caller invalidates Paint.
+    pub fn set_feedback(&mut self, validation: ControlValidationState, pending: bool) -> bool {
+        if self.validation == validation && self.pending == pending {
+            return false;
+        }
+
+        self.validation = validation;
+        self.pending = pending;
+        true
+    }
+
+    /// Configures the same paint-only feedback at construction.
+    pub fn with_feedback(mut self, validation: ControlValidationState, pending: bool) -> Self {
+        self.set_feedback(validation, pending);
+        self
     }
 
     /// Sets whether the next ordinary Layout initializes focus automatically.
@@ -2929,6 +2992,10 @@ impl TextField {
         if pointer_down && self.config.is_enabled {
             style.chrome.fill = t.input_chrome(ControlChromeState::Pressed).chrome.fill;
         }
+        let feedback_shell = !self.embedded && !self.composite_role && self.input_surface_appearance.is_none() && self.config.is_enabled;
+        if feedback_shell {
+            t.apply_text_field_feedback(&mut style, chrome_state, self.validation);
+        }
         let content_color = style.chrome.content_color;
         let editor_recipe = (ordinary_shell && !self.composite_role && self.config.is_enabled && !self.config.is_read_only)
             .then(|| t.text_editor_surface_recipe(&style, chrome_state))
@@ -2949,6 +3016,15 @@ impl TextField {
             } else {
                 paint_input_surface_impl(cx, rect, &style, emphasized, None, false, surface_recipe.as_ref());
             }
+        }
+
+        if feedback_shell && self.pending && rect.width > 2.0 && rect.height > 2.0 {
+            cx.scene.push_rect(
+                RectF::new(rect.x + 1.0, rect.y + 1.0, 3.0_f32.min(rect.width - 2.0), rect.height - 2.0),
+                t.colors.borders.focus,
+                text_layer,
+                None,
+            );
         }
 
         let baseline_offset = t.typography.baseline_offset;
@@ -4948,7 +5024,7 @@ impl Widget for TextField {
                     }
                     KeyCode::Escape => {
                         if let Some(cb) = &mut self.on_cancel {
-                            cb();
+                            cb(TextFieldCancelCause::Escape);
                             cx.invalidate_layout();
                         }
 
@@ -5467,7 +5543,7 @@ impl Widget for TextField {
         // the committed Enter path from an uncommitted editing-session exit.
         if !self.commit_pending {
             if let Some(cb) = &mut self.on_cancel {
-                cb();
+                cb(if cx.is_structural_capture_escape() { TextFieldCancelCause::Escape } else { TextFieldCancelCause::CaptureLeave });
             }
         }
 

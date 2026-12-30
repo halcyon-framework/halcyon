@@ -107,13 +107,6 @@ pub(super) struct Grid {
 }
 
 impl Grid {
-    pub fn column_placements(&mut self, columns: &[(f32, f32)], height: f32) {
-        assert_eq!(self.cells.len(), columns.len());
-        for (cell, &(x, width)) in self.cells.iter_mut().zip(columns) {
-            cell.rect = RectF::new(x, 0.0, width, height);
-        }
-    }
-
     pub fn surface(&mut self, surface: Surface) {
         self.surface = surface;
     }

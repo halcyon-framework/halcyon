@@ -3510,7 +3510,13 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         } else {
             None
         };
-        let structural = action.is_some_and(|action| router.handle_engine_action(tree, action, Some(app.active_input_root_node()), state, text_engine, None));
+        let structural = action.is_some_and(|action| {
+            if action == crate::runtime::actions::ActionId::RELEASE_CAPTURE {
+                router.handle_structural_capture_escape(tree, Some(app.active_input_root_node()), state, text_engine, None)
+            } else {
+                router.handle_engine_action(tree, action, Some(app.active_input_root_node()), state, text_engine, None)
+            }
+        });
         let popover_dismissed = !structural && anchored_popover::escape(tree, router, state, input, text_engine);
         let focused_dismissed = !structural
             && !popover_dismissed
@@ -8163,9 +8169,8 @@ fn dispatch_engine_action(
                 // SPEC-HAL-328 §3.2 / INV-KBD-MODE-4: Escape unconditionally
                 // releases capture. No widget consultation. No veto.
                 if *key_code == crate::core::event::KeyCode::Escape {
-                    event_router.handle_engine_action(
+                    event_router.handle_structural_capture_escape(
                         widget_tree,
-                        crate::runtime::actions::ActionId::RELEASE_CAPTURE,
                         Some(active_root),
                         domain_state,
                         text_engine,

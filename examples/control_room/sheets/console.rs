@@ -228,8 +228,18 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         .with_max_len(Some(4096));
     let sender = actions.clone();
     filter.set_on_change(move |text| sender(Command::PointSearch(text.to_owned())));
-    let form = super::super::point_form::PointForm::mount(&mut table, shared, actions, ui);
-    ui.point_form = Some(form);
+    let parent = table.reserve(rect(0.0, 66.0, 1540.0, 358.0), Fit::Fill);
+    let list = super::super::data::point_table(shared, actions, ui);
+    let handle = halcyon::core::composition::mount(
+        table.tree,
+        parent,
+        halcyon::core::composition::list_view(list)
+            .with_horizontal_scrollbar(true)
+            .with_flex(FlexParams::flexible(1.0))
+            .capture(),
+    )
+    .expect("ordinary virtualized point table");
+    super::super::data::bind_point_table(ui, handle);
     let (controller, sink) = halcyon::model::dropdown_menu::dropdown_menu_handle();
     let mut column_menu = halcyon::widgets::dropdown_menu::DropdownMenu::new(controller, "Columns");
     column_menu.set_actions(

@@ -861,3 +861,21 @@ Realize a bounded per-RowId snapshot once per current realized row at the existi
 ListView's existing full-width base row-background owner resolves the original normal/zebra color, blends toward the active theme typography.secondary for Subdued or the corresponding existing semantic color for Tint (Neutral uses existing secondary tone). Apply the supplied strength with the existing Color::lerp. This is the ordinary base-row fill, not a separate covering overlay; existing selected/hover/focused row-state precedence, strict effective Z, text contrast, dividers, expansion, pinned/scrollable continuity and actual cell-editor chrome are unchanged. No app-specific branch in ListView, no separately painted faux row or altered default for None.
 
 Task Planner alone sets the following initial review policy, using its already existing actual date/status classification: Completed -> Subdued strength 0.08; otherwise Overdue -> Error 0.05; Today -> Warning 0.035; Tomorrow -> Warning 0.02; other dates -> None. Completed supersedes urgency. Preserve the existing subdued completed text and read-only DUE caption, natural row height, checked state, and semantic colors of actual controls. Use both existing identical local-source application deltas. These numerical choices are Primary's initial visual review candidate, not a fixed global theme rule. No new urgency dates or model semantics, no wall-clock polling in a widget. Prove actual Light/Dark perceptible but restrained appearance, completion/reopening/date change and existing sorting/filtering, ordinary selected/hover cues, paint-only/unchanged invalidation and current row identities under virtualization; default None exactly preserves existing other ListViews.
+
+## Provider-owned text drafts in ListView — binding scoped adoption, 2026-12-30
+
+The DataSource contract admits two narrow, defaulted methods for HAL-391 §26. Other providers keep their existing behavior.
+
+```rust
+fn text_cell_editor(&self, _row: RowId, _column: ColumnId) -> Option<TextCellEditorSpec> {
+    None
+}
+
+fn edit_text_cell(&mut self, _row: RowId, _column: ColumnId, _edit: TextCellEdit) -> bool {
+    false
+}
+```
+
+Expose these ordinary public data types through the existing tabular data adapter module. TextCellEditorSpec describes owned display text, horizontal alignment, the optional TextField maximum byte length, select-all-on-capture, ControlValidationState, an independent pending flag and optional initial focus as specified in HAL-391 §26. It carries no widget, handle, callback, identity override or product identifier. TextCellEdit is an exhaustive owned request with Change(String), Submit(String) and Cancel. Change and Submit contain the exact editor string. Cancel carries no derived value. The boolean reports acceptance of that request by the source. It does not imply publication, another mutation, or automatic normalization. Retain the source's own current draft after refusal. A provider that accepts drafts must expose its updated text and deliver ordinary invalidation. An unchanged echo is inert. Realization reads each current display offer once for its identity and uses it to prepare the existing current-window roles and the fallback. Qualifying actual delivery is a separate authority check. Paint must never call back into a provider. An implementation may explicitly project the previous accepted spelling or a failed proposal and its validation state.
+
+Draft input is not a typed CellValue write. The typed read remains the source's effective value for normal readers, sorting and filtering. Only the provider interprets a proposal or accepts it as data. These draft requests use the concrete active session as the existing UI editing identity. Source-owned raw buffers outlive that interaction independently. The provider retains transactional authority under §7. No draft can be implicitly committed or canceled by navigation. The adapter qualifies current membership, current revision, family, ready value and all applicable capabilities before asking for the editor spec or delivering a proposal. Keeping a draft confers no right to publish its content in a hidden, denied, redacted, removed or unready cell. Preserve the existing mutation and invalidation vocabulary for all other paths.

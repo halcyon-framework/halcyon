@@ -108,16 +108,16 @@ pub(super) fn choice_policy() -> halcyon::core::popup::PopupInteractionPolicy {
 
 #[derive(Default)]
 pub(super) struct Ui {
-    pub projections:          Vec<Projection>,
-    presentations:            Vec<Box<dyn FnMut(&mut WidgetTree)>>,
-    pub menus:                Vec<(halcyon::model::dropdown_menu::SelectionSink, Vec<Command>)>,
-    pub point_form:           Option<super::point_form::PointForm>,
-    pub normal_numeric_leave: bool,
-    pub column_menu:          Option<WidgetHandle<halcyon::widgets::dropdown_menu::DropdownMenu>>,
-    pub columns:              Vec<(halcyon::widgets::tabular_view::column::ColumnId, String)>,
-    pub choices:              Vec<ChoiceProjection>,
-    pub choice_selections:    Vec<ChoiceSelectionProjection>,
-    pub theme:                Vec<ThemeProjection>,
+    pub projections:         Vec<Projection>,
+    presentations:           Vec<Box<dyn FnMut(&mut WidgetTree)>>,
+    pub menus:               Vec<(halcyon::model::dropdown_menu::SelectionSink, Vec<Command>)>,
+    pub point_table:         Option<std::rc::Rc<halcyon::core::composition::ListViewMount<super::data::PointSource>>>,
+    pub point_presentations: Option<std::rc::Rc<std::cell::RefCell<super::data::paint::Prepared>>>,
+    pub column_menu:         Option<WidgetHandle<halcyon::widgets::dropdown_menu::DropdownMenu>>,
+    pub columns:             Vec<(halcyon::widgets::tabular_view::column::ColumnId, String)>,
+    pub choices:             Vec<ChoiceProjection>,
+    pub choice_selections:   Vec<ChoiceSelectionProjection>,
+    pub theme:               Vec<ThemeProjection>,
 }
 
 impl Ui {
@@ -188,18 +188,10 @@ impl Ui {
             project(tree, model);
         }
 
-        if let Some(form) = self.point_form.as_mut() {
-            form.project(tree, model);
-        }
     }
 
     pub fn choice_requests(&self, tree: &WidgetTree, model: &Model) -> Vec<ChoiceRequest> {
-        let mut requests: Vec<_> = self.choices.iter().filter_map(|project| project(tree, model)).collect();
-        if let Some(form) = &self.point_form {
-            requests.extend(form.choice_requests(tree, model));
-        }
-
-        requests
+        self.choices.iter().filter_map(|project| project(tree, model)).collect()
     }
 
     pub fn choice_selection_requests(&self, tree: &WidgetTree, model: &Model) -> Vec<(WidgetHandle<ComboBox>, OptionId)> {
@@ -211,9 +203,6 @@ impl Ui {
             project(tree, theme, model);
         }
 
-        if let Some(form) = self.point_form.as_mut() {
-            form.project_theme(tree, theme, model);
-        }
     }
 
     pub fn take_menu_commands(&mut self) -> Vec<Command> {

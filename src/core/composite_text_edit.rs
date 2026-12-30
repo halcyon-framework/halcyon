@@ -376,7 +376,11 @@ impl CompositeEditorOwnerContext<'_> {
                 return CompositeEditReply::failure_for(id, error);
             }
 
-            let input_changed = match crate::widgets::composite_edit_host::finish_combo_sync(self.tree.node_mut(host).unwrap().widget.as_mut()) {
+            let input_changed = match crate::widgets::composite_edit_host::finish_combo_sync(
+                self.tree.node_mut(host).unwrap().widget.as_mut(),
+                &spec.current_value,
+                &reply,
+            ) {
                 Ok(changed) => changed,
                 Err(error) => return CompositeEditReply::failure_for(id, error),
             };
@@ -999,7 +1003,9 @@ impl WidgetTree {
             return true;
         };
 
-        if let crate::core::widget_tree::ResidentCellHost::DateTime { ready } = host.resident_cell_host {
+        if let crate::core::widget_tree::ResidentCellHost::DateTime { ready } | crate::core::widget_tree::ResidentCellHost::Text { ready } =
+            host.resident_cell_host
+        {
             return ready;
         }
 
@@ -1205,6 +1211,7 @@ impl WidgetTree {
                                 .as_any()
                                 .downcast_ref::<crate::widgets::DateTimePicker>()
                                 .is_some_and(|picker| picker.window_popup_open()),
+                            ResidentCellTarget::Text(_) => false,
                         };
 
                     Some((role, CompositeChoiceMountFacts { target, pinned }))
@@ -1227,7 +1234,12 @@ impl WidgetTree {
                 }
 
                 let settlement = match work {
-                    Work::Mount { role, key, widget, family } => {
+                    Work::Mount { role, key, mut widget, family, text_binding } => {
+                        if family == ResidentCellFamily::Text && domain.focus_manager.focused().is_some()
+                            && let Some(field) = widget.as_any_mut().downcast_mut::<crate::widgets::text_field::TextField>()
+                        {
+                            field.set_start_captured(false);
+                        }
                         let node = self.add_child(owner_node, widget, Some(key), 0);
                         let host = self.node(node).unwrap().id;
 
@@ -1246,6 +1258,12 @@ impl WidgetTree {
                                 self.concrete_mount(host).map(ResidentCellTarget::DateTime).ok_or(CompositeEditOutcome::Stale)
                             }
                             ResidentCellFamily::DateTime => Err(CompositeEditOutcome::Unavailable),
+                            ResidentCellFamily::Text
+                                if qualification.is_ok() && self.node(node).is_some_and(|node| node.widget.as_any().is::<crate::widgets::text_field::TextField>()) =>
+                            {
+                                self.concrete_mount(host).map(ResidentCellTarget::Text).ok_or(CompositeEditOutcome::Stale)
+                            }
+                            ResidentCellFamily::Text => Err(CompositeEditOutcome::Unavailable),
                         };
 
                         match target {
@@ -1253,7 +1271,12 @@ impl WidgetTree {
                                 self.node_mut(node).unwrap().resident_cell_host = match family {
                                     ResidentCellFamily::Choice => ResidentCellHost::Choice,
                                     ResidentCellFamily::DateTime => ResidentCellHost::DateTime { ready: true },
+                                    ResidentCellFamily::Text => ResidentCellHost::Text { ready: true },
                                 };
+
+                                if let (Some(binding), ResidentCellTarget::Text(mount)) = (text_binding, &target) {
+                                    *binding.borrow_mut() = Some(mount.clone());
+                                }
 
                                 Settlement::Mounted {
                                     role,
@@ -1317,7 +1340,7 @@ impl WidgetTree {
                                     // leaves the mount unavailable. Keep factory errors distinct.
                                     match reply {
                                         Some(Ok(changed)) => {
-                                            self.set_resident_date_ready(&target, true, router, domain, text_engine);
+                                            self.set_resident_direct_ready(&target, true, router, domain, text_engine);
                                             if changed {
                                                 self.mark_paint_dirty(node);
                                             }
@@ -1328,7 +1351,7 @@ impl WidgetTree {
                                             }
                                         }
                                         other => {
-                                            self.set_resident_date_ready(&target, false, router, domain, text_engine);
+                                            self.set_resident_direct_ready(&target, false, router, domain, text_engine);
 
                                             Settlement::NonReady {
                                                 role,
@@ -1339,6 +1362,26 @@ impl WidgetTree {
                                                 },
                                             }
                                         }
+                                    }
+                                }
+                                (ResidentCellTarget::Text(_), ResidentCellSpec::Text(spec)) => {
+                                    let node = self.find_by_id(target.owner()).unwrap();
+                                    let qualified = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id).is_ok();
+                                    let reply = qualified.then(|| factory.sync_text_editor(self.node_mut(node).unwrap().widget.as_mut(), &spec)).flatten();
+                                    if let Some(changed) = reply {
+                                        self.set_resident_direct_ready(&target, true, router, domain, text_engine);
+                                        if changed.layout {
+                                            self.mark_layout_dirty(node);
+                                        }
+
+                                        if changed.paint {
+                                            self.mark_paint_dirty(node);
+                                        }
+
+                                        Settlement::Synced { role, outcome: if changed.layout || changed.paint { CompositeEditOutcome::Applied } else { CompositeEditOutcome::Unchanged } }
+                                    } else {
+                                        self.set_resident_direct_ready(&target, false, router, domain, text_engine);
+                                        Settlement::NonReady { role, reason: crate::engines::cell_mechanics::CompositeChoiceReadiness::Unavailable }
                                     }
                                 }
                                 _ => Settlement::Rejected {
@@ -1371,7 +1414,7 @@ impl WidgetTree {
                                 ResidentCellTarget::Choice(id) => {
                                     let _ = self.set_composite_editor_ready(id, false);
                                 }
-                                ResidentCellTarget::DateTime(_) => self.set_resident_date_ready(&target, false, router, domain, text_engine),
+                                ResidentCellTarget::DateTime(_) | ResidentCellTarget::Text(_) => self.set_resident_direct_ready(&target, false, router, domain, text_engine),
                             }
                         }
 
@@ -1392,7 +1435,7 @@ impl WidgetTree {
         }
     }
 
-    fn set_resident_date_ready(
+    fn set_resident_direct_ready(
         &mut self,
         target: &crate::engines::cell_mechanics::ResidentCellTarget,
         ready: bool,
@@ -1402,7 +1445,7 @@ impl WidgetTree {
     ) {
         use crate::core::widget_tree::ResidentCellHost;
 
-        // Only a current DateTime mount with changed readiness can proceed.
+        // Only a current direct resident mount with changed readiness can proceed.
         if !target.valid(self) {
             return;
         }
@@ -1412,7 +1455,12 @@ impl WidgetTree {
         };
 
         let current = self.node(node).unwrap().resident_cell_host;
-        if !matches!(current, ResidentCellHost::DateTime { .. }) || current == (ResidentCellHost::DateTime { ready }) {
+        let next = match current {
+            ResidentCellHost::DateTime { .. } => ResidentCellHost::DateTime { ready },
+            ResidentCellHost::Text { .. } => ResidentCellHost::Text { ready },
+            _ => return,
+        };
+        if current == next {
             return;
         }
 
@@ -1444,7 +1492,7 @@ impl WidgetTree {
         }
 
         let widget = self.node_mut(node).unwrap();
-        widget.resident_cell_host = ResidentCellHost::DateTime { ready };
+        widget.resident_cell_host = next;
 
         if !ready && let Some(picker) = widget.widget.as_any_mut().downcast_mut::<crate::widgets::DateTimePicker>() {
             picker.retire_cell_popup_input();

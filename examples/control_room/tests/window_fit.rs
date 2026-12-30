@@ -578,15 +578,7 @@ fn control_room_window_fit_structural_hide_keeps_the_actual_numeric_draft() {
     );
     assert_eq!(state.focus_manager.focused(), None);
     assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
-    assert_eq!(observed.borrow().len(), 1);
-    {
-        let commands = observed.borrow();
-        let Command::NumericLeave(subject, origin, owner) = &commands[0] else {
-            panic!("the existing cancellation notification")
-        };
-        assert_eq!((*subject, *origin), (key, commands::NumericOrigin::Inspector));
-        assert!(numeric::leave_preserves_draft(&tree, owner));
-    }
+    assert!(observed.borrow().is_empty(), "structural hiding leaves the provider's raw draft intact without an Escape request");
     assert_eq!(tree.read_widget(&handle, |field| field.text().to_owned()).unwrap(), "3.");
     shared.lock().unwrap().edit_text(model::FieldKey("inspector.filter"), String::new()).unwrap();
     let snapshot = shared.lock().unwrap().clone();
@@ -594,7 +586,6 @@ fn control_room_window_fit_structural_hide_keeps_the_actual_numeric_draft() {
     let mut focus = halcyon::core::event::FocusManager::new();
     focus.rebuild_focus_chain(&tree, root);
     assert!(focus.focus_chain().contains(&identity));
-    assert!(!numeric::leave_preserves_draft(&tree, &handle), "visible Escape keeps its original cancellation meaning");
     assert_eq!(tree.widget_id_for_node(field), Some(identity));
     assert_eq!(tree.read_widget(&handle, |field| field.text().to_owned()).unwrap(), "3.");
 }

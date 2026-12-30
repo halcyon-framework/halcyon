@@ -361,6 +361,9 @@ pub(crate) enum ResidentCellHost {
     DateTime {
         ready: bool,
     },
+    Text {
+        ready: bool,
+    },
 }
 
 // A direct auxiliary child's projection of its installed SplitPane. The
@@ -1243,6 +1246,9 @@ impl WidgetTree {
                                 window: facts.window(),
                                 domain: facts.interaction_domain(),
                                 state,
+                                validation: self.node(editor).unwrap().widget.as_any()
+                                    .downcast_ref::<crate::widgets::text_field::TextField>()
+                                    .map_or(crate::core::theme::ControlValidationState::Neutral, |field| field.cell_feedback()),
                             },
                         );
                     }

@@ -18,6 +18,9 @@ use crate::{
     },
 };
 
+mod value;
+pub use value::{ValueDirection, ValuePresentation, ValueTone};
+
 // Display conversion used only by this painter's missing-run fallback.
 // Realization-time content mappings remain with their existing owners.
 pub(crate) fn cell_value_text(value: &ValueState<CellValue>) -> String {

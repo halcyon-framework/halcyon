@@ -27,6 +27,12 @@ Forms share measured caption columns with a 10px gap. Additional window width
 belongs to their editor regions; choices, numeric units and joined fields keep
 the same outer edges. Inspector columns remain stable while filtering or folding.
 
+Both point tables use the stock numeric `ValuePresentation`: flow and temperature
+keep one decimal, ordinary pressure keeps two, and unavailable readings show a dash.
+Committed limit excursions have a solid warning face and an up/down triangle;
+acknowledgment keeps the condition visible. Mode popups use the same desktop menu
+as standalone selectors, with the accepted row independent of the hovered choice.
+
 **Ctrl+Shift+1–5** also choose a sheet. Bare digits always remain ordinary input.
 These Normal bindings avoid the framework's Ctrl+Alt proximity-scroll gesture.
 The title and palette actions
@@ -75,15 +81,16 @@ Escape or a click outside dismisses it without changing the current sheet.
   comparison. These retained fields preserve partial input across palette
   changes. Loop Apply/Revert and plan Save plan/Cancel validate, commit or
   restore their own group. Read-only tabular projections share the same limits.
-- **04 Complex composition** uses ordinary retained TextFields for Low, High
-  and applicable Setpoint in an aligned point form, with real selection checks,
-  Mode choices and one ordinary row ScrollArea. Its Columns menu shares the
-  heading and row measurements; Tag always remains visible. The inspector's
+- **04 Complex composition** uses the same virtualized ListView point table as 01.
+  Its viewport and overscan realize ordinary TextFields for Low, High and applicable
+  Setpoint alongside real selection checks and integrated Mode choices. Active
+  editors use the table's normal residency pins. Columns controls the actual
+  table columns; selection and Tag stay pinned and visible. The inspector's
   ordinary fields, choices and output slider bind the same point properties.
   Raw numeric input, including a partial number, survives palette changes,
   ticks, filtering, column changes and selection. Enter validates and stages
   it once. Escape restores that field's staged value; merely leaving the
-  field keeps its draft. Apply validates all retained input, including hidden
+  field keeps its draft. Apply validates all provider-owned input, including hidden
   rows, before committing anything. Invalid input refuses Apply and remains
   available to correct. Revert deliberately drops all drafts. Apply/Revert
   settle local drafts; Add, Duplicate, Remove and filtering affect the actual

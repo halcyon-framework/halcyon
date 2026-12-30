@@ -1,4 +1,4 @@
-//! Standalone choice-menu allocation, publication and paint on one row basis.
+//! Desktop choice-menu allocation, publication and paint on one row basis.
 
 use super::*;
 
@@ -18,9 +18,7 @@ impl ComboBox {
     }
 
     pub(super) fn prepare_menu_layout(&mut self, cx: &mut LayoutContext, padding: f32) {
-        let desktop = self.permits_desktop_menu()
-            && cx.theme.desktop_menu()
-            && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
+        let desktop = self.permits_desktop_menu() && cx.theme.desktop_menu();
         if self.desktop_menu_layout != desktop {
             self.popup_rows.set(None);
         }

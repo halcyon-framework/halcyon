@@ -47,7 +47,9 @@ impl Tone {
     }
 }
 
-fn input(fill: Color, edge: Color) -> InputSurfaceAppearance {
+pub(super) fn transparent_input() -> InputSurfaceAppearance {
+    let fill = Color::TRANSPARENT;
+    let edge = Color::TRANSPARENT;
     let gradient = SurfaceGradient::new(GradientDef {
         kind:  GradientKind::Linear,
         stops: vec![ColorStop { offset: 0.0, color: fill }, ColorStop { offset: 1.0, color: fill }],
@@ -57,10 +59,6 @@ fn input(fill: Color, edge: Color) -> InputSurfaceAppearance {
     .expect("finite flat sample surface");
 
     InputSurfaceAppearance::try_new(gradient, edge, fill, edge, fill, edge, 2.0).expect("Theme-owned sample colors")
-}
-
-pub(super) fn transparent_input() -> InputSurfaceAppearance {
-    input(Color::TRANSPARENT, Color::TRANSPARENT)
 }
 
 /// Prefix, editor and unit share a shell. Only the editor gives up width under
@@ -126,32 +124,20 @@ impl Widget for UnitParts {
 }
 
 pub(super) fn field_tone(ui: &mut Ui, handle: WidgetHandle<TextField>, tone: impl Fn(&Model) -> Option<Tone> + 'static) {
-    let mut previous = None;
-    ui.theme.push(Box::new(move |tree, theme, model| {
+    ui.projections.push(Box::new(move |tree, model| {
         let tone = tone(model);
-        let edge = tone.map(|tone| tone.color(theme)).unwrap_or(theme.colors.borders.default);
-        let fill = match tone {
-            Some(Tone::Error) => theme.colors.combo_box_input.no_match.lerp(theme.colors.semantic.error, 0.06),
-            Some(Tone::Healthy) => theme.colors.combo_box_input.custom.lerp(theme.colors.semantic.success, 0.06),
-            Some(Tone::Pending) => theme.colors.combo_box_input.loading.lerp(theme.colors.borders.focus, 0.06),
-            Some(Tone::Warning) => theme.colors.surfaces.content.lerp(theme.colors.semantic.warning, 0.12),
-            None => theme.colors.combo_box_input.browsing,
+        let validation = match tone {
+            Some(Tone::Error) => halcyon::core::theme::ControlValidationState::Error,
+            Some(Tone::Warning) => halcyon::core::theme::ControlValidationState::Warning,
+            Some(Tone::Healthy) => halcyon::core::theme::ControlValidationState::Success,
+            _ => halcyon::core::theme::ControlValidationState::Neutral,
         };
-        if previous == Some((fill, edge)) {
-            return;
-        }
-
-        let appearance = input(fill, edge);
-
         tree.update_widget(&handle, |field, effects| {
-            // The public surface request is a by-value builder. Move the same
-            // widget through it: identity, editor state and registrations survive.
-            let current = std::mem::replace(field, TextField::new());
-            *field = current.with_input_surface_appearance(appearance.clone());
-            effects.invalidate_paint();
+            if field.set_feedback(validation, matches!(tone, Some(Tone::Pending))) {
+                effects.invalidate_paint();
+            }
         })
         .expect("retained validation field appearance");
-        previous = Some((fill, edge));
     }));
 }
 

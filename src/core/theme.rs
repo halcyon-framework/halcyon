@@ -3480,6 +3480,20 @@ impl Theme {
         selection.with_alpha(self.typography.selection_alpha)
     }
 
+    pub(crate) fn apply_text_field_feedback(&self, style: &mut InputChrome, state: ControlChromeState, validation: ControlValidationState) {
+        let (ink, fill) = match validation {
+            ControlValidationState::Neutral => return,
+            ControlValidationState::Error => (self.colors.semantic.error, self.colors.combo_box_input.no_match.lerp(self.colors.semantic.error, 0.06)),
+            ControlValidationState::Warning => (self.colors.semantic.warning, self.colors.surfaces.content.lerp(self.colors.semantic.warning, 0.12)),
+            ControlValidationState::Success => (self.colors.semantic.success, self.colors.combo_box_input.custom.lerp(self.colors.semantic.success, 0.06)),
+        };
+        style.chrome.fill = Some(fill);
+        style.inner_edge = fill;
+        if !matches!(state, ControlChromeState::Focused | ControlChromeState::Captured) {
+            style.chrome.border_color = ink;
+        }
+    }
+
     pub(crate) fn input_chrome(&self, state: ControlChromeState) -> InputChrome {
         if self.desktop_input_colors() {
             use ControlChromeState::*;

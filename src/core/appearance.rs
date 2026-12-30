@@ -372,13 +372,14 @@ pub(crate) enum CellEditorPresentationRefusal {
 /// Immutable same-frame evidence; no geometry or editing authority is stored here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CellEdgePresentation {
-    pub row:      u64,
-    pub column:   crate::model::tabular::column::ColumnId,
-    pub editor:   crate::core::widget_tree::WidgetMountToken,
-    pub consumer: crate::core::widget_tree::WidgetMountToken,
-    pub window:   WindowId,
-    pub domain:   InteractionDomainId,
-    pub state:    crate::core::theme::ControlChromeState,
+    pub row:        u64,
+    pub column:     crate::model::tabular::column::ColumnId,
+    pub editor:     crate::core::widget_tree::WidgetMountToken,
+    pub consumer:   crate::core::widget_tree::WidgetMountToken,
+    pub window:     WindowId,
+    pub domain:     InteractionDomainId,
+    pub state:      crate::core::theme::ControlChromeState,
+    pub validation: crate::core::theme::ControlValidationState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -57,6 +57,46 @@ impl DefaultCellEditorFactory {
 }
 
 impl CellEditorFactory for DefaultCellEditorFactory {
+    fn create_text_editor(
+        &self,
+        spec: &crate::engines::cell_source::TextCellEditorSpec,
+        _cell_key: (u64, ColumnId),
+        on_edit: Box<dyn Fn(crate::engines::cell_source::TextCellEdit)>,
+    ) -> Option<Box<dyn Widget>> {
+        use crate::engines::cell_source::TextCellEdit;
+        if spec.max_len_bytes.is_some_and(|limit| spec.text.len() > limit) {
+            return None;
+        }
+
+        let mut field = TextField::new()
+            .with_text(&spec.text)
+            .with_text_align(spec.alignment)
+            .with_max_len(spec.max_len_bytes)
+            .with_feedback(spec.validation, spec.pending);
+        field.set_select_all_on_capture(spec.select_all_on_capture);
+        field.set_start_captured(spec.initial_focus);
+        let on_edit: Rc<dyn Fn(TextCellEdit)> = Rc::from(on_edit);
+        let changed = on_edit.clone();
+        field.set_on_change(move |text| changed(TextCellEdit::Change(text.into())));
+        let submitted = on_edit.clone();
+        field.set_on_submit(move |text| submitted(TextCellEdit::Submit(text.into())));
+        field.set_on_cancel_with_cause(move |cause| {
+            if cause == crate::widgets::text_field::TextFieldCancelCause::Escape {
+                on_edit(TextCellEdit::Cancel);
+            }
+        });
+
+        Some(Box::new(field))
+    }
+
+    fn sync_text_editor(
+        &self,
+        widget: &mut dyn Widget,
+        spec: &crate::engines::cell_source::TextCellEditorSpec,
+    ) -> Option<crate::engines::cell_source::TextCellEditorSync> {
+        widget.as_any_mut().downcast_mut::<TextField>()?.sync_text_cell_editor(spec)
+    }
+
     // Constructor rejection becomes None; successful construction wires typed commit and presentation.
     fn create_date_time_editor(
         &self,
@@ -118,7 +158,7 @@ impl CellEditorFactory for DefaultCellEditorFactory {
     fn create_combo_box_editor(&self, spec: &ComboBoxCellEditorSpec, _cell_key: (u64, ColumnId), on_commit: Box<dyn Fn(String)>) -> Box<dyn Widget> {
         let mut cb = ComboBox::simple_with_values(spec.options.clone());
         cb.set_text_input_enabled(false);
-        cb.set_input_text(spec.current_value.clone())
+        cb.set_display_selection(cb.cell_value_identity(&spec.current_value), spec.current_value.clone())
             .expect("new ComboBox accepts construction props before mounting");
         cb.set_factory_value_callback(on_commit);
         Box::new(cb)
@@ -309,6 +349,68 @@ mod tests {
         platform::font_manager_text_engine::FontManagerTextEngine,
         runtime::{actions::ActionId, binding_registry::BindingRegistry},
     };
+
+    #[test]
+    fn hal201_cell_model_projection_binds_unique_values_without_rewriting_display_or_emitting_commits() {
+        use crate::core::composite_text_edit::{CompositeEditOutcome, CompositeEditorOwnerContext};
+
+        for theme in [Theme::dark(), Theme::light()] {
+            let calls = Rc::new(Cell::new(0));
+            let sink = calls.clone();
+            let last = 511;
+            let mut options: Vec<_> = (0..last).map(|index| (format!("Display {index}"), format!("value:{index}"))).collect();
+            options[0] = ("Manual label".into(), "manual".into());
+            options.push(("Cascade label".into(), "chain".into()));
+            let mut spec = ComboBoxCellEditorSpec {
+                current_value: "chain".into(),
+                options,
+            };
+            let widget = DefaultCellEditorFactory::new().create_combo_box_editor(&spec, (17, ColumnId::new()), Box::new(move |_| sink.set(sink.get() + 1)));
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(crate::widgets::flex::Flex::column()), None, 0);
+            let node = tree.add_child(root, widget, None, 0);
+            tree.node_mut(node).unwrap().cell_editor_presentation = crate::core::appearance::CellEditorPresentation::CellIntegrated;
+            let mut scene = RetainedSceneTestHarness::new();
+            let mut engine = FontManagerTextEngine::new();
+            scene.frame(&mut tree, root, Constraints::tight(Size::new(230.0, 400.0)), &theme, &mut engine, &IconRegistry::new(&[]));
+            let host = tree.node(node).unwrap().id();
+            let editor = tree.composite_editor_id(host).unwrap();
+            let selected = |tree: &WidgetTree| {
+                let combo = tree.node(node).unwrap().widget().as_any().downcast_ref::<ComboBox>().unwrap();
+                (combo.selected_option(), combo.input_text().to_owned())
+            };
+            assert_eq!(selected(&tree), (Some(OptionId::from_raw(last as u64)), "chain".into()));
+            let mut router = EventRouter::new();
+            let mut domain = InteractionDomainState::new();
+            let mut sync = |tree: &mut WidgetTree, spec: ComboBoxCellEditorSpec| {
+                CompositeEditorOwnerContext {
+                    tree,
+                    router: &mut router,
+                    domain: &mut domain,
+                    text_engine: &mut engine,
+                    frame_time_ms: 0,
+                }
+                .sync_combo_box(&editor, spec)
+            };
+            assert_eq!(sync(&mut tree, spec.clone()).outcome, CompositeEditOutcome::Unchanged);
+
+            spec.options.swap(0, last);
+            assert_eq!(sync(&mut tree, spec.clone()).outcome, CompositeEditOutcome::Applied);
+            assert_eq!(selected(&tree), (Some(OptionId::from_raw(0)), "chain".into()));
+            spec.options[1].1 = "chain".into();
+            assert!(sync(&mut tree, spec.clone()).applied());
+            assert_eq!(selected(&tree), (None, "chain".into()), "ambiguous committed values establish no identity");
+            spec.current_value = "Manual label".into();
+            assert!(sync(&mut tree, spec.clone()).applied());
+            assert_eq!(selected(&tree), (None, "Manual label".into()), "a displayed label is not a committed value");
+            spec.options[last].1.clear();
+            assert!(sync(&mut tree, spec.clone()).applied());
+            assert_eq!(selected(&tree), (Some(OptionId::from_raw(last as u64)), "Manual label".into()), "the existing empty-value fallback is authoritative");
+            assert_eq!(sync(&mut tree, spec).outcome, CompositeEditOutcome::Unchanged);
+            assert_eq!(calls.get(), 0);
+            assert!(domain.focus_manager.focused().is_none());
+        }
+    }
 
     #[test]
     fn composite_editor_factory_commit_uses_current_mapping_and_one_callback_slot() {

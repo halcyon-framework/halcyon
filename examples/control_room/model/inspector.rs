@@ -112,23 +112,28 @@ impl InspectorState {
 
 impl Model {
     pub fn inspector_text(&self, id: PointId, property: InspectorProperty) -> String {
+        let Some(point) = self.point(id) else { return String::new() };
+        self.inspector_text_for_point(point, property)
+    }
+
+    pub fn inspector_text_for_point(&self, point: &super::Point, property: InspectorProperty) -> String {
+        let id = point.id;
         if let Some(raw) = self.inspector.raw.get(&(id, property)) {
             return raw.clone();
         }
 
-        let Some(point) = self.point(id) else { return String::new() };
         let value = match property {
             InspectorProperty::Point(PointField::Mode) => return point.mode().into(),
             InspectorProperty::Point(PointField::Setpoint) if !point.has_setpoint() => return "—".into(),
             InspectorProperty::Point(field) => point.number(field),
             InspectorProperty::Setting(setting) => {
                 return match self.inspector.value(id, setting) {
-                    Value::Number(number) => format!("{number:.1}"),
+                    Value::Number(number) => numeric_display(number, 1),
                     _ => String::new(),
                 };
             }
         };
-        format!("{value:.2}")
+        numeric_display(value, 2)
     }
 
     pub fn edit_inspector_value(&mut self, subject: PointId, property: InspectorProperty, value: Value) -> Result<(), String> {
@@ -175,5 +180,16 @@ impl Model {
         self.inspector.raw.remove(&(subject, property));
         self.inspector.errors.remove(&(subject, property));
         Ok(())
+    }
+}
+
+// Preserve ordinary precision, but never turn an accepted finite value into an
+// over-capacity decimal tail or silently round a nonzero magnitude to zero.
+fn numeric_display(value: f64, precision: usize) -> String {
+    let fixed = format!("{value:.precision$}");
+    if fixed.len() > 128 || (value != 0.0 && fixed.parse::<f64>() == Ok(0.0)) {
+        format!("{value:e}")
+    } else {
+        fixed
     }
 }

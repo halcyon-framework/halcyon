@@ -8,7 +8,7 @@ use halcyon::{
     core::{layout::Padding, math::RectF, text_engine::GlyphRun, widget::PaintContext},
     widgets::{
         linear_gauge::{RangeMarkerInk, RangePresentation},
-        list_view::cell_painter::{CellPainter, DefaultCellPainter},
+        list_view::cell_painter::{CellPainter, DefaultCellPainter, ValueDirection, ValuePresentation, ValueTone},
         sparkline::{LinePresentation, LineSeries, SeriesInk, SeriesStyle},
         tabular_view::{
             column::ColumnId,
@@ -21,12 +21,14 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[derive(Clone, PartialEq)]
 struct Row {
+    value:       ValuePresentation,
+    reading:     Option<f64>,
+    unit:        &'static str,
     range:       RangePresentation,
     range_key:   (f64, f64, Option<f64>, bool),
     history:     LinePresentation,
     history_key: (u64, f64, f64, bool),
     dirty:       bool,
-    alarm:       bool,
     current:     bool,
 }
 
@@ -81,10 +83,31 @@ impl Prepared {
         let mut changed = Vec::new();
         for point in &model.points {
             let id = point.id.0;
+            let old = self.rows.get(&id);
             let alarm = point.alarm();
+            let direction = if !alarm {
+                ValueDirection::None
+            } else if point.value < point.low {
+                ValueDirection::Below
+            } else {
+                ValueDirection::Above
+            };
+            let reading = point.available.then_some(point.value);
+            let tone = if alarm { ValueTone::Warning } else { ValueTone::Neutral };
+            let value = if let Some(old) = old.filter(|row| row.reading == reading && row.unit == point.unit && row.value.direction() == direction && row.value.tone() == tone) {
+                old.value.clone()
+            } else {
+                let text = if !point.available {
+                    "—".to_owned()
+                } else if matches!(point.unit, "°C" | "m³/h") {
+                    format!("{:.1}", point.value)
+                } else {
+                    format!("{:.2}", point.value)
+                };
+                ValuePresentation::new(text, direction, tone).with_subdued(!point.available)
+            };
             let low = point.number(PointField::Low);
             let high = point.number(PointField::High);
-            let old = self.rows.get(&id);
             let range_key = (low, high, point.available.then_some(point.value), alarm);
             let range = if let Some(old) = old.filter(|row| row.range_key == range_key) {
                 old.range.clone()
@@ -139,12 +162,14 @@ impl Prepared {
                 .expect("cell line presentation")
             };
             let row = Row {
+                value,
+                reading,
+                unit: point.unit,
                 range,
                 range_key,
                 history,
                 history_key,
                 dirty: !point.draft.is_empty() || model.inspector.dirty(point.id),
-                alarm,
                 current: model.selected_point == Some(point.id),
             };
             if old != Some(&row) {
@@ -176,18 +201,32 @@ impl CellPainter for PointPainter {
         font_size: f32,
         padding: f32,
     ) {
+        // Cached decorations never override the table's current admission result.
+        if !matches!(&value, ValueState::Ready(_)) {
+            DefaultCellPainter.paint_cell(cx, rect, row, column, value, None, selected, font_size, padding);
+            return;
+        }
+
         let cache = self.prepared.borrow();
-        let Some(prepared) = cache.rows.get(&row.raw()) else { return };
+        let Some(prepared) = cache.rows.get(&row.raw()) else {
+            DefaultCellPainter.paint_cell(cx, rect, row, column, value, shaped, selected, font_size, padding);
+            return;
+        };
         if prepared.current && !selected {
             cx.scene.push_rect(rect, cx.theme.colors.list.row_selected, 1, None);
         }
         match self.columns.get(&column) {
-            Some(PointColumn::Value) if prepared.alarm => {
-                cx.scene.push_rect(rect, cx.theme.colors.semantic.warning.with_alpha(0.18), 2, None);
-                DefaultCellPainter.paint_cell(cx, rect, row, column, value, shaped, selected, font_size, padding);
+            Some(PointColumn::Value) if matches!((&value, prepared.reading),
+                (ValueState::Ready(CellValue::Float(actual)), Some(expected)) if *actual == expected)
+                || matches!((&value, prepared.reading), (ValueState::Ready(CellValue::Null), None)) => {
+                prepared.value.paint(cx, rect, selected, font_size, padding);
             }
-            Some(PointColumn::Range) => prepared.range.paint(cx, rect, halcyon::core::paint::LAYER_CONTENT),
-            Some(PointColumn::Trend) => prepared.history.paint(cx, rect, halcyon::core::paint::LAYER_CONTENT),
+            Some(PointColumn::Range) if matches!(&value, ValueState::Ready(CellValue::Null)) => {
+                prepared.range.paint(cx, rect, halcyon::core::paint::LAYER_CONTENT);
+            }
+            Some(PointColumn::Trend) if matches!(&value, ValueState::Ready(CellValue::Null)) => {
+                prepared.history.paint(cx, rect, halcyon::core::paint::LAYER_CONTENT);
+            }
             _ => {
                 if prepared.current && matches!(self.columns.get(&column), Some(PointColumn::Tag)) {
                     cx.scene

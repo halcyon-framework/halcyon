@@ -15,7 +15,6 @@ mod modal;
 mod model;
 mod navigation;
 mod numeric;
-mod point_form;
 mod presentation;
 mod sheets;
 mod signals;
@@ -219,7 +218,6 @@ impl Workspace {
                 return;
             }
 
-            Command::NumericInputBoundary => return,
             Command::Palette => {
                 cx.toggle_theme();
                 return;
@@ -234,32 +232,34 @@ impl Workspace {
 
             Command::ToggleColumn(column) => {
                 let Some(tree) = cx.tree.as_deref_mut() else { return };
-                if let Some(form) = self.ui.point_form.as_mut() {
-                    form.toggle(column);
+                if let Some(table) = &self.ui.point_table {
+                    let changed = tree.update_widget(table.handle(), |list, effects| {
+                        let changed = list.toggle_column_visible(column);
+                        if changed {
+                            effects.invalidate_layout();
+                        }
+                        changed
+                    }).expect("ordinary point column visibility");
+                    if changed {
+                        let body = table.body_node(tree).expect("current point column body");
+                        tree.mark_layout_dirty(body);
+                    }
                     if let Some(menu) = &self.ui.column_menu {
-                        let items = self
-                            .ui
-                            .columns
-                            .iter()
-                            .enumerate()
-                            .map(|(index, (id, label))| halcyon::model::menu_item::MenuItem::ActionRow {
-                                id:       index as u32 + 1,
-                                label:    label.clone(),
-                                icon:     form.visible(*id).then_some(halcyon::core::icon::IconId::CHECK),
+                        let items = tree.read_widget(table.handle(), |list| self.ui.columns.iter().enumerate().map(|(index, (id, label))| {
+                            halcyon::model::menu_item::MenuItem::ActionRow {
+                                id: index as u32 + 1,
+                                label: label.clone(),
+                                icon: list.is_column_visible(*id).then_some(halcyon::core::icon::IconId::CHECK),
                                 shortcut: None,
                                 disabled: false,
-                                submenu:  None,
-                            })
-                            .collect();
+                                submenu: None,
+                            }
+                        }).collect()).expect("actual point column state");
                         tree.update_widget(menu, |menu, effects| {
                             menu.set_actions(items);
                             effects.invalidate_paint();
-                        })
-                        .expect("point form column choices");
+                        }).expect("point table column choices");
                     }
-
-                    let snapshot = self.model.lock().expect("point column projection").clone();
-                    form.project(tree, &snapshot);
                     return;
                 }
 
@@ -322,10 +322,6 @@ impl Workspace {
             }
 
             Command::SelectPoint(id) => model.select_point(id),
-            Command::PointMode(id, index) => match model::MODES.get(index) {
-                Some(mode) => model.edit_point(id, model::PointField::Mode, model::Edit::Choice((*mode).into())).map(|_| ()),
-                None => Err("Choose an offered mode".into()),
-            },
             Command::PointFilter(filter) => {
                 model.point_filter = filter;
                 model.data_changed();
@@ -347,13 +343,7 @@ impl Workspace {
             Command::InspectorValue(subject, property, value) => model.edit_inspector_value(subject, property, value),
             Command::NumericInput(key, origin, raw) => model.input_numeric(key, origin, raw),
             Command::NumericSubmit(key, origin, raw) => model.submit_numeric(key, origin, raw),
-            Command::NumericLeave(key, origin, owner) => {
-                if self.ui.normal_numeric_leave || cx.tree.as_deref().is_none_or(|tree| numeric::leave_preserves_draft(tree, &owner)) {
-                    Ok(())
-                } else {
-                    model.cancel_numeric(key, origin)
-                }
-            }
+            Command::NumericCancel(key, origin) => model.cancel_numeric(key, origin),
 
             Command::RevertPoints => {
                 model.revert_points();
@@ -587,37 +577,6 @@ impl ControlRoom {
 }
 
 impl Screen for ControlRoom {
-    fn handle_input(&mut self, event: &halcyon::core::event::FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        if let Some(workspace) = self.workspace.as_mut() {
-            if matches!(
-                event,
-                halcyon::core::event::FusedInputEvent::KeyDown {
-                    key_code: halcyon::core::event::KeyCode::Escape,
-                    ..
-                }
-            ) {
-                workspace.ui.normal_numeric_leave = false;
-            } else if matches!(
-                event,
-                halcyon::core::event::FusedInputEvent::KeyDown { .. }
-                    | halcyon::core::event::FusedInputEvent::PointerDown { .. }
-                    | halcyon::core::event::FusedInputEvent::TouchDown { .. }
-                    | halcyon::core::event::FusedInputEvent::FocusChanged { .. }
-            ) && let Some(send) = &self.actions
-            {
-                workspace.ui.normal_numeric_leave = true;
-                // Force the existing post-route cut even when this envelope does
-                // not leave an editor. The cause cannot leak to a later Escape.
-                send(Command::NumericInputBoundary);
-            }
-        }
-
-        // Structural Escape is consumed by the framework before Screen input.
-        // Pointer, Tab and window-focus blur retain their uncommitted text.
-        // This observation consumes no input or focus/Capture authority.
-        false
-    }
-
     fn action_definitions(&self) -> &[halcyon::runtime::actions::ActionDefinition] {
         navigation::DEFINITIONS
     }
@@ -649,7 +608,6 @@ impl Screen for ControlRoom {
         };
         workspace.dispatch(Command::Page(page), cx);
         workspace.project(cx);
-        workspace.ui.normal_numeric_leave = false;
         self.rebuild |= workspace.navigation;
         ActionOutcome::Handled
     }
@@ -691,7 +649,6 @@ impl Screen for ControlRoom {
         }
 
         workspace.project(cx);
-        workspace.ui.normal_numeric_leave = false;
         self.rebuild |= workspace.navigation;
     }
 

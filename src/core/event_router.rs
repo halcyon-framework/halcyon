@@ -182,6 +182,7 @@ enum CompositeLifecycle {
     Blur,
     CaptureEnter,
     CaptureLeave,
+    CaptureLeaveEscape,
 }
 
 enum WidgetInput {
@@ -2312,7 +2313,12 @@ impl EventRouter {
                 }
                 CompositeLifecycle::Blur => node.widget.on_blur(&mut cx),
                 CompositeLifecycle::CaptureEnter => node.widget.on_capture_enter(&mut cx),
-                CompositeLifecycle::CaptureLeave => node.widget.on_capture_leave(&mut cx),
+                CompositeLifecycle::CaptureLeave | CompositeLifecycle::CaptureLeaveEscape => {
+                    if matches!(kind, CompositeLifecycle::CaptureLeaveEscape) {
+                        cx.set_structural_capture_escape();
+                    }
+                    node.widget.on_capture_leave(&mut cx);
+                }
             }
 
             (cx.take_composite_edit(), cx.take_dispatch_effects())
@@ -4963,6 +4969,32 @@ impl EventRouter {
         animation: Option<crate::core::animation::AnimationContext<'_>>,
         activation_key: Option<&KeyEvent>,
     ) -> bool {
+        self.handle_engine_action_with_cause(tree, action_id, root, domain_state, text_engine, animation, activation_key, false)
+    }
+
+    pub(crate) fn handle_structural_capture_escape(
+        &mut self,
+        tree: &mut WidgetTree,
+        root: Option<NodeId>,
+        domain_state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+    ) -> bool {
+        self.handle_engine_action_with_cause(tree, crate::runtime::actions::ActionId::RELEASE_CAPTURE, root, domain_state, text_engine, animation, None, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn handle_engine_action_with_cause(
+        &mut self,
+        tree: &mut WidgetTree,
+        action_id: crate::runtime::actions::ActionId,
+        root: Option<NodeId>,
+        domain_state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        activation_key: Option<&KeyEvent>,
+        structural_escape: bool,
+    ) -> bool {
         use crate::{core::event::KeyboardAuthorityMode, runtime::actions::ActionId};
 
         self.retire_hidden_focus(tree, domain_state, Some(&mut *text_engine));
@@ -5070,7 +5102,13 @@ impl EventRouter {
             ActionId::RELEASE_CAPTURE => {
                 if domain_state.keyboard_mode == KeyboardAuthorityMode::Capture {
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
-                    self.notify_capture_leave(tree, domain_state, text_engine);
+                    if structural_escape {
+                        if let Some(owner) = domain_state.focus_manager.focused() {
+                            self.invoke_composite_lifecycle(tree, owner, CompositeLifecycle::CaptureLeaveEscape, domain_state, Some(text_engine as *mut _), false, false);
+                        }
+                    } else {
+                        self.notify_capture_leave(tree, domain_state, text_engine);
+                    }
                 }
                 // SPEC-HAL-328 §15: framework guarantees a continuous frame
                 // on mode transition.

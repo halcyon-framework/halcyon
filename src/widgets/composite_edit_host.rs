@@ -327,12 +327,15 @@ pub(crate) fn prepare_combo_sync(
     ))
 }
 
-pub(crate) fn finish_combo_sync(widget: &mut dyn Widget) -> Result<bool, CompositeEditOutcome> {
+pub(crate) fn finish_combo_sync(widget: &mut dyn Widget, value: &str, reply: &CompositeEditReply) -> Result<bool, CompositeEditOutcome> {
     let host = widget
         .as_any_mut()
         .downcast_mut::<super::combo_box::ComboBox>()
         .ok_or(CompositeEditOutcome::Unavailable)?;
-    Ok(host.composite_disable_input())
+    let input_changed = host.composite_disable_input();
+    let selection_changed = host.composite_bind_cell_value(value, reply)?;
+
+    Ok(input_changed || selection_changed)
 }
 
 pub(crate) fn combo_selection_caption(widget: &dyn Widget, id: crate::model::selection_resolver::OptionId) -> Result<String, CompositeEditOutcome> {

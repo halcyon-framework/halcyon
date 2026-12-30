@@ -2,6 +2,9 @@
 
 mod events;
 pub(super) mod paint;
+#[cfg(test)]
+#[path = "data/tests.rs"]
+mod point_table_tests;
 pub(super) use events::mount_events;
 
 use std::collections::HashMap;
@@ -13,15 +16,18 @@ use halcyon::{
         property_editor::{PropertyDataSource, PropertyNode, PropertyNodeKind},
         tabular_view::{
             column::ColumnId,
-            data_adapter::{CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, OrderRevision, ValueState},
+            data_adapter::{
+                CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, OrderRevision, TextCellEdit, TextCellEditorSpec,
+                ValueState,
+            },
             row::RowId,
         },
     },
 };
 
 use super::{
-    commands::{Actions, Command},
-    model::{Edit, MODES, Point, PointField, PointId, Shared},
+    commands::{Actions, Command, NumericKey, NumericOrigin},
+    model::{Edit, InspectorProperty, MODES, Point, PointField, PointId, Shared},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -72,28 +78,44 @@ impl PointColumn {
 }
 
 pub(super) struct PointSource {
-    pub model:      Shared,
-    pub columns:    HashMap<ColumnId, PointColumn>,
-    rows:           Vec<RowId>,
-    revision:       u64,
-    order_revision: u64,
+    pub model:             Shared,
+    pub columns:           HashMap<ColumnId, PointColumn>,
+    rows:                  Vec<RowId>,
+    revision:              u64,
+    order_revision:        u64,
+    indices:               HashMap<RowId, (usize, usize)>,
+    point_order:           Vec<PointId>,
+    eligibility:           Vec<(PointId, bool, bool)>,
+    selection:             Option<PointId>,
+    pub geometry_revision: u64,
 }
 
 impl PointSource {
     pub fn new(model: Shared) -> Self {
-        let rows = model
-            .lock()
-            .expect("point model")
+        let state = model.lock().expect("point model");
+        let rows: Vec<_> = state
             .visible_points()
             .into_iter()
             .map(|id| RowId::from_raw(id.0))
             .collect();
+        let point_order: Vec<_> = state.points.iter().map(|point| point.id).collect();
+        let point_indices: HashMap<_, _> = point_order.iter().enumerate().map(|(index, id)| (id.0, index)).collect();
+        let indices = rows.iter().enumerate().map(|(index, id)| (*id, (index, point_indices[&id.raw()]))).collect();
+        let eligibility = state.points.iter().map(|point| (point.id, point.available, point.has_setpoint())).collect();
+        let revision = state.data_revision;
+        let selection = state.selected_point;
+        drop(state);
         Self {
             model,
             rows,
             columns: HashMap::new(),
-            revision: 0,
+            revision,
             order_revision: 1,
+            indices,
+            point_order,
+            eligibility,
+            selection,
+            geometry_revision: 1,
         }
     }
 
@@ -117,7 +139,12 @@ impl PointSource {
                 if !point.available {
                     "No data"
                 } else if point.alarm() {
-                    if point.acknowledged { "Ack · high" } else { "High" }
+                    match (point.value < point.low, point.acknowledged) {
+                        (true, true) => "Ack · low",
+                        (true, false) => "Low",
+                        (false, true) => "Ack · high",
+                        (false, false) => "High",
+                    }
                 } else {
                     "Good"
                 }
@@ -144,9 +171,25 @@ impl DataSource for PointSource {
         OrderRevision(self.order_revision)
     }
 
+    fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>> {
+        if revision != self.order_revision() {
+            return ValueState::Missing;
+        }
+
+        ValueState::Ready(self.indices.get(&row).map(|(index, _)| *index))
+    }
+
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         let model = self.model.lock().expect("point model");
-        match (model.point(PointId(row.raw())), self.columns.get(&column)) {
+        if model.data_revision != self.revision {
+            return ValueState::Pending;
+        }
+        let point = self
+            .indices
+            .get(&row)
+            .and_then(|(_, index)| model.points.get(*index))
+            .filter(|point| point.id.0 == row.raw());
+        match (point, self.columns.get(&column)) {
             (Some(point), Some(PointColumn::Selected)) => ValueState::Ready(CellValue::Bool(model.selected_point == Some(point.id))),
             (Some(_), Some(PointColumn::Updated)) => {
                 let time = model.telemetry.samples.back().expect("seeded telemetry").seconds as u32;
@@ -159,17 +202,17 @@ impl DataSource for PointSource {
     }
 
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
-        let exists = self.rows.contains(&row);
+        let model = self.model.lock().expect("point capabilities");
+        let point = self
+            .indices
+            .get(&row)
+            .and_then(|(_, index)| model.points.get(*index))
+            .filter(|point| point.id.0 == row.raw());
+        let exists = model.data_revision == self.revision && point.is_some() && self.columns.contains_key(&column);
         let editable = exists
             && (self.columns.get(&column) == Some(&PointColumn::Selected)
                 || self.columns.get(&column).and_then(|column| column.field()).is_some_and(|field| {
-                    field != PointField::Setpoint
-                        || self
-                            .model
-                            .lock()
-                            .expect("point capabilities")
-                            .point(PointId(row.raw()))
-                            .is_some_and(Point::has_setpoint)
+                    field != PointField::Value && (field != PointField::Setpoint || point.is_some_and(Point::has_setpoint))
                 }));
         CellCapabilities {
             visible: exists,
@@ -181,7 +224,7 @@ impl DataSource for PointSource {
     }
 
     fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
-        if !self.rows.contains(&row) {
+        if !self.capabilities(row, column).committable {
             return false;
         }
 
@@ -196,8 +239,6 @@ impl DataSource for PointSource {
         };
         let edit = match (field, value) {
             (PointField::Mode, CellValue::String(value)) => Edit::Choice(value),
-            (_, CellValue::Float(value)) => Edit::Number(value),
-            (_, CellValue::Int(value)) => Edit::Number(value as f64),
             _ => return false,
         };
         let mut model = self.model.lock().expect("point model");
@@ -211,6 +252,62 @@ impl DataSource for PointSource {
         }
     }
 
+    fn text_cell_editor(&self, row: RowId, column: ColumnId) -> Option<TextCellEditorSpec> {
+        let field = match self.columns.get(&column)? {
+            PointColumn::Low => PointField::Low,
+            PointColumn::High => PointField::High,
+            PointColumn::Setpoint => PointField::Setpoint,
+            _ => return None,
+        };
+        let model = self.model.lock().expect("point raw projection");
+        if model.data_revision != self.revision {
+            return None;
+        }
+        let point = model.points.get(self.indices.get(&row)?.1).filter(|point| point.id.0 == row.raw())?;
+        if field == PointField::Setpoint && !point.has_setpoint() {
+            return None;
+        }
+
+        let property = InspectorProperty::Point(field);
+        let key = NumericKey { point: point.id, property };
+        Some(TextCellEditorSpec {
+            text:                  model.inspector_text_for_point(point, property),
+            alignment:             halcyon::core::paragraph::TextAlign::Right,
+            max_len_bytes:         Some(128),
+            select_all_on_capture: true,
+            validation:            if model.numeric_error(key).is_some() {
+                halcyon::core::theme::ControlValidationState::Error
+            } else {
+                halcyon::core::theme::ControlValidationState::Neutral
+            },
+            pending:               model.inspector.raw.contains_key(&(key.point, key.property)) || point.draft.contains_key(&field),
+            initial_focus:         model.page == super::model::Page::Console && point.id == PointId(11) && field == PointField::Low,
+        })
+    }
+
+    fn edit_text_cell(&mut self, row: RowId, column: ColumnId, edit: TextCellEdit) -> bool {
+        if !self.capabilities(row, column).committable {
+            return false;
+        }
+        let field = match self.columns.get(&column) {
+            Some(PointColumn::Low) => PointField::Low,
+            Some(PointColumn::High) => PointField::High,
+            Some(PointColumn::Setpoint) => PointField::Setpoint,
+            _ => return false,
+        };
+        let mut model = self.model.lock().expect("qualified point raw edit");
+        let key = NumericKey {
+            point:    PointId(row.raw()),
+            property: InspectorProperty::Point(field),
+        };
+        match edit {
+            TextCellEdit::Change(raw) => model.input_numeric(key, NumericOrigin::PointRow, raw),
+            TextCellEdit::Submit(raw) => model.submit_numeric(key, NumericOrigin::PointRow, raw),
+            TextCellEdit::Cancel => model.cancel_numeric(key, NumericOrigin::PointRow),
+        }
+        .is_ok()
+    }
+
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
         let model = self.model.lock().expect("point model");
         if self.revision == model.data_revision {
@@ -219,6 +316,18 @@ impl DataSource for PointSource {
 
         self.revision = model.data_revision;
         let rows: Vec<_> = model.visible_points().into_iter().map(|id| RowId::from_raw(id.0)).collect();
+        let point_order: Vec<_> = model.points.iter().map(|point| point.id).collect();
+        let eligibility: Vec<_> = model.points.iter().map(|point| (point.id, point.available, point.has_setpoint())).collect();
+        if rows != self.rows || eligibility != self.eligibility || self.selection != model.selected_point {
+            self.geometry_revision += 1;
+            self.eligibility = eligibility;
+            self.selection = model.selected_point;
+        }
+        if rows != self.rows || point_order != self.point_order {
+            let point_indices: HashMap<_, _> = point_order.iter().enumerate().map(|(index, id)| (id.0, index)).collect();
+            self.indices = rows.iter().enumerate().map(|(index, id)| (*id, (index, point_indices[&id.raw()]))).collect();
+            self.point_order = point_order;
+        }
         if rows != self.rows {
             self.rows = rows;
             self.order_revision += 1;
@@ -238,7 +347,9 @@ pub(super) fn point_table(model: &Shared, actions: &Actions, ui: &mut super::ui:
     assert!(list.set_intent_policy(halcyon::widgets::tabular_view::intent_policy::TabularIntentPolicy::single()));
     for (column, title, width) in PointColumn::ALL {
         let id = if matches!(column, PointColumn::Selected | PointColumn::Tag) {
-            list.add_column_raw(title, Column::new(width).with_scroll_domain(ColumnScrollDomain::PinnedLeft))
+            list.add_column_raw(title, Column::new(width).with_scroll_domain(ColumnScrollDomain::PinnedLeft).with_resizable(column != PointColumn::Selected))
+        } else if column == PointColumn::Trend {
+            list.add_column_raw(title, Column::new(width).with_min_width(width).with_flex(1.0))
         } else {
             list.add_column(title, width)
         };
@@ -253,10 +364,11 @@ pub(super) fn point_table(model: &Shared, actions: &Actions, ui: &mut super::ui:
     let columns = list.adapter_mut().source_mut().columns.clone();
     ui.columns = PointColumn::ALL
         .iter()
-        .filter(|(_, title, _)| !title.is_empty())
+        .filter(|(kind, _, _)| !matches!(kind, PointColumn::Selected | PointColumn::Tag))
         .filter_map(|(kind, title, _)| columns.iter().find(|(_, column)| *column == kind).map(|(id, _)| (*id, (*title).to_owned())))
         .collect();
     let cache = std::rc::Rc::new(std::cell::RefCell::new(paint::Prepared::new(&model.lock().expect("point paint preparation"))));
+    ui.point_presentations = Some(cache.clone());
     list.set_cell_painter(Box::new(paint::PointPainter {
         columns,
         prepared: cache.clone(),
@@ -267,6 +379,37 @@ pub(super) fn point_table(model: &Shared, actions: &Actions, ui: &mut super::ui:
     list.set_footer_height(0.0);
     list.finalize_config();
     list
+}
+
+pub(super) fn bind_point_table(ui: &mut super::ui::Ui, mount: halcyon::core::composition::ListViewMount<PointSource>) {
+    let mount = std::rc::Rc::new(mount);
+    ui.point_table = Some(mount.clone());
+    let mut revision = None;
+    let mut geometry = 0;
+    ui.projections.push(Box::new(move |tree, model| {
+        if revision == Some(model.data_revision) {
+            return;
+        }
+
+        let layout = tree
+            .update_widget(mount.handle(), |list, effects| {
+                list.refresh_visible_cells();
+                let next = list.adapter_mut().source().geometry_revision;
+                let layout = geometry != next;
+                if layout {
+                    effects.invalidate_layout();
+                    geometry = next;
+                }
+                effects.invalidate_paint();
+                layout
+            })
+            .expect("ordinary point ListView refresh");
+        if layout {
+            let body = mount.body_node(tree).expect("current point ListView body");
+            tree.mark_layout_dirty(body);
+        }
+        revision = Some(model.data_revision);
+    }));
 }
 
 /// Each inspector owns a stable subject. A stale commit can never target a newly selected row.
@@ -416,7 +559,8 @@ mod tests {
         let column = halcyon::widgets::tabular_view::Column::new(100.0).id;
         let mut table = PointSource::new(model.clone());
         table.columns.insert(column, PointColumn::Setpoint);
-        assert!(DataSource::commit_cell(&mut table, RowId::from_raw(6), column, CellValue::Float(420.0)));
+        assert!(table.edit_text_cell(RowId::from_raw(6), column, TextCellEdit::Submit("420".into())));
+        table.drain_invalidation_events();
         let mut inspector = InspectorSource {
             model:        model.clone(),
             subject:      Some(PointId(6)),
@@ -426,6 +570,7 @@ mod tests {
         };
         assert!(CellSource::validate(&inspector, 203, column, &PropertyValue::Float(425.0)).is_ok());
         assert!(CellSource::commit_cell(&mut inspector, 203, column, PropertyValue::Float(425.0)));
+        table.drain_invalidation_events();
         assert!(matches!(table.read_cell(RowId::from_raw(6), column), ValueState::Ready(CellValue::Float(425.0))));
         let before = model.lock().unwrap().point(PointId(6)).unwrap().number(PointField::Low);
         assert!(!CellSource::commit_cell(&mut inspector, 301, column, PropertyValue::Float(500.0)));
@@ -451,6 +596,7 @@ mod tests {
             .unwrap()
             .edit_point(PointId(3), PointField::Mode, Edit::Choice("Auto".into()))
             .unwrap();
+        table.drain_invalidation_events();
         assert!(table.capabilities(monitor, column).editable);
         assert!(matches!(table.read_cell(monitor, column), ValueState::Ready(CellValue::Float(78.2))));
         model.lock().unwrap().select_point(Some(PointId(2))).unwrap();

@@ -6,11 +6,65 @@
 //! consumer's access policy. Legacy full-order slices and revision-scoped windows are
 //! separate transport choices. HAL178A removal-neighbor qualification and HAL353 sort
 //! requests retain their existing provider/consumer boundaries.
+//!
+//! HAL-391 §26 providers may retain exact strings independently of numeric values:
+//! ```
+//! use halcyon::{core::{paragraph::TextAlign, theme::ControlValidationState},
+//!     widgets::{ListView, tabular_view::{column::ColumnId, row::RowId, data_adapter::{
+//!         DataSource, Extent, UniverseMode, ValueState, CellValue, CellCapabilities,
+//!         TextCellEditorSpec, TextCellEdit, DataInvalidationEvent, ColumnInvalidationScope,
+//!     }}}};
+//! struct Quantities { rows: [RowId; 1], accepted: f64, draft: Option<String>, dirty: bool }
+//! impl DataSource for Quantities {
+//!     fn row_ids(&self) -> &[RowId] { &self.rows }
+//!     fn extent(&self) -> Extent { Extent::Exact(self.rows.len()) }
+//!     fn mode(&self) -> UniverseMode { UniverseMode::Snapshot }
+//!     fn read_cell(&self, _: RowId, _: ColumnId) -> ValueState<CellValue> {
+//!         ValueState::Ready(CellValue::Float(self.accepted))
+//!     }
+//!     fn capabilities(&self, _: RowId, _: ColumnId) -> CellCapabilities {
+//!         CellCapabilities { editable: true, committable: true, ..Default::default() }
+//!     }
+//!     fn text_cell_editor(&self, _: RowId, _: ColumnId) -> Option<TextCellEditorSpec> {
+//!         Some(TextCellEditorSpec {
+//!             text: self.draft.clone().unwrap_or_else(|| format!("{:.2}", self.accepted)),
+//!             alignment: TextAlign::Right, max_len_bytes: Some(64),
+//!             select_all_on_capture: true, validation: ControlValidationState::Neutral,
+//!             pending: self.draft.is_some(), initial_focus: false,
+//!         })
+//!     }
+//!     fn edit_text_cell(&mut self, _: RowId, _: ColumnId, edit: TextCellEdit) -> bool {
+//!         self.dirty = true;
+//!         match edit {
+//!             TextCellEdit::Change(raw) => { self.draft = Some(raw); true }
+//!             TextCellEdit::Submit(raw) => {
+//!                 self.draft = Some(raw.clone());
+//!                 match raw.parse::<f64>() {
+//!                     Ok(value) if value.is_finite() => { self.accepted = value; true }
+//!                     _ => false,
+//!                 }
+//!             }
+//!             TextCellEdit::Cancel => { self.draft = None; true }
+//!         }
+//!     }
+//!     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+//!         if !std::mem::take(&mut self.dirty) { return Vec::new(); }
+//!         vec![DataInvalidationEvent::CellsInvalidated { rows: self.rows.to_vec(), columns: ColumnInvalidationScope::All }]
+//!     }
+//! }
+//! let source = Quantities { rows: [RowId::from_raw(83)], accepted: 12.5, draft: Some("1e".into()), dirty: false };
+//! let mut table = ListView::new(source);
+//! table.add_column("Quantity", 120.0);
+//! table.finalize_config();
+//! // Mount `composition::list_view(table)` through the ordinary application tree.
+//! ```
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use super::{column::ColumnId, intents::SortDirection, row::RowId};
+
+pub use crate::engines::cell_source::{TextCellEdit, TextCellEditorSpec};
 
 // Values, extents and order requests are declarations supplied by the data owner.
 
@@ -688,6 +742,18 @@ pub trait DataSource {
         None
     }
 
+    /// Offers an exact provider-owned draft for HAL391 §26; default providers do not opt in.
+    /// The adapter asks only after current membership, Ready value and policy admission.
+    fn text_cell_editor(&self, _row: RowId, _column: ColumnId) -> Option<TextCellEditorSpec> {
+        None
+    }
+
+    /// Accepts one qualified raw change, explicit submission or Escape cancellation.
+    /// This does not imply a typed write, normalization or publication.
+    fn edit_text_cell(&mut self, _row: RowId, _column: ColumnId, _edit: TextCellEdit) -> bool {
+        false
+    }
+
     /// Supplies optional prepared base-row appearance; the default is `None`.
     ///
     /// The adapter validates the strength in its preparation path, outside Paint.
@@ -937,6 +1003,48 @@ impl<S: DataSource> DataAdapter<S> {
     /// Forwards a cell read directly, without a generic capability precheck or cache.
     pub fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         self.source.read_cell(row, column)
+    }
+
+    pub(crate) fn prepare_text_cell(&self, row: RowId, column: ColumnId) -> Option<TextCellEditorSpec> {
+        let revision = self.current_order_revision;
+        if self.source.order_revision() != revision || !matches!(self.locate_row(row), ValueState::Ready(Some(_))) {
+            return None;
+        }
+
+        let caps = self.capabilities(row, column);
+        let value = self.read_cell(row, column);
+
+        self.prepare_observed_text_cell(row, column, revision, caps, &value)
+    }
+
+    // The realization owner already admitted this identity and column on this
+    // revision. Reuse its policy and typed read instead of locating a row again.
+    pub(crate) fn prepare_observed_text_cell(
+        &self,
+        row: RowId,
+        column: ColumnId,
+        revision: OrderRevision,
+        caps: CellCapabilities,
+        value: &ValueState<CellValue>,
+    ) -> Option<TextCellEditorSpec> {
+        if self.current_order_revision != revision
+            || self.source.order_revision() != revision
+            || !(caps.visible && caps.readable && caps.editable && caps.committable && !caps.redacted)
+            || !matches!(value, ValueState::Ready(CellValue::String(_) | CellValue::Int(_) | CellValue::Float(_)))
+        {
+            return None;
+        }
+
+        let spec = self.source.text_cell_editor(row, column)?;
+        (self.source.order_revision() == revision).then_some(spec)
+    }
+
+    pub(crate) fn edit_text_cell(&mut self, row: RowId, column: ColumnId, edit: TextCellEdit) -> bool {
+        if self.prepare_text_cell(row, column).is_none() {
+            return false;
+        }
+
+        self.source.edit_text_cell(row, column, edit)
     }
 
     pub(crate) fn prepare_date_time_cell(
