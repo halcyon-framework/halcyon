@@ -17,7 +17,6 @@ mod navigation;
 mod numeric;
 mod presentation;
 mod sheets;
-mod signals;
 mod specimens;
 mod tables;
 mod ui;

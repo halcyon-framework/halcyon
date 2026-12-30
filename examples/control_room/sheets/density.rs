@@ -133,7 +133,13 @@ fn grouping(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
     let mut panel = pane(&mut assembly, rect(12.0, 28.0, 475.0, 200.0), Surface::Pane);
     ui::header(&mut panel, 0.0, 475.0, "Pressure controller", "");
     let mut plot = pane(&mut panel, rect(12.0, 42.0, 185.0, 146.0), Surface::Well);
-    plot.add(rect(10.0, 4.0, 165.0, 36.0), Fit::Fill, super::super::signals::Metric::new("64.3", "bar", 24.0));
+    plot.add(
+        rect(10.0, 4.0, 165.0, 36.0),
+        Fit::Fill,
+        halcyon::widgets::readout::ValueReadout::new("64.3", "bar")
+            .expect("density readout text")
+            .with_size(halcyon::widgets::readout::ValueReadoutSize::Intermediate),
+    );
     let history = {
         let model = shared.lock().expect("depth plot sample");
         super::super::charts::presentation(&model, 1, 1800.0)

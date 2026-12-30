@@ -94,6 +94,15 @@ impl IconId {
 
     /// Filled structural disclosure pointing toward expanded content.
     pub const DISCLOSURE_EXPANDED: IconId = IconId(26);
+
+    /// Square silhouette for an explicit critical priority badge.
+    pub const PRIORITY_CRITICAL: IconId = IconId(27);
+
+    /// Octagonal silhouette for an explicit warning priority badge.
+    pub const PRIORITY_WARNING: IconId = IconId(28);
+
+    /// Ring silhouette for an explicit advisory priority badge.
+    pub const PRIORITY_ADVISORY: IconId = IconId(29);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.

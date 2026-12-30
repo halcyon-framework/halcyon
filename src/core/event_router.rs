@@ -3642,14 +3642,14 @@ impl EventRouter {
         let hit = target.focused_owner_in_scope(tree, root, focused).and_then(|owner| {
             tree.projected_keyboard_hit(owner, target.recipient().owner(), |projection| {
                 // SPEC-HAL-131C INV-PROJECTION-KEY-2 starts from the item's current entry, which can move or lose its widget.
-                let current = projection.find_by_id(target.logical_item_id)?;
+                let current = projection.logical_entry_by_id(target.logical_item_id)?;
                 if activation {
                     return Some(current);
                 }
 
                 const PAGE_STEP: usize = 10;
                 let index = current.logical_index;
-                let last_index = || projection.entries().iter().map(|entry| entry.logical_index).max();
+                let last_index = || projection.last_logical_index();
                 let next_index = match key.key_code {
                     KeyCode::Up => index.saturating_sub(1),
                     KeyCode::Down => index.checked_add(1)?,
@@ -3659,7 +3659,7 @@ impl EventRouter {
                     KeyCode::PageDown => index.saturating_add(PAGE_STEP).min(last_index()?),
                     _ => return None,
                 };
-                projection.find_by_index(next_index)
+                projection.logical_entry_by_index(next_index)
             })
         });
         let Some(hit) = hit else {

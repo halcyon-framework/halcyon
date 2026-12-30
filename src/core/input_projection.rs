@@ -2,6 +2,11 @@
 
 use crate::{core::math::RectF, utils::id::TreeWidgetId};
 
+mod uniform;
+pub use uniform::{LogicalItemOrder, UniformProjection, UniformProjectionError};
+#[cfg(test)]
+mod uniform_tests;
+
 /// A caller-supplied `u64` identifier for a logical item.
 ///
 /// Keep the same value as the item gains or loses a realized widget.
@@ -41,7 +46,8 @@ pub struct InputProjectionEntry {
 /// Snapshot of a container's logical items and the geometry used to query them.
 ///
 /// The layout path prepares and installs the snapshot. Input lookups read
-/// the stored entries, including entries without a realized widget.
+/// complete logical coverage. Explicit entries can be windowed when a checked
+/// immutable uniform order supplies the rest without provider access.
 #[derive(Debug, Clone, Default)]
 pub struct InputProjection {
     /// The owning container's widget ID, if set.
@@ -55,9 +61,12 @@ pub struct InputProjection {
 
     entries: Vec<InputProjectionEntry>,
 
+    uniform:       Option<UniformProjection>,
+    logical_count: Option<usize>,
+
     /// Stored content width and height in logical pixels.
     ///
-    /// The point queries use entry bounds. This extent is metadata for callers.
+    /// Hit queries use stored logical bounds. This extent is metadata for callers.
     pub content_extent: (f32, f32),
 }
 
@@ -90,29 +99,35 @@ impl InputProjection {
     /// scroll offset and content extent.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.uniform = None;
+        self.logical_count = None;
     }
 
     /// Append the supplied entry as-is, preserving insertion order.
     pub fn add_entry(&mut self, entry: InputProjectionEntry) {
+        self.uniform = None;
+        self.logical_count = None;
         self.entries.push(entry);
     }
 
-    /// Borrows all entries in insertion order.
+    /// Borrows explicitly materialized entries in insertion order. A uniform
+    /// snapshot stores only its provider's supplied realized range here.
     pub fn entries(&self) -> &[InputProjectionEntry] {
         &self.entries
     }
 
-    /// Returns the number of entries.
+    /// Returns the number of explicitly materialized entries.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Returns whether the projection is empty.
+    /// Returns whether explicit materialization is empty. A complete uniform
+    /// logical order can remain nonempty; use [`Self::logical_item_count`].
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// Return the first hit in reverse insertion order for a viewport-local point.
+    /// Return the first explicit hit in reverse insertion order for a viewport-local point.
     ///
     /// Adds the stored scroll offset to form a content-space point. This
     /// lookup tests only entry bounds and includes both edges of each axis.
@@ -137,14 +152,79 @@ impl InputProjection {
         None
     }
 
-    /// Return the first entry with this logical ID in insertion order, or `None`.
+    /// Return the first explicitly materialized entry with this logical ID in insertion order, or `None`.
     pub fn find_by_id(&self, id: LogicalItemId) -> Option<&InputProjectionEntry> {
         self.entries.iter().find(|e| e.logical_id == id)
     }
 
-    /// Return the first entry with this logical index in insertion order, or `None`.
+    /// Return the first explicitly materialized entry with this logical index in insertion order, or `None`.
     pub fn find_by_index(&self, index: usize) -> Option<&InputProjectionEntry> {
         self.entries.iter().find(|e| e.logical_index == index)
+    }
+
+    pub(crate) fn set_logical_coverage(&mut self, count: usize, uniform: Option<UniformProjection>) {
+        debug_assert!(uniform.as_ref().is_none_or(|snapshot| snapshot.order().len() == count));
+        self.logical_count = Some(count);
+        self.uniform = uniform;
+    }
+
+    /// Total declared logical cardinality, independent of materialization.
+    /// Manual ordinary projections count their explicitly supplied entries.
+    pub fn logical_item_count(&self) -> usize {
+        self.logical_count.unwrap_or(self.entries.len())
+    }
+
+    /// Resolve an owned entry over complete logical coverage. Ordinary offers
+    /// retain the first matching ID in insertion order.
+    pub fn logical_entry_by_id(&self, id: LogicalItemId) -> Option<InputProjectionEntry> {
+        if let Some(uniform) = &self.uniform {
+            return self.logical_entry_by_index(uniform.order().index_of(id)?);
+        }
+
+        self.find_by_id(id).cloned()
+    }
+
+    /// Resolve a current ordinal without borrowing a provider. An unmaterialized
+    /// uniform row has its true identity and geometry, with no widget hint.
+    pub fn logical_entry_by_index(&self, index: usize) -> Option<InputProjectionEntry> {
+        if let Some(uniform) = &self.uniform {
+            let mut entry = uniform.entry(index)?;
+            let stored = self
+                .entries
+                .first()
+                .and_then(|first| index.checked_sub(first.logical_index))
+                .and_then(|offset| self.entries.get(offset))
+                .filter(|stored| stored.logical_index == index && stored.logical_id == entry.logical_id);
+            entry.realized_widget = stored.and_then(|stored| stored.realized_widget);
+
+            return Some(entry);
+        }
+
+        self.find_by_index(index).cloned()
+    }
+
+    /// Last available logical index. Ordinary sparse offers keep their existing
+    /// maximum stored index rather than inferring an occupant for a hole.
+    pub fn last_logical_index(&self) -> Option<usize> {
+        if let Some(uniform) = &self.uniform {
+            return uniform.order().len().checked_sub(1);
+        }
+
+        self.entries.iter().map(|entry| entry.logical_index).max()
+    }
+
+    /// Complete read-only hit using a viewport-local point and the stored scroll.
+    /// Both edges are inclusive; later matching rows retain precedence.
+    pub fn logical_hit_test(&self, local_x: f32, local_y: f32) -> Option<InputProjectionEntry> {
+        self.logical_hit_test_content(local_x + self.scroll_offset.0, local_y + self.scroll_offset.1)
+    }
+
+    pub(crate) fn logical_hit_test_content(&self, x: f32, y: f32) -> Option<InputProjectionEntry> {
+        if let Some(uniform) = &self.uniform {
+            return self.logical_entry_by_index(uniform.hit_index(x, y)?);
+        }
+
+        self.hit_test_content(x, y).cloned()
     }
 
     /// Find an entry using its vertical bounds and a content-space y coordinate.
@@ -210,14 +290,21 @@ pub struct ProjectedHitResult {
 ///
 /// A widget exposes its provider through
 /// [`Widget::as_input_projection_provider`](crate::core::widget::Widget::as_input_projection_provider).
-/// The post-layout population step reads it to prepare snapshots. The router
-/// can also read the count during projected page or endpoint navigation.
+/// The post-layout population step reads it to prepare snapshots. Input and
+/// projected keyboard continuation use only those owned frozen snapshots.
 ///
 /// Input uses read-only lookups. Snapshot updates and realization stay with
 /// the layout path.
 pub trait InputProjectionProvider {
     /// Returns the total number of logical items, including unrealized items.
     fn logical_item_count(&self) -> usize;
+
+    /// Offer complete checked uniform geometry over an immutable shared order.
+    /// The default preserves ordinary full population. The offer must describe
+    /// exactly [`Self::logical_item_count`] subjects; no provider is kept in input.
+    fn uniform_projection(&self) -> Option<UniformProjection> {
+        None
+    }
 
     /// Returns the content-space bounds at a zero-based logical index.
     ///

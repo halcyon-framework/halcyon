@@ -380,3 +380,21 @@ input handling.
 - `tests/input_projection_tests.rs` — 7 tests for projection behavior
 
 ---
+
+## L. Uniform logical projection with bounded materialization (2026-12-30)
+
+**Status.** Binding additive scope for an explicitly offered complete uniform logical order. All prior projection, scroll, mount, routing and realized-hint rules continue to apply. An ordinary provider remains unchanged. This introduces no new consumer of realized_range. The HAL-131B T.2 population owner in app.rs remains the only runtime consumer.
+
+### L.1 Complete immutable coverage
+
+A provider may supply a checked immutable ordered set of unique full LogicalItemIds with a reverse index and uniform content-space bounds. This is data, never a provider callback, widget reference or realization hint. Publish the order once on structural change and share it across snapshots. Keep the exact logical_item_count including all unrealized items. Resolve a current finite uniform geometry in Layout. Its extent covers the total order. Only a compatible and complete offer can take this path. Reject invalid or duplicate declarations before use. The default method is absent. Existing nonparticipating providers, count-only List, arbitrary geometry, sparse and overlapping entries, insertion semantics, missing entries, independent roots and realized hint qualification retain their existing contract.
+
+### L.2 Publication and queries
+
+Keep the existing single authoritative realized_range read and debug assertions unchanged. For the new offer materialize only that exact range in the entry buffer, using original logical indices, identities and the same bounds as the full snapshot. This is the only range where a realized widget hint can be queried. The remaining logical items are represented by the same frozen order and uniform geometry, with no widget hint. Zero realized entries do not imply an empty logical order. No range correction, inference of identity from coordinates, second window, full per-frame scan, mutable lazy cache or lookup in widgets during input.
+
+Existing borrowed entry queries and slice describe the explicitly stored entries. Document their materialization scope. Offer total logical cardinality and owned full-order queries for identity, index, last logical index and hit. The latter must also work on existing ordinary projections with their exact current matching rules. Runtime hit and projected keyboard continuation use complete logical queries. Preserve viewport-to-content transforms, reverse precedence at shared inclusive edges and existing read-only calculations. Resolve actual bounds in the stored logical geometry, including for a point outside the materialized range. Resolve the real ID from that snapshot. Resolve a current keyboard target by ID and a destination by current logical index, including Home, End and page movement beyond the materialized window. Never reuse another item's realization, call the provider, scan the complete uniform order, republish during input, infer a widget, or change capture or scrolling authority. Existing manual clear and insertion must not leave a stale uniform declaration.
+
+### L.3 Proof
+
+Keep the prepared List projection assertion bounded at 1000 rows and prove total logical coverage at the same time. Show a distinct sparse full ID outside the materialized entries, actual off-window lookup and keyboard movement, both scroll axes where applicable, fractional Y and shared-edge hits, rejected duplicate, changed order and old frozen snapshot. Verify the number of per-item population reads tracks the supplied window for different totals, including zero range and ordinary nonparticipation. Preserve existing regular, unrealized, moved and replacement keyboard and hit witnesses. No broadening of the runtime consumer registry.

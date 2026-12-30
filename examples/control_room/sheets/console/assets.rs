@@ -1,12 +1,6 @@
 //! The selected equipment owns its header, alarm and measured readouts.
 
-use super::{
-    super::super::{
-        model::PointId,
-        signals::{Metric, PriorityMark},
-    },
-    Actions, Command, DialogKind, Fields, Fit, GridBuilder, Group, Shared, Surface, Ui, rect, ui,
-};
+use super::{super::super::model::PointId, Actions, Command, DialogKind, Fields, Fit, GridBuilder, Group, Shared, Surface, Ui, rect, ui};
 use halcyon::{
     core::{
         composition::{mount as install, widget},
@@ -168,7 +162,7 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     }));
 
     let mut alarm = super::super::pane(&mut detail, rect(0.0, 46.0, 639.0, 34.0), Surface::Warning);
-    alarm.add(rect(8.0, 6.0, 22.0, 22.0), Fit::Fill, PriorityMark::new(2));
+    alarm.add(rect(8.0, 6.0, 22.0, 22.0), Fit::Fill, halcyon::widgets::readout::PriorityBadge::new(halcyon::widgets::readout::Priority::Warning));
     let message = ui::label(&mut alarm, rect(38.0, 3.0, 454.0, 28.0), "");
     ui.dynamic(message.clone(), |model| {
         model
@@ -207,7 +201,7 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     {
         let x = index as f32 * 153.75;
         ui::muted(&mut summary, rect(x + 10.0, 2.0, 140.0, 18.0), caption);
-        let metric = summary.add(rect(x + 10.0, 21.0, 140.0, 34.0), Fit::Fill, Metric::new("", unit, 20.0));
+        let metric = summary.add(rect(x + 10.0, 21.0, 140.0, 34.0), Fit::Fill, halcyon::widgets::readout::ValueReadout::new("", unit).expect("summary text"));
         ui.projections.push(Box::new(move |tree, model| {
             let values = model.asset_readings();
             let value = match index {
@@ -217,9 +211,8 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
                 _ => format!("{:.1}", 14.2 + model.selected_asset as f64 - 1.0),
             };
             tree.update_widget(&metric, |metric, effects| {
-                if metric.value != value {
-                    metric.value = value;
-                    effects.invalidate_layout();
+                if metric.set_content(value, unit).expect("summary text") {
+                    effects.invalidate_paint();
                 }
             })
             .expect("selected equipment summary");

@@ -153,3 +153,25 @@ hierarchy and common baseline in §10, with square shared seam, radius
 2 and restrained desktop ink and fills. Preserve presence, content and
 appearance checks. Retain the no-op, current severity and availability
 semantics, real action, single surface and focus ownership.
+
+## 13. Status marks, priority and measured value with unit (2026-12-30)
+
+**Status.** Binding additive adoption. This extends the readout family beside StatusBadge, LabelValueReadout, StatusGrid and KeyValueStrip without changing their meaning, defaults, interaction or appearance precedence. These three new reusable displays are individually composable passive widgets, not command surfaces. They own no product state, animation, focus, Capture or hit target. No hidden semantic owner or application paint callback. Use the existing readout content and font validation, theme and logical-pixel rules. Saturate tight allocations and clip to actual bounds. Ordinary standalone instances and constrained hosts must use the same presentation. No local painter in a consuming application.
+
+### 13.1 StatusMarker
+
+A status marker shows a small filled or outlined mark from the existing typed Severity. Neutral uses muted ink. Desktop status squares measure 8 by 8 within the allocation. A plot key uses the authored series ink and a 6 by 6 mark. Share its ink resolution with the existing sampled series. An explicit series color is data, never a choice of theme geometry. Leading semantic marks inside List items and a standalone marker use the same stock presentation. Markers accompany explicit readable information. A change of severity, outline or series ink within unchanged metrics requires local paint only.
+
+### 13.2 PriorityBadge
+
+The application can explicitly use a typed presentation of priority. Critical is a square with the figure 1, warning an octagon with 2, advisory a ring with 3. Use the existing alarm and advisory palette roles. The visible badge is 16 by 16 in Regular, with 1.5 ring and a centered Bold numeral at the small caption size. A declared contrasting treatment on a solid alarm background preserves a visible shape and legible numeral. No automatic priority from value, Severity, index or caption. The shape and numeral must be distinguishable in either palette. Use stock geometry, icon and text owners. These data displays do not register ad hoc product icon identities, infer availability or change the unrelated StatusBadge.
+
+### 13.3 ValueReadout
+
+A scalar value with optional unit is one display with two actual measured text regions and a common baseline. Value and unit are separate caller-provided strings. Do not parse a combined label. The unit is secondary and has no reservation when absent. In Regular use a Medium tabular value in the summary, intermediate or large typographic role (20, 24 or 30 logical pixels at the standard base) and a 12 unit. Resolve roles through the theme with the regular control metric and baseline rules of §10. Use a six-pixel gap when both parts are present. Keep natural width, constrained fit and baseline from the same measurements. Preserve source strings across clipping and palette change. Refuse inadmissible content before replacing valid retained data. No raw consumer font or color knobs.
+
+An optional explicit warning or critical emphasis fills only the value, in bounds, with the corresponding readable contrasting ink. It never sets priority and never colors the unit. Domain logic and accompanying non-color cues remain with the author. Changing emphasis is a paint change. Setters for content and presentation report an actual difference. Identical inputs are inert. In a stable allocation keep update work local and avoid an unrelated full hierarchy layout for each sample. Respect actual measurement changes. No introduced frame polling or second layout pass.
+
+### 13.4 Proof
+
+Exercise different public integrations, constrained and natural geometry, missing units, equal inputs and rejected input, palette flips, metric changes and noninteractive containment. Verify the three distinct alarm shapes and their actual numerals, use on a solid alarm, outlined and filled status, an independent series key and baseline equality of a mixed-size reading. Preserve the existing readout tests and selection, status and command semantics.

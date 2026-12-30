@@ -333,7 +333,7 @@ fn def_trash(width: Option<f32>) -> IconDefinition {
 /// Construct the registry of built-in icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
-    let factories: [fn(Option<f32>) -> IconDefinition; 26] = [
+    let factories: [fn(Option<f32>) -> IconDefinition; 29] = [
         def_close,
         def_chevron_right,
         def_chevron_down,
@@ -360,6 +360,9 @@ pub fn builtin_registry() -> IconRegistry {
         def_trash,
         def_disclosure_collapsed,
         def_disclosure_expanded,
+        def_priority_critical,
+        def_priority_warning,
+        def_priority_advisory,
     ];
     let definitions: &'static [IconDefinition] = Box::leak(factories.iter().map(|make| make(None)).collect::<Vec<_>>().into_boxed_slice());
     // HAL-265: prepare the 1.8 logical-pixel outlines once, alongside the exact
@@ -386,6 +389,33 @@ fn def_disclosure_collapsed(width: Option<f32>) -> IconDefinition {
         IconRole::Structural,
         IconRenderMode::Fill,
     )
+}
+
+fn def_priority_critical(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
+        .rect(0.0, 0.0, 24.0, 24.0)
+        .build(IconId::PRIORITY_CRITICAL, "priority-critical", IconRole::Status, IconRenderMode::Fill)
+}
+
+fn def_priority_warning(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
+        .polygon(&[
+            (7.0, 0.0),
+            (17.0, 0.0),
+            (24.0, 7.0),
+            (24.0, 17.0),
+            (17.0, 24.0),
+            (7.0, 24.0),
+            (0.0, 17.0),
+            (0.0, 7.0),
+        ])
+        .build(IconId::PRIORITY_WARNING, "priority-warning", IconRole::Status, IconRenderMode::Fill)
+}
+
+fn def_priority_advisory(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
+        .ring(12.0, 12.0, 9.75, 12.0)
+        .build(IconId::PRIORITY_ADVISORY, "priority-advisory", IconRole::Status, IconRenderMode::Fill)
 }
 
 fn def_disclosure_expanded(width: Option<f32>) -> IconDefinition {

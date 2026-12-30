@@ -12,6 +12,13 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.314.0-beta] - 2026-12-30
+
+- Add prepared List items with stable row identities, checked content replacement, silent single-selection projection and identity-bound notifications on the existing virtualized List.
+- Share checked immutable uniform logical orders across input snapshots, materializing only the authoritative realized range while preserving complete off-window hit and keyboard queries.
+- Add passive StatusMarker, typed PriorityBadge and measured ValueReadout presentations, sharing status marks with prepared List rows and sampled-series inks.
+- Compose Control Room equipment and single-item choices with the real List and replace its local status, priority and metric painters with reusable readout controls.
+
 ## [0.313.0-beta] - 2026-12-30
 
 - Add horizontal presentation and axis-aware navigation to the existing RadioGroup, preserving single-group selection and ordinary pointer and touch input.

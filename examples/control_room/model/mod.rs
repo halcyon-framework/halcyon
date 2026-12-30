@@ -164,6 +164,7 @@ pub(super) struct Event {
 
 #[derive(Debug, Clone)]
 pub(super) struct Asset {
+    pub id:      halcyon::widgets::tabular_view::row::RowId,
     pub tag:     &'static str,
     pub title:   &'static str,
     pub train:   &'static str,
@@ -228,6 +229,7 @@ impl Model {
         ]
         .into_iter()
         .map(|(tag, title, train)| Asset {
+            id: halcyon::widgets::tabular_view::row::RowId::new(),
             tag,
             title,
             train,

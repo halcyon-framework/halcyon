@@ -1626,9 +1626,10 @@ fn next_qualified_widget_input_in_root(
 ///
 /// Clears all installed snapshots, then visits eligible nodes. Nodes without
 /// an [`InputProjectionProvider`](crate::core::input_projection::InputProjectionProvider)
-/// and providers with zero logical items are skipped. Each logical index with
-/// both bounds and an ID contributes an entry. The provider's authoritative
-/// realized range limits which indices are queried for a realized widget ID.
+/// and providers with zero logical items are skipped. Ordinary providers publish
+/// every available logical entry. A complete checked uniform offer shares its
+/// frozen order and materializes only the unchanged authoritative realized range.
+/// Only that range can supply realized widget hints in either path.
 ///
 /// The installed snapshots supply read-only input lookups.
 ///
@@ -1677,16 +1678,16 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
         let mut projection = InputProjection::new();
         let abs_rect = tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
         projection.set_container(node.id, abs_rect);
+        let uniform = provider.uniform_projection().filter(|snapshot| snapshot.order().len() == item_count);
         projection.set_content_extent(provider.content_width(), {
             // Use the last index's bottom for height, or zero if it has no bounds.
-            if let Some(last_bounds) = provider.logical_item_bounds(item_count - 1) {
-                last_bounds.y + last_bounds.height
-            } else {
-                0.0
-            }
+            let last_bounds = uniform
+                .as_ref()
+                .map_or_else(|| provider.logical_item_bounds(item_count - 1), |snapshot| snapshot.bounds(item_count - 1));
+            if let Some(last_bounds) = last_bounds { last_bounds.y + last_bounds.height } else { 0.0 }
         });
 
-        // Read bounds and IDs for all logical indices. The range limits widget lookup.
+        // Read the sole authoritative range once for both population policies.
         let realized_range = provider.realized_range();
 
         // The provider derives its range from visible range, item count and prefetch under SPEC-HAL-131B INV-VIRT-DECOUPLE-1.
@@ -1704,8 +1705,14 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
             item_count
         );
 
-        for i in 0..item_count {
-            if let (Some(bounds), Some(id)) = (provider.logical_item_bounds(i), provider.logical_item_id(i)) {
+        let materialized = if uniform.is_some() { realized_range.clone() } else { 0..item_count };
+        for i in materialized {
+            let item = if let Some(snapshot) = &uniform {
+                snapshot.bounds(i).zip(snapshot.order().id_at(i))
+            } else {
+                provider.logical_item_bounds(i).zip(provider.logical_item_id(i))
+            };
+            if let Some((bounds, id)) = item {
                 // SPEC-HAL-131C INV-PROJECTION-CONSUMER-1 bounds widget lookup by the provider's unchanged range.
                 let realized_widget = if realized_range.contains(&i) { provider.realized_widget_for_item(i) } else { None };
 
@@ -1718,6 +1725,8 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
                 });
             }
         }
+
+        projection.set_logical_coverage(item_count, uniform);
 
         // Publish the completed snapshot under the provider node's key.
         // SPEC-HAL-131C INV-PROJECTION-SNAPSHOT-1 publishes the finished snapshot at the post-layout step.

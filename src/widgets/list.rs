@@ -17,12 +17,21 @@
 // - Same activation suppression during drag
 // =============================================================================
 
-use std::{any::Any, collections::HashSet, ops::Range};
+use std::{
+    any::Any,
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
+
+mod prepared;
+mod presentation;
+use prepared::RowIndex;
+pub use prepared::{ListContentChange, ListContentError, ListDecoration, ListItem};
 
 use crate::{
     core::{
         event::{Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind},
-        input_projection::{InputProjectionProvider, LogicalItemId, ProjectedAction},
+        input_projection::{InputProjectionProvider, LogicalItemId, LogicalItemOrder, ProjectedAction, UniformProjection},
         layout::{Constraints, LayoutResult},
         math::{Point, RectF, Size},
         ordered_selection::{SelectionInteractionModel, SelectionMode},
@@ -55,6 +64,18 @@ pub struct List {
 
     /// Row IDs for index-to-RowId mapping.
     row_ids: Vec<RowId>,
+
+    /// Full identity lookup for the current ordinary or prepared order.
+    row_index: RowIndex,
+
+    /// Optional authored content; no second selection or realization owner.
+    items: Option<Vec<ListItem>>,
+
+    /// Identity-bound notifications use the same qualified input transition.
+    on_choice: Option<Box<dyn FnMut(RowId)>>,
+
+    /// Explicit activation remains independent of selection.
+    on_item_activated: Option<Box<dyn FnMut(RowId)>>,
 
     /// Selection mode.
     selection_mode: SelectionMode,
@@ -171,7 +192,11 @@ impl List {
         Self {
             id: WidgetInternalId::new(),
             tabular,
+            row_index: RowIndex::CountOnly(row_ids.iter().copied().enumerate().map(|(i, id)| (id, i)).collect()),
             row_ids,
+            items: None,
+            on_choice: None,
+            on_item_activated: None,
             selection_mode,
             interaction_model: SelectionInteractionModel::Immediate,
             item_count,
@@ -201,8 +226,22 @@ impl List {
     // Configuration
     // =========================================================================
 
-    /// Set item count.
+    /// Set item count, returning to count-only content.
+    ///
+    /// An open prepared selection transaction keeps its source unchanged until settlement.
     pub fn set_item_count(&mut self, count: usize) {
+        if self.items.is_some() {
+            // An open transaction keeps its original source until settlement.
+            if self.is_transaction_active() {
+                return;
+            }
+            self.items = None;
+            self.row_ids.clear();
+            self.tabular.clear_rows();
+            self.clear_transient_content_state();
+            self.tabular.handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
+            self.tabular.handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
+        }
         let current = self.row_ids.len();
         if count > current {
             for _ in current..count {
@@ -223,6 +262,7 @@ impl List {
         // INV-LIST2-ROW-ORDERING: Update sorted_indices after row count change.
         // Must happen after rows are added/removed, before scroll-based realization.
         self.tabular.set_sorted_indices((0..count).collect());
+        self.row_index = RowIndex::CountOnly(self.row_ids.iter().copied().enumerate().map(|(i, id)| (id, i)).collect());
     }
 
     /// Get item count.
@@ -389,7 +429,10 @@ impl List {
     }
 
     fn row_id_to_index(&self, row_id: RowId) -> Option<usize> {
-        self.row_ids.iter().position(|&id| id == row_id)
+        match &self.row_index {
+            RowIndex::CountOnly(indices) => indices.get(&row_id).copied(),
+            RowIndex::Prepared(order) => order.index_of(LogicalItemId::new(row_id.raw())),
+        }
     }
 
     // =========================================================================
@@ -564,10 +607,26 @@ impl List {
     // Callback Firing
     // =========================================================================
 
-    fn fire_selection_changed(&mut self) {
+    fn selected_prepared_identity(&self) -> Option<RowId> {
+        let selected = self.tabular.ordered_selection();
+        (self.items.is_some() && self.selection_mode() == SelectionMode::Single && selected.selection_count() == 1)
+            .then(|| selected.selected_keys_iter().next().copied())
+            .flatten()
+    }
+
+    fn fire_selection_changed(&mut self, previous_choice: Option<RowId>) {
+        // The reducer's selected identity is authoritative, independently of focus.
+        let chosen = self.selected_prepared_identity().filter(|id| Some(*id) != previous_choice);
+
         let selection = self.selection();
         if let Some(callback) = &mut self.on_selection_changed {
             callback(&selection);
+        }
+
+        if let Some(id) = chosen
+            && let Some(callback) = &mut self.on_choice
+        {
+            callback(id);
         }
     }
 
@@ -598,6 +657,8 @@ impl List {
     // =========================================================================
 
     fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
+        let previous_choice = self.selected_prepared_identity();
+
         if !event.is_down {
             return false;
         }
@@ -630,7 +691,7 @@ impl List {
                 for intent in &intents {
                     self.tabular.handle_intent(intent);
                 }
-                self.fire_selection_changed();
+                self.fire_selection_changed(previous_choice);
                 true
             }
 
@@ -682,7 +743,7 @@ impl List {
                     }
                     self.set_focus(target_index);
                     if fired {
-                        self.fire_selection_changed();
+                        self.fire_selection_changed(previous_choice);
                     }
                 } else {
                     self.set_focus(target_index);
@@ -709,7 +770,7 @@ impl List {
                         self.tabular.handle_intent(intent);
                     }
                     if !intents.is_empty() {
-                        self.fire_selection_changed();
+                        self.fire_selection_changed(previous_choice);
                     }
                 }
                 true
@@ -733,9 +794,7 @@ impl List {
                     for intent in &intents {
                         if let TabularIntent::Activation(ActivationIntent::Activate { row_id: act_id }) = intent {
                             if let Some(idx) = self.row_id_to_index(*act_id) {
-                                if let Some(callback) = &mut self.on_activate {
-                                    callback(idx);
-                                }
+                                self.fire_activation(idx);
                             }
                         } else {
                             self.tabular.handle_intent(intent);
@@ -819,7 +878,7 @@ impl Widget for List {
 
         // INV-LIST2-VIEWPORT-SIZED-WIDGET: Cache viewport height from constraints.
         // This is the authoritative viewport size for realization.
-        if constraints.max_height.is_finite() && constraints.max_height > 0.0 {
+        if constraints.max_height.is_finite() && constraints.max_height >= 0.0 {
             self.viewport_height = constraints.max_height;
         }
 
@@ -836,11 +895,25 @@ impl Widget for List {
         // Do NOT use content_height as fallback - that kills virtualization.
         self.tabular.set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
 
+        // An empty offer has no realization token or painted/hittable row.
+        if self.item_count == 0 {
+            self.visible_range = 0..0;
+            return LayoutResult::new(self.layout_bounds, Size::new(width, 0.0));
+        }
+
         // Standalone List uses the token path for realization:
         // sync_scroll stores scroll_y → layout produces token → prepare_evaluation consumes it.
         self.tabular.begin_evaluation();
         self.tabular.update_visible_range_from_scroll(self.scroll_y);
         self.tabular.prepare_evaluation(width, 1.0);
+        if self.items.is_some() {
+            let rows = self.tabular.body().realized_rows();
+            self.visible_range = rows
+                .first()
+                .and_then(|row| self.row_id_to_index(row.row_id))
+                .zip(rows.last().and_then(|row| self.row_id_to_index(row.row_id)))
+                .map_or(0..0, |(first, last)| first..last + 1);
+        }
 
         // layout_bounds = viewport height, content_size = full content height.
         // ScrollArea uses content_size for scroll extent calculation.
@@ -850,6 +923,10 @@ impl Widget for List {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint background at content rect. ScrollArea clips to viewport.
         cx.scene.push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
+
+        if self.item_count == 0 {
+            return;
+        }
 
         // Paint realized rows.
         // INV-SCROLL-SINGLE-SOURCE: Do NOT subtract scroll_y here.
@@ -878,7 +955,7 @@ impl Widget for List {
             // Determine row state for styling.
             let is_selected = selection_state.is_selected(row_proj.row_id);
             let is_hovered = Some(row_proj.row_id) == hovered_row_id;
-            let is_pressed = Some(row_proj.row_index) == self.pressed_index;
+            let is_pressed = self.pressed_index.and_then(|i| self.index_to_row_id(i)) == Some(row_proj.row_id);
             let is_focused = focus_state.focused().map(|c| c.row_id == row_proj.row_id).unwrap_or(false);
 
             // ===================================================================
@@ -894,7 +971,7 @@ impl Widget for List {
                 if self.focused { list_colors.row_selected } else { list_colors.row_selected_inactive }
             } else if is_hovered {
                 list_colors.row_hover
-            } else if self.zebra_enabled && row_proj.row_index % 2 == 1 {
+            } else if self.zebra_enabled && self.row_id_to_index(row_proj.row_id).unwrap_or(row_proj.row_index) % 2 == 1 {
                 list_colors.row_background_alt
             } else {
                 cx.theme.navigation_row_background()
@@ -915,9 +992,8 @@ impl Widget for List {
                 cx.scene.push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
             }
 
-            // Paint selection indicator stripe (left edge, active selection only).
-            // Active selection = selected AND list has keyboard focus.
-            if is_selected && self.focused {
+            // A prepared row's accepted stripe remains visible without List focus.
+            if is_selected && (self.focused || self.items.is_some()) {
                 let width = if cx.theme.desktop_row_selection() { 3.0 } else { SELECTION_INDICATOR_WIDTH };
                 let stripe_rect = RectF::new(rect.x, row_y, width.min(row_rect.width), row_proj.height);
                 cx.scene.push_rect(stripe_rect, list_colors.selection_indicator, 1, None);
@@ -925,7 +1001,19 @@ impl Widget for List {
 
             // INV-PAINT-CONTENT-EXISTS: Paint deterministic per-row content.
             // This ensures rows are visually distinguishable and verifies hit-test correctness.
-            let text_color = if is_selected { list_colors.text_selected } else { list_colors.text };
+            let text_color = if self.disabled {
+                cx.theme.disabled_control_ink()
+            } else if is_selected {
+                list_colors.text_selected
+            } else {
+                list_colors.text
+            };
+            if let Some(items) = &self.items {
+                if let Some(item) = self.row_id_to_index(row_proj.row_id).and_then(|index| items.get(index)) {
+                    presentation::paint_item(cx, row_rect, item, text_color, self.disabled);
+                }
+                continue;
+            }
             let padding_x = cx.theme.list_geom.padding_x;
             let text_x = rect.x + padding_x;
             let item_text = format!("Item {}", row_proj.row_index);
@@ -969,8 +1057,35 @@ impl Widget for List {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        let previous_choice = self.selected_prepared_identity();
+
         if self.disabled {
             return false;
+        }
+
+        // Prepared immediate rows use the existing qualified projected selection.
+        // Capture tracks presentation only; it must not deliver the choice twice.
+        if self.items.is_some() && self.selection_mode() == SelectionMode::Single && !self.is_transactional() {
+            if let Event::Pointer(pointer) = event {
+                if matches!(pointer.kind, PointerEventKind::Down | PointerEventKind::Move | PointerEventKind::Up) {
+                    if phase == EventPhase::Capture || phase == EventPhase::Target {
+                        let hit = cx.widget_global_rect().and_then(|rect| self.hit_test_item(pointer.global_pos.1 - rect.y));
+                        if pointer.kind == PointerEventKind::Down && pointer.button == Some(PointerButton::Primary) {
+                            self.pressed_index = hit;
+                        }
+
+                        if self.hovered_index != hit {
+                            self.hovered_index = hit;
+                            cx.invalidate_paint();
+                        }
+
+                        if pointer.kind == PointerEventKind::Up {
+                            self.pressed_index = None;
+                        }
+                    }
+                    return false;
+                }
+            }
         }
 
         match event {
@@ -1011,7 +1126,7 @@ impl Widget for List {
                                                     self.tabular.handle_intent(intent);
                                                 }
                                                 self.set_focus(current);
-                                                self.fire_selection_changed();
+                                                self.fire_selection_changed(previous_choice);
                                             }
                                         }
                                         self.drag_last_index = hit_index;
@@ -1068,7 +1183,7 @@ impl Widget for List {
                                             self.tabular.handle_intent(intent);
                                         }
                                         self.set_focus(idx);
-                                        self.fire_selection_changed();
+                                        self.fire_selection_changed(previous_choice);
                                         self.drag_active = true;
                                         self.drag_anchor = Some(idx);
                                         self.drag_last_index = Some(idx);
@@ -1083,7 +1198,7 @@ impl Widget for List {
                                                 self.tabular.handle_intent(intent);
                                             }
                                             self.set_focus(idx);
-                                            self.fire_selection_changed();
+                                            self.fire_selection_changed(previous_choice);
                                             if is_toggle {
                                                 self.ctrl_click_handled_index = Some(idx);
                                             }
@@ -1139,7 +1254,7 @@ impl Widget for List {
                                     for intent in &intents {
                                         self.tabular.handle_intent(intent);
                                     }
-                                    self.fire_selection_changed();
+                                    self.fire_selection_changed(previous_choice);
                                 }
                                 return true;
                             }
@@ -1177,15 +1292,23 @@ impl Widget for List {
 
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
         if let Some(idx) = self.focused_index() {
-            if let Some(callback) = &mut self.on_activate {
-                callback(idx);
-            }
+            self.fire_activation(idx);
         }
     }
 
-    fn handle_projected_action(&mut self, _cx: &mut EventContext, _logical_id: LogicalItemId, logical_index: usize, action: ProjectedAction) -> bool {
+    fn handle_projected_action(&mut self, cx: &mut EventContext, logical_id: LogicalItemId, logical_index: usize, action: ProjectedAction) -> bool {
+        let previous_choice = self.selected_prepared_identity();
+
         if self.disabled || logical_index >= self.item_count {
             return false;
+        }
+
+        if self.logical_item_id(logical_index) != Some(logical_id) {
+            return false;
+        }
+
+        if self.items.is_some() {
+            cx.invalidate_paint();
         }
 
         // Lock interaction model on first user input affecting selection/focus.
@@ -1193,7 +1316,7 @@ impl Widget for List {
 
         match action {
             ProjectedAction::Select { shift, ctrl_or_cmd } => {
-                self.pressed_index = Some(logical_index);
+                self.pressed_index = self.items.is_none().then_some(logical_index);
                 self.hovered_index = Some(logical_index);
 
                 if let Some(row_id) = self.index_to_row_id(logical_index) {
@@ -1229,7 +1352,7 @@ impl Widget for List {
                             self.tabular.handle_intent(intent);
                         }
                         self.set_focus(logical_index);
-                        self.fire_selection_changed();
+                        self.fire_selection_changed(previous_choice);
                         self.drag_active = true;
                         self.drag_anchor = Some(logical_index);
                         self.drag_last_index = Some(logical_index);
@@ -1241,7 +1364,7 @@ impl Widget for List {
                                 self.tabular.handle_intent(intent);
                             }
                             self.set_focus(logical_index);
-                            self.fire_selection_changed();
+                            self.fire_selection_changed(previous_choice);
                         }
                     } else if self.is_transactional() {
                         self.set_focus(logical_index);
@@ -1250,7 +1373,7 @@ impl Widget for List {
                             self.tabular.handle_intent(intent);
                         }
                         self.set_focus(logical_index);
-                        self.fire_selection_changed();
+                        self.fire_selection_changed(previous_choice);
                     }
                 }
                 true
@@ -1278,13 +1401,13 @@ impl Widget for List {
                         self.tabular.handle_intent(intent);
                     }
                     self.set_focus(logical_index);
-                    self.fire_selection_changed();
+                    if self.items.is_none() {
+                        self.fire_selection_changed(previous_choice);
+                    }
                 }
                 // Fire activation callback.
                 if let Some(idx) = self.focused_index() {
-                    if let Some(callback) = &mut self.on_activate {
-                        callback(idx);
-                    }
+                    self.fire_activation(idx);
                 }
                 true
             }
@@ -1306,7 +1429,11 @@ impl Widget for List {
 
 impl AnchorResolver for List {
     fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
-        let index = anchor.target_id.0 as usize;
+        let index = if self.items.is_some() {
+            self.row_id_to_index(RowId::from_raw(anchor.target_id.0))?
+        } else {
+            anchor.target_id.0 as usize
+        };
         if index >= self.item_count || self.item_height <= 0.0 {
             return None;
         }
@@ -1316,6 +1443,9 @@ impl AnchorResolver for List {
 
     fn find_nearest_anchor(&self, anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
         if self.item_count == 0 {
+            return None;
+        }
+        if self.items.is_some() {
             return None;
         }
         let index = anchor.target_id.0 as usize;
@@ -1332,16 +1462,34 @@ impl InputProjectionProvider for List {
         self.item_count
     }
 
+    fn uniform_projection(&self) -> Option<UniformProjection> {
+        let RowIndex::Prepared(order) = &self.row_index else {
+            return None;
+        };
+
+        UniformProjection::new(order.clone(), RectF::new(0.0, 0.0, self.layout_bounds.width, self.item_height)).ok()
+    }
+
     fn logical_item_bounds(&self, index: usize) -> Option<RectF> {
         if index >= self.item_count || self.item_height <= 0.0 {
             return None;
         }
+        if self.items.is_some() {
+            return self.uniform_projection()?.bounds(index);
+        }
+
         let y = index as f32 * self.item_height;
         Some(RectF::new(0.0, y, self.layout_bounds.width, self.item_height))
     }
 
     fn logical_item_id(&self, index: usize) -> Option<LogicalItemId> {
-        if index < self.item_count { Some(LogicalItemId::new(index as u64 + 1)) } else { None }
+        if self.items.is_some() {
+            self.index_to_row_id(index).map(|id| LogicalItemId::new(id.raw()))
+        } else if index < self.item_count {
+            Some(LogicalItemId::new(index as u64 + 1))
+        } else {
+            None
+        }
     }
 
     fn realized_widget_for_item(&self, _index: usize) -> Option<crate::utils::id::TreeWidgetId> {
@@ -1350,7 +1498,8 @@ impl InputProjectionProvider for List {
     }
 
     fn realized_range(&self) -> Range<usize> {
-        // All items are conceptually realized (TabularSubstrate handles virtualization).
+        // Prepared content publishes the substrate's current realized window.
+        // Count-only content retains its established conceptual range.
         self.visible_range.clone()
     }
 

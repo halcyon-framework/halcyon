@@ -1,9 +1,6 @@
 //! Inline and real modal contents share one independent local confirmation target.
 
-use super::{
-    super::super::signals::{Metric, PriorityMark},
-    *,
-};
+use super::*;
 
 pub(super) fn mount(
     tree: &mut halcyon::core::widget_tree::WidgetTree,
@@ -26,7 +23,15 @@ pub(super) fn mount(
     };
     let alert_parent = body.reserve(rect(0.0, 0.0, 468.0, if trip { 44.0 } else { 32.0 }), Fit::Fill);
     let mut alert = GridBuilder::new(body.tree, alert_parent, 468.0, if trip { 44.0 } else { 32.0 }, if trip { Surface::Critical } else { Surface::Warning });
-    alert.add(rect(6.0, if trip { 12.0 } else { 6.0 }, 20.0, 20.0), Fit::Fill, PriorityMark::new(if trip { 1 } else { 2 }));
+    alert.add(
+        rect(6.0, if trip { 12.0 } else { 6.0 }, 20.0, 20.0),
+        Fit::Fill,
+        halcyon::widgets::readout::PriorityBadge::new(if trip {
+            halcyon::widgets::readout::Priority::Critical
+        } else {
+            halcyon::widgets::readout::Priority::Warning
+        }),
+    );
     let message = ui::label(
         &mut alert,
         rect(34.0, 0.0, 428.0, if trip { 22.0 } else { 32.0 }),
@@ -95,7 +100,13 @@ pub(super) fn mount(
                 1 => format!("{:.1}", initial.1),
                 _ => format!("{:+.1}", initial.1 - initial.0),
             };
-            let number = well.add(rect(x + 10.0, 22.0, 136.0, 44.0), Fit::Fill, Metric::new(&text, "bar", 30.0));
+            let number = well.add(
+                rect(x + 10.0, 22.0, 136.0, 44.0),
+                Fit::Fill,
+                halcyon::widgets::readout::ValueReadout::new(&text, "bar")
+                    .expect("setpoint readout text")
+                    .with_size(halcyon::widgets::readout::ValueReadoutSize::Large),
+            );
             f.ui.projections.push(Box::new(move |tree, model| {
                 let target = model.fields[&FieldKey("setpoint.target")].value.number();
                 let text = match index {
@@ -104,9 +115,8 @@ pub(super) fn mount(
                     _ => format!("{:+.1}", target - model.compressor_target),
                 };
                 tree.update_widget(&number, |number, effects| {
-                    if number.value != text {
-                        number.value = text;
-                        effects.invalidate_layout();
+                    if number.set_content(text, "bar").expect("setpoint readout text") {
+                        effects.invalidate_paint();
                     }
                 })
                 .expect("independent setpoint readout");

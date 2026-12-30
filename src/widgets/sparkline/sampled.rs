@@ -76,7 +76,7 @@ pub enum SeriesInk {
 }
 
 impl SeriesInk {
-    fn resolve(self, theme: &Theme) -> Color {
+    pub(crate) fn resolve(self, theme: &Theme) -> Color {
         match self {
             Self::Primary => theme.colors.typography.primary,
             Self::Secondary => theme.colors.typography.secondary,
@@ -92,7 +92,7 @@ impl SeriesInk {
         }
     }
 
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         let finite = |color: Color| [color.r, color.g, color.b, color.a].into_iter().all(f32::is_finite);
         match self {
             Self::Explicit(color) => finite(color),

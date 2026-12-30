@@ -5454,10 +5454,10 @@ impl WidgetTree {
                 let content_x = x - viewport_bounds.x + scroll_x;
                 let content_y = y - viewport_bounds.y + scroll_y;
 
-                if let Some(entry) = projection.hit_test_content(content_x, content_y) {
+                if let Some(entry) = projection.logical_hit_test_content(content_x, content_y) {
                     let container_id = projection.container_id.unwrap_or(hit.widget_id);
                     let local_pos = (content_x - entry.content_bounds.x, content_y - entry.content_bounds.y);
-                    return Some((check_id, self.projected_hit_from_entry(installed, entry, container_id, local_pos)));
+                    return Some((check_id, self.projected_hit_from_entry(installed, &entry, container_id, local_pos)));
                 }
             }
 
@@ -5472,7 +5472,7 @@ impl WidgetTree {
         &self,
         owner: NodeId,
         recipient: TreeWidgetId,
-        find_entry: impl FnOnce(&InputProjection) -> Option<&InputProjectionEntry>,
+        find_entry: impl FnOnce(&InputProjection) -> Option<InputProjectionEntry>,
     ) -> Option<ProjectedHitResult> {
         let installed = self.input_projections.get(&owner)?;
         // A new installation cannot hand continuation to a different recipient (SPEC-HAL-131C INV-PROJECTION-KEY-1).
@@ -5480,7 +5480,7 @@ impl WidgetTree {
             return None;
         }
         let entry = find_entry(&installed.snapshot)?;
-        Some(self.projected_hit_from_entry(installed, entry, recipient, (0.0, 0.0)))
+        Some(self.projected_hit_from_entry(installed, &entry, recipient, (0.0, 0.0)))
     }
 
     /// Return the routed widget hit at absolute logical coordinates in the host's basis.

@@ -35,6 +35,13 @@ and focus. The four `TabBar` strips deliver selection at normal command intake,
 including the first action on a quiet sheet. Arrow navigation alone does not
 switch content. Search and filter fields use the stock leading search adornment.
 
+The equipment master and the single Feed line B choice use the ordinary virtualized
+`List` with prepared `ListItem` data. Stable row identities survive search and live
+content updates; a filtered-out subject keeps its detail until another real choice.
+Status marks, explicit priorities and large value/unit readings are public passive
+`StatusMarker`, `PriorityBadge` and `ValueReadout` components. They do not intercept
+commands or establish alarm state from their captions.
+
 Both point tables use the stock numeric `ValuePresentation`: flow and temperature
 keep one decimal, ordinary pressure keeps two, and unavailable readings show a dash.
 Committed limit excursions have a solid warning face and an up/down triangle;

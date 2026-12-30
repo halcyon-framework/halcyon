@@ -164,12 +164,24 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                 }
 
                 Kind::List => {
-                    ui::button(&mut pane, bounds, "Feed line B", actions, Command::SelectAsset(1));
-                    pane.add(
-                        rect(bounds.x + 3.0, y + 6.0, 14.0, 14.0),
-                        Fit::Fill,
-                        super::super::signals::Symbol::new(halcyon::core::icon::IconId::CHEVRON_RIGHT),
-                    );
+                    use halcyon::{
+                        core::ordered_selection::SelectionMode,
+                        widgets::{
+                            list::{List, ListDecoration, ListItem},
+                            tabular_view::row::RowId,
+                        },
+                    };
+                    let id = RowId::new();
+                    let mut list = List::new(SelectionMode::Single);
+                    list.set_item_height(26.0);
+                    let mut item = ListItem::new(id, "Feed line B");
+                    item.leading = Some(ListDecoration::Icon(halcyon::core::icon::IconId::CHEVRON_RIGHT));
+                    list.set_items(vec![item]).expect("one authored entry");
+                    let sender = actions.clone();
+                    list.set_on_choice(move |_| sender(Command::SelectAsset(1)));
+                    let sender = actions.clone();
+                    list.set_on_item_activated(move |_| sender(Command::SelectAsset(1)));
+                    pane.add(bounds, Fit::Fill, list);
                 }
 
                 Kind::Section => {
@@ -479,7 +491,17 @@ fn signals(grid: &mut GridBuilder<'_>, actions: &Actions, ui: &mut Ui) {
     }
 
     for (index, text) in ["Critical", "Warning", "Advisory"].into_iter().enumerate() {
-        pane.add(rect(160.0 + index as f32 * 160.0, 43.0, 24.0, 26.0), Fit::Center, super::super::signals::PriorityMark::new(index as u8 + 1));
+        pane.add(
+            rect(160.0 + index as f32 * 160.0, 43.0, 24.0, 26.0),
+            Fit::Center,
+            halcyon::widgets::readout::PriorityBadge::new(
+                [
+                    halcyon::widgets::readout::Priority::Critical,
+                    halcyon::widgets::readout::Priority::Warning,
+                    halcyon::widgets::readout::Priority::Advisory,
+                ][index],
+            ),
+        );
         ui::label(&mut pane, rect(190.0 + index as f32 * 160.0, 43.0, 116.0, 26.0), text);
     }
 
@@ -508,7 +530,7 @@ fn signals(grid: &mut GridBuilder<'_>, actions: &Actions, ui: &mut Ui) {
         ("Idle", Severity::Neutral, false),
         ("No data", Severity::Neutral, true),
     ] {
-        mount(pane.tree, inline, widget(super::super::signals::InlineStatus::new(severity, outline)).with_flex(FlexParams::fixed(8.0)))
+        mount(pane.tree, inline, widget(halcyon::widgets::readout::StatusMarker::new(severity).with_outline(outline)).with_flex(FlexParams::fixed(8.0)))
             .expect("explicit status square");
         mount(pane.tree, inline, widget(Label::new(text).with_size(12.0))).expect("status caption");
     }
@@ -535,7 +557,13 @@ fn signals(grid: &mut GridBuilder<'_>, actions: &Actions, ui: &mut Ui) {
         let mut banner = super::pane(&mut pane, rect(13.0, 160.0 + index as f32 * 40.0, 795.0, 32.0), surface);
         banner.signal(severity);
         if index < 2 {
-            let mark = super::super::signals::PriorityMark::new(index as u8 + 1);
+            let mark = halcyon::widgets::readout::PriorityBadge::new(
+                [
+                    halcyon::widgets::readout::Priority::Critical,
+                    halcyon::widgets::readout::Priority::Warning,
+                    halcyon::widgets::readout::Priority::Advisory,
+                ][index],
+            );
             banner.add(rect(10.0, 5.0, 22.0, 22.0), Fit::Fill, if index == 0 { mark.on_solid() } else { mark });
         }
 

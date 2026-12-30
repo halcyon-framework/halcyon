@@ -439,7 +439,15 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     {
         let y = 306.0 + index as f32 * 32.0;
         if priority != 0 {
-            pane.add(rect(12.0, y + 4.0, 18.0, 18.0), Fit::Fill, super::super::signals::PriorityMark::new(priority));
+            pane.add(
+                rect(12.0, y + 4.0, 18.0, 18.0),
+                Fit::Fill,
+                halcyon::widgets::readout::PriorityBadge::new(if priority == 1 {
+                    halcyon::widgets::readout::Priority::Critical
+                } else {
+                    halcyon::widgets::readout::Priority::Warning
+                }),
+            );
         }
 
         ui::muted(&mut pane, rect(if priority == 0 { 12.0 } else { 36.0 }, y, 264.0, 26.0), caption);

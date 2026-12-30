@@ -490,7 +490,12 @@ fn control_room_restored_modal_seeds_readouts_before_any_action_and_fits_its_uni
     sheets::modal_content(&mut tree, root, &shared, &actions, &mut ui, commands::DialogKind::Setpoint, true);
     let mut values: Vec<_> = tree
         .iter_nodes()
-        .filter_map(|(_, node)| node.widget().as_any().downcast_ref::<signals::Metric>().map(|value| value.value.clone()))
+        .filter_map(|(_, node)| {
+            node.widget()
+                .as_any()
+                .downcast_ref::<halcyon::widgets::readout::ValueReadout>()
+                .map(|value| value.value().to_owned())
+        })
         .collect();
     values.sort();
     assert_eq!(values, ["+4.5", "62.0", "66.5"]);
@@ -767,7 +772,9 @@ fn control_room_header_and_asset_commands_have_their_real_hit_owner() {
     let mut ticker = EngineTicker::new(web_time::Instant::now());
     ticker.begin_frame();
     let model = Model::shared(Page::Console);
-    let actions: Actions = Rc::new(|_| {});
+    let requests = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = requests.clone();
+    let actions: Actions = Rc::new(move |command| sink.borrow_mut().push(command));
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let mut ui = sheets::mount(&mut tree, root, &model, &actions);
@@ -794,7 +801,6 @@ fn control_room_header_and_asset_commands_have_their_real_hit_owner() {
         (1386.0, 15.0, Some("5m")),
         (1441.0, 15.0, Some("30m")),
         (1496.0, 15.0, Some("2h")),
-        (100.0, 78.0, None),
     ] {
         let hit = tree.hit_test(x, y).expect("visible command hit");
         let node = tree.find_node_by_widget_id(hit.widget_id).unwrap();
@@ -806,6 +812,46 @@ fn control_room_header_and_asset_commands_have_their_real_hit_owner() {
         assert_eq!(button.text.as_deref(), caption);
     }
 
+    halcyon::core::app::post_layout_populate_input_projections(&mut tree);
+    let hit = tree.hit_test_projected(100.0, 78.0).expect("ordinary equipment List projected hit");
+    let node = tree.find_node_by_widget_id(hit.container_id).unwrap();
+    let list = tree
+        .node(node)
+        .unwrap()
+        .widget()
+        .as_any()
+        .downcast_ref::<halcyon::widgets::list::List>()
+        .expect("the real equipment List");
+    assert_eq!(list.item(hit.logical_index.unwrap()).unwrap().id, snapshot.assets[0].id);
+    assert_eq!(hit.logical_item_id.unwrap().0, snapshot.assets[0].id.raw());
+    let mut router = halcyon::core::event_router::EventRouter::new();
+    let mut domains = halcyon::core::event::InteractionDomains::new();
+    let mut bindings = halcyon::runtime::binding_registry::BindingRegistry::new();
+    let mut text = FontManagerTextEngine::new();
+    for down in [true, false] {
+        use halcyon::core::event::{FusedInputEvent, PointerButton, PointerDevice, WindowId};
+        let event = if down {
+            FusedInputEvent::PointerDown {
+                window_id:   WindowId::PRIMARY,
+                time:        web_time::Instant::now(),
+                pos:         Point::new(100.0, 78.0),
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
+                click_count: 1,
+            }
+        } else {
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time:      web_time::Instant::now(),
+                pos:       Point::new(100.0, 78.0),
+                device:    PointerDevice::Mouse,
+                button:    PointerButton::Primary,
+            }
+        };
+        router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+    }
+    assert_eq!(requests.borrow().len(), 1);
+    assert!(matches!(requests.borrow()[0], Command::SelectAsset(0)));
     let _ = Theme::dark();
 }
 
@@ -913,18 +959,18 @@ fn control_room_five_real_sheets_have_finite_geometry_and_palette_parity() {
                     );
                 }
                 if page == Page::Console {
-                    let master_labels: Vec<_> = tree
+                    let master = tree
                         .iter_nodes()
-                        .filter_map(|(id, node)| {
-                            node.widget()
-                                .as_any()
-                                .downcast_ref::<Label>()
-                                .filter(|label| label.text == "Export compressor" || label.text == "Booster compressor")
-                                .map(|_| tree.get_rect(id).unwrap())
-                        })
-                        .collect();
-                    assert!(!master_labels.is_empty());
-                    assert!(master_labels.iter().all(|rect| rect.width > 100.0 && rect.height > 0.0), "visible master labels: {master_labels:?}");
+                        .filter_map(|(id, node)| node.widget().as_any().downcast_ref::<halcyon::widgets::list::List>().map(|list| (id, list)))
+                        .next()
+                        .expect("ordinary prepared equipment List");
+                    let bounds = tree.get_rect(master.0).unwrap();
+                    assert!(bounds.width > 100.0 && bounds.height > 0.0, "visible master content: {bounds:?}");
+                    assert!(
+                        (0..master.1.item_count())
+                            .filter_map(|index| master.1.item(index))
+                            .any(|item| { matches!(item.secondary.as_deref(), Some("Export compressor" | "Booster compressor")) })
+                    );
                 }
 
                 assert!(

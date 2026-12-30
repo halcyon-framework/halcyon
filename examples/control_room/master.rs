@@ -1,177 +1,154 @@
-//! Filtered master rows retain their controls and use one resulting layout for hits.
+//! Domain preparation and identity mapping for the ordinary virtualized List.
 
 use super::{
     commands::{Actions, Command},
-    layout::{Fit, GridBuilder, Surface},
-    model::Shared,
-    ui::{self, Ui, rect},
+    layout::{Fit, GridBuilder},
+    model::{Model, Shared},
+    ui::{Ui, rect},
 };
 use halcyon::{
     core::{
         composition::{mount, scroll_area, widget},
-        layout::{Constraints, LayoutResult},
-        math::{RectF, Size},
-        widget::{LayoutContext, Widget, WidgetDowncast},
-        widget_tree::NodeId,
+        ordered_selection::SelectionMode,
     },
-    utils::id::WidgetInternalId,
-    widgets::{button::Button, flex::Flex},
+    engines::cell_source::Severity,
+    widgets::{
+        list::{List, ListContentChange, ListDecoration, ListItem},
+        readout::StatusMarkerPresentation,
+    },
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
-struct Rows {
-    id:      WidgetInternalId,
-    visible: Rc<RefCell<Vec<bool>>>,
-    size:    Size,
-}
-
-impl WidgetDowncast for Rows {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for Rows {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn paint(&self, _: &mut halcyon::core::widget::PaintContext, _: RectF, _: &[NodeId]) {}
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        let visible = self.visible.borrow();
-        assert_eq!(children.len(), visible.len());
-        let width = constraints.max_width;
-        let mut y = 0.0;
-        for (&child, visible) in children.iter().zip(visible.iter()) {
-            let height = if *visible { 42.0 } else { 0.0 };
-            cx.layout_child(child, Constraints::tight(Size::new(width, height)));
-            cx.set_child_rect(child, RectF::new(0.0, y, width, height));
-            y += height;
-        }
-
-        self.size = constraints.constrain(Size::new(width, y));
-        LayoutResult::fit(self.size)
-    }
-
-    fn clip_bounds(&self) -> Option<RectF> {
-        Some(RectF::new(0.0, 0.0, self.size.width, self.size.height))
+fn item(model: &Model, index: usize) -> ListItem {
+    let asset = &model.assets[index];
+    let warning = index == 1 && model.point(super::model::PointId(4)).is_some_and(|point| point.alarm());
+    let severity = if warning {
+        Severity::Warning
+    } else if asset.running {
+        Severity::Success
+    } else {
+        Severity::Neutral
+    };
+    ListItem {
+        id:        asset.id,
+        primary:   asset.tag.into(),
+        secondary: Some(asset.title.into()),
+        trailing:  Some(model.asset_summary(index)),
+        leading:   Some(ListDecoration::Status(StatusMarkerPresentation::new(severity))),
     }
 }
 
 pub(super) fn mount_rows(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     let parent = grid.reserve(rect(0.0, 42.0, 249.0, 480.0), Fit::Fill);
-    let body = mount(grid.tree, parent, scroll_area(widget(Flex::column()).capture()).with_flex(halcyon::core::layout::FlexParams::flexible(1.0)))
-        .expect("master viewport");
-    let body = grid.tree.resolve_widget(&body).expect("master content");
-    let assets = shared.lock().expect("master rows").assets.clone();
-    let visible = Rc::new(RefCell::new(vec![true; assets.len()]));
-    let rows = mount(
-        grid.tree,
-        body,
-        widget(Rows {
-            id:      WidgetInternalId::new(),
-            visible: visible.clone(),
-            size:    Size::zero(),
-        })
-        .capture(),
-    )
-    .expect("master list");
-    let root = grid.tree.resolve_widget(&rows).expect("master rows identity");
-    for (index, asset) in assets.into_iter().enumerate() {
-        let shown = visible.clone();
-        let slot =
-            mount(grid.tree, root, widget(halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || shown.borrow()[index])).capture())
-                .expect("retained asset visibility");
-        let slot = grid.tree.resolve_widget(&slot).expect("asset row slot");
-        let content = mount(
-            grid.tree,
-            slot,
-            halcyon::core::composition::button(widget(super::layout::Grid::new(249.0, 42.0, Surface::None)).capture())
-                .on_click(super::commands::click(actions, Command::SelectAsset(index))),
-        )
-        .expect("asset row Button");
-        let node = grid.tree.resolve_widget(&content).expect("asset row caption");
-        let title = grid
-            .tree
-            .widget_handle::<Button>(grid.tree.parent(node).expect("asset row host"))
-            .expect("ordinary asset Button");
-        grid.tree
-            .update_widget(&title, |button, effects| {
-                button.padding = Some(halcyon::core::layout::Padding::all(0.0));
-                button.set_toolbar_chrome(halcyon::core::appearance::ToolbarButtonTone::Neutral, None);
-                effects.invalidate_layout();
-            })
-            .expect("asset row padding");
-        let mut row = GridBuilder::from_handle(grid.tree, content);
-        let square = row.add(rect(9.0, 8.0, 12.0, 12.0), Fit::Fill, super::signals::StateSquare::new(asset.running, index == 1));
-        ui::label(&mut row, rect(29.0, 3.0, 143.0, 19.0), asset.tag);
-        ui::muted(&mut row, rect(29.0, 22.0, 207.0, 17.0), asset.title);
-        let reading = row.add(rect(161.0, 3.0, 80.0, 19.0), Fit::Fill, super::presentation::EndLabel::new(""));
-        ui.projections.push(Box::new(move |tree, model| {
-            let text = model.asset_summary(index);
-            tree.update_widget(&reading, |label, effects| {
-                if label.text != text {
-                    label.text = text;
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("equipment-specific readout");
-        }));
-        let caption = row.finish();
-        ui.projections.push(Box::new(move |tree, model| {
-            tree.update_widget(&caption, |grid, effects| {
-                if grid.selected != (index == model.selected_asset) {
-                    grid.selected = index == model.selected_asset;
-                    effects.invalidate_paint();
-                }
-            })
-            .expect("asset selection edge");
-            tree.update_widget(&square, |square, effects| {
-                let warning = index == 1 && model.point(super::model::PointId(4)).is_some_and(|point| point.alarm());
-                let running = model.assets[index].running;
-                if square.warning != warning || square.running != running {
-                    square.warning = warning;
-                    square.running = running;
-                    effects.invalidate_paint();
-                }
-            })
-            .expect("asset state square");
-            tree.update_widget(&title, |button, effects| {
-                if button.set_toolbar_chrome(
-                    halcyon::core::appearance::ToolbarButtonTone::Neutral,
-                    Some(halcyon::core::appearance::ProductSelectionFact {
-                        owner:    halcyon::core::appearance::ProductAppearanceOwner(0x4352),
-                        selected: index == model.selected_asset,
-                    }),
-                ) {
-                    effects.invalidate_paint();
-                }
-            })
-            .expect("master selected appearance");
-        }));
-    }
-
-    ui.projections.push(Box::new(move |tree, model| {
-        let query = model.asset_search.to_lowercase();
-        let visible: Vec<_> = model
+    let mapping: Rc<HashMap<_, _>> = Rc::new(
+        shared
+            .lock()
+            .expect("equipment identities")
             .assets
             .iter()
-            .map(|asset| query.is_empty() || asset.tag.to_lowercase().contains(&query) || asset.title.to_lowercase().contains(&query))
-            .collect();
-        tree.update_widget(&rows, |rows, effects| {
-            if *rows.visible.borrow() != visible {
-                *rows.visible.borrow_mut() = visible;
-                effects.invalidate_layout();
+            .enumerate()
+            .map(|(index, asset)| (asset.id, index))
+            .collect(),
+    );
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_height(42.0);
+    let sender = actions.clone();
+    let identities = mapping.clone();
+    list.set_on_choice(move |id| {
+        if let Some(&index) = identities.get(&id) {
+            sender(Command::SelectAsset(index));
+        }
+    });
+    let sender = actions.clone();
+    let identities = mapping.clone();
+    list.set_on_item_activated(move |id| {
+        if let Some(&index) = identities.get(&id) {
+            sender(Command::SelectAsset(index));
+        }
+    });
+    let handle = mount(grid.tree, parent, scroll_area(widget(list).capture())).expect("ordinary equipment List");
+    let mut projected_query = None;
+    let mut visible = Vec::new();
+    ui.projections.push(Box::new(move |tree, model| {
+        let query = model.asset_search.to_lowercase();
+        let order_changed = projected_query.as_ref() != Some(&query);
+        if order_changed {
+            visible = model
+                .assets
+                .iter()
+                .enumerate()
+                .filter(|(_, asset)| query.is_empty() || asset.tag.to_lowercase().contains(&query) || asset.title.to_lowercase().contains(&query))
+                .map(|(index, _)| index)
+                .collect();
+            projected_query = Some(query);
+        }
+        tree.update_widget(&handle, |list, effects| {
+            if order_changed {
+                match list
+                    .set_items(visible.iter().map(|&index| item(model, index)).collect())
+                    .expect("unique equipment identities")
+                {
+                    ListContentChange::Layout => effects.invalidate_layout(),
+                    ListContentChange::Paint => effects.invalidate_paint(),
+                    ListContentChange::Unchanged => {}
+                }
+            } else {
+                for &index in &visible {
+                    if list.update_item(item(model, index)).expect("current equipment identity") {
+                        effects.invalidate_paint();
+                    }
+                }
+            }
+            let selected = visible.contains(&model.selected_asset).then(|| model.assets[model.selected_asset].id);
+            if list.set_selected_item(selected).expect("immediate equipment choice") {
+                effects.invalidate_paint();
             }
         })
-        .expect("retained master filter");
+        .expect("retained equipment projection");
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{model::Page, sheets};
+    use halcyon::{core::widget_tree::WidgetTree, widgets::flex::Flex};
+
+    #[test]
+    fn control_room_prepared_list_preserves_filtered_subject_and_silent_reentry() {
+        let shared = Model::shared(Page::Console);
+        let requests = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = requests.clone();
+        let actions: Actions = Rc::new(move |command| sink.borrow_mut().push(command));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let mut ui = sheets::mount(&mut tree, root, &shared, &actions);
+        let snapshot = shared.lock().unwrap().clone();
+        ui.project(&mut tree, &snapshot);
+        let node = tree
+            .iter_nodes()
+            .find_map(|(id, node)| node.widget().as_any().is::<List>().then_some(id))
+            .unwrap();
+        let handle = tree.widget_handle::<List>(node).unwrap();
+        let subject = snapshot.selected_asset;
+        let identity = snapshot.assets[subject].id;
+        assert!(tree.read_widget(&handle, |list| list.is_selected(subject)).unwrap());
+        for query in ["no matching record", "K-2101", ""] {
+            shared.lock().unwrap().asset_search = query.into();
+            let snapshot = shared.lock().unwrap().clone();
+            ui.project(&mut tree, &snapshot);
+            assert_eq!(snapshot.selected_asset, subject);
+            tree.read_widget(&handle, |list| {
+                if query.is_empty() {
+                    assert_eq!(list.item(subject).unwrap().id, identity);
+                    assert!(list.is_selected(subject));
+                } else {
+                    assert!(!list.has_selection());
+                }
+            })
+            .unwrap();
+        }
+        assert!(requests.borrow().is_empty());
+        assert_eq!(tree.resolve_widget(&handle).unwrap(), node);
+    }
 }

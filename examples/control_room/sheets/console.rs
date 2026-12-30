@@ -65,7 +65,8 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         .capture(),
     )
     .expect("ordinary live toggle");
-    let state = trend.add(rect(378.0, 10.0, 10.0, 10.0), Fit::Fill, super::super::signals::StateSquare::new(true, false));
+    let state =
+        trend.add(rect(378.0, 10.0, 10.0, 10.0), Fit::Fill, halcyon::widgets::readout::StatusMarker::new(halcyon::engines::cell_source::Severity::Success));
     ui.projections.push(Box::new(move |tree, model| {
         tree.update_widget(&pause, |button, effects| {
             let text = if model.telemetry.paused { "Paused" } else { "Live" };
@@ -77,8 +78,11 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         .expect("live clock action");
         tree.update_widget(&state, |state, effects| {
             let running = !model.telemetry.paused;
-            if state.running != running {
-                state.running = running;
+            if state.set_severity(if running {
+                halcyon::engines::cell_source::Severity::Success
+            } else {
+                halcyon::engines::cell_source::Severity::Neutral
+            }) {
                 effects.invalidate_paint();
             }
         })
@@ -109,7 +113,11 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         let columns_node = trend.tree.resolve_widget(&columns).expect("telemetry column identity");
         let mut readout = GridBuilder::new(trend.tree, columns_node, charts::READOUT_WIDTH, 85.0, Surface::Well);
         let heading = ui::muted(&mut readout, rect(25.0, 0.0, 160.0, 18.0), caption);
-        readout.add(rect(12.0, 0.0 + 6.0, 6.0, 6.0), Fit::Fill, super::super::signals::SeriesSquare::new(channel));
+        readout.add(
+            rect(12.0, 0.0 + 6.0, 6.0, 6.0),
+            Fit::Fill,
+            halcyon::widgets::readout::StatusMarker::for_series(charts::series_ink(channel)).expect("authored series ink"),
+        );
         ui.theme.push(Box::new(move |tree, theme, _| {
             tree.update_widget(&heading, |label, effects| {
                 let ink = super::super::charts::series_color(theme, channel);
@@ -130,7 +138,13 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 })
                 .unwrap_or_else(|| "Removed point".into())
         });
-        let value = readout.add(rect(12.0, 0.0 + 39.0, 173.0, 40.0), Fit::Fill, super::super::signals::Metric::new("", unit, 30.0));
+        let value = readout.add(
+            rect(12.0, 0.0 + 39.0, 173.0, 40.0),
+            Fit::Fill,
+            halcyon::widgets::readout::ValueReadout::new("", unit)
+                .expect("channel text")
+                .with_size(halcyon::widgets::readout::ValueReadoutSize::Large),
+        );
         ui.projections.push(Box::new(move |tree, model| {
             let point = model.point(CHANNEL_POINTS[channel]);
             let text = point
@@ -142,17 +156,21 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 .unwrap_or_else(|| "—".into());
             let alarm = channel == 0 && point.is_some_and(|point| point.alarm());
             tree.update_widget(&value, |value, effects| {
-                if value.value != text || value.alarm != alarm {
-                    value.value = text;
-                    value.alarm = alarm;
-                    effects.invalidate_layout();
+                let content = value.set_content(text, unit).expect("channel text");
+                let emphasis = value.set_emphasis(if alarm {
+                    halcyon::widgets::readout::ValueEmphasis::Warning
+                } else {
+                    halcyon::widgets::readout::ValueEmphasis::Neutral
+                });
+                if content || emphasis {
+                    effects.invalidate_paint();
                 }
             })
             .expect("live channel value");
         }));
         if channel == 0 {
             let mut badge = pane(&mut readout, rect(157.0, 0.0 + 1.0, 22.0, 22.0), Surface::None);
-            badge.add(rect(0.0, 0.0, 22.0, 22.0), Fit::Fill, super::super::signals::PriorityMark::new(2));
+            badge.add(rect(0.0, 0.0, 22.0, 22.0), Fit::Fill, halcyon::widgets::readout::PriorityBadge::new(halcyon::widgets::readout::Priority::Warning));
             let badge = badge.finish();
             ui.projections.push(Box::new(move |tree, model| {
                 let visible = model.point(CHANNEL_POINTS[0]).is_some_and(|point| point.alarm());

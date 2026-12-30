@@ -19,7 +19,7 @@ pub(super) fn series_color(theme: &Theme, channel: usize) -> Color {
     Color::from_hex(if theme.is_dark() { dark } else { light })
 }
 
-fn series_ink(channel: usize) -> SeriesInk {
+pub(super) fn series_ink(channel: usize) -> SeriesInk {
     let (dark, light) = CHANNEL_INKS[channel];
     SeriesInk::Palette {
         dark:  Color::from_hex(dark),

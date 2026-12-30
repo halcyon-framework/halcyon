@@ -7,8 +7,10 @@
 //! configurable metrics do not replace the older dense recipes.
 
 mod compact;
+mod indicators;
 /// Single-surface compact controls with optional ordinary discrete activation.
 pub use compact::{LabelValueReadout, StatusBadge};
+pub use indicators::{Priority, PriorityBadge, ReadoutContentError, StatusMarker, StatusMarkerPresentation, ValueEmphasis, ValueReadout, ValueReadoutSize};
 
 // INV-READOUT-GEOM-1: These dense painters retain their existing table-like
 // geometry: 22px data rows, 24px headers/strips, 34px status cells and structural

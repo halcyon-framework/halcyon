@@ -55,7 +55,15 @@ pub(super) fn alarms(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::Re
         f.row_check(&mut rows, rect(x[1] + 4.0, y, 24.0, 24.0), enabled, index != 4);
         number(f, &mut rows, rect(x[2], y, columns[2].1 - 28.0, 24.0), key, value, 100.0, 1);
         ui::muted(&mut rows, rect(x[2] + columns[2].1 - 25.0, y, 25.0, 24.0), "bar");
-        rows.add(rect(x[3] + 4.0, y + 3.0, 18.0, 18.0), Fit::Center, super::super::super::signals::PriorityMark::new(priority));
+        rows.add(
+            rect(x[3] + 4.0, y + 3.0, 18.0, 18.0),
+            Fit::Center,
+            halcyon::widgets::readout::PriorityBadge::new(match priority {
+                1 => halcyon::widgets::readout::Priority::Critical,
+                2 => halcyon::widgets::readout::Priority::Warning,
+                _ => halcyon::widgets::readout::Priority::Advisory,
+            }),
+        );
         ui::muted(&mut rows, rect(x[3] + 24.0, y, columns[3].1 - 28.0, 24.0), ["Critical", "Warning", "Advisory"][priority as usize - 1]);
         number(f, &mut rows, rect(x[4], y, columns[4].1, 24.0), delay, [0.0, 5.0, 5.0, 0.0, 30.0][index], 3600.0, 1);
         rows.seam(0.0, y + 23.0, bounds.width, 1.0);
@@ -117,13 +125,19 @@ pub(super) fn goals(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::Rec
         }));
         let result = ui::label(&mut rows, rect(x[5] + 24.0, y, columns[5].1 - 32.0, 24.0), "");
         f.ui.dynamic(result, move |model| if goal.met(model) { "Met".into() } else { "Not met".into() });
-        let marker = rows.add(rect(x[5] + 8.0, y + 8.0, 8.0, 8.0), Fit::Fill, super::super::super::signals::StateSquare::new(true, false));
+        let marker = rows.add(
+            rect(x[5] + 8.0, y + 8.0, 8.0, 8.0),
+            Fit::Fill,
+            halcyon::widgets::readout::StatusMarker::new(halcyon::engines::cell_source::Severity::Success),
+        );
         f.ui.projections.push(Box::new(move |tree, model| {
             tree.update_widget(&marker, |marker, effects| {
                 let met = goal.met(model);
-                if marker.running != met || marker.warning == met {
-                    marker.running = met;
-                    marker.warning = !met;
+                if marker.set_severity(if met {
+                    halcyon::engines::cell_source::Severity::Success
+                } else {
+                    halcyon::engines::cell_source::Severity::Warning
+                }) {
                     effects.invalidate_paint();
                 }
             })
