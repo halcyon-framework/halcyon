@@ -9135,16 +9135,20 @@ impl CompositeEditorScreenResources<'_> {
 /// widget access and phase checks.
 pub struct ScreenContext<'a> {
     /// Application services borrowed for this callback.
-    pub app:           &'a mut AppContext,
+    pub app: &'a mut AppContext,
+
     /// Raw navigation-stack storage; ordinary lifecycle work uses the navigation helpers.
-    pub screens:       &'a mut ScreenStack,
+    pub screens: &'a mut ScreenStack,
+
     /// Raw modal-stack storage; ordinary overlay work uses the navigation helpers.
-    pub modals:        &'a mut ModalStack,
+    pub modals: &'a mut ModalStack,
+
     /// Live tree access when supplied for input handling or post-route settlement.
     ///
     /// Lifecycle callbacks can receive `None`. Presence does not change legal
     /// mutation phases or grant the composite-editor capability.
-    pub tree:          Option<&'a mut WidgetTree>,
+    pub tree: Option<&'a mut WidgetTree>,
+
     composite_editors: Option<CompositeEditorScreenResources<'a>>,
     window_binding:    Option<window_views::WindowContextBinding>,
 }
@@ -9416,9 +9420,11 @@ impl<'a> ScreenContext<'a> {
 /// navigation belongs in lifecycle or input callbacks, not construction.
 pub struct ScreenFrameContext<'a> {
     /// Application services borrowed during screen construction.
-    pub app:         &'a mut AppContext,
+    pub app: &'a mut AppContext,
+
     /// The existing widget tree receiving the screen's constructed widgets.
-    pub tree:        &'a mut WidgetTree,
+    pub tree: &'a mut WidgetTree,
+
     /// Current construction parent for the screen's root widget or recipe.
     pub parent_node: NodeId,
 }

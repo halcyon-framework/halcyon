@@ -143,7 +143,8 @@ use std::{
 /// hal407_copy::<WidgetHandle<Label>>();
 /// ```
 pub struct WidgetHandle<W: Widget + ?Sized> {
-    mount:       WidgetMountToken,
+    mount: WidgetMountToken,
+
     // INV-407-MOUNT: invariant, without inheriting W's Send/Sync requirements.
     widget_type: PhantomData<fn(*mut W) -> *mut W>,
 }
@@ -208,17 +209,23 @@ impl<W: Widget + ?Sized> Hash for WidgetHandle<W> {
 pub enum WidgetAccessError {
     /// Capture received an unoccupied or out-of-range slot.
     NodeMissing,
+
     /// The handle was captured from a different tree lifetime.
     WrongTree,
+
     /// The original concrete installation was removed or replaced.
     RetiredMount,
+
     /// The engine temporarily holds the exact widget in a layout lease.
     TemporarilyUnavailable,
+
     /// Checked concrete identity or WidgetDowncast recovery failed.
     /// These names are diagnostic, never type or mount authority.
     TypeMismatch { expected: &'static str, actual: &'static str },
+
     /// A registered internal editor requires CompositeEditorOwnerContext.
     OwnerContextRequired,
+
     /// Mutable application access was attempted during Layout or Paint.
     WrongPhase,
 }
