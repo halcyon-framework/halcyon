@@ -2382,6 +2382,10 @@ impl Context3D {
         })
     }
 
+    /// Register CPU geometry source and return a reader lease for its new current generation.
+    ///
+    /// Admission uses this context's finite registry budgets. View preparation owns
+    /// GPU buffer materialization.
     pub fn register_geometry(&self, descriptor: GeometrySourceDescriptor) -> Result<GeometryLease, Context3DError> {
         let (key, ownership) = {
             let mut registry = self.registry()?;
@@ -2389,9 +2393,14 @@ impl Context3D {
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
+
         GeometryLease::try_new(GeometryHandle { key }, ownership)
     }
 
+    /// Replace the current geometry generation and return its successor's reader lease.
+    ///
+    /// The slot is retained and its generation advances without wrapping. An older key
+    /// then fails [`Self::lease_geometry`], while existing leases retain their original source.
     pub fn replace_geometry(&self, current: &GeometryHandle, descriptor: GeometrySourceDescriptor) -> Result<GeometryLease, Context3DError> {
         let (key, ownership) = {
             let mut registry = self.registry()?;
@@ -2399,22 +2408,36 @@ impl Context3D {
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
+
         GeometryLease::try_new(GeometryHandle { key }, ownership)
     }
 
+    /// Acquire another reader lease for a currently valid geometry key.
+    ///
+    /// Context, kind and current generation are checked. Retaining an earlier reader
+    /// lease does not make its retired or replaced key current again.
     pub fn lease_geometry(&self, handle: &GeometryHandle) -> Result<GeometryLease, Context3DError> {
         let ownership = {
             let mut registry = self.registry()?;
             let record = registry.lease(&handle.key, ResourceKind3D::Geometry)?;
             ResourceLeaseOwnership::acquire(record)?
         };
+
         GeometryLease::try_new(handle.clone(), ownership)
     }
 
+    /// Retire the current geometry key from subsequent registry lookups.
+    ///
+    /// Existing reader leases retain their own source ownership. Reclamation follows
+    /// the existing reader and cache lifetimes.
     pub fn retire_geometry(&self, handle: &GeometryHandle) -> Result<(), Context3DError> {
         self.registry()?.retire(&handle.key, ResourceKind3D::Geometry)
     }
 
+    /// Register texture source and return a reader lease for its new current generation.
+    ///
+    /// CPU texels are retained under the context's source budgets. View preparation
+    /// owns GPU texture materialization.
     pub fn register_texture(&self, descriptor: Texture3D) -> Result<TextureLease, Context3DError> {
         let (key, ownership) = {
             let mut registry = self.registry()?;
@@ -2422,9 +2445,14 @@ impl Context3D {
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
+
         TextureLease::try_new(TextureHandle { key }, ownership)
     }
 
+    /// Replace the current texture generation and return its successor's reader lease.
+    ///
+    /// The slot is retained and its generation advances without wrapping. An older key
+    /// then fails [`Self::lease_texture`], while existing leases retain their original source.
     pub fn replace_texture(&self, current: &TextureHandle, descriptor: Texture3D) -> Result<TextureLease, Context3DError> {
         let (key, ownership) = {
             let mut registry = self.registry()?;
@@ -2432,22 +2460,36 @@ impl Context3D {
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
+
         TextureLease::try_new(TextureHandle { key }, ownership)
     }
 
+    /// Acquire another reader lease for a currently valid texture key.
+    ///
+    /// Context, kind and current generation are checked. Retaining an earlier reader
+    /// lease does not make its retired or replaced key current again.
     pub fn lease_texture(&self, handle: &TextureHandle) -> Result<TextureLease, Context3DError> {
         let ownership = {
             let mut registry = self.registry()?;
             let record = registry.lease(&handle.key, ResourceKind3D::Texture)?;
             ResourceLeaseOwnership::acquire(record)?
         };
+
         TextureLease::try_new(handle.clone(), ownership)
     }
 
+    /// Retire the current texture key from subsequent registry lookups.
+    ///
+    /// Existing reader leases retain their own source ownership. Reclamation follows
+    /// the existing reader and cache lifetimes.
     pub fn retire_texture(&self, handle: &TextureHandle) -> Result<(), Context3DError> {
         self.registry()?.retire(&handle.key, ResourceKind3D::Texture)
     }
 
+    /// Register immutable sampling state and return a reader lease for its generation.
+    ///
+    /// Registration establishes context-qualified identity and source ownership;
+    /// GPU sampler materialization is a separate preparation operation.
     pub fn register_sampler(&self, descriptor: Sampler3D) -> Result<SamplerLease, Context3DError> {
         let (key, ownership) = {
             let mut registry = self.registry()?;
@@ -2455,9 +2497,14 @@ impl Context3D {
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
+
         SamplerLease::try_new(SamplerHandle { key }, ownership)
     }
 
+    /// Replace the current sampler generation and return its successor's reader lease.
+    ///
+    /// The slot is retained and its generation advances without wrapping. An older key
+    /// then fails [`Self::lease_sampler`], while existing leases retain their original source.
     pub fn replace_sampler(&self, current: &SamplerHandle, descriptor: Sampler3D) -> Result<SamplerLease, Context3DError> {
         let (key, ownership) = {
             let mut registry = self.registry()?;
@@ -2465,18 +2512,28 @@ impl Context3D {
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
+
         SamplerLease::try_new(SamplerHandle { key }, ownership)
     }
 
+    /// Acquire another reader lease for a currently valid sampler key.
+    ///
+    /// Context, kind and current generation are checked. Retaining an earlier reader
+    /// lease does not make its retired or replaced key current again.
     pub fn lease_sampler(&self, handle: &SamplerHandle) -> Result<SamplerLease, Context3DError> {
         let ownership = {
             let mut registry = self.registry()?;
             let record = registry.lease(&handle.key, ResourceKind3D::Sampler)?;
             ResourceLeaseOwnership::acquire(record)?
         };
+
         SamplerLease::try_new(handle.clone(), ownership)
     }
 
+    /// Retire the current sampler key from subsequent registry lookups.
+    ///
+    /// Existing reader leases retain their own source ownership. Reclamation follows
+    /// the existing reader and cache lifetimes.
     pub fn retire_sampler(&self, handle: &SamplerHandle) -> Result<(), Context3DError> {
         self.registry()?.retire(&handle.key, ResourceKind3D::Sampler)
     }
@@ -2490,37 +2547,58 @@ impl Context3D {
         Ok(AppearanceResource { descriptor, texture, sampler })
     }
 
+    /// Register appearance source and retain its referenced texture/sampler generations.
+    ///
+    /// Bindings must resolve in this context. The returned lease owns CPU source;
+    /// shader compilation and GPU admission are separate operations.
     pub fn register_appearance(&self, descriptor: AppearanceSourceDescriptor) -> Result<AppearanceLease, Context3DError> {
         let resource = self.resolve_appearance_resource(descriptor)?;
+
         let (key, ownership) = {
             let mut registry = self.registry()?;
             let (key, record) = registry.insert(ResourcePayload::Appearance(resource))?;
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
+
         AppearanceLease::try_new(AppearanceHandle { key }, ownership)
     }
 
+    /// Replace the current appearance generation and return its successor's reader lease.
+    ///
+    /// The slot is retained and its generation advances without wrapping. An older key
+    /// then fails [`Self::lease_appearance`], while existing leases retain their original source.
     pub fn replace_appearance(&self, current: &AppearanceHandle, descriptor: AppearanceSourceDescriptor) -> Result<AppearanceLease, Context3DError> {
         let resource = self.resolve_appearance_resource(descriptor)?;
+
         let (key, ownership) = {
             let mut registry = self.registry()?;
             let (key, record) = registry.replace(&current.key, ResourcePayload::Appearance(resource))?;
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
+
         AppearanceLease::try_new(AppearanceHandle { key }, ownership)
     }
 
+    /// Acquire another reader lease for a currently valid appearance key.
+    ///
+    /// Context, kind and current generation are checked. Retaining an earlier reader
+    /// lease does not make its retired or replaced key current again.
     pub fn lease_appearance(&self, handle: &AppearanceHandle) -> Result<AppearanceLease, Context3DError> {
         let ownership = {
             let mut registry = self.registry()?;
             let record = registry.lease(&handle.key, ResourceKind3D::Appearance)?;
             ResourceLeaseOwnership::acquire(record)?
         };
+
         AppearanceLease::try_new(handle.clone(), ownership)
     }
 
+    /// Retire the current appearance key from subsequent registry lookups.
+    ///
+    /// Existing reader leases retain their own source ownership. Reclamation follows
+    /// the existing reader and cache lifetimes.
     pub fn retire_appearance(&self, handle: &AppearanceHandle) -> Result<(), Context3DError> {
         self.registry()?.retire(&handle.key, ResourceKind3D::Appearance)
     }
@@ -3695,6 +3773,8 @@ impl ResourceRegistry {
                     requested: u64::MAX,
                     maximum:   u64::from(self.limits.policy.max_resource_slots),
                 })?;
+
+            // A full registry must distinguish exhausted identities from a slot-budget refusal.
             if requested > u64::from(self.limits.policy.max_resource_slots) {
                 if let Some((slot, _)) = self
                     .slots
@@ -3707,17 +3787,20 @@ impl ResourceRegistry {
                     })?;
                     return Err(Context3DError::GenerationExhausted { slot });
                 }
+
                 return Err(Context3DError::PolicyBudgetExceeded {
                     budget: PolicyBudget3D::ResourceSlots,
                     requested,
                     maximum: u64::from(self.limits.policy.max_resource_slots),
                 });
             }
+
             self.slots.push(ResourceSlot {
                 state:              SlotState::Vacant { next_generation: 1 },
                 retired:            Vec::new(),
                 controlled_retired: Vec::new(),
             });
+
             self.slots.len() - 1
         };
 
@@ -3729,6 +3812,8 @@ impl ResourceRegistry {
                 });
             }
         };
+
+        // Install the admitted generation in the selected vacant slot.
         let kind = payload.kind();
         let record = Arc::new(ResourceGeneration::new(payload));
         self.slots[slot_index].state = SlotState::Occupied {
@@ -3737,6 +3822,7 @@ impl ResourceRegistry {
             no_further_generations: generation >= self.generation_ceiling,
             record: record.clone(),
         };
+
         let requested_slot = u64::try_from(slot_index).map_err(|_| Context3DError::ArithmeticOverflow {
             operation: "representing a resource slot budget request",
         })?;
@@ -3745,8 +3831,10 @@ impl ResourceRegistry {
             requested: requested_slot,
             maximum:   u64::from(self.limits.policy.max_resource_slots),
         })?;
+
         #[cfg(test)]
         super::audit::record_resource_generation();
+
         Ok((
             ResourceKey {
                 context: self.context.clone(),
@@ -3762,14 +3850,20 @@ impl ResourceRegistry {
         self.collect()?;
         let expected = payload.kind();
         let (slot_index, old_record, generation, no_further_generations) = self.validate_current(current, expected)?;
+
+        // Exhausted slots cannot acquire a wrapping successor identity.
         if no_further_generations {
             return Err(Context3DError::GenerationExhausted { slot: current.slot });
         }
+
         self.admit_payload(&payload, Some((&old_record, expected)))?;
+
         let next_generation = generation
             .checked_add(1)
             .filter(|generation| *generation <= self.generation_ceiling)
             .ok_or(Context3DError::GenerationExhausted { slot: current.slot })?;
+
+        // Publish the admitted successor while existing readers retain the prior record.
         let record = Arc::new(ResourceGeneration::new(payload));
         let slot = &mut self.slots[slot_index];
         slot.retired.push(Arc::downgrade(&old_record));
@@ -3779,8 +3873,10 @@ impl ResourceRegistry {
             no_further_generations: next_generation >= self.generation_ceiling,
             record:                 record.clone(),
         };
+
         #[cfg(test)]
         super::audit::record_resource_generation();
+
         Ok((
             ResourceKey {
                 context:    self.context.clone(),
@@ -3801,12 +3897,15 @@ impl ResourceRegistry {
     fn retire(&mut self, key: &ResourceKey, expected: ResourceKind3D) -> Result<(), Context3DError> {
         self.collect()?;
         let (slot_index, record, generation, no_further_generations) = self.validate_current(key, expected)?;
+
+        // Retirement ends current-key lookup; existing readers keep their own source leases.
         self.slots[slot_index].state = SlotState::Retiring {
             kind: expected,
             generation,
             no_further_generations,
             record: Arc::downgrade(&record),
         };
+
         Ok(())
     }
 
