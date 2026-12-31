@@ -181,25 +181,34 @@ impl GradientVertex {
 /// resources for the surface during Compile.
 #[derive(Debug, Clone)]
 pub struct SurfaceSceneData {
-    pub(crate) bloom:                Option<crate::renderer::bloom::BloomOccurrence>,
+    pub(crate) bloom: Option<crate::renderer::bloom::BloomOccurrence>,
+
     /// Flattened primitives from this surface's scene.
-    pub(crate) primitives:           Vec<FlatPrimitive>,
+    pub(crate) primitives: Vec<FlatPrimitive>,
+
     /// Path draws for this surface.
-    pub(crate) path_draws:           Vec<PathDraw>,
+    pub(crate) path_draws: Vec<PathDraw>,
+
     /// Clip rectangles for path rendering (index 0 = fullscreen).
-    pub(crate) path_clips:           Vec<RectF>,
+    pub(crate) path_clips: Vec<RectF>,
+
     /// Draw batches with vertex/index ranges.
-    pub(crate) batches:              Vec<DrawBatch>,
+    pub(crate) batches: Vec<DrawBatch>,
+
     /// Total rect vertex count for this surface.
-    pub(crate) total_vertices:       u32,
+    pub(crate) total_vertices: u32,
+
     /// Total rect index count for this surface.
-    pub(crate) total_indices:        u32,
+    pub(crate) total_indices: u32,
+
     /// SPEC-HAL-263: Total image vertex count for this surface.
     pub(crate) total_image_vertices: u32,
+
     /// SPEC-HAL-263: Total image index count for this surface.
-    pub(crate) total_image_indices:  u32,
+    pub(crate) total_image_indices: u32,
+
     /// Clear color for this surface's background.
-    pub(crate) clear_color:          Color,
+    pub(crate) clear_color: Color,
 }
 
 impl SurfaceSceneData {

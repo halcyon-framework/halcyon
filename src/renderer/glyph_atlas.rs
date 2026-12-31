@@ -472,22 +472,29 @@ pub struct GlyphAtlas {
     pub texture_id: GpuResourceId,
 
     /// Bin packer for allocation
-    packer:          SkylinePacker,
+    packer: SkylinePacker,
+
     /// Cached glyph entries
-    entries:         HashMap<GlyphKey, CachedAtlasEntry>,
+    entries: HashMap<GlyphKey, CachedAtlasEntry>,
+
     /// Monotonic access counter for deterministic LRU eviction
-    access_tick:     AtomicU64,
+    access_tick: AtomicU64,
+
     /// Current atlas width
-    width:           u32,
+    width: u32,
+
     /// Current atlas height
-    height:          u32,
+    height: u32,
+
     /// CPU-side bitmap data for repacking on grow
-    cpu_data:        Vec<u8>,
+    cpu_data: Vec<u8>,
+
     /// Locations of glyphs in cpu_data for growth repack and eviction reuse
     glyph_locations: Vec<GlyphLocation>,
+
     /// Freed atlas rectangles available for max-size eviction reuse
-    free_slots:      Vec<AtlasSlot>,
-    max_size:        u32,
+    free_slots: Vec<AtlasSlot>,
+    max_size:   u32,
 }
 
 impl GlyphAtlas {

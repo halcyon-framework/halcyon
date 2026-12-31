@@ -38,7 +38,8 @@ pub struct StagingBufferHandle {
 /// buffers through [`Self::recycle`] when they are ready for mapped writes.
 pub struct StagingBufferPool {
     /// Pool of free buffers ready for reuse.
-    free:        Vec<StagingBufferHandle>,
+    free: Vec<StagingBufferHandle>,
+
     /// Total bytes allocated by the pool (for debugging/profiling).
     total_bytes: u64,
 }

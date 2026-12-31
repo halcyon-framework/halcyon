@@ -113,14 +113,14 @@ you are trying to investigate. CPU and GPU work can overlap.
 
 The [ordinary renderer](../../src/renderer/wgpu_renderer.rs#L1909-L1912)
 starts with a 1,024 × 1,024 glyph atlas. The
-[allocation](../../src/renderer/glyph_atlas.rs#L485-L543) has four bytes
+[allocation](https://github.com/halcyon-framework/halcyon/blob/1a8a505230736d741a80640e43caa4d83a01f59c/src/renderer/glyph_atlas.rs#L509-L567) has four bytes
 per texel and a separate CPU mirror. At that size one texture has
 4,194,304 bytes of texel payload, or **4 MiB**. The CPU mirror holds
 another **4 MiB** of bytes. Counting both as GPU allocations would
 double the estimate incorrectly.
 
 Doubling both axes gives **16 MiB** per copy. During
-[growth](../../src/renderer/glyph_atlas.rs#L964-L1018) storage for the
+[growth](https://github.com/halcyon-framework/halcyon/blob/1a8a505230736d741a80640e43caa4d83a01f59c/src/renderer/glyph_atlas.rs#L978-L1018) storage for the
 old and new sizes can coexist. Occupancy is a different question.
 Two hundred small glyphs and two hundred large glyphs need different
 areas. Even adding the ink areas misses padding and fragmentation.

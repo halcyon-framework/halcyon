@@ -70,7 +70,8 @@ pub struct GpuResourceMeta {
 /// resource lifetime rules.
 pub struct GpuResourceArena {
     /// Next ID to assign (monotonically increasing).
-    next_id:   u64,
+    next_id: u64,
+
     /// Metadata for all registered resources.
     resources: HashMap<GpuResourceId, GpuResourceMeta>,
 }

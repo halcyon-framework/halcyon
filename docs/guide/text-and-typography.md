@@ -496,7 +496,7 @@ Read the last few lines of the [macOS shader](../../src/renderer/shaders/text_ma
 and the [other text shader](../../src/renderer/shaders/text.wgsl).
 For ordinary glyphs both sample **one** coverage channel, apply a gamma
 adjustment and multiply the ink by the resulting alpha. The
-[atlas](../../src/renderer/glyph_atlas.rs#L431-L448) stores grayscale
+[atlas](https://github.com/halcyon-framework/halcyon/blob/1a8a505230736d741a80640e43caa4d83a01f59c/src/renderer/glyph_atlas.rs#L545-L567) stores grayscale
 coverage in equal RGB channels of an `Rgba8Unorm` texture. Four bytes
 of storage per texel do not imply LCD subpixel antialiasing.
 
