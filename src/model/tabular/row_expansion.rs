@@ -16,8 +16,10 @@ use crate::widgets::tabular_view::row::RowId;
 pub enum ExpansionPolicy {
     /// Makes `toggle`, `expand` and `collapse` no-ops; explicit cleanup operations still work.
     Disabled,
+
     /// Clears prior members before adding a new row; toggling an existing row only removes that row.
     SingleExpand,
+
     /// Adds or removes individual members independently.
     MultiExpand,
 }
@@ -37,8 +39,10 @@ impl Default for ExpansionPolicy {
 pub enum ExpandedHeightPolicy {
     /// Requests the supplied constant added height.
     Fixed(f32),
+
     /// Supplies a cap to the expanded-content sizing and mounting owner.
     Cap(f32),
+
     /// Requests the child's natural added height without a cap.
     Natural,
 }

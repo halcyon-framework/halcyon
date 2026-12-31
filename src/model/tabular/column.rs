@@ -18,8 +18,10 @@ use serde::{Deserialize, Serialize};
 pub enum ColumnScrollDomain {
     /// Participates in horizontal scrolling; the default domain.
     Scrollable,
+
     /// Occupies the left pinned partition, independent of horizontal scroll offset.
     PinnedLeft,
+
     /// Occupies the right pinned partition, independent of horizontal scroll offset.
     PinnedRight,
 }
@@ -85,31 +87,41 @@ pub const MIN_COL_WIDTH: f32 = 32.0;
 #[derive(Debug, Clone)]
 pub struct Column {
     /// Logical identity; callers preserve stability and uniqueness in the model.
-    pub id:              ColumnId,
+    pub id: ColumnId,
+
     /// Raw lower bound used by geometry resolution; defaults to `0.0`.
-    pub min_width:       f32,
+    pub min_width: f32,
+
     /// Raw upper bound used by geometry resolution; defaults to positive infinity.
-    pub max_width:       f32,
+    pub max_width: f32,
+
     /// Raw preferred width used for fixed columns and nonpositive-flex fallback.
     pub preferred_width: f32,
+
     /// Optional elastic weight. Geometry requires visible elastic columns to be scrollable and permits at most one.
-    pub flex:            Option<f32>,
+    pub flex: Option<f32>,
+
     /// Optional measured width floor used when elastic resolution has positive total flex.
     ///
     /// The resolver takes the greater of the flex share and this floor, then applies
     /// the column bounds. Fixed columns and nonpositive-flex fallback use preferred
     /// width instead. The consuming widget supplies measured content width.
-    pub content_width:   Option<f32>,
+    pub content_width: Option<f32>,
+
     /// Whether geometry includes the column; hidden columns retain their model positions.
-    pub visible:         bool,
+    pub visible: bool,
+
     /// Scrollable, left-pinned or right-pinned placement; defaults to `Scrollable`.
-    pub scroll_domain:   ColumnScrollDomain,
+    pub scroll_domain: ColumnScrollDomain,
+
     /// User-resize permission, checked by `commit_user_resize`; defaults to `true`.
-    pub resizable:       bool,
+    pub resizable: bool,
+
     /// Reorder permission. Accepted reorder permutations preserve locked full-model indices, including hidden columns.
-    pub reorderable:     bool,
+    pub reorderable: bool,
+
     /// Whether the view exposes sorting; the provider still decides whether it accepts a sort request.
-    pub sortable:        bool,
+    pub sortable: bool,
 }
 
 impl Column {
