@@ -86,16 +86,19 @@ pub trait OrderedIndex<ItemKey> {
 // Selection Mode
 // ============================================================================
 
-/// Selection mode for an ordered collection.
+/// Selection policy applied by the ordered-selection reducer.
 ///
-/// Mode is typically immutable at runtime per SPEC-HAL-114.
+/// This policy is independent of [`SelectionInteractionModel`]. It supplies no
+/// runtime mode setter and does not validate arbitrary writes to public state fields.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum SelectionMode {
-    /// No selection allowed. Selection is always empty, focus is allowed.
+    /// No selection under the ordinary reducer policy. Focus remains independent.
     #[default]
     None,
+
     /// At most one selected item.
     Single,
+
     /// Multiple selected items allowed.
     Multi,
 }
@@ -114,6 +117,7 @@ pub enum SelectionInteractionModel {
     /// SPEC-HAL-135: Selection mutates immediately on input.
     #[default]
     Immediate,
+
     /// SPEC-HAL-136: Selection is a working set, requires explicit commit.
     Transactional,
 }
@@ -122,22 +126,21 @@ pub enum SelectionInteractionModel {
 // Ordered Selection State
 // ============================================================================
 
-/// Core selection state for an ordered collection.
+/// Identity-based selection and row-axis focus for an ordered collection.
 ///
-/// Generic over `ItemKey` which must be Copy + Eq + Hash.
+/// `ItemKey` must be `Copy + Eq + Hash`. Stored focus and selection are independent.
+/// Queries read these stored keys without proving provider membership or visibility.
+/// The persistent anchor, range anchor and range-session bookkeeping describe
+/// range calculations, not a second selection or focus authority.
 ///
-/// This struct contains:
-/// - Focus key (keyboard navigation position)
-/// - Selected key set (which items are selected)
-/// - Anchor keys (for range selection)
-/// - Range session state (for Shift+* operations)
-/// - Transaction state (working vs committed selection)
+/// [`Self::working_selection`] borrows the current selected set. Explicit transaction
+/// methods manage a separate internal baseline and the active-session flag under
+/// SPEC-HAL-136, including SPEC-HAL-178A's confirmed-retirement reconciliation.
 ///
-/// It does NOT contain:
-/// - Visual state (hovered, pressed)
-/// - Widget callbacks
-/// - Activation side effects
-/// - List-specific policy (click-empty-space behavior)
+/// This is interaction data, not visual state, widget callbacks, activation authority
+/// or list-specific input policy such as empty-space clicks. Use the shared reducer
+/// and the explicit configuration and transaction methods. Public fields do not
+/// enforce those ownership boundaries at compile time.
 #[derive(Clone, Debug)]
 pub struct OrderedSelectionState<ItemKey>
 where
@@ -191,8 +194,8 @@ where
     /// Selection interaction model.
     pub interaction_model: SelectionInteractionModel,
 
-    /// Committed selection (immutable during active transaction).
-    /// In Immediate mode: unused (always empty).
+    /// Internal transaction baseline, unchanged by ordinary active user edits.
+    /// SPEC-HAL-178A may prune provider-confirmed dead keys. Unused in normal Immediate configuration.
     committed_selection: HashSet<ItemKey>,
 
     /// True when a transaction is active.
@@ -200,11 +203,12 @@ where
     /// NOTE: Unlike list_state.rs, transactional mode does NOT imply always-active.
     transaction_active: bool,
 
-    /// Config-time lock: true after first event processed.
-    /// interaction_model is fixed after this is set.
+    /// Explicit configuration lock set by `lock_interaction_model`.
+    /// The input owner is responsible for calling it at its established boundary.
     interaction_model_locked: bool,
 
-    /// Disabled state. When true, all actions are ignored.
+    /// Gate for actions passed to the reducer.
+    /// Query, configuration and transaction methods retain their own checks.
     pub disabled: bool,
 }
 
@@ -275,7 +279,10 @@ where
         }
     }
 
-    /// Create a new state with the specified selection mode.
+    /// Creates an empty, otherwise default state with the chosen selection policy.
+    ///
+    /// Interaction is Immediate, with no active transaction and unlocked configuration.
+    /// Construction neither processes input nor begins a transaction.
     pub fn new(selection_mode: SelectionMode) -> Self {
         Self {
             selection_mode,
@@ -316,7 +323,9 @@ where
         self.selected_keys.len()
     }
 
-    /// Iterate over selected keys.
+    /// Borrows selected keys in arbitrary `HashSet` order.
+    ///
+    /// This is not provider or display order and performs no membership lookup.
     pub fn selected_keys_iter(&self) -> impl Iterator<Item = &ItemKey> {
         self.selected_keys.iter()
     }
@@ -335,7 +344,9 @@ where
         self.range_anchor_key
     }
 
-    /// Clear the range anchor.
+    /// Clears only `range_anchor_key`.
+    ///
+    /// The active range session, its base selection and last-range bookkeeping remain unchanged.
     pub fn clear_range_anchor(&mut self) {
         self.range_anchor_key = None;
     }
@@ -349,7 +360,10 @@ where
         self.range_session_active
     }
 
-    /// Get the last computed range (for testing/debugging).
+    /// Returns the last range calculation's optional inclusive start/end ordinals.
+    ///
+    /// These diagnostics are meaningful in that calculation's oracle order, not as
+    /// stable identities or provider testimony about current membership or visibility.
     pub fn range_last_range(&self) -> Option<(usize, usize)> {
         self.range_last_range
     }
@@ -463,12 +477,17 @@ where
         self.transaction_active
     }
 
-    /// Get the working selection (current selection being edited).
+    /// Borrows `selected_keys` in either interaction model.
     pub fn working_selection(&self) -> &HashSet<ItemKey> {
         &self.selected_keys
     }
 
-    /// Get the committed selection.
+    /// Borrows the internal saved transaction baseline.
+    ///
+    /// Ordinary active user edits leave it unchanged. SPEC-HAL-178A may prune
+    /// provider-confirmed dead keys, so cancellation restores the surviving baseline.
+    /// This is not a separately owned set previously returned by [`Self::commit_transaction`].
+    /// Normal Immediate configuration does not use this snapshot.
     pub fn committed_selection(&self) -> &HashSet<ItemKey> {
         &self.committed_selection
     }
@@ -477,27 +496,38 @@ where
     // Transaction Management
     // =========================================================================
 
-    /// Begin a transactional selection session.
+    /// Explicitly begins a session in the Transactional interaction model.
     ///
-    /// Returns true if transaction was started, false if:
-    /// - Already in a transaction (nested transactions forbidden)
-    /// - Not in transactional mode
+    /// Returns `false` without changes if a session is already active or the model
+    /// is not Transactional. Otherwise clones the current selected keys into the
+    /// internal baseline, marks the session active and returns `true`.
+    /// This does not change focus or range state, process input, invoke callbacks
+    /// or arrange automatic termination.
     pub fn begin_transaction(&mut self) -> bool {
+        // An existing session cannot be nested.
         if self.transaction_active {
-            return false; // No nested transactions
+            return false;
         }
+
+        // Explicit begin requires Transactional configuration.
         if self.interaction_model != SelectionInteractionModel::Transactional {
             return false;
         }
 
         self.committed_selection = self.selected_keys.clone();
         self.transaction_active = true;
+
         true
     }
 
-    /// Commit the transactional selection session.
+    /// Explicitly commits an active selection session.
     ///
-    /// Returns the committed selection snapshot, or None if no transaction was active.
+    /// Returns `None` without changes when inactive. Otherwise clones the working set
+    /// into the internal baseline, clears the active flag and ends the range session.
+    /// Working selection and focus remain unchanged.
+    ///
+    /// The returned set is a separate owned clone. Later reconciliation cannot rewrite
+    /// it, and its consumer decides any domain action or identity revalidation.
     pub fn commit_transaction(&mut self) -> Option<HashSet<ItemKey>> {
         if !self.transaction_active {
             return None;
@@ -510,10 +540,13 @@ where
         Some(self.committed_selection.clone())
     }
 
-    /// Cancel the transactional selection session.
+    /// Explicitly cancels an active selection session without committing it.
     ///
-    /// Restores working selection to committed selection.
-    /// Returns true if a transaction was cancelled.
+    /// Returns `false` without changes when inactive. Otherwise restores working
+    /// selection from the current internal baseline, clears the active flag, ends
+    /// the range session and clears the persistent anchor. Focus remains unchanged.
+    /// SPEC-HAL-178A's confirmed-death reconciliation is already part of that baseline,
+    /// so cancellation does not resurrect those retired keys.
     pub fn cancel_transaction(&mut self) -> bool {
         if !self.transaction_active {
             return false;
@@ -531,10 +564,14 @@ where
     // Interaction Model Configuration
     // =========================================================================
 
-    /// Set the interaction model.
+    /// Requests an interaction model before configuration is locked.
     ///
-    /// This is a no-op if the model is already locked (after first event).
-    /// Changing the model cancels any active transaction.
+    /// The lock check precedes equality, even for the current model. A locked call
+    /// panics with debug assertions enabled, or returns unchanged without them.
+    ///
+    /// When unlocked, an equal model is inert. An actual change first cancels any
+    /// active transaction, then assigns the model. Switching to Immediate also clears
+    /// the internal committed storage. This method does not process input.
     pub fn set_interaction_model(&mut self, model: SelectionInteractionModel) {
         if self.interaction_model_locked {
             debug_assert!(false, "set_interaction_model() called after lock");
@@ -556,7 +593,10 @@ where
         }
     }
 
-    /// Lock the interaction model (called on first event).
+    /// Explicitly locks subsequent [`Self::set_interaction_model`] requests.
+    ///
+    /// The input owner must call this at its established input boundary. This method
+    /// does not detect or process the first input automatically.
     pub fn lock_interaction_model(&mut self) {
         self.interaction_model_locked = true;
     }
