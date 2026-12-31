@@ -15,12 +15,16 @@ use crate::model::{
 pub enum DateTimeMode {
     /// One calendar date.
     Date,
+
     /// One time of day without a date.
     Time,
+
     /// One civil date and time.
     DateTime,
+
     /// Two inclusive calendar-date endpoints.
     DateRange,
+
     /// A civil date/time interval with an exclusive end.
     DateTimeRange,
 }
@@ -50,6 +54,7 @@ impl DateTimeMode {
 pub struct DateTimeValue {
     /// Civil calendar date; direct assignment is not validated.
     pub date: DateValue,
+
     /// Civil time of day; direct assignment is not validated.
     pub time: TimeValue,
 }
@@ -82,23 +87,29 @@ impl DateTimeValue {
 pub enum DateTimeSelection {
     /// One raw calendar date, with only a Start endpoint.
     Date(DateValue),
+
     /// One raw time of day, with only a Start endpoint.
     Time(TimeValue),
+
     /// One raw civil date/time value, with only a Start endpoint.
     DateTime(DateTimeValue),
+
     /// Two calendar endpoints, both included; validation permits equal dates.
     DateRange {
         /// Inclusive starting date, checked only on explicit validation.
         start: DateValue,
+
         /// Inclusive ending date, checked only on explicit validation.
-        end:   DateValue,
+        end: DateValue,
     },
+
     /// A civil interval `[start, end)` whose validated end must be strictly later.
     DateTimeRange {
         /// Included starting civil date/time.
         start: DateTimeValue,
+
         /// Excluded ending civil date/time; direct construction does not enforce ordering.
-        end:   DateTimeValue,
+        end: DateTimeValue,
     },
 }
 
@@ -107,6 +118,7 @@ pub enum DateTimeSelection {
 pub enum DateTimeEndpoint {
     /// The sole endpoint of a single value, or the start of a range.
     Start,
+
     /// The end of a range; single values have no such endpoint.
     End,
 }
@@ -157,24 +169,34 @@ impl CivilDateBounds {
 pub enum DateTimeSelectionError {
     /// Calendar components do not form a valid Gregorian date.
     InvalidDate,
+
     /// Hour, minute or present second is outside its accepted range.
     InvalidTime,
+
     /// A selection's shape does not match the required picker/state mode.
     ModeMismatch,
+
     /// The requested component/endpoint is absent from this selection.
     InvalidEndpoint,
+
     /// The endpoints violate the selection's inclusive or strict range ordering.
     InvalidRange,
+
     /// The owning availability check refuses the selection.
     Unavailable,
+
     /// A time availability check lacks an explicit date context.
     MissingDateContext,
+
     /// A range availability check lacks a complete interval policy.
     MissingRangePolicy,
+
     /// Selection increments do not fit the hour or minute column.
     InvalidStep,
+
     /// The minimum date follows the maximum date.
     InvalidDateBounds,
+
     /// A selection falls outside the caller's date bounds.
     OutsideDateBounds,
 }

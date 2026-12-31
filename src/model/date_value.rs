@@ -12,11 +12,13 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DateValue {
     /// Raw signed civil year; the checked constructor accepts the full `i32` range.
-    pub year:  i32,
+    pub year: i32,
+
     /// Month component; valid dates require `1..=12`.
     pub month: u8,
+
     /// Day component; valid dates require `1..=days_in_month(year, month)`.
-    pub day:   u8,
+    pub day: u8,
 }
 
 /// Returns Gregorian leap-year divisibility for the supplied signed year.
