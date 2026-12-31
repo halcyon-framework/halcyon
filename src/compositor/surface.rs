@@ -70,6 +70,7 @@ pub enum SurfaceVisibility {
     /// Surface is visible and participates in composition.
     #[default]
     Visible,
+
     /// Surface is hidden and skipped during composition.
     Hidden,
 }
@@ -103,50 +104,59 @@ pub enum SurfaceVisibility {
 #[derive(Debug, Clone)]
 pub struct SurfaceDescriptor<R: SurfaceRole = BaseSurfaceTag> {
     /// Unique surface identifier.
-    pub id:           SurfaceId,
+    pub id: SurfaceId,
+
     /// Z-order index (higher = on top).
-    pub z_index:      i32,
+    pub z_index: i32,
+
     /// Surface bounds in logical coordinates.
-    pub bounds:       RectF,
+    pub bounds: RectF,
+
     /// Optional clip rectangle (in logical coordinates).
     /// If None, the surface is not clipped.
-    pub clip:         Option<RectF>,
+    pub clip: Option<RectF>,
+
     /// Surface visibility.
-    pub visibility:   SurfaceVisibility,
+    pub visibility: SurfaceVisibility,
+
     /// Surface opacity (0.0 = transparent, 1.0 = opaque).
-    pub opacity:      f32,
+    pub opacity: f32,
+
     /// Opaque key identifying the scene content for this surface.
     /// The compositor does NOT own the scene; this is just an identifier.
-    pub scene_key:    u64,
+    pub scene_key: u64,
+
     /// Role marker (zero-size, compile-time only).
     /// pub(crate) to allow ABI guard exhaustive destructuring.
     pub(crate) _role: PhantomData<R>,
 }
 
 impl<R: SurfaceRole> SurfaceDescriptor<R> {
-    /// Check if this surface is visible and should participate in composition.
+    /// Returns whether visibility is `Visible` and opacity is positive.
+    /// Bounds and clipping do not participate in this query.
     pub fn is_visible(&self) -> bool {
         self.visibility == SurfaceVisibility::Visible && self.opacity > 0.0
     }
 
-    /// Check if this surface fully occludes surfaces below it.
+    /// Returns whether this descriptor can occlude its complete bounds.
     ///
-    /// A surface is fully occluding if:
-    /// - It is visible
-    /// - It is fully opaque (opacity == 1.0)
-    /// - It has no clip (or clip covers the entire bounds)
-    ///
-    /// This is used for surface-level occlusion culling (INV-COMP-P06).
+    /// Requires `is_visible()`, opacity not below `1.0`, and either no clip
+    /// or a clip containing every edge of `bounds`. The query does not validate
+    /// or normalize the stored values, test overlap with another surface, or
+    /// perform widget hit-testing (SPEC-HAL-081A INV-COMP-P06).
     pub fn is_fully_occluding(&self) -> bool {
+        // Occlusion requires a visible surface.
         if !self.is_visible() {
             return false;
         }
+
+        // A translucent surface cannot cover the output beneath it.
         if self.opacity < 1.0 {
             return false;
         }
-        // If there's a clip, it must cover the entire bounds
+
+        // A supplied clip must contain every edge of the surface bounds.
         if let Some(clip) = self.clip {
-            // Check if clip fully contains bounds
             clip.left() <= self.bounds.left() && clip.right() >= self.bounds.right() && clip.top() <= self.bounds.top() && clip.bottom() >= self.bounds.bottom()
         } else {
             true
@@ -170,13 +180,14 @@ impl<R: SurfaceRole> SurfaceDescriptor<R> {
 /// Note: SurfaceState is compositor-internal, not part of frozen SurfaceDescriptor ABI.
 #[derive(Debug, Clone)]
 pub(super) struct SurfaceState {
-    pub id:             SurfaceId,
-    pub z_index:        i32,
-    pub bounds:         RectF,
-    pub clip:           Option<RectF>,
-    pub visibility:     SurfaceVisibility,
-    pub opacity:        f32,
-    pub scene_key:      u64,
+    pub id:         SurfaceId,
+    pub z_index:    i32,
+    pub bounds:     RectF,
+    pub clip:       Option<RectF>,
+    pub visibility: SurfaceVisibility,
+    pub opacity:    f32,
+    pub scene_key:  u64,
+
     /// SPEC-HAL-081C: Parent surface for overlays. None for base surfaces.
     /// Overlay-ness is structurally inferred: Some(_) = overlay, None = base.
     pub parent_surface: Option<SurfaceId>,

@@ -18,9 +18,7 @@
 
 use super::SurfaceId;
 
-// ============================================================================
 // Sealed SurfaceRole Trait
-// ============================================================================
 
 /// Sealed trait for surface role markers.
 ///
@@ -37,9 +35,7 @@ mod private {
     impl SealedRole for super::OverlaySurfaceTag {}
 }
 
-// ============================================================================
 // Compile-Time Enforcement Marker Types
-// ============================================================================
 
 /// Marker type for base surfaces.
 ///
@@ -52,11 +48,11 @@ impl SurfaceRole for BaseSurfaceTag {
     const NAME: &'static str = "base";
 }
 
-/// Marker type for overlay surfaces.
+/// Type-level marker for compositor-internal overlay descriptors.
 ///
-/// SPEC-HAL-081B: Compile-time enforcement for overlay surfaces.
-/// Under `BaseContract`, overlay surfaces are NOT constructible.
-/// Requires `MultiSurfaceContract` (not yet implemented).
+/// SPEC-HAL-081B supplies the role marker; SPEC-HAL-081C keeps overlay
+/// descriptors outside renderer snapshots. Constructing this zero-sized tag
+/// creates no surface and grants no input, focus or rendering authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OverlaySurfaceTag;
 
@@ -64,9 +60,7 @@ impl SurfaceRole for OverlaySurfaceTag {
     const NAME: &'static str = "overlay";
 }
 
-// ============================================================================
 // Surface Role Classification
-// ============================================================================
 
 /// Surface role classification (runtime enum).
 ///
@@ -89,19 +83,18 @@ pub enum SurfaceRoleKind {
     /// Primary content surface. May have overlay children. Default role.
     #[default]
     Base,
+
     /// Auxiliary surface rendered above a parent. MUST have parent surface.
     Overlay,
 }
 
-// ============================================================================
 // Surface Provenance
-// ============================================================================
 
-/// Surface provenance metadata for overlay surfaces.
+/// Role and parent metadata kept separate from the frozen surface descriptor.
 ///
-/// SPEC-HAL-081B: Tracks parent-child relationships for overlays.
-/// This is NOT embedded in SurfaceDescriptor. It will be stored separately
-/// or in an overlay-specific extension type when overlay support is implemented.
+/// Actual overlay lifetime and parent checks belong to compositor-owned
+/// surface operations under SPEC-HAL-081C. This value and its public fields
+/// carry metadata; its constructors neither create nor look up surfaces.
 ///
 /// # Invariants (INV-PROV-*)
 ///
@@ -112,7 +105,8 @@ pub enum SurfaceRoleKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceProvenance {
     /// The role of this surface.
-    pub role:           SurfaceRoleKind,
+    pub role: SurfaceRoleKind,
+
     /// Parent surface for overlay surfaces. None for base surfaces.
     pub parent_surface: Option<SurfaceId>,
 }
@@ -126,7 +120,8 @@ impl SurfaceProvenance {
         }
     }
 
-    /// Create provenance for an overlay surface with required parent.
+    /// Records overlay provenance with the supplied parent identifier.
+    /// This constructor does not check whether that parent exists or is a base surface.
     pub fn overlay(parent: SurfaceId) -> Self {
         Self {
             role:           SurfaceRoleKind::Overlay,
@@ -134,18 +129,19 @@ impl SurfaceProvenance {
         }
     }
 
-    /// Check if this is a base surface.
+    /// Tests only whether the stored role is `Base`, without inspecting the parent.
     pub fn is_base(&self) -> bool {
         self.role == SurfaceRoleKind::Base
     }
 
-    /// Check if this is an overlay surface.
+    /// Tests only whether the stored role is `Overlay`, without inspecting the parent.
     pub fn is_overlay(&self) -> bool {
         self.role == SurfaceRoleKind::Overlay
     }
 }
 
 impl Default for SurfaceProvenance {
+    /// Returns base provenance with no parent.
     fn default() -> Self {
         Self::base()
     }
