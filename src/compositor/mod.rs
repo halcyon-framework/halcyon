@@ -106,10 +106,12 @@ fn allocate_compositor_identity() -> CompositorIdentity {
     )
 }
 
-/// One prevalidated mechanical surface mutation batch.
+/// Ordered mechanical surface operations awaiting compositor validation.
 ///
-/// The batch contains no navigation or lifecycle meaning. Its operation order is
-/// supplied entirely by the semantic owner above the compositor.
+/// Appending an operation changes only this value. The semantic owner supplies
+/// operation order; [`Compositor::prepare_surface_batch`] validates that order
+/// and reserves the compositor before execution. The batch carries no navigation
+/// or lifecycle policy.
 #[derive(Debug, Default)]
 pub struct SurfaceMutationBatch {
     operations: Vec<SurfaceMutation>,
@@ -124,36 +126,57 @@ enum SurfaceMutation {
 }
 
 impl SurfaceMutationBatch {
+    /// Creates an empty operation sequence without reserving a compositor.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Appends a z-index replacement for the named surface.
     pub fn set_z_index(&mut self, surface: SurfaceId, z_index: i32) {
         self.operations.push(SurfaceMutation::SetZIndex(surface, z_index));
     }
 
+    /// Appends replacement bounds for the named surface.
     pub fn set_bounds(&mut self, surface: SurfaceId, bounds: RectF) {
         self.operations.push(SurfaceMutation::SetBounds(surface, bounds));
     }
 
+    /// Appends a visibility replacement for the named surface.
     pub fn set_visibility(&mut self, surface: SurfaceId, visibility: SurfaceVisibility) {
         self.operations.push(SurfaceMutation::SetVisibility(surface, visibility));
     }
 
+    /// Appends destruction of the named surface.
+    ///
+    /// For a base surface, validation requires every live overlay child to have
+    /// an earlier explicit destruction in this batch.
     pub fn destroy(&mut self, surface: SurfaceId) {
         self.operations.push(SurfaceMutation::Destroy(surface));
     }
 
+    /// Returns whether no operations have been appended.
     pub fn is_empty(&self) -> bool {
         self.operations.is_empty()
     }
 }
 
+/// Ordered-operation failure found before a surface batch is executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceBatchPreparationError {
+    /// The contained identifier does not exist in the current compositor.
     MissingSurface(SurfaceId),
+
+    /// An operation names an identifier already destroyed earlier in this batch.
     OperationAfterDestroy(SurfaceId),
-    ImplicitOverlayDestruction { parent: SurfaceId, overlay: SurfaceId },
+
+    /// Destroying a parent would implicitly remove an unaccounted-for overlay.
+    ImplicitOverlayDestruction {
+        /// Parent scheduled for destruction at the current operation.
+        parent: SurfaceId,
+
+        /// Live overlay missing an earlier explicit destruction in this batch.
+        overlay: SurfaceId,
+    },
 }
 
 /// Compositor state for a single window.
@@ -284,11 +307,17 @@ impl Compositor {
         self.stack.set_scene_key(id, scene_key);
     }
 
-    /// Prepare an exact mechanical batch under an exclusive compositor borrow.
+    /// Prepares an exact mechanical batch under an exclusive compositor borrow.
     ///
     /// Validation is fallible. Once returned, the prepared value reserves the
     /// compositor mutation/snapshot lane until commit, abort, or drop, so commit
     /// performs no existence checks and cannot partially fail.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SurfaceBatchPreparationError`] if an operation names a missing
+    /// surface, follows its destruction, or destroys a parent before its overlays.
+    /// No operation is executed on failure.
     pub fn prepare_surface_batch(&mut self, batch: SurfaceMutationBatch) -> Result<PreparedSurfaceBatch<'_>, SurfaceBatchPreparationError> {
         self.validate_surface_batch(&batch)?;
 
@@ -298,7 +327,16 @@ impl Compositor {
         })
     }
 
-    /// Validate a mechanical batch without reserving or mutating the compositor.
+    /// Validates ordered operations without reserving or mutating the compositor.
+    ///
+    /// Checks surface existence, operations after destruction and explicit
+    /// child-before-parent teardown. It does not normalize replacement values.
+    /// A successful check alone reserves no state for later execution; use
+    /// [`Self::prepare_surface_batch`] to retain the exclusive compositor borrow.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SurfaceBatchPreparationError`] at the first invalid operation.
     pub fn validate_surface_batch(&self, batch: &SurfaceMutationBatch) -> Result<(), SurfaceBatchPreparationError> {
         let mut destroyed = HashSet::new();
 
@@ -310,19 +348,24 @@ impl Compositor {
                 | SurfaceMutation::Destroy(surface) => *surface,
             };
 
+            // No later operation may use an identifier destroyed earlier in this batch.
             if destroyed.contains(&surface) {
                 return Err(SurfaceBatchPreparationError::OperationAfterDestroy(surface));
             }
+
+            // Every referenced identifier must exist in the current stack.
             if !self.stack.contains(surface) {
                 return Err(SurfaceBatchPreparationError::MissingSurface(surface));
             }
 
+            // Require explicit child teardown before allowing parent destruction.
             if matches!(operation, SurfaceMutation::Destroy(_)) {
                 for overlay in self.stack.overlays_of(surface) {
                     if !destroyed.contains(&overlay) {
                         return Err(SurfaceBatchPreparationError::ImplicitOverlayDestruction { parent: surface, overlay });
                     }
                 }
+
                 destroyed.insert(surface);
             }
         }
@@ -496,7 +539,11 @@ impl Compositor {
     }
 }
 
-/// Exclusive reservation for one prevalidated mechanical surface batch.
+/// Exclusive compositor borrow holding one validated operation sequence.
+///
+/// Created by [`Compositor::prepare_surface_batch`]. Only [`Self::commit`] runs
+/// the queued operations, in their supplied order. Aborting or dropping this
+/// value releases the borrow without executing the batch.
 #[derive(Debug)]
 pub struct PreparedSurfaceBatch<'a> {
     compositor: &'a mut Compositor,
@@ -504,17 +551,18 @@ pub struct PreparedSurfaceBatch<'a> {
 }
 
 impl<'a> PreparedSurfaceBatch<'a> {
-    /// Diagnostic existence read while the batch reservation is live.
+    /// Reads current compositor existence before the pending operations run.
     pub fn has_surface(&self, surface: SurfaceId) -> bool {
         self.compositor.has_surface(surface)
     }
 
-    /// Diagnostic visibility read while the batch reservation is live.
+    /// Reads current visibility without applying this batch's pending changes.
     pub fn surface_visibility(&self, surface: SurfaceId) -> Option<SurfaceVisibility> {
         self.compositor.surface_visibility(surface)
     }
 
-    /// Execute the prevalidated operations without a fallible branch.
+    /// Executes the prevalidated operations in order without a fallible branch.
+    /// Consumes the reservation and returns its exclusive compositor borrow.
     pub fn commit(self) -> &'a mut Compositor {
         let Self { compositor, operations } = self;
 
