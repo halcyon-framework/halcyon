@@ -334,12 +334,14 @@ The base-count check panics in both debug and release
 `SceneKey(NonZeroU64)` supplies an explicit nonzero scene key
 ([43–69](https://github.com/halcyon-framework/halcyon/blob/43a30bd3b7f32fda81bbf449a79c0ff9c7090a89/src/compositor/contract.rs#L43-L69))
 [implementation: implemented].
-Lockdown: `SurfaceStack` is `pub(crate)`; the only externally renderable
-surface data is a `SurfaceStackSnapshot` [implementation: implemented —
-`src/compositor/mod.rs:73-76`]. SPEC-HAL-081C role types compile but are
-"NOT embedded in current contract structs … unused until future SPEC
-implementation begins" [implementation: present-but-dormant —
-`src/compositor/mod.rs:78-86`].
+Lockdown: `SurfaceStack` remains `pub(crate)`; renderer-facing surface data
+is supplied through `SurfaceStackSnapshot`
+([exports](https://github.com/halcyon-framework/halcyon/blob/cca2a9937db61463c5ba7e1482843893d9a0d5f5/src/compositor/mod.rs#L71-L84)).
+The public [role and provenance values](https://github.com/halcyon-framework/halcyon/blob/cca2a9937db61463c5ba7e1482843893d9a0d5f5/src/compositor/surface_role.rs)
+carry metadata separately from the frozen descriptor. Their constructors create
+no surface and grant no input, focus, lifecycle or rendering authority.
+Overlay integration is compositor-complete under HAL-081C; its upstream-routing
+status remains pending [implementation: implemented within that boundary].
 
 The production loop instantiates `DrawPlanBuilder<MultiSurfaceContract>`
 [implementation: implemented — `src/core/app.rs:9135-9137`].

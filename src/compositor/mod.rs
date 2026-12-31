@@ -17,7 +17,7 @@
 //!
 //! - **BaseContract (SPEC-HAL-081A)**: Single base surface only. Use `snapshot()`.
 //! - **MultiSurfaceContract (SPEC-HAL-081B)**: Multiple base surfaces permitted.
-//!   Use `snapshot_multi()` for multi-window rendering.
+//!   Use `snapshot_multi()` for multiple base surfaces.
 //!
 //! # Authority Boundaries (SPEC-HAL-081A, SPEC-HAL-150)
 //!
@@ -43,7 +43,7 @@
 //! # Module Structure
 //!
 //! - `surface.rs`: Frozen core (SurfaceId, SurfaceDescriptor, etc.)
-//! - `surface_role.rs`: Future SPEC additive contract (SurfaceRole, provenance, markers)
+//! - `surface_role.rs`: Surface roles, provenance metadata, and type markers
 //! - `stack.rs`: Surface stack management
 
 mod abi_guard;
@@ -74,12 +74,12 @@ pub use surface_role::{BaseSurfaceTag, OverlaySurfaceTag, SurfaceRole};
 pub(crate) use stack::SurfaceStack;
 
 // ============================================================================
-// Future SPEC Exports (Additive Contract - SPEC-HAL-081C)
+// Surface Role Metadata Exports (SPEC-HAL-081C)
 // ============================================================================
 //
-// These types are scaffolding for future overlay integration.
-// They are NOT embedded in current contract structs. They compile but are unused
-// until future SPEC implementation begins.
+// Role and parent metadata remain separate from the frozen SurfaceDescriptor.
+// Surface operations own actual overlay lifetime and parent checks.
+// Exported metadata grants no input, focus, lifecycle, or rendering authority.
 
 pub use surface_role::{SurfaceProvenance, SurfaceRoleKind};
 
@@ -193,8 +193,10 @@ pub enum SurfaceBatchPreparationError {
 #[derive(Debug)]
 pub struct Compositor {
     identity: CompositorIdentity,
+
     /// Ordered surface stack (lowest z-index first)
-    stack:    SurfaceStack,
+    stack: SurfaceStack,
+
     /// Viewport bounds for the compositor's window
     viewport: RectF,
 }
