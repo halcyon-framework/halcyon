@@ -19,26 +19,47 @@ const FLY_VELOCITY_STOP_RESIDUAL_UNITS_PER_SECOND: f64 = 0.001;
 /// Rejection from checked camera state, policy, or input integration.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum CameraNavigationError {
+    /// Yaw is non-finite.
     #[error("camera yaw must be finite")]
     InvalidYaw,
+
+    /// Pitch is non-finite or exceeds the supported pole margin.
     #[error("camera pitch must be finite and remain inside the open vertical poles")]
     InvalidPitch,
+
+    /// Orbit distance is non-finite, zero, or negative.
     #[error("orbit distance must be finite and strictly positive")]
     InvalidOrbitDistance,
+
+    /// A policy bound or wheel-transition state is invalid.
     #[error("camera navigation policy contains an invalid finite bound")]
     InvalidPolicy,
+
+    /// Two Fly operations use the same key code.
     #[error("fly key bindings must be pairwise distinct")]
     DuplicateFlyKeyBinding,
+
+    /// Pan shares a button with Orbit rotation or Fly free look.
     #[error("camera rotate/look and pan buttons must be distinct within each mode")]
     DuplicatePointerBinding,
+
+    /// The current mode and held modifier do not admit the requested gesture.
     #[error("pointer operation is not admitted by the current camera mode")]
     InvalidPointerOperation,
+
+    /// A pointer position, pointer delta, or scroll delta is non-finite.
     #[error("pointer position or delta must be finite")]
     InvalidPointerInput,
+
+    /// A perspective wheel anchor has invalid depth in front of the camera.
     #[error("wheel anchor must lie at a finite positive depth in front of the camera")]
     InvalidWheelAnchor,
+
+    /// The engine-supplied frame delta is non-finite or negative.
     #[error("frame delta must be finite and non-negative")]
     InvalidFrameDelta,
+
+    /// Checked 3D math rejected a derived pose, projection, or translation.
     #[error(transparent)]
     Math(#[from] Math3DError),
 }
@@ -46,22 +67,33 @@ pub enum CameraNavigationError {
 /// Active camera interaction policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraNavigationMode3 {
+    /// Rotate around the explicit orbit target; pan and wheel zoom remain available.
     Orbit,
+
+    /// Use captured movement keys, free look, and pan to navigate the camera.
     Fly,
 }
 
 /// One named pointer operation targeting the controller's `CameraState3`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraPointerOperation3 {
+    /// Rotate the camera around its retained orbit target and distance.
     OrbitRotate,
+
+    /// Rotate at the current position and derive the matching forward orbit target.
     FreeLook,
+
+    /// Translate camera position and orbit target together in the camera plane.
     CameraPan,
 }
 
 /// One named wheel operation selected only from checked camera projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraWheelOperation3 {
+    /// Change perspective field of view within the controller's optical zoom bounds.
     PerspectiveOpticalFovZoom,
+
+    /// Change orthographic vertical span while preserving camera pose.
     OrthographicSpanZoom,
 }
 
@@ -74,6 +106,10 @@ pub struct CameraPointerBindings3 {
 }
 
 impl CameraPointerBindings3 {
+    /// Creates bindings with pan distinct from both rotation buttons.
+    ///
+    /// Orbit rotation and Fly free look may share a button because they belong to
+    /// different modes. A pan collision returns `DuplicatePointerBinding`.
     pub fn try_new(orbit_rotate: PointerButton, free_look: PointerButton, camera_pan: PointerButton) -> Result<Self, CameraNavigationError> {
         if orbit_rotate == camera_pan || free_look == camera_pan {
             return Err(CameraNavigationError::DuplicatePointerBinding);
@@ -85,18 +121,25 @@ impl CameraPointerBindings3 {
         })
     }
 
+    /// Returns the Orbit rotation button.
     pub const fn orbit_rotate(self) -> PointerButton {
         self.orbit_rotate
     }
 
+    /// Returns the Fly free-look button.
     pub const fn free_look(self) -> PointerButton {
         self.free_look
     }
 
+    /// Returns the pan button shared by both modes.
     pub const fn camera_pan(self) -> PointerButton {
         self.camera_pan
     }
 
+    /// Resolves the base button binding in the supplied mode, or returns `None`.
+    ///
+    /// The controller separately applies the held Fly orbit modifier when resolving
+    /// a gesture; this binding table does not track held keys.
     pub fn operation_for(self, mode: CameraNavigationMode3, button: PointerButton) -> Option<CameraPointerOperation3> {
         if button == self.camera_pan {
             Some(CameraPointerOperation3::CameraPan)
@@ -126,11 +169,22 @@ impl Default for CameraPointerBindings3 {
 /// only resolves the default Fly secondary-pointer operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlyMotionOperation3 {
+    /// Contribute movement along the camera's forward axis.
     Forward,
+
+    /// Contribute movement opposite the camera's forward axis.
     Backward,
+
+    /// Contribute movement opposite the camera's right axis.
     StrafeLeft,
+
+    /// Contribute movement along the camera's right axis.
     StrafeRight,
+
+    /// Select tethered orbit when beginning the Fly look gesture; add no translation.
     OrbitModifier,
+
+    /// Multiply held movement speed by the checked policy's speed factor.
     SpeedModifier,
 }
 
@@ -146,6 +200,10 @@ pub struct FlyKeyBindings3 {
 }
 
 impl FlyKeyBindings3 {
+    /// Creates six pairwise-distinct logical key bindings.
+    ///
+    /// Returns `DuplicateFlyKeyBinding` if any two supplied key codes are equal.
+    /// The supplied key codes are stored and compared directly.
     pub fn try_new(
         forward: KeyCode,
         back: KeyCode,
@@ -170,30 +228,37 @@ impl FlyKeyBindings3 {
         })
     }
 
+    /// Returns the forward movement key.
     pub const fn forward(self) -> KeyCode {
         self.forward
     }
 
+    /// Returns the backward movement key.
     pub const fn back(self) -> KeyCode {
         self.back
     }
 
+    /// Returns the left-strafe key.
     pub const fn left(self) -> KeyCode {
         self.left
     }
 
+    /// Returns the right-strafe key.
     pub const fn right(self) -> KeyCode {
         self.right
     }
 
+    /// Returns the key that selects tethered orbit for a new Fly look gesture.
     pub const fn orbit_modifier(self) -> KeyCode {
         self.orbit_modifier
     }
 
+    /// Returns the key that multiplies held movement speed.
     pub const fn speed_modifier(self) -> KeyCode {
         self.speed_modifier
     }
 
+    /// Returns the operation bound to this exact key code, or `None` when unbound.
     pub fn operation_for(self, key_code: KeyCode) -> Option<FlyMotionOperation3> {
         if key_code == self.forward {
             Some(FlyMotionOperation3::Forward)
@@ -231,22 +296,54 @@ impl Default for FlyKeyBindings3 {
 /// Pass this descriptor through [`CameraNavigationPolicy3::try_new`] before use.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraNavigationPolicyDescriptor3 {
-    pub fly_keys:                               FlyKeyBindings3,
-    pub pointer_bindings:                       CameraPointerBindings3,
-    pub look_radians_per_pixel:                 f32,
-    pub pan_units_per_pixel_at_unit_distance:   f64,
-    pub fly_units_per_second:                   f64,
-    pub speed_modifier_multiplier:              f64,
-    pub fly_acceleration_response_per_second:   f64,
-    pub fly_deceleration_response_per_second:   f64,
-    pub zoom_exponent_per_logical_pixel:        f64,
-    pub pitch_limit_radians:                    f32,
+    /// Logical movement and modifier keys; defaults to W/S/A/D, Space, and Shift.
+    pub fly_keys: FlyKeyBindings3,
+
+    /// Orbit/Fly/pan buttons; defaults to primary, secondary, and auxiliary.
+    pub pointer_bindings: CameraPointerBindings3,
+
+    /// Positive yaw/pitch sensitivity in radians per logical pointer pixel; default `0.008`.
+    pub look_radians_per_pixel: f32,
+
+    /// Positive pan distance per logical pixel at orbit distance one; default `0.002`.
+    /// The controller scales this value by the retained orbit distance.
+    pub pan_units_per_pixel_at_unit_distance: f64,
+
+    /// Positive unmodified Fly speed in world units per second; default `3.0`.
+    pub fly_units_per_second: f64,
+
+    /// Finite held-speed multiplier of at least one; default `4.0`.
+    pub speed_modifier_multiplier: f64,
+
+    /// Positive exponential response rate toward nonzero target velocity; default `30.0` per second.
+    pub fly_acceleration_response_per_second: f64,
+
+    /// Positive exponential response rate toward stopped motion; default `40.0` per second.
+    pub fly_deceleration_response_per_second: f64,
+
+    /// Positive multiplicative zoom exponent per canonical scroll pixel; default `0.002`.
+    pub zoom_exponent_per_logical_pixel: f64,
+
+    /// Positive pitch clamp inside the vertical poles; default is 89 degrees in radians.
+    pub pitch_limit_radians: f32,
+
+    /// Positive minimum half-FOV tangent relative to the admitted reference, at most one; default `0.25`.
     pub minimum_perspective_fov_tangent_factor: f64,
-    pub minimum_orthographic_span_factor:       f32,
-    pub maximum_orthographic_span_factor:       f32,
-    pub maximum_pointer_delta:                  f32,
-    pub maximum_scroll_delta_logical_pixels:    f32,
-    pub maximum_frame_delta:                    f32,
+
+    /// Positive minimum vertical span relative to the admitted reference, at most one; default `0.25`.
+    pub minimum_orthographic_span_factor: f32,
+
+    /// Finite maximum vertical span factor of at least one; default `4.0`.
+    pub maximum_orthographic_span_factor: f32,
+
+    /// Positive per-axis logical-pixel cap for one pointer movement; default `4096.0`.
+    pub maximum_pointer_delta: f32,
+
+    /// Positive magnitude cap for one fused logical-pixel scroll delta; default `112.0`.
+    pub maximum_scroll_delta_logical_pixels: f32,
+
+    /// Positive cap in seconds for one engine update's Fly integration; default `0.1`.
+    pub maximum_frame_delta: f32,
 }
 
 impl Default for CameraNavigationPolicyDescriptor3 {
@@ -279,6 +376,11 @@ pub struct CameraNavigationPolicy3 {
 }
 
 impl CameraNavigationPolicy3 {
+    /// Checks bindings, finite positive sensitivities, and consistent motion/zoom bounds.
+    ///
+    /// The largest admitted scroll exponent must have a finite positive exponential
+    /// in both directions. Invalid numeric bounds return `InvalidPolicy`; binding
+    /// collisions retain their specific errors.
     pub fn try_new(descriptor: CameraNavigationPolicyDescriptor3) -> Result<Self, CameraNavigationError> {
         let finite_positive_f32 = |value: f32| value.is_finite() && value > 0.0;
         let finite_positive_f64 = |value: f64| value.is_finite() && value > 0.0;
@@ -326,14 +428,17 @@ impl CameraNavigationPolicy3 {
         Ok(Self { descriptor })
     }
 
+    /// Returns the checked descriptor by value.
     pub const fn descriptor(self) -> CameraNavigationPolicyDescriptor3 {
         self.descriptor
     }
 
+    /// Returns the checked Fly movement and modifier bindings.
     pub const fn fly_keys(self) -> FlyKeyBindings3 {
         self.descriptor.fly_keys
     }
 
+    /// Returns the checked camera pointer bindings.
     pub const fn pointer_bindings(self) -> CameraPointerBindings3 {
         self.descriptor.pointer_bindings
     }
@@ -358,6 +463,11 @@ pub struct CameraState3 {
 }
 
 impl CameraState3 {
+    /// Builds an orbit pose around the supplied world target and positive finite distance.
+    ///
+    /// Yaw and pitch are radians. Yaw is normalized; pitch must stay inside the
+    /// supported pole margin. Position is derived from the target and orientation.
+    /// A controller additionally checks pitch against its own policy limit.
     pub fn try_orbit(orbit_target: WorldPoint3, yaw: f32, pitch: f32, orbit_distance: f64, projection: Projection3) -> Result<Self, CameraNavigationError> {
         validate_angles(yaw, pitch)?;
         validate_orbit_distance(orbit_distance)?;
@@ -376,6 +486,11 @@ impl CameraState3 {
         })
     }
 
+    /// Builds a pose at the supplied position and derives its forward orbit target.
+    ///
+    /// Yaw and pitch are radians. Yaw is normalized; pitch must stay inside the
+    /// supported pole margin, and orbit distance must be finite and positive.
+    /// A controller additionally checks pitch against its own policy limit.
     pub fn try_fly(position: WorldPoint3, yaw: f32, pitch: f32, orbit_distance: f64, projection: Projection3) -> Result<Self, CameraNavigationError> {
         validate_angles(yaw, pitch)?;
         validate_orbit_distance(orbit_distance)?;
@@ -393,38 +508,47 @@ impl CameraState3 {
         })
     }
 
+    /// Returns camera position in world coordinates.
     pub const fn position(self) -> WorldPoint3 {
         self.position
     }
 
+    /// Returns the checked orientation derived from yaw and pitch without roll.
     pub const fn orientation(self) -> Orientation3 {
         self.orientation
     }
 
+    /// Returns normalized yaw in radians.
     pub const fn yaw(self) -> f32 {
         self.yaw
     }
 
+    /// Returns pitch in radians.
     pub const fn pitch(self) -> f32 {
         self.pitch
     }
 
+    /// Returns the explicit world point retained as the orbit target.
     pub const fn orbit_target(self) -> WorldPoint3 {
         self.orbit_target
     }
 
+    /// Returns the positive distance retained between camera and orbit target.
     pub const fn orbit_distance(self) -> f64 {
         self.orbit_distance
     }
 
+    /// Returns the checked perspective or orthographic projection.
     pub const fn projection(self) -> Projection3 {
         self.projection
     }
 
+    /// Combines camera position and orientation into an immutable rigid pose.
     pub const fn pose(self) -> RigidPose3 {
         RigidPose3::new(self.position, self.orientation)
     }
 
+    /// Combines the immutable pose and projection for a rendering consumer.
     pub const fn view_descriptor(self) -> ViewDescriptor3 {
         ViewDescriptor3::new(self.pose(), self.projection)
     }
@@ -480,6 +604,11 @@ pub struct CameraNavigationController3 {
 }
 
 impl CameraNavigationController3 {
+    /// Creates a camera controller and derives wheel bounds from its initial projection.
+    ///
+    /// Rejects a pitch beyond the checked policy limit or unrepresentable zoom bounds.
+    /// Starts with no held keys, Fly velocity, or pointer gesture; the consumer owns
+    /// framework focus, capture, cursor visibility, and update requests.
     pub fn try_new(state: CameraState3, policy: CameraNavigationPolicy3, mode: CameraNavigationMode3) -> Result<Self, CameraNavigationError> {
         if state.pitch.abs() > policy.descriptor.pitch_limit_radians {
             return Err(CameraNavigationError::InvalidPolicy);
@@ -505,26 +634,38 @@ impl CameraNavigationController3 {
         })
     }
 
+    /// Returns the current checked camera state by value.
     pub const fn state(&self) -> CameraState3 {
         self.state
     }
 
+    /// Returns the controller's immutable checked policy.
     pub const fn policy(&self) -> CameraNavigationPolicy3 {
         self.policy
     }
 
+    /// Returns the active Orbit or Fly interaction mode.
     pub const fn mode(&self) -> CameraNavigationMode3 {
         self.mode
     }
 
+    /// Returns minimum/maximum half-FOV tangents, or `None` for an orthographic camera.
+    ///
+    /// The maximum comes from the projection supplied at construction, projection
+    /// replacement, or reset; wheel zoom cannot widen it.
     pub const fn perspective_fov_tangent_bounds(&self) -> Option<(f64, f64)> {
         self.perspective_fov_tangent_bounds
     }
 
+    /// Returns minimum/maximum vertical spans, or `None` for a perspective camera.
     pub const fn orthographic_span_bounds(&self) -> Option<(f32, f32)> {
         self.orthographic_span_bounds
     }
 
+    /// Resolves a button using the current mode, checked bindings, and held modifier.
+    ///
+    /// In Fly mode, the held orbit modifier changes the look button to `OrbitRotate`.
+    /// An unclaimed button returns `None`; resolving a binding acquires no capture.
     pub fn pointer_operation_for_button(&self, button: PointerButton) -> Option<CameraPointerOperation3> {
         if self.mode == CameraNavigationMode3::Fly && button == self.policy.pointer_bindings().free_look() && self.held.orbit_modifier {
             return Some(CameraPointerOperation3::OrbitRotate);
@@ -532,6 +673,7 @@ impl CameraNavigationController3 {
         self.policy.pointer_bindings().operation_for(self.mode, button)
     }
 
+    /// Returns the wheel operation selected by the current projection family.
     pub const fn wheel_operation(&self) -> CameraWheelOperation3 {
         match self.state.projection {
             Projection3::Perspective(_) => CameraWheelOperation3::PerspectiveOpticalFovZoom,
@@ -539,6 +681,7 @@ impl CameraNavigationController3 {
         }
     }
 
+    /// Returns an immutable view of the current camera pose and projection.
     pub const fn view_descriptor(&self) -> ViewDescriptor3 {
         self.state.view_descriptor()
     }
@@ -553,6 +696,10 @@ impl CameraNavigationController3 {
         true
     }
 
+    /// Replaces projection and derives fresh wheel bounds, returning whether it changed.
+    ///
+    /// Retains camera pose, held keys, velocity, and pointer gesture state.
+    /// The consumer cancels any pending wheel Timeline before replacing projection.
     pub fn set_projection(&mut self, projection: Projection3) -> Result<bool, CameraNavigationError> {
         if self.state.projection == projection {
             return Ok(false);
@@ -571,6 +718,10 @@ impl CameraNavigationController3 {
         Ok(true)
     }
 
+    /// Checks a replacement against the current policy and mode, then clears transient input.
+    ///
+    /// Returns whether camera state, held keys, Fly velocity, or the pointer gesture changed.
+    /// Validation failure leaves the existing controller untouched.
     pub fn reset(&mut self, state: CameraState3) -> Result<bool, CameraNavigationError> {
         let replacement = Self::try_new(state, self.policy, self.mode)?;
         let changed = self.state != state || self.held != HeldFlyKeys::default() || self.fly_velocity != DVec3::ZERO || self.active_pointer_operation.is_some();
@@ -597,6 +748,11 @@ impl CameraNavigationController3 {
         Ok(true)
     }
 
+    /// Applies a finite widget-local pointer position to the retained gesture.
+    ///
+    /// Clamps each movement delta to the policy limit and reports whether the camera
+    /// changed. Returns `false` without an active gesture; a rejected position or
+    /// derived delta does not replace the previous pointer position.
     pub fn pointer_moved(&mut self, local_position: (f32, f32)) -> Result<bool, CameraNavigationError> {
         validate_pointer_position(local_position)?;
         let (Some(operation), Some(previous)) = (self.active_pointer_operation, self.last_pointer) else {
@@ -619,6 +775,10 @@ impl CameraNavigationController3 {
         Ok(changed)
     }
 
+    /// Clears the retained pointer gesture and reports whether one was active.
+    ///
+    /// Held keys and Fly velocity remain intact. The consumer releases framework
+    /// pointer capture and restores any cursor state that it owns.
     pub fn end_pointer_operation(&mut self) -> bool {
         let was_active = self.active_pointer_operation.is_some();
         self.active_pointer_operation = None;
@@ -626,6 +786,7 @@ impl CameraNavigationController3 {
         was_active
     }
 
+    /// Returns the retained gesture operation, fixed until that gesture ends.
     pub const fn active_pointer_operation(&self) -> Option<CameraPointerOperation3> {
         self.active_pointer_operation
     }
@@ -656,10 +817,14 @@ impl CameraNavigationController3 {
         changed
     }
 
+    /// Reports whether Fly held axes or retained velocity need another engine update.
+    ///
+    /// The consuming widget owns requesting that update; the controller schedules none.
     pub fn needs_update(&self) -> bool {
         self.mode == CameraNavigationMode3::Fly && (self.held.movement_active() || self.fly_velocity.length() > FLY_VELOCITY_STOP_RESIDUAL_UNITS_PER_SECOND)
     }
 
+    /// Counts all held movement and modifier bindings, including opposing movement keys.
     pub fn held_key_count(&self) -> u8 {
         self.held.count()
     }
