@@ -53,9 +53,48 @@ Membership, metric, theme/font and structural changes use ordinary Layout invali
 
 The Envelope and Calibration panels in the [Showcase inputs example](../examples/showcase/tab_inputs.rs) demonstrate separate opt-in groups, allocated through Stretch Flex hosting. The local group itself keeps natural/loose sizing; a parent supplies explicit width through normal tight/stretch constraints. Showcase owns no text measurement or fixed label widths. Envelope keeps its three sliders and adds independent captioned TextField/ComboBox rows in the same group; Calibration compares both explicit compositions in independent groups with numeric fields on the right. Framework left-side field support is unchanged. These examples illustrate composition; native visual quality requires review of the rendered result.
 
+## Leading form rows
+
+HAL-414 §8 and HAL-408 §32 add `FormRow` alongside the existing right-caption
+`ControlCaption` and stacked `form_field`. Validate a `FormCaption` before passing
+it to `core::composition::form_row(caption, body)`. The sealed recipe mounts one
+ordinary Label and one body root and returns exactly the body's typed output.
+The body can be a TextField, a choice, a passive value or an ordinary Flex of
+independently owned controls. The row supplies no input, editing or popup policy.
+
+For example, an unrelated reference editor can be installed with:
+
+```rust
+let caption = FormCaption::new("Reference")?;
+let editor = mount(tree, parent,
+    form_row(caption, widget(TextField::new().with_text("18.20")).capture())
+        .with_alignment_member(true))?;
+```
+
+Mark the row as a direct alignment member, or mark its containing RetainedSlot
+instead. Use `FormRow`'s checked configuration for a true body minimum, row minimum,
+vertical breathing room and spacing. Measurement does not allocate an unbounded
+editor or consume its startup editing request. Arrange gives the real body its
+final finite allocation and centers the caption in its natural leading extent.
+
+`FormCaptionStyle` declares the actual Label role and optional size or typography.
+Share it with an immutable `FormCaptionReserve` when separate sections need the
+same column, including captions whose rows are currently hidden. Install the
+reserve with `ControlAlignmentGroup::with_caption_reserve`; actual longer captions
+still win. The reserve uses the Label text owner without constructing a detached
+widget. `with_full_width_rows(true)` also gives ordinary section bands the full
+logical width. These explicit form profiles retain genuine body minima for the
+surrounding scroll owner and give naturally empty rows no allocation or spacing.
+
+A present marked RetainedSlot forwards the scoped parts request to its single
+real child. Hidden and empty slots report zero without measuring an editor, then
+collapse descendants at tight zero through the ordinary layout path. Visibility
+and interaction remain with their existing owners; no focus fact sizes a row.
+
 ## Implementation references
 
 - [ControlAlignmentGroup](../src/widgets/control_alignment_group.rs) owns the local row layout.
+- [FormRow](../src/widgets/form_row.rs) composes a measured leading Label and body.
 - [ControlCaption](../src/widgets/control_caption.rs) places one real editor child and its caption.
 - [Control-parts values](../src/core/layout.rs) describe requirements and assigned columns.
 - [LayoutContext](../src/core/widget/mod.rs) dispatches scoped measurement, arrangement and forwarding.

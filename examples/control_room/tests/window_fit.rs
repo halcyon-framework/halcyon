@@ -404,10 +404,7 @@ fn control_room_window_fit_inspector_rows_collapse_restore_and_keep_the_actual_d
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let mut ui = sheets::mount(&mut tree, root, &shared, &actions);
-    let rows = tree
-        .iter_nodes()
-        .find_map(|(id, node)| (node.widget().debug_type_name() == "ControlRoomInspectorRows").then_some(id))
-        .unwrap();
+    let rows = super::form_columns::inspector_root(&tree);
     let key = commands::NumericKey {
         point:    model::PointId(6),
         property: model::InspectorProperty::Point(model::PointField::Low),
@@ -507,10 +504,7 @@ fn control_room_window_fit_hidden_inspector_controls_leave_keyboard_navigation()
         compute_absolute_positions(&mut tree, root, Point::zero());
         compute_absolute_paint_rects(&mut tree, root, Point::zero());
     }
-    let rows = tree
-        .iter_nodes()
-        .find_map(|(id, node)| (node.widget().debug_type_name() == "ControlRoomInspectorRows").then_some(id))
-        .unwrap();
+    let rows = super::form_columns::inspector_root(&tree);
     let hidden = tree
         .iter_nodes()
         .find_map(|(id, node)| {
@@ -555,10 +549,7 @@ fn control_room_window_fit_structural_hide_keeps_the_actual_numeric_draft() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let mut ui = sheets::mount(&mut tree, root, &shared, &actions);
-    let rows = tree
-        .iter_nodes()
-        .find_map(|(id, node)| (node.widget().debug_type_name() == "ControlRoomInspectorRows").then_some(id))
-        .unwrap();
+    let rows = super::form_columns::inspector_root(&tree);
     let key = commands::NumericKey {
         point:    model::PointId(6),
         property: model::InspectorProperty::Point(model::PointField::Low),

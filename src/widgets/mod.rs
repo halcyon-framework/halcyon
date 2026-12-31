@@ -31,6 +31,8 @@ pub mod console;
 pub mod container;
 pub mod control_alignment_group;
 pub mod control_caption;
+pub mod form_row;
+pub use form_row::{FormCaption, FormCaptionReserve, FormCaptionStyle, FormRow};
 pub mod control_preview;
 pub use control_alignment_group::ControlAlignmentGroup;
 pub use control_caption::ControlCaption;

@@ -13,10 +13,10 @@ use halcyon::{
         appearance::ButtonTone,
         composition::{mount, widget},
         icon::{IconId, IconSize},
-        layout::Alignment,
+        layout::{Alignment, FlexParams},
         math::RectF,
         theme::DensityMode,
-        widget_tree::{NodeId, WidgetHandle},
+        widget_tree::{NodeId, WidgetHandle, WidgetTree},
     },
     model::selection_resolver::OptionId,
     widgets::{
@@ -77,9 +77,34 @@ pub(super) fn install(
     ui: &mut Ui,
     project: impl Fn(&PreviewContent, &Model) -> Option<PreviewContent> + 'static,
 ) -> WidgetHandle<ControlPreview> {
+    install_with(content, state, density, ui, project, |preview| grid.add(bounds, fit, preview))
+}
+
+pub(super) fn install_in(
+    tree: &mut WidgetTree,
+    parent: NodeId,
+    content: PreviewContent,
+    state: PreviewState,
+    density: Option<DensityMode>,
+    ui: &mut Ui,
+    project: impl Fn(&PreviewContent, &Model) -> Option<PreviewContent> + 'static,
+) -> WidgetHandle<ControlPreview> {
+    install_with(content, state, density, ui, project, |preview| {
+        mount(tree, parent, widget(preview).with_flex(FlexParams::new(1.0, 1.0, 26.0)).capture()).expect("ordinary inert comparison")
+    })
+}
+
+fn install_with(
+    content: PreviewContent,
+    state: PreviewState,
+    density: Option<DensityMode>,
+    ui: &mut Ui,
+    project: impl Fn(&PreviewContent, &Model) -> Option<PreviewContent> + 'static,
+    install: impl FnOnce(ControlPreview) -> WidgetHandle<ControlPreview>,
+) -> WidgetHandle<ControlPreview> {
     let mut preview = ControlPreview::new(content, state).expect("authored stock preview");
     preview.set_density(density);
-    let handle = grid.add(bounds, fit, preview);
+    let handle = install(preview);
     let projected = handle.clone();
     ui.projections.push(Box::new(move |tree, model| {
         tree.update_widget(&projected, |preview, effects| {
@@ -352,18 +377,22 @@ pub(super) fn state(grid: &mut GridBuilder<'_>, bounds: RectF, kind: Kind, text:
 /// Theme-owned density chooses an ordinary retained page; hidden controls have
 /// no structural focus or input participation.
 pub(super) fn density_pair(grid: &mut GridBuilder<'_>, bounds: RectF, density: DensityMode, ui: &mut Ui) -> [NodeId; 2] {
+    let parent = grid.reserve(bounds, Fit::Density(density));
+    density_pair_in(grid.tree, parent, density, ui, FlexParams::new(1.0, 1.0, 26.0))
+}
+
+pub(super) fn density_pair_in(tree: &mut WidgetTree, parent: NodeId, density: DensityMode, ui: &mut Ui, params: FlexParams) -> [NodeId; 2] {
     let active = std::rc::Rc::new(std::cell::Cell::new(0));
-    let switcher = grid.add(bounds, Fit::Density(density), TabSwitcher::new(active.clone()));
-    let root = grid.tree.resolve_widget(&switcher).expect("density pages");
+    let switcher = mount(tree, parent, widget(TabSwitcher::new(active.clone())).with_flex(params).capture()).expect("density pages");
+    let root = tree.resolve_widget(&switcher).expect("density pages");
     let mut slots = Vec::new();
     let pages = std::array::from_fn(|index| {
         let selected = active.clone();
-        let slot =
-            mount(grid.tree, root, widget(RetainedSlot::new().with_visibility(move || selected.get() == index)).capture()).expect("retained density page");
-        let parent = grid.tree.resolve_widget(&slot).expect("density page identity");
+        let slot = mount(tree, root, widget(RetainedSlot::new().with_visibility(move || selected.get() == index)).capture()).expect("retained density page");
+        let parent = tree.resolve_widget(&slot).expect("density page identity");
         slots.push(slot);
-        let body = mount(grid.tree, parent, widget(Flex::column()).capture()).expect("density page content");
-        grid.tree.resolve_widget(&body).expect("density body identity")
+        let body = mount(tree, parent, widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).expect("density page content");
+        tree.resolve_widget(&body).expect("density body identity")
     });
     ui.theme.push(Box::new(move |tree, theme, _| {
         let next = usize::from(theme.density != density);

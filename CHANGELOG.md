@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.320.0-beta] - 2026-12-31
+
+- Add measured leading FormRow captions and a guarded composition recipe retaining the body's typed controls.
+- Add immutable caption reserves to local control alignment groups and scoped forwarding through present RetainedSlots.
+- Compose Control Room forms and the Inspector from stock aligned rows, preserving qualified editors, in-field units and shared slider content.
+
 ## [0.319.0-beta] - 2026-12-31
 
 - Add stock semantic message bands to Flex and theme-relative feedback ink to ordinary Labels.

@@ -123,8 +123,10 @@ pub(super) fn mount(tree: &mut WidgetTree, pages: &[NodeId], shared: &Shared, ac
             ui,
             group: Group::Plan,
         };
-        ui::muted(&mut pane, rect(17.0, 366.0, 122.0, 26.0), "Review note");
-        fields.text(&mut pane, rect(139.0, 366.0, 664.0, 26.0), "plan.goal.note", "", false);
+        {
+            let mut rows = ui::FormRows::in_pane(&mut pane, rect(5.0, 363.0, 810.0, 32.0), &["Review note"]);
+            rows.text(&mut fields, "Review note", "plan.goal.note", "", false);
+        }
         pane.finish();
     }
 

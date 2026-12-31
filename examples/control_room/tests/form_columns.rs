@@ -26,6 +26,33 @@ fn label(tree: &WidgetTree, text: &str) -> NodeId {
         .unwrap_or_else(|| panic!("missing {text}"))
 }
 
+fn within(tree: &WidgetTree, node: NodeId, parent: NodeId) -> bool {
+    let mut current = Some(node);
+    while let Some(node) = current {
+        if node == parent {
+            return true;
+        }
+        current = tree.parent(node);
+    }
+    false
+}
+
+fn label_in(tree: &WidgetTree, parent: NodeId, text: &str) -> NodeId {
+    tree.iter_nodes()
+        .find_map(|(id, node)| {
+            (within(tree, id, parent) && node.widget().as_any().downcast_ref::<Label>().is_some_and(|label| label.text == text)).then_some(id)
+        })
+        .unwrap_or_else(|| panic!("missing {text} in mounted form"))
+}
+
+pub(super) fn inspector_root(tree: &WidgetTree) -> NodeId {
+    let mut node = label(tree, "I/O address");
+    while !tree.node(node).unwrap().widget().as_any().is::<halcyon::widgets::ControlAlignmentGroup>() {
+        node = tree.parent(node).unwrap();
+    }
+    node
+}
+
 fn field(tree: &WidgetTree, text: &str) -> NodeId {
     tree.iter_nodes()
         .find_map(|(id, node)| {
@@ -101,12 +128,13 @@ pub(super) fn affix_run_fits(tree: &WidgetTree, node: NodeId, theme: &Theme, tex
     clip
 }
 
-fn row_editors(tree: &WidgetTree, parent: NodeId, caption: NodeId) -> Vec<RectF> {
+fn row_editors(tree: &WidgetTree, _parent: NodeId, caption: NodeId) -> Vec<RectF> {
+    let parent = tree.parent(caption).expect("mounted FormRow caption");
     let c = abs(tree, caption);
     let mut fields: Vec<_> = tree
         .children(parent)
         .into_iter()
-        .filter(|&node| !tree.node(node).unwrap().widget().as_any().is::<Label>() && node != caption)
+        .filter(|&node| node != caption)
         .map(|node| abs(tree, node))
         .filter(|r| r.width > 0.0 && r.height <= 40.0 && (r.center().y - c.center().y).abs() < 0.1)
         .collect();
@@ -162,7 +190,10 @@ pub(super) fn paired_plan_caption_width(theme: &Theme, text: &mut FontManagerTex
 
 fn paired_plan(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
     let patient = field(tree, "RT-26-08814");
-    let parent = tree.parent(patient).unwrap();
+    let mut parent = tree.parent(patient).unwrap();
+    while !tree.node(parent).unwrap().widget().as_any().is::<layout::Grid>() {
+        parent = tree.parent(parent).unwrap();
+    }
     let width = paired_plan_caption_width(theme, text);
     let columns = PAIRED_PLAN_CAPTIONS;
     let mut edges = Vec::new();
@@ -171,18 +202,7 @@ fn paired_plan(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngin
         let mut expected = None;
         let mut caption_left = None;
         for name in column {
-            let caption = tree
-                .children(parent)
-                .into_iter()
-                .find(|&node| {
-                    tree.node(node)
-                        .unwrap()
-                        .widget()
-                        .as_any()
-                        .downcast_ref::<Label>()
-                        .is_some_and(|label| label.text == name)
-                })
-                .unwrap();
+            let caption = label_in(tree, parent, name);
             let c = abs(tree, caption);
             if let Some(left) = caption_left {
                 close(c.x, left);
@@ -247,13 +267,7 @@ fn dialogs(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
     for name in names {
         let caption = label(tree, name);
         let c = abs(tree, caption);
-        let editors: Vec<_> = tree
-            .children(parent)
-            .into_iter()
-            .filter(|&node| node != caption)
-            .map(|node| abs(tree, node))
-            .filter(|r| r.width > 0.0 && r.x > c.x + width && (r.center().y - c.center().y).abs() < 0.1)
-            .collect();
+        let editors = row_editors(tree, parent, caption);
         assert_eq!(editors.len(), 1, "one shared outer field for {name}");
         let r = editors[0];
         close(r.x - c.x - width, 10.0);
@@ -312,10 +326,7 @@ fn inspector(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine)
         "Unit",
     ];
     let width = measure(theme, text, &names, ui::CAPTION_SIZE);
-    let mut root = label(tree, "I/O address");
-    while tree.node(root).unwrap().widget().debug_type_name() != "ControlRoomInspectorRows" {
-        root = tree.parent(root).unwrap();
-    }
+    let root = inspector_root(tree);
     let mut expected = None;
     for name in names {
         let caption = tree
@@ -390,27 +401,17 @@ fn density(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
         let preset = [DensityMode::Compact, DensityMode::Regular, DensityMode::Comfortable][index];
         let size = Theme::dark_with_density(preset).typography.font_size - 1.0;
         let width = measure(theme, text, &["Patient", "Profile", "Volume"], size);
-        let parent = tree.parent(patient).unwrap();
+        let parent = tree.parent(tree.parent(patient).unwrap()).unwrap();
         let mut expected = None;
         for name in ["Patient", "Profile", "Volume"] {
-            let caption = tree
-                .children(parent)
-                .into_iter()
-                .find(|&node| {
-                    tree.node(node)
-                        .unwrap()
-                        .widget()
-                        .as_any()
-                        .downcast_ref::<Label>()
-                        .is_some_and(|label| label.text == name)
-                })
-                .unwrap();
+            let caption = label_in(tree, parent, name);
             let c = abs(tree, caption);
             let fields = row_editors(tree, parent, caption);
             assert_eq!(fields.len(), 1, "one bounded {name} assembly in {preset:?}");
             close(fields[0].x - c.x - width, 10.0);
             if name == "Profile" {
-                let assembly = tree.children(parent).into_iter().find(|&node| abs(tree, node) == fields[0]).unwrap();
+                let row = tree.parent(caption).unwrap();
+                let assembly = tree.children(row).into_iter().find(|&node| node != caption).unwrap();
                 let suffix = tree
                     .children(assembly)
                     .into_iter()
@@ -464,10 +465,10 @@ fn density(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
             continue;
         }
         close(fields[0].x - abs(tree, node).x - width, 10.0);
+        let group = tree.parent(parent).unwrap();
         let mode = tree
-            .children(parent)
-            .into_iter()
-            .find(|&node| tree.node(node).unwrap().widget().as_any().is::<ComboBox>());
+            .iter_nodes()
+            .find_map(|(id, node)| (within(tree, id, group) && node.widget().as_any().is::<ComboBox>()).then_some(id));
         if caption.text == "Setpoint"
             && let Some(mode) = mode
         {

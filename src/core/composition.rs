@@ -187,7 +187,9 @@ pub use bar_customization::{
     BarCustomizationRequest, BarItemAdmission, BarItemId, BarItemsRecipe, BarPreferences, MountedBarItems, MountedStatusBar, StatusBar, bar_customization,
     bar_items, reconcile_bar_items, reconcile_bar_items_with,
 };
+mod form_rows;
 mod window_regions;
+pub use form_rows::{FormRowRecipe, form_row};
 pub use window_regions::{WindowRegion, WindowRegionOperation, WindowRegionRecipe, window_move_region, window_resize_region};
 mod memoized;
 mod view;

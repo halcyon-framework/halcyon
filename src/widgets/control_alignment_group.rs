@@ -49,7 +49,9 @@ pub struct ControlAlignmentGroup {
     trailing_order: ControlTrailingOrder,
 
     // Allocation-sized local clip, present only when logical content overflows.
-    overflow_clip: Option<RectF>,
+    overflow_clip:   Option<RectF>,
+    caption_reserve: Option<super::form_row::FormCaptionReserve>,
+    full_width_rows: bool,
 }
 
 impl ControlAlignmentGroup {
@@ -61,10 +63,12 @@ impl ControlAlignmentGroup {
     /// discovers no participants.
     pub fn column() -> Self {
         Self {
-            id:             WidgetInternalId::new(),
-            spacing:        0.0,
-            trailing_order: ControlTrailingOrder::default(),
-            overflow_clip:  None,
+            id:              WidgetInternalId::new(),
+            spacing:         0.0,
+            trailing_order:  ControlTrailingOrder::default(),
+            overflow_clip:   None,
+            caption_reserve: None,
+            full_width_rows: false,
         }
     }
 
@@ -91,6 +95,21 @@ impl ControlAlignmentGroup {
         self.spacing = spacing;
         self
     }
+
+    /// Reserve immutable caption data using exactly the mounted Label style.
+    /// Reserves are local authoring data; longer actual captions still win.
+    pub fn with_caption_reserve(mut self, reserve: super::form_row::FormCaptionReserve) -> Self {
+        self.caption_reserve = Some(reserve);
+        self
+    }
+
+    /// Opt ordinary rows such as section bands into the full available width.
+    /// This form profile retains body minima in the logical scrollable extent.
+    /// The default ordinary-row measurement and placement remain unchanged.
+    pub fn with_full_width_rows(mut self, enabled: bool) -> Self {
+        self.full_width_rows = enabled;
+        self
+    }
 }
 
 impl WidgetDowncast for ControlAlignmentGroup {
@@ -110,7 +129,11 @@ impl Widget for ControlAlignmentGroup {
         let mut body: f32 = 0.0;
         let mut ordinary_width: f32 = 0.0;
         let mut natural_height = 0.0;
+        let form_profile = self.full_width_rows || self.caption_reserve.is_some();
         let mut rows = Vec::with_capacity(children.len());
+        if let Some(reserve) = &self.caption_reserve {
+            leading.include(reserve.leading(cx));
+        }
 
         // Only marked direct rows contribute parts; ordinary rows keep their size.
         for &child in children {
@@ -132,25 +155,36 @@ impl Widget for ControlAlignmentGroup {
         }
 
         // Inter-row spacing contributes only when there are actual rows.
-        if !rows.is_empty() {
-            natural_height += self.spacing * (rows.len() - 1) as f32;
+        let present_count = if form_profile {
+            rows.iter().filter(|(_, _, size)| *size != Size::zero()).count()
+        } else {
+            rows.len()
+        };
+        if present_count > 0 {
+            natural_height += self.spacing * (present_count - 1) as f32;
         }
 
         let natural_width = ordinary_width.max(leading.width() + body + trailing.width());
 
         // Parent constraints govern allocation; named side parts keep their extents.
         let size = constraints.constrain(Size::new(natural_width, natural_height));
-        let columns = ControlPartColumns::with_trailing_order(size.width, leading, trailing, self.trailing_order);
+        let logical_width = if form_profile { size.width.max(natural_width) } else { size.width };
+        let columns = ControlPartColumns::with_trailing_order(logical_width, leading, trailing, self.trailing_order);
 
         let mut y = 0.0;
         let mut content_width: f32 = columns.content_width();
 
         // Arrange current rows using shared columns only for explicit members.
         for (child, member, natural) in rows {
+            if form_profile && natural == Size::zero() {
+                cx.layout_child(child, Constraints::tight(Size::zero()));
+                cx.set_child_rect(child, RectF::zero());
+                continue;
+            }
             let result = if member {
-                cx.arrange_control_parts(child, Constraints::tight(Size::new(size.width, natural.height)), columns)
+                cx.arrange_control_parts(child, Constraints::tight(Size::new(logical_width, natural.height)), columns)
             } else {
-                let width = natural.width.min(size.width);
+                let width = if self.full_width_rows { logical_width } else { natural.width.min(size.width) };
                 let child_size = cx.layout_child(child, Constraints::tight(Size::new(width, natural.height)));
                 LayoutResult::new(child_size, cx.tree.get_content_size(child).unwrap_or(child_size))
             };
@@ -161,7 +195,7 @@ impl Widget for ControlAlignmentGroup {
         }
 
         // Preserve overflowing logical extent separately from the traversal clip.
-        let content_height = if children.is_empty() { 0.0 } else { y - self.spacing };
+        let content_height = if present_count == 0 { 0.0 } else { y - self.spacing };
         let content = Size::new(content_width.max(size.width), content_height.max(size.height));
         self.overflow_clip = (content.width > size.width || content.height > size.height).then_some(RectF::new(0.0, 0.0, size.width, size.height));
 

@@ -1,12 +1,18 @@
 //! Shared ordinary controls and checked retained projections for the five sheets.
 
 mod feedback;
+mod form_rows;
 mod slider_rows;
 mod tabs;
 
 pub(super) use feedback::{message_band, mount_message_band, trailing_label};
+pub(super) use form_rows::{FormRows, put as put_control};
 
-pub(super) use slider_rows::mount as slider_number_row;
+pub(super) fn form_caption(text: &str) -> halcyon::widgets::form_row::FormCaption {
+    halcyon::widgets::form_row::FormCaption::new(text).expect("authored single-line form caption")
+}
+
+pub(super) use slider_rows::recipe as slider_number_content;
 
 use halcyon::{
     core::{
@@ -459,9 +465,23 @@ impl Fields<'_> {
         prefix: &str,
         unit: &str,
     ) -> WidgetHandle<TextField> {
+        self.unit_number_with(name, initial, min, max, decimals, prefix, unit, |field| grid.add(bounds, Fit::Control, field))
+    }
+
+    pub fn unit_number_with(
+        &mut self,
+        name: &'static str,
+        initial: f64,
+        min: f64,
+        max: f64,
+        decimals: usize,
+        prefix: &str,
+        unit: &str,
+        install: impl FnOnce(TextField) -> WidgetHandle<TextField>,
+    ) -> WidgetHandle<TextField> {
         let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
         let field = self.unit_number_control(key, prefix, unit);
-        let handle = grid.add(bounds, Fit::Control, field);
+        let handle = install(field);
         self.observe_number(&handle, key);
         handle
     }
@@ -487,6 +507,16 @@ impl Fields<'_> {
     }
 
     pub fn radios(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
+        self.radios_with(name, options, initial, |control| grid.add(bounds, Fit::Control, control));
+    }
+
+    pub fn radios_with(
+        &mut self,
+        name: &'static str,
+        options: &[&str],
+        initial: usize,
+        install: impl FnOnce(halcyon::widgets::radio_group_widget::RadioGroup) -> WidgetHandle<halcyon::widgets::radio_group_widget::RadioGroup>,
+    ) {
         use halcyon::widgets::{
             radio_group::RadioId,
             radio_group_widget::{RadioGroup, RadioGroupId},
@@ -506,7 +536,7 @@ impl Fields<'_> {
                 }
             });
         radio.set_selected(ids.get(self.shared.lock().expect("radio choice").fields[&key].value.choice()).copied());
-        let handle = grid.add(bounds, Fit::Control, radio);
+        let handle = install(radio);
         self.ui.projections.push(Box::new(move |tree, model| {
             tree.update_widget(&handle, |radio, effects| {
                 let selected = ids.get(model.fields[&key].value.choice()).copied();
@@ -520,6 +550,10 @@ impl Fields<'_> {
     }
 
     pub fn recipients(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF) {
+        self.recipients_with(|control| grid.add(bounds, Fit::Control, control));
+    }
+
+    pub fn recipients_with(&mut self, install: impl FnOnce(halcyon::widgets::tag_input::TagInput) -> WidgetHandle<halcyon::widgets::tag_input::TagInput>) {
         use halcyon::widgets::tag_input::{TagEntry, TagInput, TagItem};
         let options = ["Operator 1", "Shift lead", "Maintenance"];
         let key = self.register("choice.recipients", Value::Text("Operator 1,Shift lead".into()), Rule::Text { required: false });
@@ -556,7 +590,7 @@ impl Fields<'_> {
                     .collect::<Vec<_>>();
                 sender(Command::Text(key, labels.join(",")));
             });
-        let handle = grid.add(bounds, Fit::Control, control);
+        let handle = install(control);
         self.ui.projections.push(Box::new(move |tree, model| {
             let selected = ids(&model.fields[&key].raw);
             tree.update_widget(&handle, |tags, effects| {
@@ -624,6 +658,16 @@ impl Fields<'_> {
         fit: Fit,
         icon: Option<halcyon::core::icon::IconId>,
     ) -> WidgetHandle<TextField> {
+        self.text_control_with(key, numeric, icon, |input| grid.add(bounds, fit, input))
+    }
+
+    fn text_control_with(
+        &mut self,
+        key: FieldKey,
+        numeric: bool,
+        icon: Option<halcyon::core::icon::IconId>,
+        install: impl FnOnce(TextField) -> WidgetHandle<TextField>,
+    ) -> WidgetHandle<TextField> {
         let text = self.shared.lock().expect("UI model owner").fields[&key].raw.clone();
         let actions = self.actions.clone();
         let mut input = TextField::new().with_text(text).with_max_len(Some(16384));
@@ -636,7 +680,7 @@ impl Fields<'_> {
         }
 
         input.set_on_change(move |text| actions(Command::Text(key, text.to_owned())));
-        let handle = grid.add(bounds, fit, input);
+        let handle = install(input);
         let retained = handle.clone();
         self.ui.projections.push(Box::new(move |tree, model| {
             tree.set_text_field_text(&retained, &model.fields[&key].raw).expect("retained field");
@@ -645,12 +689,16 @@ impl Fields<'_> {
     }
 
     pub fn area(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: &str) {
+        self.area_with(name, initial, bounds.height, |control| grid.add(bounds, Fit::Fill, control));
+    }
+
+    pub fn area_with(&mut self, name: &'static str, initial: &str, height: f32, install: impl FnOnce(TextArea) -> WidgetHandle<TextArea>) {
         let key = self.register(name, Value::Text(initial.into()), Rule::Text { required: false });
         let text = self.shared.lock().expect("UI model owner").fields[&key].raw.clone();
         let actions = self.actions.clone();
-        let mut area = TextArea::new().with_text(text).with_fixed_height(bounds.height);
+        let mut area = TextArea::new().with_text(text).with_fixed_height(height);
         area.set_on_change(move |text| actions(Command::Text(key, text.to_owned())));
-        let handle = grid.add(bounds, Fit::Fill, area);
+        let handle = install(area);
         self.ui.projections.push(Box::new(move |tree, model| {
             tree.update_widget(&handle, |area, effects| area.replace_text(&model.fields[&key].raw, effects))
                 .expect("retained multiline field");
@@ -662,18 +710,27 @@ impl Fields<'_> {
     }
 
     fn check_control(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool, fit: Fit) {
+        self.check_with(name, caption, initial, |control| grid.add(bounds, fit, control));
+    }
+
+    pub fn check_with(
+        &mut self,
+        name: &'static str,
+        caption: &str,
+        initial: bool,
+        install: impl FnOnce(Checkbox) -> WidgetHandle<Checkbox>,
+    ) -> WidgetHandle<Checkbox> {
         let key = self.register(name, Value::Flag(initial), Rule::Flag);
         let value = self.shared.lock().expect("UI model owner").fields[&key].value.flag();
         let actions = self.actions.clone();
-        let handle = grid.add(
-            bounds,
-            fit,
+        let handle = install(
             Checkbox::checked(value)
                 .with_label(caption)
                 .on_toggle_changed(move |value| actions(Command::Value(key, Value::Flag(value)))),
         );
+        let retained = handle.clone();
         self.ui.projections.push(Box::new(move |tree, model| {
-            tree.update_widget(&handle, |widget, effects| {
+            tree.update_widget(&retained, |widget, effects| {
                 let value = model.fields[&key].value.flag();
                 if widget.is_checked() != value {
                     widget.set_checked(value);
@@ -682,9 +739,14 @@ impl Fields<'_> {
             })
             .expect("retained checkbox");
         }));
+        handle
     }
 
     pub fn switch(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool) {
+        self.switch_with(name, caption, initial, |control| grid.add(bounds, Fit::Control, control));
+    }
+
+    pub fn switch_with(&mut self, name: &'static str, caption: &str, initial: bool, install: impl FnOnce(Switch) -> WidgetHandle<Switch>) {
         // These switches are immediate session choices (sync, notifications and
         // unlock), rather than values in an Apply/Revert transaction.
         let key = FieldKey(name);
@@ -694,9 +756,7 @@ impl Fields<'_> {
             .register(key, Group::Session, Value::Flag(initial), Rule::Flag);
         let value = self.shared.lock().expect("UI model owner").fields[&key].value.flag();
         let actions = self.actions.clone();
-        grid.add(
-            bounds,
-            Fit::Control,
+        install(
             Switch::on(value)
                 .with_label(caption)
                 .on_toggle_changed(move |value| actions(Command::Value(key, Value::Flag(value)))),
@@ -704,6 +764,16 @@ impl Fields<'_> {
     }
 
     pub fn choice(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) -> WidgetHandle<ComboBox> {
+        self.choice_with(name, options, initial, |combo| grid.add(bounds, Fit::Choice, combo))
+    }
+
+    pub fn choice_with(
+        &mut self,
+        name: &'static str,
+        options: &[&str],
+        initial: usize,
+        install: impl FnOnce(ComboBox) -> WidgetHandle<ComboBox>,
+    ) -> WidgetHandle<ComboBox> {
         let key = self.register(name, Value::Choice(initial), Rule::Choice(options.len()));
         let selected = self.shared.lock().expect("UI model owner").fields[&key].value.choice();
         let mut combo = ComboBox::new(ResolverHandle::new(DefaultSelectionResolver::strict())).with_interaction_policy(choice_policy());
@@ -723,7 +793,7 @@ impl Fields<'_> {
                 actions(Command::Value(key, Value::Choice(id.raw() as usize)));
             }
         });
-        let handle = grid.add(bounds, Fit::Choice, combo);
+        let handle = install(combo);
         let control = handle.clone();
         let options: Vec<_> = options.iter().map(|text| (*text).to_owned()).collect();
         self.ui.choices.push(Box::new(move |tree, model| {
@@ -796,19 +866,28 @@ impl Fields<'_> {
     }
 
     pub fn segments(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
+        self.segments_with(name, options, initial, |control| grid.add(bounds, Fit::Control, control));
+    }
+
+    pub fn segments_with(
+        &mut self,
+        name: &'static str,
+        options: &[&str],
+        initial: usize,
+        install: impl FnOnce(SegmentedControl) -> WidgetHandle<SegmentedControl>,
+    ) -> WidgetHandle<SegmentedControl> {
         let key = self.register(name, Value::Choice(initial), Rule::Choice(options.len()));
         let selected = self.shared.lock().expect("UI model owner").fields[&key].value.choice();
         let actions = self.actions.clone();
-        let handle = grid.add(
-            bounds,
-            Fit::Control,
+        let handle = install(
             SegmentedControl::new(options.iter().map(|text| Segment::new(*text)).collect(), selected)
                 .with_equal_width(true)
                 .with_fill_width(true)
                 .on_change(move |index| actions(Command::Value(key, Value::Choice(index)))),
         );
+        let retained = handle.clone();
         self.ui.projections.push(Box::new(move |tree, model| {
-            tree.update_widget(&handle, |widget, effects| {
+            tree.update_widget(&retained, |widget, effects| {
                 let value = model.fields[&key].value.choice();
                 if widget.selected() != value {
                     widget.set_selected(value);
@@ -817,6 +896,7 @@ impl Fields<'_> {
             })
             .expect("retained segments");
         }));
+        handle
     }
 
     pub fn slider(
@@ -893,9 +973,13 @@ impl Fields<'_> {
     }
 
     pub fn feedback(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, hint: &str) {
+        self.feedback_with(name, hint, |label| grid.add(bounds, Fit::Fill, label));
+    }
+
+    pub fn feedback_with(&mut self, name: &'static str, hint: &str, install: impl FnOnce(Label) -> WidgetHandle<Label>) {
         let key = FieldKey(name);
         let hint = hint.to_owned();
-        let handle = muted(grid, bounds, "");
+        let handle = install(Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary));
         self.ui
             .dynamic(handle, move |model| model.fields[&key].error.clone().unwrap_or_else(|| hint.clone()));
     }

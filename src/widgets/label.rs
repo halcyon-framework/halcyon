@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 mod feedback_tests;
+pub(crate) mod form_caption;
+pub use form_caption::{FormCaptionError, FormCaptionStyle};
 
 use crate::{
     core::{
@@ -184,13 +186,7 @@ impl Label {
     }
 
     fn label_size(&self, theme: &Theme) -> f32 {
-        self.size.unwrap_or_else(|| {
-            if self.desktop_form_caption(theme) && theme.stock_dark_body_size() {
-                12.0
-            } else {
-                theme.typography.font_size
-            }
-        })
+        form_caption::font_size(theme, self.size, self.form_caption)
     }
 
     /// Create a label with the supplied text and theme-driven size and color.
@@ -318,34 +314,12 @@ impl Widget for Label {
 
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Resolve font size: explicit override or theme default
-        let font_size = self
-            .typography
-            .as_ref()
-            .map_or_else(|| self.label_size(cx.theme), |style| style.font_size);
+        let font_size = self.typography.as_ref().map_or_else(|| self.label_size(cx.theme), |style| style.font_size);
         self.resolved_font = self.caption_font(cx.theme, font_size);
 
         // SPEC-HAL-011 Section 3.5: Use LayoutContext text metrics to measure text
-        let run = self
-            .resolved_font
-            .shape_styled(cx.text_engine, &self.text, self.typography.as_ref())
-            .expect("UI-TYPOGRAPHY-INPUT: Label measurement failed");
-        let width = run.width;
-
-        // Get accurate font metrics for height
-        let metrics = if self.typography.is_some() {
-            cx.text_engine
-                .metrics_styled(self.typography.as_ref(), font_size)
-                .expect("UI-TYPOGRAPHY-INPUT: Label metrics failed")
-        } else if self.resolved_font.font.is_some() && run.binding.is_some() {
-            run.metrics()
-        } else {
-            cx.text_engine.metrics(&self.text, font_size)
-        };
-        let height = if self.desktop_form_caption(cx.theme) && self.size.is_none() && self.typography.is_none() {
-            metrics.line_height.max(16.0)
-        } else {
-            metrics.line_height
-        };
+        let natural = form_caption::measure(&self.text, cx.theme, cx.text_engine, self.size, self.default_font, self.form_caption, self.typography.as_ref());
+        let (width, height) = (natural.width, natural.height);
 
         // Constrain to bounds
         let final_width = width.clamp(constraints.min_width, constraints.max_width);

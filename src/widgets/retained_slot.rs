@@ -90,20 +90,28 @@ impl Widget for RetainedSlot {
 
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         assert!(children.len() <= 1, "RetainedSlot accepts one content root");
+        let measuring = cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure);
         let hidden = !self.present() || constraints.max_width <= 0.0 || constraints.max_height <= 0.0;
         let Some(&child) = children.first() else {
             self.empty = true;
+            if measuring {
+                cx.report_control_parts(empty_parts());
+            }
             return LayoutResult::new(constraints.constrain(Size::zero()), Size::zero());
         };
 
         if hidden {
+            if measuring {
+                cx.report_control_parts(empty_parts());
+                return LayoutResult::fit(Size::zero());
+            }
             cx.layout_child(child, Constraints::tight(Size::zero()));
             cx.set_child_rect(child, RectF::zero());
             self.empty = true;
             return LayoutResult::new(constraints.constrain(Size::zero()), Size::zero());
         }
 
-        let result = cx.layout_child_full(child, constraints);
+        let result = cx.forward_control_parts(child, constraints);
         self.empty = result.size.width <= 0.0 || result.size.height <= 0.0;
         cx.set_child_rect(child, if self.empty { RectF::zero() } else { RectF::new(0.0, 0.0, result.size.width, result.size.height) });
 
@@ -121,3 +129,12 @@ impl Widget for RetainedSlot {
 
 #[cfg(test)]
 mod tests;
+
+fn empty_parts() -> crate::core::layout::ControlPartsRequirements {
+    crate::core::layout::ControlPartsRequirements {
+        leading:    Default::default(),
+        trailing:   Default::default(),
+        body_width: 0.0,
+        height:     0.0,
+    }
+}

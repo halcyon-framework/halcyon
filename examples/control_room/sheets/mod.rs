@@ -17,7 +17,7 @@ use super::{
     commands::Actions,
     layout::{Fit, GridBuilder, Surface},
     model::{Page, Shared},
-    ui::{self, Ui},
+    ui::Ui,
 };
 use halcyon::core::widget_tree::WidgetTree;
 
@@ -56,8 +56,4 @@ fn populate(mut grid: GridBuilder<'_>, shared: &Shared, actions: &Actions) -> Ui
 pub(super) fn pane<'a>(grid: &'a mut GridBuilder<'_>, bounds: halcyon::core::math::RectF, surface: Surface) -> GridBuilder<'a> {
     let parent = grid.reserve(bounds, Fit::Fill);
     GridBuilder::new(grid.tree, parent, bounds.width, bounds.height, surface)
-}
-
-pub(super) fn row_caption(grid: &mut GridBuilder<'_>, y: f32, caption: &str) {
-    ui::caption(grid, ui::rect(12.0, y, 130.0, 26.0), caption);
 }

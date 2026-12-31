@@ -14,7 +14,6 @@ pub(super) fn mount(
     let trip = kind != DialogKind::Setpoint;
     let height = if trip { 198.0 } else { 394.0 };
     let mut body = GridBuilder::new(tree, parent, 468.0, height, Surface::None);
-    body.caption_columns(&[if trip { (rect(0.0, 118.0, 468.0, 26.0), 180.0) } else { (rect(0.0, 40.0, 468.0, 260.0), 122.0) }]);
     let mut f = Fields {
         shared,
         actions,
@@ -93,8 +92,10 @@ pub(super) fn mount(
         } else {
             "P-2150A"
         };
-        ui::caption(&mut body, rect(0.0, 118.0, 170.0, 26.0), "Type tag to confirm");
-        let input = f.text(&mut body, rect(180.0, 118.0, 288.0, 26.0), "trip.tag", "", true);
+        let parent = body.reserve(rect(0.0, 115.0, 468.0, 32.0), Fit::FixedHeight);
+        let mut rows = ui::FormRows::styled(body.tree, parent, &["Type tag to confirm"], halcyon::widgets::form_row::FormCaptionStyle::default(), 0.0);
+        let input = rows.text(&mut f, "Type tag to confirm", "trip.tag", "", true);
+        drop(rows);
         body.tree
             .update_widget(&input, |input, effects| {
                 input.set_placeholder(tag);
@@ -102,12 +103,27 @@ pub(super) fn mount(
             })
             .expect("confirmation tag hint");
     } else {
-        ui::caption(&mut body, rect(0.0, 40.0, 112.0, 22.0), "Equipment");
-        ui::label(&mut body, rect(122.0, 40.0, 346.0, 22.0), "K-2102 · Export compressor");
-        ui::caption(&mut body, rect(0.0, 64.0, 112.0, 22.0), "Loop");
-        ui::label(&mut body, rect(122.0, 64.0, 346.0, 22.0), "PIC-2041");
+        use halcyon::widgets::form_row::{FormCaptionReserve, FormCaptionStyle};
+        let style = FormCaptionStyle::default();
+        let reserve = FormCaptionReserve::new(["Equipment", "Loop", "New setpoint", "Ramp rate", "Reason", "Approver"], style.clone())
+            .expect("dialog captions")
+            .with_spacing(0.0, 10.0)
+            .expect("dialog spacing");
+        let parent = body.reserve(rect(0.0, 39.0, 468.0, 48.0), Fit::FixedHeight);
+        {
+            let mut rows = ui::FormRows::reserved(body.tree, parent, reserve.clone(), style.clone(), 0.0).with_row_height(24.0, 1.0);
+            rows.add("Equipment", widget(Label::new("K-2102 · Export compressor")));
+            rows.add("Loop", widget(Label::new("PIC-2041")));
+        }
         // Register before preparing the three real readout columns.
-        f.number(&mut body, rect(122.0, 178.0, 346.0, 26.0), "setpoint.target", 66.5, 40.0, 68.0, 1);
+        let parent = body.reserve(rect(0.0, 175.0, 468.0, 128.0), Fit::FixedHeight);
+        {
+            let mut rows = ui::FormRows::reserved(body.tree, parent, reserve, style, 0.0);
+            rows.number(&mut f, "New setpoint", "setpoint.target", 66.5, 40.0, 68.0, 1, "", "bar");
+            rows.number(&mut f, "Ramp rate", "setpoint.ramp", 2.0, 0.1, 10.0, 1, "", "bar/min");
+            rows.text(&mut f, "Reason", "setpoint.reason", "Local sample review", true);
+            rows.choice(&mut f, "Approver", "setpoint.approver", &["Shift lead", "Operator 1"], 0);
+        }
         let well_parent = body.reserve(rect(0.0, 96.0, 468.0, 70.0), Fit::Fill);
         let mut well = GridBuilder::new(body.tree, well_parent, 468.0, 70.0, Surface::Well);
         let initial = {
@@ -149,13 +165,6 @@ pub(super) fn mount(
         }
 
         well.finish();
-        ui::caption(&mut body, rect(0.0, 178.0, 112.0, 26.0), "New setpoint");
-        ui::caption(&mut body, rect(0.0, 210.0, 112.0, 26.0), "Ramp rate");
-        f.unit_number(&mut body, rect(122.0, 210.0, 346.0, 26.0), "setpoint.ramp", 2.0, 0.1, 10.0, 1, "", "bar/min");
-        ui::caption(&mut body, rect(0.0, 242.0, 112.0, 26.0), "Reason");
-        f.text(&mut body, rect(122.0, 242.0, 346.0, 26.0), "setpoint.reason", "Local sample review", true);
-        ui::caption(&mut body, rect(0.0, 274.0, 112.0, 26.0), "Approver");
-        f.choice(&mut body, rect(122.0, 274.0, 346.0, 26.0), "setpoint.approver", &["Shift lead", "Operator 1"], 0);
         f.check(&mut body, rect(0.0, 310.0, 468.0, 26.0), "setpoint.approved", "I reviewed this simulated change", false);
         ui::muted(&mut body, rect(0.0, 336.0, 468.0, 18.0), "Logged to the local sample history");
     }

@@ -2028,3 +2028,7 @@ and wide views, the toolbar and tab contacts, the bounds of real text
 and fields, and band and seam geometry. Check native presentation and
 the shared browser entry. Retain independent proof for the general
 GroupBox and composition contracts.
+
+## 32. Sealed leading field rows (2026-12-31)
+
+**Status.** Binding and additive for HAL-414 §8. In the existing core::composition module admit form_row(caption, body) as a sealed Mount recipe. Its typed output is exactly that body's existing output. Install a passive FormRow root and its one caption and one body through the existing guarded composition mechanism. A reservation, root placement and optional flex placement apply only to the actual row root. Retain the usual construction checks, exact typed client handles, error propagation, candidate-only cleanup, ordering and publication rules. A checked failure cannot leak a partial caption, child or row. Explicitly marking a direct row as a control-alignment member during installation is permitted. With a containing RetainedSlot the caller marks the slot as the group's direct member. No arbitrary new MountScope parent capability, persistent borrow, raw handle API, second installer or lifecycle. Existing form_field and other constructors retain their shape and behavior.

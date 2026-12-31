@@ -300,12 +300,24 @@ fn control_room_slider_row_full_offers_fixed_editors_and_retained_resize() {
                     }
                     current.push((row.width, slider.width));
                     if page == Page::Console && index == 0 {
-                        let pane = f.tree.parent(f.tree.parent(pair.row).unwrap()).unwrap();
+                        let mut pane = pair.row;
+                        while !f.tree.node(pane).unwrap().widget().as_any().is::<layout::Grid>() {
+                            pane = f.tree.parent(pane).unwrap();
+                        }
+                        let within = |id| {
+                            let mut current = Some(id);
+                            while let Some(node) = current {
+                                if node == pane {
+                                    return true;
+                                }
+                                current = f.tree.parent(node);
+                            }
+                            false
+                        };
                         let strategies: Vec<_> = f
                             .tree
-                            .children(pane)
-                            .into_iter()
-                            .filter(|&id| f.tree.node(id).unwrap().widget().as_any().is::<SegmentedControl>())
+                            .iter_nodes()
+                            .filter_map(|(id, node)| (within(id) && node.widget().as_any().is::<SegmentedControl>()).then_some(id))
                             .collect();
                         assert_eq!(strategies.len(), 1, "the detail grid's actual Strategy control");
                         let strategy = f.rect(strategies[0]);
@@ -314,8 +326,8 @@ fn control_room_slider_row_full_offers_fixed_editors_and_retained_resize() {
                         let deadband_raw = f.shared.lock().unwrap().fields[&model::FieldKey("console.deadband")].raw.clone();
                         let deadbands: Vec<_> = f
                             .tree
-                            .children(pane)
-                            .into_iter()
+                            .iter_nodes()
+                            .filter_map(|(id, _)| within(id).then_some(id))
                             .filter(|&id| {
                                 f.tree
                                     .node(id)

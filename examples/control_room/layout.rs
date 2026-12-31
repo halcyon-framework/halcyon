@@ -1,8 +1,5 @@
 //! Application layout only. Every control retains its ordinary layout, input and paint owner.
 
-mod caption_columns;
-mod editor_parts;
-
 use halcyon::{
     core::{
         composition::{mount, widget},
@@ -77,13 +74,10 @@ pub(super) struct Grid {
     scroll_content: bool,
     minimum:        Size,
     cells:          Vec<Placement>,
-    caption_groups: Vec<caption_columns::CaptionGroup>,
-    caption_seeds:  Vec<caption_columns::CaptionSeed>,
     seams:          Vec<(f32, f32, f32, f32)>,
     background:     Vec<RectF>,
     resolved_seams: Vec<RectF>,
     fixed_columns:  bool,
-    editor_width:   bool,
     fixed_rows:     bool,
     size:           Size,
     pub visible:    bool,
@@ -99,13 +93,10 @@ impl Grid {
             scroll_content: false,
             minimum: Size::zero(),
             cells: Vec::new(),
-            caption_groups: Vec::new(),
-            caption_seeds: Vec::new(),
             seams: Vec::new(),
             background: Vec::new(),
             resolved_seams: Vec::new(),
             fixed_columns: false,
-            editor_width: false,
             fixed_rows: false,
             size: Size::zero(),
             visible: true,
@@ -239,12 +230,7 @@ impl Widget for Grid {
                 if constraints.max_height.is_finite() { constraints.max_height } else { self.design.height },
             )
         } else {
-            let width = if (self.editor_width || !self.caption_groups.is_empty()) && constraints.max_width.is_finite() {
-                constraints.max_width
-            } else {
-                self.design.width
-            };
-            Size::new(width, self.design.height)
+            self.design
         };
         let size = constraints.constrain(natural);
         // The reference is not a minimum. Only genuinely constrained windows
@@ -256,29 +242,12 @@ impl Widget for Grid {
         };
         let row_spans = self.row_spans(cx.tree, children);
         let rows = AxisSpace::new(self.design.height, if self.fixed_rows { self.design.height } else { content.height }, row_spans);
-        for seed in &mut self.caption_seeds {
-            let width = seed
-                .labels
-                .iter_mut()
-                .map(|label| label.layout(cx, Constraints::new(0.0, f32::INFINITY, 0.0, f32::INFINITY), &[]).size.width)
-                .fold(0.0_f32, f32::max);
-            seed.width.set(width);
-        }
-        for group in &mut self.caption_groups {
-            group.measure(cx, children, &self.cells);
-        }
         let mut caption_spans = Vec::new();
         if self.framed {
             caption_spans.extend([(0.0, 1.0), (self.design.width - 1.0, self.design.width)]);
         }
-        for group in &self.caption_groups {
-            group.fixed_spans(self.design.width, &mut caption_spans);
-        }
         let mut action_spans = Vec::new();
         for (index, (&child, cell)) in children.iter().zip(&self.cells).enumerate() {
-            if self.editor_width || self.caption_groups.iter().any(|group| group.contains(cell)) {
-                continue;
-            }
             if matches!(cell.fit, Fit::Action | Fit::Choice | Fit::Caption) {
                 // ComboBox deliberately fills a finite upper bound. Ask for
                 // its real intrinsic width before reserving this row's space.
@@ -300,7 +269,7 @@ impl Widget for Grid {
             .filter(|cell| matches!(cell.fit, Fit::Control | Fit::Action | Fit::Choice))
             .map(|cell| cell.rect.x)
             .min_by(f32::total_cmp);
-        if let Some(leading) = leading.filter(|&x| self.caption_groups.is_empty() && caption_spans.iter().any(|&(left, _)| left < x)) {
+        if let Some(leading) = leading.filter(|&x| caption_spans.iter().any(|&(left, _)| left < x)) {
             caption_spans.push((0.0, leading));
         }
         let width = if self.fixed_columns { self.design.width } else { content.width };
@@ -331,10 +300,6 @@ impl Widget for Grid {
             let left = row_columns.position(cell.rect.x);
             let mut rect =
                 RectF::new(left, top, row_columns.position(cell.rect.right()) - left, rows.position(cell.rect.bottom()) - rows.position(cell.rect.y));
-            if let Some((left, width)) = self.caption_groups.iter().find_map(|group| group.resolve(cell, &columns)) {
-                rect.x = left;
-                rect.width = width;
-            }
             match cell.fit {
                 Fit::Rigid => {
                     rect.width = cell.rect.width;
@@ -511,54 +476,6 @@ impl<'a> GridBuilder<'a> {
             .expect("compact control group");
     }
 
-    /// An already bounded editor row gives its free width to the actual child,
-    /// rather than reserving a second intrinsic choice width inside its slot.
-    pub fn fill_editor_width(&mut self) {
-        self.tree
-            .update_widget(&self.handle, |grid, effects| {
-                grid.editor_width = true;
-                effects.invalidate_layout();
-            })
-            .expect("bounded editor width");
-    }
-
-    /// Resolve a retained group's complete caption set before its child forms.
-    pub fn caption_track(&mut self, labels: &[&str], size: f32) -> std::rc::Rc<std::cell::Cell<f32>> {
-        let width = std::rc::Rc::new(std::cell::Cell::new(0.0));
-        let seed = caption_columns::CaptionSeed {
-            labels: labels.iter().map(|text| halcyon::widgets::label::Label::new(*text).with_size(size)).collect(),
-            width:  width.clone(),
-        };
-        self.tree
-            .update_widget(&self.handle, |grid, effects| {
-                grid.caption_seeds.push(seed);
-                effects.invalidate_layout();
-            })
-            .expect("group caption measurements");
-        width
-    }
-
-    pub fn caption_columns(&mut self, columns: &[(RectF, f32)]) {
-        self.install_caption_columns(columns, None);
-    }
-
-    pub fn shared_caption_columns(&mut self, columns: &[(RectF, f32)], width: std::rc::Rc<std::cell::Cell<f32>>) {
-        self.install_caption_columns(columns, Some(width));
-    }
-
-    fn install_caption_columns(&mut self, columns: &[(RectF, f32)], shared: Option<std::rc::Rc<std::cell::Cell<f32>>>) {
-        let columns = columns
-            .iter()
-            .map(|&(bounds, split)| (bounds.translate(self.offset.0, self.offset.1), split + self.offset.0))
-            .collect();
-        self.tree
-            .update_widget(&self.handle, |grid, effects| {
-                grid.caption_groups.push(caption_columns::CaptionGroup { columns, shared, width: 0.0 });
-                effects.invalidate_layout();
-            })
-            .expect("one shared form column transform");
-    }
-
     /// Preserve a dense specimen's rows; its ordinary ScrollArea owns shortage.
     pub fn fixed_rows(&mut self) {
         self.tree
@@ -604,18 +521,6 @@ impl<'a> GridBuilder<'a> {
     pub fn reserve(&mut self, rect: RectF, fit: Fit) -> NodeId {
         let handle = self.add(rect, fit, halcyon::widgets::retained_slot::RetainedSlot::new());
         self.tree.resolve_widget(&handle).expect("new child slot")
-    }
-
-    pub fn trailing_editor(&mut self, bounds: RectF, widths: &[Option<f32>], suffix: halcyon::widgets::label::Label) -> Vec<NodeId> {
-        let handle = self.add(bounds, Fit::Fill, editor_parts::EditorParts::new(widths));
-        let parent = self.tree.resolve_widget(&handle).expect("retained editor parts");
-        let mut slots = Vec::new();
-        for _ in widths {
-            let slot = mount(self.tree, parent, widget(halcyon::widgets::retained_slot::RetainedSlot::new()).capture()).expect("editor part allocation");
-            slots.push(self.tree.resolve_widget(&slot).expect("editor part identity"));
-        }
-        mount(self.tree, parent, widget(suffix)).expect("measured passive suffix");
-        slots
     }
 
     pub fn seam(&mut self, x: f32, y: f32, width: f32, height: f32) {

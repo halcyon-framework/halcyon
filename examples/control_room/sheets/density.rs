@@ -8,11 +8,11 @@ use super::{
         specimens,
         ui::{self, Fields, Ui, rect},
     },
-    pane, row_caption,
+    pane,
 };
 use halcyon::{
     core::{
-        composition::{group_box, mount as install, widget},
+        composition::{mount as install, widget},
         theme::{DensityMode, Theme},
     },
     widgets::{
@@ -36,74 +36,72 @@ fn grouping(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
     let mut frame = pane(grid, rect(0.0, 0.0, 938.0, 628.0), Surface::Pane);
     ui::header(&mut frame, 0.0, 938.0, "Grouping", "One shared structure, three grouping roles");
     let mut group = frame.scrolling(rect(0.0, 30.0, 938.0, 302.0), 938.0, Surface::Pane).with_offset(0.0, -30.0);
-    let caption_width = group.caption_track(&["Setpoint", "Mode", "High", "Low"], ui::CAPTION_SIZE);
+    use halcyon::{
+        core::layout::Padding,
+        widgets::{
+            form_row::{FormCaptionReserve, FormCaptionStyle},
+            groupbox::GroupBox,
+        },
+    };
+    let style = FormCaptionStyle::default();
+    let reserve = FormCaptionReserve::new(["Setpoint", "Mode", "High", "Low"], style.clone()).expect("grouping captions");
     for (index, caption) in ["Header band", "Title and rule", "Thin frame"].iter().enumerate() {
         let x = 12.0 + index as f32 * 308.0;
         ui::muted(&mut group, rect(x, 40.0, 296.0, 24.0), *caption);
-        if index == 2 {
-            for (y, title, first, second) in [(95.0, "CONTROL", true, false), (191.0, "LIMITS", false, true)] {
-                let parent = group.reserve(rect(632.0, y, 294.0, 81.0), Fit::FixedHeight);
-                let content = install(
-                    group.tree,
-                    parent,
-                    group_box(title, widget(super::super::layout::Grid::new(274.0, 58.0, Surface::None)).capture()).with_padding(3.0),
-                )
-                .expect("independent thin frame");
-                let mut sample = GridBuilder::from_handle(group.tree, content);
-                sample.shared_caption_columns(&[(rect(0.0, 0.0, 274.0, 58.0), 130.0)], caption_width.clone());
-                let mut fields = Fields {
-                    shared,
-                    actions,
-                    ui,
-                    group: Group::Density,
-                };
-                if first {
-                    ui::caption(&mut sample, rect(0.0, 0.0, 120.0, 26.0), "Setpoint");
-                    fields.number(&mut sample, rect(130.0, 0.0, 144.0, 26.0), "density.setpoint", 58.5, 0.0, 100.0, 1);
-                    ui::caption(&mut sample, rect(0.0, 32.0, 120.0, 26.0), "Mode");
-                    fields.choice(&mut sample, rect(130.0, 32.0, 144.0, 26.0), "density.mode", &["Automatic", "Manual"], 0);
-                }
-
-                if second {
-                    ui::caption(&mut sample, rect(0.0, 0.0, 120.0, 26.0), "High");
-                    fields.number(&mut sample, rect(130.0, 0.0, 144.0, 26.0), "density.high", 68.0, 0.0, 100.0, 1);
-                    ui::caption(&mut sample, rect(0.0, 32.0, 120.0, 26.0), "Low");
-                    fields.number(&mut sample, rect(130.0, 32.0, 144.0, 26.0), "density.low", 38.0, 0.0, 100.0, 1);
-                }
-
-                sample.finish();
-            }
-
-            ui::muted(&mut group, rect(632.0, 286.0, 294.0, 24.0), "Unfilled outline · related settings");
-            continue;
-        }
-
-        let parent = group.reserve(rect(x, 72.0, 296.0, 230.0), Fit::Fill);
-        let content = parent;
-        let mut sample = GridBuilder::new(group.tree, content, 296.0, 230.0, Surface::None);
-        sample.shared_caption_columns(&[(rect(12.0, 34.0, 272.0, 178.0), 142.0)], caption_width.clone());
-        if index == 0 {
-            ui::band(&mut sample, 0.0, 296.0, "CONTROL");
-            ui::band(&mut sample, 120.0, 296.0, "LIMITS");
-        } else if index == 1 {
-            ui::rule(&mut sample, 0.0, 296.0, "CONTROL");
-            ui::rule(&mut sample, 120.0, 296.0, "LIMITS");
-        }
-
         let mut fields = Fields {
             shared,
             actions,
             ui,
             group: Group::Density,
         };
-        row_caption(&mut sample, 34.0, "Setpoint");
-        fields.number(&mut sample, rect(142.0, 34.0, 142.0, 26.0), "density.setpoint", 58.5, 0.0, 100.0, 1);
-        row_caption(&mut sample, 66.0, "Mode");
-        fields.choice(&mut sample, rect(142.0, 66.0, 142.0, 26.0), "density.mode", &["Automatic", "Manual"], 0);
-        row_caption(&mut sample, 154.0, "High");
-        fields.number(&mut sample, rect(142.0, 154.0, 142.0, 26.0), "density.high", 68.0, 0.0, 100.0, 1);
-        row_caption(&mut sample, 186.0, "Low");
-        fields.number(&mut sample, rect(142.0, 186.0, 142.0, 26.0), "density.low", 38.0, 0.0, 100.0, 1);
+        if index == 2 {
+            for (y, title, first) in [(95.0, "CONTROL", true), (191.0, "LIMITS", false)] {
+                let parent = group.reserve(rect(632.0, y, 294.0, 81.0), Fit::FixedHeight);
+                let frame = install(
+                    group.tree,
+                    parent,
+                    widget(GroupBox::empty(title).with_edge_padding(Padding {
+                        left:   12.0,
+                        right:  12.0,
+                        top:    0.0,
+                        bottom: 3.0,
+                    }))
+                    .capture(),
+                )
+                .expect("ordinary thin frame");
+                let parent = group.tree.resolve_widget(&frame).expect("thin frame content");
+                let local = reserve.clone().with_spacing(0.0, 10.0).expect("framed caption spacing");
+                let mut rows = ui::FormRows::reserved(group.tree, parent, local, style.clone(), 0.0);
+                if first {
+                    rows.number(&mut fields, "Setpoint", "density.setpoint", 58.5, 0.0, 100.0, 1, "", "");
+                    rows.choice(&mut fields, "Mode", "density.mode", &["Automatic", "Manual"], 0);
+                } else {
+                    rows.number(&mut fields, "High", "density.high", 68.0, 0.0, 100.0, 1, "", "");
+                    rows.number(&mut fields, "Low", "density.low", 38.0, 0.0, 100.0, 1, "", "");
+                }
+            }
+            ui::muted(&mut group, rect(632.0, 286.0, 294.0, 24.0), "Unfilled outline · related settings");
+            continue;
+        }
+        let parent = group.reserve(rect(x, 72.0, 296.0, 230.0), Fit::FixedHeight);
+        let mut sample = GridBuilder::new(group.tree, parent, 296.0, 230.0, Surface::None);
+        if index == 0 {
+            ui::band(&mut sample, 0.0, 296.0, "CONTROL");
+            ui::band(&mut sample, 120.0, 296.0, "LIMITS");
+        } else {
+            ui::rule(&mut sample, 0.0, 296.0, "CONTROL");
+            ui::rule(&mut sample, 120.0, 296.0, "LIMITS");
+        }
+        {
+            let mut rows = ui::FormRows::in_reserved(&mut sample, rect(0.0, 31.0, 296.0, 64.0), reserve.clone(), style.clone(), 12.0);
+            rows.number(&mut fields, "Setpoint", "density.setpoint", 58.5, 0.0, 100.0, 1, "", "");
+            rows.choice(&mut fields, "Mode", "density.mode", &["Automatic", "Manual"], 0);
+        }
+        {
+            let mut rows = ui::FormRows::in_reserved(&mut sample, rect(0.0, 151.0, 296.0, 64.0), reserve.clone(), style.clone(), 12.0);
+            rows.number(&mut fields, "High", "density.high", 68.0, 0.0, 100.0, 1, "", "");
+            rows.number(&mut fields, "Low", "density.low", 38.0, 0.0, 100.0, 1, "", "");
+        }
         sample.finish();
     }
 
@@ -175,10 +173,11 @@ fn grouping(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
         ui,
         group: Group::Density,
     };
-    ui::muted(&mut controls, rect(10.0, 34.0, 66.0, 26.0), "Target");
-    fields.unit_number(&mut controls, rect(86.0, 34.0, 156.0, 26.0), "density.target", 58.5, 0.0, 100.0, 1, "", "bar");
-    ui::muted(&mut controls, rect(10.0, 66.0, 66.0, 26.0), "Rate");
-    fields.unit_number(&mut controls, rect(86.0, 66.0, 156.0, 26.0), "density.rate", 2.0, 0.1, 10.0, 1, "", "bar/min");
+    {
+        let mut rows = ui::FormRows::in_pane(&mut controls, rect(0.0, 31.0, 254.0, 64.0), &["Target", "Rate"]);
+        rows.number(&mut fields, "Target", "density.target", 58.5, 0.0, 100.0, 1, "", "bar");
+        rows.number(&mut fields, "Rate", "density.rate", 2.0, 0.1, 10.0, 1, "", "bar/min");
+    }
     ui::tone(&mut controls, rect(124.0, 106.0, 118.0, 26.0), "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
     controls.finish();
     panel.finish();
@@ -210,16 +209,17 @@ fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, 
     let mut pump = pane(&mut panel, rect(12.0, 144.0, 340.0, 160.0), Surface::Pane);
     pump.frame();
     ui::header(&mut pump, 0.0, 340.0, "Pump P-2150A", "");
-    ui::muted(&mut pump, rect(12.0, 42.0, 100.0, 26.0), "Target");
-    ui::muted(&mut pump, rect(12.0, 74.0, 100.0, 26.0), "Rate");
     let mut fields = Fields {
         shared,
         actions,
         ui,
         group: Group::Density,
     };
-    fields.unit_number(&mut pump, rect(122.0, 42.0, 206.0, 26.0), "density.target", 58.5, 0.0, 100.0, 1, "", "bar");
-    fields.unit_number(&mut pump, rect(122.0, 74.0, 206.0, 26.0), "density.rate", 2.0, 0.1, 10.0, 1, "", "bar/min");
+    {
+        let mut rows = ui::FormRows::in_pane(&mut pump, rect(0.0, 39.0, 340.0, 64.0), &["Target", "Rate"]);
+        rows.number(&mut fields, "Target", "density.target", 58.5, 0.0, 100.0, 1, "", "bar");
+        rows.number(&mut fields, "Rate", "density.rate", 2.0, 0.1, 10.0, 1, "", "bar/min");
+    }
     ui::tone(&mut pump, rect(210.0, 118.0, 118.0, 26.0), "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
     pump.finish();
 
@@ -280,13 +280,16 @@ fn nesting(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &
     flat.frame();
     ui::header(&mut flat, 0.0, 246.0, "Ventilation", "");
     ui::rule(&mut flat, 34.0, 246.0, "CONTROL");
-    ui::muted(&mut flat, rect(12.0, 56.0, 76.0, 26.0), "FiO₂");
-    fields.unit_number(&mut flat, rect(98.0, 56.0, 136.0, 26.0), "nest.fio2", 40.0, 21.0, 100.0, 0, "", "%");
-    ui::muted(&mut flat, rect(12.0, 88.0, 76.0, 26.0), "Rate");
-    fields.unit_number(&mut flat, rect(98.0, 88.0, 136.0, 26.0), "nest.rate", 16.0, 1.0, 60.0, 0, "", "/min");
+    {
+        let mut rows = ui::FormRows::in_pane(&mut flat, rect(0.0, 53.0, 246.0, 64.0), &["FiO₂", "Rate", "PEEP"]);
+        rows.number(&mut fields, "FiO₂", "nest.fio2", 40.0, 21.0, 100.0, 0, "", "%");
+        rows.number(&mut fields, "Rate", "nest.rate", 16.0, 1.0, 60.0, 0, "", "/min");
+    }
     ui::rule(&mut flat, 120.0, 246.0, "LIMITS");
-    ui::muted(&mut flat, rect(12.0, 142.0, 76.0, 26.0), "PEEP");
-    fields.unit_number(&mut flat, rect(98.0, 142.0, 136.0, 26.0), "nest.peep", 5.0, 0.0, 30.0, 1, "", "");
+    {
+        let mut rows = ui::FormRows::in_pane(&mut flat, rect(0.0, 139.0, 246.0, 32.0), &["FiO₂", "Rate", "PEEP"]);
+        rows.number(&mut fields, "PEEP", "nest.peep", 5.0, 0.0, 30.0, 1, "", "");
+    }
     flat.finish();
 
     // This is the explicitly rejected comparative illustration, not app chrome.
@@ -299,8 +302,10 @@ fn nesting(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &
     let mut inner = pane(&mut control, rect(12.0, 28.0, 202.0, 98.0), Surface::Pane);
     inner.frame();
     ui::muted(&mut inner, rect(10.0, 4.0, 182.0, 18.0), "Limits");
-    ui::muted(&mut inner, rect(10.0, 28.0, 70.0, 26.0), "FiO₂");
-    fields.unit_number(&mut inner, rect(84.0, 28.0, 106.0, 26.0), "nest.fio2", 40.0, 21.0, 100.0, 0, "", "%");
+    {
+        let mut rows = ui::FormRows::in_pane(&mut inner, rect(0.0, 25.0, 202.0, 32.0), &["FiO₂"]);
+        rows.number(&mut fields, "FiO₂", "nest.fio2", 40.0, 21.0, 100.0, 0, "", "%");
+    }
     ui::muted(&mut inner, rect(10.0, 62.0, 182.0, 22.0), "Rate 16 /min · PEEP 5.0");
     inner.finish();
     control.finish();
@@ -349,10 +354,7 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         let height = theme.geometry.text_field.height;
         let text_size = theme.typography.font_size;
         let control_y = if density == DensityMode::Compact { 63.0 } else { 67.0 };
-        let profile_y = control_y + height + theme.spacing.s;
-        let volume_y = profile_y + height + theme.spacing.s;
         let table_y = [142.0, 167.0, 182.0][index];
-        sample.caption_columns(&[(rect(24.0, control_y, 590.0, volume_y + height - control_y), 152.0)]);
         let mut outline = pane(&mut sample, rect(12.0, 51.0, 614.0, 284.0), Surface::None);
         outline.frame();
         outline.finish();
@@ -371,105 +373,107 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 theme.list_geom.row_height, theme.spacing.s, theme.padding.m
             ),
         );
-        sample.add(rect(24.0, control_y, 118.0, height), Fit::Caption, Label::new("Patient").with_size(text_size - 1.0));
         let mut fields = Fields {
             shared,
             actions,
             ui,
             group: Group::Density,
         };
-        let patient_pair = specimens::density_pair(&mut sample, rect(152.0, control_y, 462.0, height), density, fields.ui);
-        let mut live_patient = GridBuilder::new(sample.tree, patient_pair[0], 462.0, height, Surface::None);
-        fields.text(&mut live_patient, rect(0.0, 0.0, 462.0, height), "density.patient", "ICU-0412 · Bed 7", true);
-        live_patient.finish();
-        let mut patient = GridBuilder::new(sample.tree, patient_pair[1], 462.0, height, Surface::None);
-        specimens::install(
-            &mut patient,
-            rect(0.0, 0.0, 462.0, height),
-            Fit::Fill,
-            PreviewContent::Text(TextPreview::new("ICU-0412 · Bed 7")),
-            PreviewState::Rest,
-            Some(density),
-            fields.ui,
-            |previous, model| specimens::text_projection(previous, &model.fields[&super::super::model::FieldKey("density.patient")].raw),
-        );
-        patient.finish();
-        sample.add(rect(24.0, profile_y, 118.0, height), Fit::Caption, Label::new("Profile").with_size(text_size - 1.0));
-        let profile_parts = sample.trailing_editor(rect(152.0, profile_y, 462.0, height), &[None], Label::new("+ 15 min").with_size(text_size - 1.0));
-        let mut profile_region = GridBuilder::new(sample.tree, profile_parts[0], 280.0, height, Surface::None);
-        let profile_pair = specimens::density_pair(&mut profile_region, rect(0.0, 0.0, 280.0, height), density, fields.ui);
-        profile_region.finish();
-        let mut live_profile = GridBuilder::new(sample.tree, profile_pair[0], 280.0, height, Surface::None);
-        live_profile.fill_editor_width();
-        fields.choice(&mut live_profile, rect(0.0, 0.0, 280.0, height), "density.profile", &["Post-op", "Observation", "Recovery"], 0);
-        live_profile.finish();
-        let mut comparison = GridBuilder::new(sample.tree, profile_pair[1], 280.0, height, Surface::None);
-        comparison.fill_editor_width();
-        specimens::install(
-            &mut comparison,
-            rect(0.0, 0.0, 280.0, height),
-            Fit::Fill,
-            PreviewContent::Selector(specimens::selector(&["Post-op", "Observation", "Recovery"], 0)),
-            PreviewState::Rest,
-            Some(density),
-            fields.ui,
-            |previous, model| specimens::selector_projection(previous, model.fields[&super::super::model::FieldKey("density.profile")].value.choice()),
-        );
-        comparison.finish();
-        sample.add(rect(24.0, volume_y, 118.0, height), Fit::Caption, Label::new("Volume").with_size(text_size - 1.0));
-        let volume_key = super::super::model::FieldKey("density.volume");
-        shared.lock().expect("density value").register(
-            volume_key,
-            Group::Density,
-            super::super::model::Value::Number(6.0),
-            super::super::model::Rule::Number {
-                min:      0.0,
-                max:      10.0,
-                decimals: 0,
-            },
-        );
-        let sender = actions.clone();
-        let volume_parts = sample.trailing_editor(rect(152.0, volume_y, 462.0, height), &[None, Some(80.0)], Label::new("of 10").with_size(text_size - 1.0));
-        let mut slider_region = GridBuilder::new(sample.tree, volume_parts[0], 320.0, height, Surface::None);
-        let slider = slider_region.add(
-            rect(0.0, 0.0, 320.0, height),
-            Fit::Density(density),
-            halcyon::widgets::slider::Slider::new(0.0, 10.0)
-                .with_value(6.0)
-                .with_step(1.0)
-                .on_value_changed(move |value| sender(Command::Value(volume_key, super::super::model::Value::Number(value as f64)))),
-        );
-        slider_region.finish();
-        fields.ui.projections.push(Box::new(move |tree, model| {
-            tree.update_widget(&slider, |slider, effects| {
-                let value = model.fields[&volume_key].value.number() as f32;
-                if slider.value() != value {
-                    slider.set_value(value);
-                    effects.invalidate_paint();
-                }
-            })
-            .expect("shared density slider");
-        }));
-        let mut value_region = GridBuilder::new(sample.tree, volume_parts[1], 80.0, height, Surface::None);
-        let value_pair = specimens::density_pair(&mut value_region, rect(0.0, 0.0, 80.0, height), density, fields.ui);
-        value_region.finish();
-        let mut live_value = GridBuilder::new(sample.tree, value_pair[0], 80.0, height, Surface::None);
-        fields.number(&mut live_value, rect(0.0, 0.0, 80.0, height), "density.volume", 6.0, 0.0, 10.0, 0);
-        live_value.finish();
-        let mut value = TextPreview::new("6");
-        value.alignment = halcyon::core::paragraph::TextAlign::Right;
-        let mut comparison = GridBuilder::new(sample.tree, value_pair[1], 80.0, height, Surface::None);
-        specimens::install(
-            &mut comparison,
-            rect(0.0, 0.0, 80.0, height),
-            Fit::Fill,
-            PreviewContent::Text(value),
-            PreviewState::Rest,
-            Some(density),
-            fields.ui,
-            move |previous, model| specimens::text_projection(previous, &model.fields[&volume_key].raw),
-        );
-        comparison.finish();
+        {
+            use halcyon::{
+                core::layout::{Alignment, FlexParams},
+                widgets::{flex::Flex, form_row::FormCaptionStyle, label::LabelColorRole},
+            };
+            let caption_style = FormCaptionStyle::default().with_size(text_size - 1.0).expect("density caption size");
+            let parent = sample.reserve(rect(12.0, control_y - theme.spacing.s * 0.5, 614.0, 3.0 * (height + theme.spacing.s)), Fit::FixedHeight);
+            let mut rows = ui::FormRows::styled(sample.tree, parent, &["Patient", "Profile", "Volume"], caption_style, 12.0)
+                .with_row_height(height + theme.spacing.s, theme.spacing.s * 0.5);
+            let patient = rows.flow("Patient");
+            let patient_pair = specimens::density_pair_in(rows.tree, patient, density, fields.ui, FlexParams::new(1.0, 1.0, 26.0));
+            fields.text_in(rows.tree, patient_pair[0], "density.patient", "ICU-0412 · Bed 7", true);
+            specimens::install_in(
+                rows.tree,
+                patient_pair[1],
+                PreviewContent::Text(TextPreview::new("ICU-0412 · Bed 7")),
+                PreviewState::Rest,
+                Some(density),
+                fields.ui,
+                |previous, model| specimens::text_projection(previous, &model.fields[&super::super::model::FieldKey("density.patient")].raw),
+            );
+
+            let profile = rows.add("Profile", widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture());
+            let profile = rows.tree.resolve_widget(&profile).expect("density profile body");
+            let profile_pair = specimens::density_pair_in(rows.tree, profile, density, fields.ui, FlexParams::new(1.0, 1.0, 26.0));
+            fields.choice_in(rows.tree, profile_pair[0], "density.profile", &["Post-op", "Observation", "Recovery"], 0);
+            specimens::install_in(
+                rows.tree,
+                profile_pair[1],
+                PreviewContent::Selector(specimens::selector(&["Post-op", "Observation", "Recovery"], 0)),
+                PreviewState::Rest,
+                Some(density),
+                fields.ui,
+                |previous, model| specimens::selector_projection(previous, model.fields[&super::super::model::FieldKey("density.profile")].value.choice()),
+            );
+            ui::put_control(
+                rows.tree,
+                profile,
+                Label::new("+ 15 min").with_size(text_size - 1.0).with_color_role(LabelColorRole::Secondary),
+                FlexParams::new(0.0, 0.0, 0.0),
+            );
+
+            let volume_key = super::super::model::FieldKey("density.volume");
+            shared.lock().expect("density value").register(
+                volume_key,
+                Group::Density,
+                super::super::model::Value::Number(6.0),
+                super::super::model::Rule::Number {
+                    min:      0.0,
+                    max:      10.0,
+                    decimals: 0,
+                },
+            );
+            let volume = rows.add("Volume", widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture());
+            let volume = rows.tree.resolve_widget(&volume).expect("density volume body");
+            let sender = actions.clone();
+            let slider = ui::put_control(
+                rows.tree,
+                volume,
+                halcyon::widgets::slider::Slider::new(0.0, 10.0)
+                    .with_value(6.0)
+                    .with_step(1.0)
+                    .on_value_changed(move |value| sender(Command::Value(volume_key, super::super::model::Value::Number(value as f64)))),
+                FlexParams::new(1.0, 1.0, 26.0),
+            );
+            fields.ui.projections.push(Box::new(move |tree, model| {
+                tree.update_widget(&slider, |slider, effects| {
+                    let value = model.fields[&volume_key].value.number() as f32;
+                    if slider.value() != value {
+                        slider.set_value(value);
+                        effects.invalidate_paint();
+                    }
+                })
+                .expect("shared density slider");
+            }));
+            let value_pair = specimens::density_pair_in(rows.tree, volume, density, fields.ui, FlexParams::new(0.0, 1.0, 80.0));
+            fields.number_in(rows.tree, value_pair[0], "density.volume", 6.0, 0.0, 10.0, 0, "", "");
+            let mut value = TextPreview::new("6");
+            value.alignment = halcyon::core::paragraph::TextAlign::Right;
+            specimens::install_in(
+                rows.tree,
+                value_pair[1],
+                PreviewContent::Text(value),
+                PreviewState::Rest,
+                Some(density),
+                fields.ui,
+                move |previous, model| specimens::text_projection(previous, &model.fields[&volume_key].raw),
+            );
+            ui::put_control(
+                rows.tree,
+                volume,
+                Label::new("of 10").with_size(text_size - 1.0).with_color_role(LabelColorRole::Secondary),
+                FlexParams::new(0.0, 0.0, 0.0),
+            );
+        }
         let entries = [
             ("HR", "Heart rate", 72.0, "bpm", 50.0, 100.0),
             ("RR", "Respiratory rate", 22.0, "/min", 8.0, 20.0),

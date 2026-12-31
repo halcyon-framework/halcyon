@@ -334,36 +334,60 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     }));
 
     ui::rule(&mut detail, 334.0, 639.0, "LOAD SHARING");
-    detail.caption_columns(&[(rect(12.0, 358.0, 615.0, 58.0), 142.0)]);
-    detail.caption_columns(&[
-        (rect(12.0, 422.0, 599.0 / 3.0, 26.0), 85.0),
-        (rect(12.0 + 623.0 / 3.0, 422.0, 599.0 / 3.0, 26.0), 85.0 + 623.0 / 3.0),
-        (rect(12.0 + 1246.0 / 3.0, 422.0, 599.0 / 3.0, 26.0), 85.0 + 1246.0 / 3.0),
-    ]);
     let mut fields = Fields {
         shared,
         actions,
         ui,
         group: Group::Console,
     };
-    super::super::row_caption(&mut detail, 358.0, "Strategy");
-    fields.segments(&mut detail, rect(142.0, 358.0, 485.0, 26.0), "console.strategy", &["Equal margin", "Equal flow", "Fixed"], 0);
-    super::super::row_caption(&mut detail, 390.0, "Bias");
-    fields.slider_number(&mut detail, rect(142.0, 390.0, 485.0, 26.0), "console.bias", 5.0, -100.0, 100.0, 1, "%");
-    for (index, (caption, key, initial, unit, decimals)) in [
-        ("Max step", "console.step", 25.0, "rpm/min", 0),
-        ("Hold-off", "console.hold", 60.0, "s", 0),
-        ("Deadband", "console.deadband", 0.8, "%", 1),
-    ]
-    .into_iter()
-    .enumerate()
     {
-        let x = 12.0 + index as f32 * 623.0 / 3.0;
-        ui::caption(&mut detail, rect(x, 422.0, 70.0, 26.0), caption);
-        fields.unit_number(&mut detail, rect(x + 73.0, 422.0, 599.0 / 3.0 - 73.0, 26.0), key, initial, 0.0, 600.0, decimals, "", unit);
+        let mut rows = ui::FormRows::in_pane(&mut detail, rect(0.0, 355.0, 639.0, 64.0), &["Strategy", "Bias"]);
+        rows.segments(&mut fields, "Strategy", "console.strategy", &["Equal margin", "Equal flow", "Fixed"], 0);
+        rows.slider(&mut fields, "Bias", "console.bias", 5.0, -100.0, 100.0, 1, "%");
     }
-
-    fields.check(&mut detail, rect(12.0, 458.0, 330.0, 26.0), "console.include", "Include in performance controller", true);
-    fields.check(&mut detail, rect(350.0, 458.0, 277.0, 26.0), "console.unload", "Allow automatic unload", false);
+    {
+        use halcyon::{
+            core::composition::flex,
+            widgets::{flex::Flex, form_row::FormCaptionStyle},
+        };
+        let parent = detail.reserve(rect(12.0, 419.0, 615.0, 32.0), Fit::FixedHeight);
+        let (first, second, third) = install(
+            detail.tree,
+            parent,
+            flex(
+                Flex::row().with_spacing(12.0),
+                (
+                    widget(Flex::column().with_align_items(halcyon::core::layout::Alignment::Stretch))
+                        .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                    widget(Flex::column().with_align_items(halcyon::core::layout::Alignment::Stretch))
+                        .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                    widget(Flex::column().with_align_items(halcyon::core::layout::Alignment::Stretch))
+                        .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                ),
+            ),
+        )
+        .expect("equal load-sharing fields");
+        for (handle, caption, key, initial, unit, decimals) in [
+            (first, "Max step", "console.step", 25.0, "rpm/min", 0),
+            (second, "Hold-off", "console.hold", 60.0, "s", 0),
+            (third, "Deadband", "console.deadband", 0.8, "%", 1),
+        ] {
+            let parent = detail.tree.resolve_widget(&handle).expect("load-sharing column");
+            let mut rows = ui::FormRows::styled(detail.tree, parent, &[caption], FormCaptionStyle::default(), 0.0);
+            rows.number(&mut fields, caption, key, initial, 0.0, 600.0, decimals, "", unit);
+        }
+    }
+    {
+        use halcyon::{core::layout::Alignment, widgets::flex::Flex};
+        let parent = detail.reserve(rect(12.0, 458.0, 615.0, 26.0), Fit::Control);
+        let flow =
+            install(detail.tree, parent, widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture()).expect("load-sharing checks");
+        let flow = detail.tree.resolve_widget(&flow).expect("checks body");
+        fields.check_in(detail.tree, flow, "console.include", "Include in performance controller", true);
+        fields.check_in(detail.tree, flow, "console.unload", "Allow automatic unload", false);
+    }
     detail.finish();
 }

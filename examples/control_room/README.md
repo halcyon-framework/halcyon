@@ -23,9 +23,13 @@ worksheet on 03 and grouping comparison on 05 keep readable natural widths insid
 ordinary horizontal viewports when their docked panes are narrower. Their controls
 remain mounted during resize.
 
-Forms share measured caption columns with a 10px gap. Additional window width
+Forms use public `FormRow` composition: one mounted Label and one separately
+mounted body, grouped by `ControlAlignmentGroup`. Immutable caption declarations
+keep the 10px gap stable across related sections and paired columns. Additional window width
 belongs to their editor regions; choices, numeric units and joined fields keep
-the same outer edges. Inspector columns remain stable while filtering or folding.
+the same outer edges. Inspector columns remain stable while filtering or folding;
+hidden rows preserve their real editors and drafts in `RetainedSlot`. Raw and
+Scaled ranges use equal fields, and point units update the existing numeric editors.
 
 Feedback bands use ordinary `Flex` rows with a stock message treatment, mounted
 Labels, PriorityBadges and real Buttons. Labels resolve semantic foregrounds from
