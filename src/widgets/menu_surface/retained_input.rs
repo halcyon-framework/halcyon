@@ -86,16 +86,20 @@ impl MenuSurfaceOverlay {
     ) -> (Option<bool>, bool) {
         let before = (surface.visual_revision(), self.active_press.get(), self.retained_hover.get());
         let visible = cx.owner_visible_region();
+
         let reply = match event {
             Event::Pointer(pe) => {
+                // An armed press admits updates from its original pointer only.
                 if !self.permits_pointer(pe.id) {
                     return (None, false);
                 }
 
+                // Qualify both the point and the complete row against presentation.
                 let hit = visible
                     .filter(|clip| pe.local_pos.0 >= clip.x && pe.local_pos.0 < clip.right() && pe.local_pos.1 >= clip.y && pe.local_pos.1 < clip.bottom())
                     .and_then(|_| self.hit(surface, Point::new(pe.local_pos.0, pe.local_pos.1)))
                     .filter(|&(_, index)| self.retained_index_rect(surface, index).is_some_and(|row| Self::row_visible(row, visible)));
+
                 match pe.kind {
                     PointerEventKind::Down => Some(self.down_hit(surface, hit, pe.button == Some(PointerButton::Primary), pe.id)),
                     PointerEventKind::Up => Some(self.up_hit(surface, hit, pe.button == Some(PointerButton::Primary), pe.id)),
@@ -104,6 +108,7 @@ impl MenuSurfaceOverlay {
                 }
             }
             Event::Key(key) if key.is_down && navigation => {
+                // Modified combinations stay outside ordinary list navigation.
                 if key.modifiers.ctrl || key.modifiers.alt || key.modifiers.shift || key.modifiers.meta {
                     return (None, false);
                 }
@@ -112,9 +117,12 @@ impl MenuSurfaceOverlay {
                     KeyCode::Up | KeyCode::Down => {
                         self.reset_press();
                         self.clear_retained_hover();
+
+                        // Navigate only through currently fully presented rows.
                         let eligible: Vec<_> = (0..surface.items().len())
                             .map(|index| self.retained_index_rect(surface, index).is_some_and(|row| Self::row_visible(row, visible)))
                             .collect();
+
                         surface.navigate_highlight_where(key.key_code == KeyCode::Down, |index| eligible[index]);
                         Some(true)
                     }
@@ -130,10 +138,12 @@ impl MenuSurfaceOverlay {
                                     MenuItem::ActionRow { id, .. } => Some(*id),
                                     _ => None,
                                 });
+
                             if let Some(id) = id {
                                 self.activate_retained(surface, id, visible);
                             }
                         }
+
                         Some(true)
                     }
                     _ => None,
@@ -141,6 +151,7 @@ impl MenuSurfaceOverlay {
             }
             _ => None,
         };
+
         self.settle_pointer_press(cx, event, before.1);
 
         (reply, before != (surface.visual_revision(), self.active_press.get(), self.retained_hover.get()))
