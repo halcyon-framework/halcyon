@@ -9,24 +9,25 @@ use super::{
 };
 use halcyon::widgets::list_view::cell_painter::{CellCaptionInk, ValueDirection, ValueTone};
 
-const ROWS: [(&str, &str, &str, &str, &str, &str); 9] = [
-    ("PT-2041", "Discharge pressure", "11.82", "bar", "12.50", "Normal"),
-    ("FT-2042", "Export flow", "412.6", "m³/h", "480", "Normal"),
-    ("TT-2043", "Bearing temperature", "86.4", "°C", "85", "High"),
-    ("PT-2044", "Seal gas pressure", "3.12", "bar", "3.50", "Low-low"),
-    ("LT-2045", "Scrubber level", "41.0", "%", "75.0", "Normal"),
-    ("VT-2046", "Vibration DE", "2.84", "mm/s", "4.50", "Normal"),
-    ("FT-2048", "Recycle flow", "96.3", "m³/h", "150", "Normal"),
-    ("TT-2049", "Lube oil temperature", "52.7", "°C", "65", "Normal"),
-    ("AT-2047", "H₂S analyser", "—", "ppm", "10", "No data"),
+const ROWS: [(FieldKey, &str, &str, &str, &str, &str, &str); 9] = [
+    (FieldKey("cells.pt_2041.checked"), "PT-2041", "Discharge pressure", "11.82", "bar", "12.50", "Normal"),
+    (FieldKey("cells.ft_2042.checked"), "FT-2042", "Export flow", "412.6", "m³/h", "480", "Normal"),
+    (FieldKey("cells.tt_2043.checked"), "TT-2043", "Bearing temperature", "86.4", "°C", "85", "High"),
+    (FieldKey("cells.pt_2044.checked"), "PT-2044", "Seal gas pressure", "3.12", "bar", "3.50", "Low-low"),
+    (FieldKey("cells.lt_2045.checked"), "LT-2045", "Scrubber level", "41.0", "%", "75.0", "Normal"),
+    (FieldKey("cells.vt_2046.checked"), "VT-2046", "Vibration DE", "2.84", "mm/s", "4.50", "Normal"),
+    (FieldKey("cells.ft_2048.checked"), "FT-2048", "Recycle flow", "96.3", "m³/h", "150", "Normal"),
+    (FieldKey("cells.tt_2049.checked"), "TT-2049", "Lube oil temperature", "52.7", "°C", "65", "Normal"),
+    (FieldKey("cells.at_2047.checked"), "AT-2047", "H₂S analyser", "—", "ppm", "10", "No data"),
 ];
 
-pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let selected = FieldKey("cells.selection");
+pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, ui: &mut Ui) {
     let pending = FieldKey("cells.vibration.limit");
     {
         let mut model = shared.lock().expect("cell sample fields");
-        model.register(selected, Group::Anatomy, Value::Choice(2), Rule::Choice(10));
+        for (key, tag, ..) in ROWS {
+            model.register(key, Group::Anatomy, Value::Flag(tag == "TT-2043"), Rule::Flag);
+        }
         for (key, initial, min, max, decimals) in [("cells.level.value", 41.0, 0.0, 100.0, 1), ("cells.level.limit", 75.0, 0.0, 100.0, 1)] {
             model.register(FieldKey(key), Group::Anatomy, Value::Number(initial), Rule::Number { min, max, decimals });
         }
@@ -48,7 +49,7 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
     let cells = ROWS
         .into_iter()
         .enumerate()
-        .map(|(index, (tag, description, value, unit, limit, state))| {
+        .map(|(index, (checked, tag, description, value, unit, limit, state))| {
             let (direction, tone) = match index {
                 2 => (ValueDirection::Above, ValueTone::Warning),
                 3 => (ValueDirection::Below, ValueTone::Error),
@@ -82,11 +83,7 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
                 },
             };
             vec![
-                Entry::Selection {
-                    key:    selected,
-                    choice: index,
-                    empty:  9,
-                },
+                Entry::Field(checked),
                 Entry::from(tag),
                 Entry::from(description),
                 reading,
@@ -106,7 +103,7 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
         .collect();
     let panel = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, panel, "Table cells", "");
-    tables::mount_cells(
+    tables::mount_table(
         tree,
         panel,
         shared,
@@ -121,7 +118,6 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
         ],
         cells,
         ui,
-        Some((selected, actions.clone())),
         FlexParams::new(1.0, 1.0, 1.0),
     );
     let footer = compose::padded(tree, panel, FlexParams::fixed(32.0), compose::inset(12.0, 4.0), 0.0);

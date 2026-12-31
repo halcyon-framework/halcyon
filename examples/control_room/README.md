@@ -125,10 +125,16 @@ the application membership, which projects silently back into the tree after
 changes or filtering. Hidden members keep their domain inclusion.
 
 The 01 cell sample, five alarm rows, worksheet goals and both point tables use
-ordinary `ListView` with the shared adapter and resident CMS controls. Checked
-subject, row focus and editor focus remain independent. `set_subject_row` supplies
-the detail association without selecting or revealing a row. Cell captions and
-pending, status and priority marks use the stock immutable presenters.
+ordinary `ListView` with the shared adapter and resident CMS controls. On 01,
+Table cells has nine independent field-backed checkboxes, initially only TT-2043
+checked. Explicit checkbox operations change only that row; any subset, including
+none, may remain checked. Row clicks and Cmd/Ctrl/Shift selection use ordinary
+ListView multi-selection without changing these flags. Undo and sheet remounts
+retain the model's actual values. Row focus and editor focus remain independent.
+
+The point tables retain their separate checked subject and detail association.
+`set_subject_row` presents that association without selecting or revealing a row.
+Cell captions and pending, status and priority marks use the stock immutable presenters.
 
 Both point tables use the stock numeric `ValuePresentation`: flow and temperature
 keep one decimal, ordinary pressure keeps two, and unavailable readings show a dash.

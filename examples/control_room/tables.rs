@@ -45,11 +45,6 @@ pub(super) enum Entry {
         suffix:        String,
         initial_focus: bool,
     },
-    Selection {
-        key:    FieldKey,
-        choice: usize,
-        empty:  usize,
-    },
     Caption {
         text: String,
         ink:  CellCaptionInk,
@@ -101,7 +96,7 @@ impl Entry {
 
     fn key(&self) -> Option<FieldKey> {
         match self {
-            Self::Field(key) | Self::Editor { key, .. } | Self::Selection { key, .. } => Some(*key),
+            Self::Field(key) | Self::Editor { key, .. } => Some(*key),
             Self::GoalCurrent { current, .. } => Some(*current),
             _ => None,
         }
@@ -122,7 +117,6 @@ impl Entry {
             Self::Text(text) | Self::Caption { text, .. } => CellValue::String(text.clone()),
             Self::Number(value) => CellValue::Float(*value),
             Self::Reading { value, .. } => value.map_or(CellValue::Null, CellValue::Float),
-            Self::Selection { key, choice, .. } => CellValue::Bool(model.fields.get(key)?.value.choice() == *choice),
             Self::Field(key) | Self::Editor { key, .. } => match &model.fields.get(key)?.value {
                 Value::Text(value) => CellValue::String(value.clone()),
                 Value::Number(value) => CellValue::Float(*value),
@@ -225,10 +219,6 @@ impl DataSource for FieldSource {
         let Some(entry) = self.entry(row, column) else { return false };
         let Some(key) = entry.key() else { return false };
         let mut model = self.model.lock().expect("authored table write");
-        if let Entry::Selection { choice, empty, .. } = entry {
-            let CellValue::Bool(checked) = value else { return false };
-            return model.set_value(key, Value::Choice(if checked { *choice } else { *empty })).is_ok();
-        }
         let value = match value {
             CellValue::Bool(value) => Value::Flag(value),
             CellValue::String(raw) => return model.edit_text(key, raw).is_ok(),
@@ -241,9 +231,6 @@ impl DataSource for FieldSource {
 
     fn text_cell_editor(&self, row: RowId, column: ColumnId) -> Option<TextCellEditorSpec> {
         let entry = self.entry(row, column)?;
-        if matches!(entry, Entry::Selection { .. }) {
-            return None;
-        }
         let key = entry.key()?;
         let model = self.model.lock().expect("authored raw draft");
         let field = model.fields.get(&key)?;
@@ -274,9 +261,6 @@ impl DataSource for FieldSource {
 
     fn edit_text_cell(&mut self, row: RowId, column: ColumnId, edit: TextCellEdit) -> bool {
         let Some(entry) = self.entry(row, column) else { return false };
-        if matches!(entry, Entry::Selection { .. }) {
-            return false;
-        }
         let Some(key) = entry.key() else { return false };
         let mut model = self.model.lock().expect("authored qualified text request");
         match edit {
@@ -327,18 +311,6 @@ impl DataSource for FieldSource {
     }
 }
 
-pub(super) fn mount_table(
-    tree: &mut halcyon::core::widget_tree::WidgetTree,
-    parent: halcyon::core::widget_tree::NodeId,
-    model: &Shared,
-    columns: &[(&str, f32)],
-    cells: Vec<Vec<Entry>>,
-    ui: &mut Ui,
-    params: FlexParams,
-) {
-    mount_cells(tree, parent, model, columns, cells, ui, None, params);
-}
-
 pub(super) fn mount_goals(
     tree: &mut halcyon::core::widget_tree::WidgetTree,
     parent: halcyon::core::widget_tree::NodeId,
@@ -365,14 +337,13 @@ pub(super) fn mount_goals(
     );
 }
 
-pub(super) fn mount_cells(
+pub(super) fn mount_table(
     tree: &mut halcyon::core::widget_tree::WidgetTree,
     parent: halcyon::core::widget_tree::NodeId,
     model: &Shared,
     columns: &[(&str, f32)],
     cells: Vec<Vec<Entry>>,
     ui: &mut Ui,
-    selection: Option<(FieldKey, super::commands::Actions)>,
     params: FlexParams,
 ) {
     let rows: Vec<_> = (0..cells.len()).map(|index| RowId::from_raw(101 + index as u64 * 7)).collect();
@@ -383,7 +354,7 @@ pub(super) fn mount_cells(
         .collect();
     let mut list = ListView::new(FieldSource {
         model: model.clone(),
-        rows: rows.clone(),
+        rows,
         cells: entries.clone(),
         columns: HashMap::new(),
         dependencies,
@@ -403,19 +374,6 @@ pub(super) fn mount_cells(
         list.adapter_mut().source_mut().columns.insert(id, index);
         ids.push(id);
     }
-    if let Some((key, actions)) = &selection {
-        let key = *key;
-        let actions = actions.clone();
-        let subjects: HashMap<_, _> = rows.iter().copied().enumerate().map(|(ordinal, row)| (row, ordinal)).collect();
-        let mut policy = list.intent_policy();
-        policy.activation_mode = halcyon::widgets::tabular_view::intent_policy::ActivationMode::OnClick;
-        list.set_intent_policy(policy);
-        list.set_activation_callback(move |row| {
-            if let Some(ordinal) = subjects.get(&row) {
-                actions(super::commands::Command::Value(key, Value::Choice(*ordinal)));
-            }
-        });
-    }
     let facts = std::rc::Rc::new(std::cell::RefCell::new(paint::Facts::new(entries, ids)));
     facts.borrow_mut().project(&model.lock().expect("initial authored cell facts"));
     list.set_cell_painter(Box::new(paint::Painter::new(facts.clone())));
@@ -427,22 +385,14 @@ pub(super) fn mount_cells(
             return;
         }
         let dirty = facts.borrow_mut().project(model);
-        let subject = selection
-            .as_ref()
-            .and_then(|(key, _)| model.fields.get(key))
-            .and_then(|field| rows.get(field.value.choice()))
-            .copied();
-        let changed = tree
-            .update_widget(mounted.handle(), |table, effects| {
-                table.refresh_visible_cells();
-                let subject_changed = table.set_subject_row(subject);
-                if dirty || subject_changed {
-                    effects.invalidate_paint();
-                }
-                dirty || subject_changed
-            })
-            .expect("retained authored table projection");
-        if changed {
+        tree.update_widget(mounted.handle(), |table, effects| {
+            table.refresh_visible_cells();
+            if dirty {
+                effects.invalidate_paint();
+            }
+        })
+        .expect("retained authored table projection");
+        if dirty {
             let body = mounted.body_node(tree).expect("current authored table body");
             tree.mark_paint_dirty(body);
         }

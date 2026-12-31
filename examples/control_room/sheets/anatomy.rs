@@ -48,7 +48,7 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
         .panes
         .split(tree, lower, Divider::AnatomyCells, Axis::Horizontal, (660.0, 440.0), (360.0, 300.0));
     controls(tree, matrix, shared, actions, ui);
-    cells::mount(tree, table, shared, actions, ui);
+    cells::mount(tree, table, shared, ui);
     variants(tree, variants_pane, shared, actions, ui);
     let (menus_pane, rest) = ui
         .panes
