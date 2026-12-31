@@ -1,7 +1,8 @@
 //! Shared prepared menu geometry and qualified interaction under HAL-223.
 //!
-//! The admitted host prepares the active root/cascade after layout settlement.
-//! Paint consumes that immutable projection; index/path intent stays with
+//! Admitted transient hosts prepare the active root/cascade after layout settlement;
+//! retained hosts prepare a flat projection in widget-local coordinates. Paint
+//! consumes the corresponding immutable projection. Index/path intent stays with
 //! [`MenuSurface`], while action execution, Capture and routing keep their
 //! existing owners. Construction alone grants no generic overlay capability.
 
@@ -171,10 +172,11 @@ struct Press {
 
 /// Shared prepared menu painter and pointer/key interaction adapter.
 ///
-/// The existing host must prepare current geometry at its lawful post-layout
-/// boundary before paint or input. Paint reads only that projection, registers its
-/// overlay hit sidecars and clips natural menu dimensions to the actual viewport.
-/// It does not recompute placement from the legacy anchor arguments.
+/// Existing transient and retained hosts prepare current geometry at their
+/// respective layout boundaries before paint or input. Transient painting
+/// publishes overlay hit sidecars and clips natural menu dimensions to the
+/// window viewport; retained painting stays in the widget's in-flow rectangle.
+/// Neither path derives placement from the legacy paint arguments.
 ///
 /// Pointer activation requires the same session, activation revision, pointer and
 /// enabled leaf on release. The first exit disarms the press; hover may navigate
@@ -185,7 +187,8 @@ pub struct MenuSurfaceOverlay {
     projection: RefCell<Option<MenuProjection>>,
 
     /// Optional exact press identity, disarmed by exit or stale qualification.
-    active_press:   Cell<Option<Press>>,
+    active_press: Cell<Option<Press>>,
+
     retained_hover: Cell<Option<usize>>,
 }
 
@@ -463,7 +466,7 @@ impl MenuSurfaceOverlay {
                 .is_some_and(|p| p.key.revision == surface.projection_revision() && !p.levels.is_empty())
     }
 
-    /// Paints the current prepared menu chain and registers its actual hit sidecars.
+    /// Paints the current prepared transient menu chain and registers its actual hit sidecars.
     ///
     /// Requires the same current surface projection; a missing/stale projection or
     /// closed surface emits nothing. Legacy anchor/minimum-width/owner-rect/widget-rect
@@ -698,18 +701,20 @@ impl MenuSurfaceOverlay {
 
     /// Handles a compatibility mouse Down in prepared-owner-local coordinates.
     ///
-    /// Resets any previous press. A hit may navigate a branch; only primary Down arms
-    /// an enabled leaf. A point outside admitted rows dismisses the surface. True
-    /// means the menu operation was consumed, not that an action was selected.
+    /// Admitted input clears any previous press. A transient hit updates its path;
+    /// a retained hit updates local hover. Only primary Down on an enabled leaf arms
+    /// activation. An outside hit dismisses a transient surface or clears retained
+    /// hover. Retained input from a competing pointer leaves the armed press unchanged.
+    /// True reports consumption rather than action selection.
     pub fn handle_pointer_down(&self, surface: &mut MenuSurface, local: (f32, f32), primary: bool) -> bool {
         self.down(surface, self.window_point(local), primary, PointerId::MOUSE)
     }
 
     /// Handles a compatibility mouse Up in prepared-owner-local coordinates.
     ///
-    /// Consumes any pending press. Only a primary release on the same live session,
-    /// revision, pointer and enabled leaf activates; stale or disarmed input emits
-    /// nothing. True reports consumption rather than command success.
+    /// Consumes the pending press when its pointer is admitted. Only a primary release
+    /// on the same live session, revision, pointer and enabled leaf activates; stale or
+    /// disarmed input emits nothing. True reports consumption rather than command success.
     pub fn handle_pointer_up(&self, surface: &mut MenuSurface, local: (f32, f32), primary: bool) -> bool {
         self.up(surface, self.window_point(local), primary, PointerId::MOUSE)
     }
@@ -724,10 +729,12 @@ impl MenuSurfaceOverlay {
 
     /// Handles a key Down already admitted to this menu by its input owner.
     ///
-    /// Escape clears press state and dismisses even when navigation is false. When
-    /// navigation is true, arrows move/enter/leave the active path and Enter/Space
-    /// activate its highlight. Handled keys return Some(true), others None. This
-    /// helper does not establish keyboard Capture or authorize a raw shortcut route.
+    /// Escape clears press state and dismisses only a currently open surface, even
+    /// when navigation is false. With navigation enabled, Up/Down move the highlight,
+    /// Left/Right traverse transient cascades, and Enter/Space activate the highlight.
+    /// Retained input ignores Left/Right path navigation. Handled keys return
+    /// `Some(true)`, others `None`. This helper does not establish keyboard Capture
+    /// or authorize a raw shortcut route.
     pub fn handle_key_down(&self, surface: &mut MenuSurface, key: KeyCode, navigation: bool) -> Option<bool> {
         match key {
             KeyCode::Escape if surface.is_open() => {
@@ -766,10 +773,11 @@ impl MenuSurfaceOverlay {
 
     /// Adapts already-qualified events to shared menu interaction.
     ///
-    /// Pointer Down/Up/Move use the event's window-logical global position and actual
-    /// pointer ID; key Down delegates to [`Self::handle_key_down`]. Unsupported events
-    /// return None. Unlike the local mouse wrappers, this preserves pointer identity;
-    /// EventContext capture effects remain with the existing host adapter.
+    /// Pointer Down/Up/Move preserve the actual pointer ID and use window-logical
+    /// global coordinates for transient menus or widget-local coordinates for retained
+    /// lists. Retained Enter/Space repeats are consumed without activation; other key
+    /// Down events delegate to [`Self::handle_key_down`]. Unsupported events return
+    /// `None`. EventContext capture effects remain with the existing host adapter.
     pub fn handle_event(&self, surface: &mut MenuSurface, event: &Event, navigation: bool) -> Option<bool> {
         match event {
             Event::Pointer(pe) if pe.kind == PointerEventKind::Down => Some(self.down(
