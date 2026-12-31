@@ -2038,35 +2038,49 @@ fn validate_vertex_layout(module: &Module, view_block: Handle<Type>, object_bloc
 }
 
 fn validate_fragment_structure(module: &Module, appearance: Handle<Function>) -> Result<(), Appearance3DAdmissionError> {
+    // Check cardinality before indexing the controlled entry point.
     if module.entry_points.len() != 1 {
         return Err(internal_structure("fragment module does not have one entry point"));
     }
+
     let entry = &module.entry_points[0];
+
+    // The sole entry point must retain the fixed fragment identity.
     if entry.name != FRAGMENT_ENTRY_POINT_NAME || entry.stage != ShaderStage::Fragment {
         return Err(internal_structure("fragment entry point identity is incorrect"));
     }
+
+    // Require the complete resource set before comparing the fixed binding table.
     if module.global_variables.len() != 4 {
         return Err(internal_structure("fragment resource-global count is incorrect"));
     }
+
     let expected = [
         (0, 0, AddressSpace::Uniform),
         (2, 0, AddressSpace::Uniform),
         (2, 1, AddressSpace::Handle),
         (2, 2, AddressSpace::Handle),
     ];
+
+    // Every global must retain its declared binding and address space.
     for ((_, global), (group, binding, space)) in module.global_variables.iter().zip(expected) {
         if global.space != space || global.binding != Some(ResourceBinding { group, binding }) {
             return Err(internal_structure("fragment resource binding is incorrect"));
         }
     }
+
     let calls_appearance = entry
         .function
         .body
         .iter()
         .any(|statement| matches!(statement, Statement::Call { function, .. } if *function == appearance));
+
+    // The wrapper must call the exact admitted appearance handle.
     if !calls_appearance {
         return Err(internal_structure("fragment entry point does not call the admitted appearance handle"));
     }
+
+    // Keep the fixed fragment input arity and output location.
     if entry.function.arguments.len() != 5
         || entry.function.result.as_ref().and_then(|result| result.binding.as_ref())
             != Some(&Binding::Location {
@@ -2079,24 +2093,33 @@ fn validate_fragment_structure(module: &Module, appearance: Handle<Function>) ->
     {
         return Err(internal_structure("fragment interface is incorrect"));
     }
+
     Ok(())
 }
 
 fn validate_vertex_structure(module: &Module) -> Result<(), Appearance3DAdmissionError> {
+    // Check cardinality before indexing the controlled entry point.
     if module.entry_points.len() != 1 {
         return Err(internal_structure("vertex module does not have one entry point"));
     }
+
     let entry = &module.entry_points[0];
+
+    // Keep vertex identity, input arity and uniform-resource count together.
     if entry.name != VERTEX_ENTRY_POINT_NAME || entry.stage != ShaderStage::Vertex || entry.function.arguments.len() != 4 || module.global_variables.len() != 2
     {
         return Err(internal_structure("vertex interface is incorrect"));
     }
+
     let expected = [(0, 0, AddressSpace::Uniform), (1, 0, AddressSpace::Uniform)];
+
+    // Both uniform globals must follow the fixed binding order and address space.
     for ((_, global), (group, binding, space)) in module.global_variables.iter().zip(expected) {
         if global.space != space || global.binding != Some(ResourceBinding { group, binding }) {
             return Err(internal_structure("vertex resource binding is incorrect"));
         }
     }
+
     Ok(())
 }
 
