@@ -2,6 +2,129 @@ use super::*;
 
 #[cfg(target_os = "macos")]
 #[test]
+fn terminal_caret_right_boundary_has_visible_pixels_real_metal() {
+    use crate::{
+        core::{event::InteractionDomains, paragraph::TextAlign, text_engine::TextEngine},
+        widgets::text_field::TextField,
+    };
+
+    fn mark(nodes: &[SceneNode], color: crate::core::paint::Color, clip: Option<RectF>) -> Option<(RectF, RectF)> {
+        for node in nodes {
+            let found = match node {
+                SceneNode::Text(run) => run
+                    .backgrounds
+                    .iter()
+                    .find(|span| span.color == color.into())
+                    .map(|span| (RectF::new(run.position.x + span.x_offset, run.position.y + span.y_offset, span.width, span.height), clip.unwrap())),
+                SceneNode::Clip(group) => mark(&group.children, color, clip.map_or(Some(group.rect), |clip| clip.intersection(&group.rect))),
+                SceneNode::RetainedFragment(group) => mark(&group.children, color, clip),
+                SceneNode::Layer(group) => mark(&group.children, color, clip),
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
+    let directory = std::path::PathBuf::from(format!("target/evidence/terminal-caret/metal-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    for theme in [Theme::dark(), Theme::light()] {
+        for scale in [1.0, 2.0] {
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(360, 90, scale).expect("actual Metal");
+            assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+            renderer.text_engine_mut().set_scale(scale);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column().with_padding(crate::core::layout::EdgeInsets::all(11.25))), None, 0);
+            let field = tree.add_child(root, Box::new(TextField::new().with_text("72.0").with_text_align(TextAlign::Right)), None, 0);
+            let owner = tree.node(field).unwrap().id;
+            let mut h = RetainedSceneTestHarness::new();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let frame = |renderer: &mut WgpuRenderer, tree: &mut WidgetTree, h: &mut RetainedSceneTestHarness, domains: &InteractionDomains, now: f64| {
+                h.advance_transition_time(now);
+                let target = renderer.custom_render_target_snapshot(surface).unwrap();
+                h.frame_with_optional_custom_render_target(
+                    tree,
+                    root,
+                    Constraints::tight(Size::new(360.0, 90.0)),
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &builtin_registry(),
+                    Some(target),
+                    Some((domains, WindowId::PRIMARY)),
+                )
+            };
+            frame(&mut renderer, &mut tree, &mut h, &domains, 0.0);
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            assert!(router.handle_engine_action(
+                &mut tree,
+                crate::runtime::actions::ActionId::ENTER_WIDGET,
+                Some(root),
+                domains.primary_state_mut(),
+                renderer.text_engine_mut(),
+                None
+            ));
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    text:      "7".into(),
+                    modifiers: Modifiers::default(),
+                },
+                Some(root),
+                renderer.text_engine_mut(),
+                Some(h.animation_context()),
+                domains.primary_state_mut(),
+                &mut BindingRegistry::new(),
+            );
+            assert_eq!(tree.node(field).unwrap().widget.as_any().downcast_ref::<TextField>().unwrap().text(), "72.07");
+            let visible = frame(&mut renderer, &mut tree, &mut h, &domains, 0.3);
+            let role = theme.input_chrome(crate::core::theme::ControlChromeState::Idle).caret;
+            let (caret, clip) = mark(&visible.scene_root, role, None).expect("actual captured terminal mark");
+            let area = caret.intersection(&clip).expect("terminal caret survives its actual clip");
+            assert_eq!(area.width, caret.width);
+            assert!(area.width > 0.0 && area.height > 0.0);
+            let mut scene = SceneBuilder::new();
+            scene.push_retained_fragment(visible.scene_root.into());
+            let visible_pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene.build(), scale);
+            let hidden = frame(&mut renderer, &mut tree, &mut h, &domains, 0.8);
+            assert!(mark(&hidden.scene_root, role, None).is_none(), "ordinary blink hides the same caret without changing input");
+            let mut scene = SceneBuilder::new();
+            scene.push_retained_fragment(hidden.scene_root.into());
+            let hidden_pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene.build(), scale);
+            let column = (area.center().x * scale).floor() as usize;
+            let row = (area.center().y * scale).floor() as usize;
+            let width = (360.0 * scale) as usize;
+            let offset = (row * width + column) * 4;
+            let on = &visible_pixels[offset..offset + 4];
+            let off = &hidden_pixels[offset..offset + 4];
+            assert_ne!(on, off, "the real clipped terminal pixel changes during the visible phase");
+            let expected = [role.r, role.g, role.b].map(|channel| (crate::core::scene::linear_to_srgb(channel) * 255.0).round() as i32);
+            let distance = |pixel: &[u8]| (0..3).map(|i| (pixel[i] as i32 - expected[i]).abs()).sum::<i32>();
+            assert!(distance(on) < distance(off), "the visible pixel resolves toward the actual caret material");
+            println!(
+                "TERMINAL_METAL dark={} scale={scale} caret={caret:?} clip={clip:?} sample=({column},{row}) visible={on:?} hidden={off:?}",
+                theme.is_dark()
+            );
+            for (name, pixels) in [("visible", &visible_pixels), ("hidden", &hidden_pixels)] {
+                let mut ppm = format!("P6\n{} {}\n255\n", width, (90.0 * scale) as usize).into_bytes();
+                for pixel in pixels.chunks_exact(4) {
+                    ppm.extend_from_slice(&pixel[..3]);
+                }
+                std::fs::write(directory.join(format!("{}-{}x-{name}.ppm", if theme.is_dark() { "dark" } else { "light" }, scale as u32)), ppm).unwrap();
+            }
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        }
+    }
+    println!("TERMINAL_METAL_EVIDENCE {}", directory.display());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn u1_textfield_unicode_motion_real_metal_1x_2x() {
     use crate::{
         core::{event::InteractionDomains, text_engine::TextEngine},

@@ -12,6 +12,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.317.1-beta] - 2026-12-31
+
+- Keep an aligned TextField's terminal caret visible through its value clip, including its stock read-only illustration, while preserving text anchors, passive units, input and history.
+
 ## [0.317.0-beta] - 2026-12-31
 
 - Add inert retained ControlPreview declarations sharing stock measurement, materials, content and decoration with their live control owners, including local density.

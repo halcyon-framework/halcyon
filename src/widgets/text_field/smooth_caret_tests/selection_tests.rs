@@ -27,6 +27,24 @@ fn marks(f: &Fixture, color: Color) -> Vec<(RectF, RectF)> {
     result
 }
 
+fn expected_text_origin(f: &Fixture, advance: f32, viewport: RectF) -> f32 {
+    let field = f.field();
+    let caret = field.state.layout_cache.caret_thickness();
+    if advance + caret > viewport.width {
+        return viewport.x - field.state.scroll_x;
+    }
+    let rect = f.tree.get_absolute_paint_rect(f.field).unwrap();
+    let inset = if field.affix_geometry.active() { field.affix_geometry.inset } else { field.padding_x };
+    let anchor = rect.right() - inset - field.affix_geometry.suffix_extent;
+    let nominal = match field.text_align {
+        TextAlign::Left => viewport.x,
+        TextAlign::Center => viewport.x + (anchor - viewport.x - advance) * 0.5,
+        TextAlign::Right => anchor - advance,
+    };
+
+    nominal.clamp(viewport.x, viewport.x + (viewport.width - (advance + caret)).max(0.0))
+}
+
 fn move_to(f: &mut Fixture, position: usize, extend: bool) {
     while f.field().cursor_pos() != position {
         let before = f.field().cursor_pos();
@@ -62,17 +80,7 @@ fn text_field_browser_scalar_head_reveals_and_paints_real_cluster_boundary() {
             cache.lines()[0].width
         };
         let viewport = field.text_viewport(f.tree.get_absolute_paint_rect(f.field).unwrap());
-        let origin = if line_width > viewport.width {
-            viewport.x - field.state.scroll_x
-        } else {
-            viewport.x
-                + (viewport.width - line_width)
-                    * match field.text_align {
-                        TextAlign::Left => 0.0,
-                        TextAlign::Center => 0.5,
-                        TextAlign::Right => 1.0,
-                    }
-        };
+        let origin = expected_text_origin(f, line_width, viewport);
         let style = f.theme.input_chrome(ControlChromeState::Idle);
         let caret = marks(f, style.caret);
         assert_eq!(caret.len(), 1, "the actual captured field paints its caret");
@@ -279,17 +287,7 @@ fn control_preview_text_selection_half_open_uses_actual_boundaries() {
 
                 let viewport = field.text_viewport(live.tree.get_rect(live.field).unwrap());
                 let line_width = cache.lines()[0].width;
-                let origin = if line_width > viewport.width {
-                    viewport.x - field.state.scroll_x
-                } else {
-                    viewport.x
-                        + (viewport.width - line_width)
-                            * match alignment {
-                                TextAlign::Left => 0.0,
-                                TextAlign::Center => 0.5,
-                                TextAlign::Right => 1.0,
-                            }
-                };
+                let origin = expected_text_origin(&live, line_width, viewport);
                 let style = theme.input_chrome(ControlChromeState::Idle);
                 let selection = marks(&live, style.selection);
                 assert_eq!(selection.len(), usize::from(expected.is_some()));

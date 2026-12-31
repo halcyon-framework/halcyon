@@ -78,16 +78,29 @@ pub(crate) fn mark_band(theme: &crate::core::theme::Theme, baseline_y: f32, asce
     (top, bottom - top)
 }
 
-pub(crate) fn aligned_x(viewport: RectF, text_width: f32, align: TextAlign, scroll: f32) -> f32 {
-    if text_width <= viewport.width {
-        match align {
-            TextAlign::Left => viewport.x,
-            TextAlign::Center => viewport.x + (viewport.width - text_width) * 0.5,
-            TextAlign::Right => viewport.right() - text_width,
+/// One editable clip, retaining the normal text anchor and its clear terminal inset.
+#[derive(Clone, Copy)]
+pub(super) struct ValueViewport {
+    pub rect: RectF,
+    terminal: f32,
+}
+
+impl ValueViewport {
+    pub fn fitted_offset(self, advance: f32, caret: f32, align: TextAlign) -> Option<f32> {
+        let remaining = self.rect.width - (advance + caret);
+        if remaining < 0.0 {
+            return None;
         }
-    } else {
-        viewport.x - scroll
+        Some(match align {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => ((self.rect.width - self.terminal - advance) * 0.5).max(0.0).min(remaining),
+            TextAlign::Right => remaining,
+        })
     }
+}
+
+pub(super) fn aligned_x(viewport: ValueViewport, text_width: f32, caret: f32, align: TextAlign, scroll: f32) -> f32 {
+    viewport.rect.x + viewport.fitted_offset(text_width, caret, align).unwrap_or(-scroll)
 }
 
 /// A caret belongs only to an actual boundary in the caller's fresh layout.
@@ -134,28 +147,53 @@ pub(crate) fn leading_width(
     if size > 0.0 { size + padding_x } else { 0.0 }
 }
 
-pub(super) fn viewport(rect: RectF, padding_x: f32, padding_y: f32, leading: f32, icon: Option<IconId>, affixes: &AffixGeometry) -> RectF {
-    if affixes.active() {
+pub(super) fn viewport(
+    rect: RectF,
+    padding_x: f32,
+    padding_y: f32,
+    leading: f32,
+    icon: Option<IconId>,
+    affixes: &AffixGeometry,
+    caret: f32,
+    align: TextAlign,
+) -> ValueViewport {
+    let (mut value, clear) = if affixes.active() {
         let origin = affixes.inset + leading + affixes.prefix_extent;
-        return RectF::new(
+        let value = RectF::new(
             rect.x + origin,
             rect.y + padding_y,
             (rect.width - origin - affixes.inset - affixes.suffix_extent).max(0.0),
             (rect.height - padding_y * 2.0).max(0.0),
         );
-    }
-    let width = rect.width - padding_x * 2.0 - leading;
+        let clear = affixes.suffix().map_or(affixes.inset, |run| affixes.suffix_extent - run.width);
+        (value, clear)
+    } else {
+        let width = rect.width - padding_x * 2.0 - leading;
 
-    RectF::new(
-        rect.x + padding_x + leading,
-        rect.y + padding_y,
-        if icon.is_some() { width.max(0.0) } else { width },
-        if icon.is_some() {
-            (rect.height - padding_y * 2.0).max(0.0)
-        } else {
-            rect.height - padding_y * 2.0
-        },
-    )
+        (
+            RectF::new(
+                rect.x + padding_x + leading,
+                rect.y + padding_y,
+                if icon.is_some() { width.max(0.0) } else { width },
+                if icon.is_some() {
+                    (rect.height - padding_y * 2.0).max(0.0)
+                } else {
+                    rect.height - padding_y * 2.0
+                },
+            ),
+            padding_x,
+        )
+    };
+    // The advance keeps its existing anchor. Only its caret can use this clear
+    // inset or pre-unit gap; any remainder stays inside the editable allocation.
+    let terminal = if align == TextAlign::Left {
+        0.0
+    } else {
+        caret.max(0.0).min(clear.max(0.0)).min((rect.right() - value.right()).max(0.0))
+    };
+    value.width = (value.width + terminal).max(0.0);
+
+    ValueViewport { rect: value, terminal }
 }
 
 pub(crate) fn paint_icon(cx: &mut PaintContext, rect: RectF, icon: Option<IconId>, leading: f32, padding: f32, y_offset: f32, color: Color, recipe: bool) {
@@ -612,7 +650,9 @@ impl PreparedText {
         paint_icon(cx, rect, content.leading_icon, self.leading, self.padding_x, 0.0, ink, recipe);
         let baseline = rect.y + compute_control_text_baseline_y(rect.height, self.ascent, self.descent, theme.typography.baseline_offset);
         paint_affixes(theme, cx, rect, baseline, text_layer, !disabled, ink, self.leading, &self.affixes);
-        let viewport = viewport(rect, self.padding_x, self.padding_y, self.leading, content.leading_icon, &self.affixes);
+        let value_viewport =
+            viewport(rect, self.padding_x, self.padding_y, self.leading, content.leading_icon, &self.affixes, self.cache.caret_thickness(), content.alignment);
+        let viewport = value_viewport.rect;
         if viewport.width <= 0.0 || viewport.height <= 0.0 {
             return;
         }
@@ -630,7 +670,7 @@ impl PreparedText {
         let scroll = target.map_or(0.0, |target| {
             reveal_scroll(0.0, viewport.width, self.cache.content_width(), self.cache.caret_thickness(), target, theme.typography.caret_margin)
         });
-        let x = aligned_x(viewport, width, content.alignment, scroll);
+        let x = aligned_x(value_viewport, width, self.cache.caret_thickness(), content.alignment, scroll);
         let mut backgrounds = Vec::new();
         if focused && !disabled {
             if let Some((left, right)) = selected {
@@ -663,7 +703,17 @@ impl PreparedText {
                 } else {
                     theme.text_editor_placeholder_color(stock_marks)
                 };
-                paint_runs(cx, cache, text, aligned_x(viewport, width, content.alignment, 0.0), baseline, top, color, Vec::new(), text_layer);
+                paint_runs(
+                    cx,
+                    cache,
+                    text,
+                    aligned_x(value_viewport, width, cache.caret_thickness(), content.alignment, 0.0),
+                    baseline,
+                    top,
+                    color,
+                    Vec::new(),
+                    text_layer,
+                );
             }
             if let Some(background) = backgrounds.into_iter().next() {
                 paint_empty_caret(cx, theme.typography.input_font_size, x, top, background, text_layer);

@@ -3043,7 +3043,8 @@ impl TextField {
         let ascent = self.ascent;
         let descent = self.descent;
 
-        let text_viewport = self.text_viewport(rect);
+        let value_viewport = self.value_viewport(rect);
+        let text_viewport = value_viewport.rect;
         visual::paint_icon(
             cx,
             rect,
@@ -3069,7 +3070,8 @@ impl TextField {
         // SPEC-HAL-141: ensure_focus_visible is now called from layout, not paint.
         // Paint only reads scroll_x, never writes it.
 
-        let align_x_for = |text_width| visual::aligned_x(text_viewport, text_width, self.text_align, self.state.scroll_x);
+        let align_x_for =
+            |text_width| visual::aligned_x(value_viewport, text_width, self.state.layout_cache.caret_thickness(), self.text_align, self.state.scroll_x);
 
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
@@ -3978,16 +3980,9 @@ impl TextField {
         if rect_width <= 0.0 {
             return 0.0;
         }
-        let viewport_width = self.text_viewport(RectF::new(0.0, 0.0, rect_width, 0.0)).width.max(0.0);
-        let text_width = self.text_width_from_boundaries();
-        if text_width > viewport_width {
-            return 0.0; // overflow — scroll mode, no alignment offset
-        }
-        match self.text_align {
-            TextAlign::Left => 0.0,
-            TextAlign::Center => (viewport_width - text_width) / 2.0,
-            TextAlign::Right => viewport_width - text_width,
-        }
+        self.value_viewport(RectF::new(0.0, 0.0, rect_width, 0.0))
+            .fitted_offset(self.text_width_from_boundaries(), self.state.layout_cache.caret_thickness(), self.text_align)
+            .unwrap_or(0.0)
     }
 
     // =========================================================================
@@ -4082,7 +4077,20 @@ impl TextField {
 
     /// Computes the text viewport after theme padding and any fitted leading icon.
     fn text_viewport(&self, rect: RectF) -> RectF {
-        visual::viewport(rect, self.padding_x, self.padding_y, self.leading_width, self.leading_icon, &self.affix_geometry)
+        self.value_viewport(rect).rect
+    }
+
+    fn value_viewport(&self, rect: RectF) -> visual::ValueViewport {
+        visual::viewport(
+            rect,
+            self.padding_x,
+            self.padding_y,
+            self.leading_width,
+            self.leading_icon,
+            &self.affix_geometry,
+            self.state.layout_cache.caret_thickness(),
+            self.text_align,
+        )
     }
 
     // =========================================================================
@@ -5853,6 +5861,7 @@ mod smooth_caret_tests {
     mod affix_tests;
     mod aligned_undo;
     mod selection_tests;
+    mod terminal_caret;
     use crate::{
         core::{
             app::RetainedSceneTestHarness,
