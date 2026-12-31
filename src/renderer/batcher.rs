@@ -198,10 +198,12 @@ impl Default for ClipState {
 /// SPEC-R-020 Stage 3: Internal clip stack entry with rect + optional rounded corners.
 #[derive(Debug, Clone, Copy)]
 struct ClipStackEntry {
-    rect:        RectF,
+    rect: RectF,
+
     // HAL386: original scroll-projected geometry; legacy intersection is unchanged.
     source_rect: RectF,
-    rounded:     Option<crate::core::scene::RoundedCorners>,
+
+    rounded: Option<crate::core::scene::RoundedCorners>,
 }
 
 // ============================================================================
@@ -223,21 +225,30 @@ pub enum PipelineId {
     Text = 2,
     Line = 3,
     Image = 4,
+
     /// SPEC-R-003: Shape pipeline for GPU path rendering primitives
     Shape = 5,
+
     /// SPEC-R-004: Path pipeline for tessellated vector paths
     Path = 6,
+
     /// SPEC-R-013-v2: Analytical shadow pipeline
     Shadow = 7,
+
     /// SPEC-R-012-v2: Gradient-filled rectangle pipeline
     Gradient = 8, // SPEC-R-012-v2
+
     ColorPickerSv = 9, // SPEC-HAL-272
-    RadialGauge = 10,  // SPEC-HAL-278
+
+    RadialGauge = 10, // SPEC-HAL-278
+
     /// SPEC-R-022: SDF rounded rect pipeline
     SdfRect = 11,
+
     /// HAL381 private, viewport-scoped canonical-front presenter. No public
     /// Image ingress selects this pipeline.
     CanonicalOverNeutral = 12,
+
     AnalyticSurface = 13,
     FrostedGlass = 14,
 }
@@ -1240,6 +1251,8 @@ impl Batcher {
     // Subtract scroll and add paint translation to the origin, preserving the extent.
     fn apply_scroll_to_rect(&self, rect: RectF) -> RectF {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
+
+        // Keep the scroll-only path when no paint translation is active.
         if self.current_paint_translation == (0.0, 0.0) {
             return RectF::new(rect.x - scroll_x, rect.y - scroll_y, rect.width, rect.height);
         }
@@ -1249,6 +1262,8 @@ impl Batcher {
 
     fn apply_scroll_to_point(&self, point: Point) -> Point {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
+
+        // Keep the scroll-only path when no paint translation is active.
         if self.current_paint_translation == (0.0, 0.0) {
             return Point::new(point.x - scroll_x, point.y - scroll_y);
         }
@@ -1281,6 +1296,7 @@ impl Batcher {
 
     // Snapshot the top clip and the stack digest used for batching.
     fn update_clip_state(&mut self) {
+        // An empty stack restores no clipping; a zero-area entry stays active.
         if self.clip_stack.is_empty() {
             self.current_clip_state = ClipState::none();
             return;
@@ -1377,12 +1393,13 @@ impl Batcher {
         _scale_factor: f32,
         _current_frame: u64,
     ) {
+        // Skip fills below the alpha cutoff before choosing their geometry.
         if color.a < 0.001 {
             return;
         }
 
+        // The rectangle intake owns projection for a nonpositive radius.
         if radius <= 0.0 {
-            // The rectangle intake owns projection for this fallback.
             self.add_rect(rect, color, z_index);
             return;
         }
@@ -1427,6 +1444,7 @@ impl Batcher {
             return;
         }
 
+        // Remaining square-corner cases use the border-rectangle intake.
         if radius <= 0.0 {
             self.add_border_rect(rect, fill_color, border_color, border_width, 0.0, z_index);
             return;
