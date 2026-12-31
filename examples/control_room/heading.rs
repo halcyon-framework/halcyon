@@ -6,7 +6,7 @@ use super::{
 };
 use halcyon::{
     core::{
-        appearance::ToolbarButtonTone,
+        appearance::{FocusCueModality, ToolbarButtonTone},
         composition::{Children, button, flex, mount, widget},
         layout::{Alignment, EdgeInsets, FlexParams, Padding},
         paragraph::TextStyle,
@@ -148,6 +148,7 @@ pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page,
             )
             .capture(),
         )
+        .with_focus_cue_modality(FocusCueModality::KeyboardOnly)
         .on_click(commands::click(actions, Command::Palette)),
     )
     .expect("ordinary palette action");

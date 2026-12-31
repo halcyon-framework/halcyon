@@ -56,13 +56,15 @@ pub(super) fn line_tone(ui: &mut Ui, handle: WidgetHandle<Label>, tone: impl Fn(
 }
 
 /// A bracket made from three ordinary Dividers at the actual offered span.
+/// Returns its retained extent for changed-only metric updates. Mount in a row;
+/// its flex basis describes the bracket width.
 pub(super) fn dimension(
     tree: &mut halcyon::core::widget_tree::WidgetTree,
     parent: halcyon::core::widget_tree::NodeId,
     span: f32,
     breadth: f32,
     vertical: bool,
-) {
+) -> halcyon::core::widget_tree::WidgetHandle<halcyon::widgets::container::Container> {
     use halcyon::{
         core::{
             composition::{flex, mount, underlay, widget},
@@ -109,4 +111,5 @@ pub(super) fn dimension(
         )
         .expect("ordinary horizontal measurement");
     }
+    host
 }

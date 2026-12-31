@@ -34,6 +34,7 @@
 
 use crate::{
     core::{
+        appearance::FocusCueModality,
         icon::IconId,
         layout::{Alignment, Axis, FlexParams},
         paint::{Color, LAYER_CONTENT},
@@ -75,6 +76,8 @@ pub struct PanelRecipe<R: Mount> {
     padding:      crate::core::layout::Padding,
     border:       (Color, f32),
     theme_border: bool,
+    radius:       Option<f32>,
+    drop_shadow:  bool,
     params:       Option<FlexParams>,
     z_order:      i16,
 }
@@ -89,6 +92,8 @@ pub fn panel<R: Mount>(content: R) -> PanelRecipe<R> {
         padding: crate::core::layout::Padding::all(8.0),
         border: (Color::TRANSPARENT, 1.0),
         theme_border: false,
+        radius: None,
+        drop_shadow: false,
         params: None,
         z_order: 0,
     }
@@ -114,6 +119,19 @@ impl<R: Mount> PanelRecipe<R> {
     /// Stored padding and border metrics remain; a later `with_border` selects explicit paint.
     pub fn with_theme_border(mut self) -> Self {
         self.theme_border = true;
+        self
+    }
+
+    /// Sets the authored corners of the prospective Panel, replacing an earlier choice.
+    pub fn with_radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius);
+        self
+    }
+
+    /// Enables or disables the prospective Panel's optional decorative drop shadow.
+    /// Omission preserves the ordinary flat Panel.
+    pub fn with_drop_shadow(mut self, enabled: bool) -> Self {
+        self.drop_shadow = enabled;
         self
     }
 
@@ -150,6 +168,10 @@ impl<R: Mount> private::Sealed for PanelRecipe<R> {
         if self.theme_border {
             panel = panel.with_theme_border();
         }
+        if let Some(radius) = self.radius {
+            panel = panel.with_radius(radius);
+        }
+        panel = panel.with_drop_shadow(self.drop_shadow);
 
         let host = private::insert(&mut cx, panel, self.params, self.z_order);
         let content = self.content.install(private::Install::reserved(cx.tree, host, &mut slot));
@@ -1076,6 +1098,12 @@ pub fn button<R: Mount>(caption: R) -> ButtonMountRecipe<R> {
 }
 
 impl<R: Mount> ButtonMountRecipe<R> {
+    /// Forwards the existing Button focus-cue policy without changing focus or activation.
+    pub fn with_focus_cue_modality(mut self, modality: FocusCueModality) -> Self {
+        self.button = self.button.with_focus_cue_modality(modality);
+        self
+    }
+
     /// Set the callback for ordinary Button activation.
     pub fn on_click<F: FnMut() + 'static>(mut self, callback: F) -> Self {
         self.button = self.button.on_click(callback);

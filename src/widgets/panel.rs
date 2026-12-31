@@ -56,13 +56,15 @@ pub struct Panel {
     /// Painted frame thickness comes from the theme, not these layout widths.
     pub border: Borders,
 
-    /// Optional authored corners for Dark and the stored Light shadow radius.
-    /// The default Dark surface is square.
+    /// Optional authored face corners. The stock surface is square in both palettes.
+    /// Uniform corners also define the optional decorative drop shadow; unequal
+    /// legacy corners retain their face without a shadow.
     pub radius: CornerRadius,
 
     /// Explicit fill, or a theme surface when `None`: `surfaces.card` when titled,
     /// `surfaces.base0` for unframed flush panels, and `surfaces.level1` for
-    /// ordinary Dark panels. Other plain Light panels use `surfaces.content`.
+    /// ordinary stock panels in both palettes. A customized `surfaces.content`
+    /// replaces that last stock surface.
     pub background: Option<Color>,
 
     /// Optional visual title. It reserves a heading and separator above the child.
@@ -72,6 +74,7 @@ pub struct Panel {
     theme_border:     bool,
     explicit_border:  bool,
     explicit_radius:  bool,
+    drop_shadow:      bool,
     default_radius:   f32,
     heading:          Option<PanelHeading>,
 }
@@ -81,7 +84,8 @@ impl Panel {
     ///
     /// Defaults are zero margin, 8 logical units of padding, a 1-unit transparent
     /// layout border, stored 6-unit corner radii, and no title or explicit fill.
-    /// Painted face radius and frame thickness remain theme-resolved.
+    /// Painted face radius and frame thickness remain theme-resolved. Both
+    /// palettes are flat unless a drop shadow is explicitly enabled.
     pub fn new(child: NodeId) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -91,7 +95,7 @@ impl Panel {
             padding: Padding::all(8.0),
             // Instance default; read directly in layout() — NOT theme-synced (INV-GEOM-SYNC-PANEL)
             border: Borders::new(1.0, Color::TRANSPARENT),
-            // Stored shadow radius; paint resolves the face radius from the theme.
+            // Stored corners; stock defaults resolve through the live theme.
             radius: CornerRadius::all(6.0),
             background: None, // Default: resolved dynamically in paint()
             title: None,
@@ -99,6 +103,7 @@ impl Panel {
             theme_border: false,
             explicit_border: false,
             explicit_radius: false,
+            drop_shadow: false,
             default_radius: 6.0,
             heading: None,
         }
@@ -106,8 +111,8 @@ impl Panel {
 
     /// Creates a titled card with zero margin and 12 logical units of padding.
     ///
-    /// The layout border is 1 unit. Stock Dark has a square surface and heading
-    /// band. Light uses the existing elevated surface and transparent frame.
+    /// The layout border is 1 unit. Both stock palettes keep the flat surface
+    /// and heading band unless decorative relief is explicitly requested.
     pub fn card(child: NodeId, title: &str) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -122,6 +127,7 @@ impl Panel {
             theme_border: false,
             explicit_border: false,
             explicit_radius: false,
+            drop_shadow: false,
             default_radius: 4.0,
             heading: None,
         }
@@ -173,10 +179,21 @@ impl Panel {
         self.border.color
     }
 
-    /// Sets equal authored corners.
+    /// Sets equal authored corners for the face and optional drop shadow.
     pub fn with_radius(mut self, radius: f32) -> Self {
         self.radius = CornerRadius::all(radius);
         self.explicit_radius = true;
+        self
+    }
+
+    /// Enables or disables the existing decorative drop shadow at construction.
+    ///
+    /// Panels are flat by default. This changes only decoration, retaining the
+    /// resolved uniform surface corners, shared contact cuts and ordinary parent
+    /// clip. The existing shadow path supports one radius; unequal legacy face
+    /// corners keep their shape and do not receive an approximated shadow.
+    pub fn with_drop_shadow(mut self, enabled: bool) -> Self {
+        self.drop_shadow = enabled;
         self
     }
 
@@ -209,8 +226,15 @@ impl Panel {
         RectF::new(rect.x + self.margin.left, rect.y + self.margin.top, rect.width - self.margin.horizontal(), rect.height - self.margin.vertical())
     }
     pub(crate) fn shadow_reach(&self, theme: &Theme) -> f32 {
-        let _ = theme;
-        0.0
+        if self.drop_shadow_radius(self.desktop_corners(theme)).is_some() {
+            PANEL_SHADOW_BLUR + PANEL_SHADOW_Y
+        } else {
+            0.0
+        }
+    }
+
+    fn drop_shadow_radius(&self, corners: RoundedCorners) -> Option<f32> {
+        if self.drop_shadow { corners.uniform_radius() } else { None }
     }
 
     pub(crate) fn top_contact_fill(&self, theme: &Theme) -> Color {
@@ -354,9 +378,7 @@ impl Widget for Panel {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Geometry precedence: theme token (if available) → constructor default
-        // SPEC-HAL-090 / SPEC-HAL-096C
-        let shadow = self.shadow_reach(cx.theme) > 0.0;
+        // Explicit corners take precedence over the live theme's stock geometry.
         let border_width = cx.theme.borders.b1;
 
         // SPEC-HAL-010: Paint uses rect from traversal
@@ -365,10 +387,13 @@ impl Widget for Panel {
             RectF::new(rect.x + self.margin.left, rect.y + self.margin.top, rect.width - self.margin.horizontal(), rect.height - self.margin.vertical());
 
         let bg_color = self.surface_fill(cx.theme);
-        if shadow && self.surface_contacts.borrow().is_none() {
+        let corners = self.desktop_corners(cx.theme);
+        let shadow_radius = self.drop_shadow_radius(corners);
+        let shadow = shadow_radius.is_some();
+        if let Some(radius) = shadow_radius.filter(|_| self.surface_contacts.borrow().is_none()) {
             cx.scene.push_shadow(
                 panel_rect,
-                self.radius.top_left,
+                radius,
                 ShadowMode::Drop,
                 (0.0, PANEL_SHADOW_Y),
                 0.0,
@@ -383,22 +408,22 @@ impl Widget for Panel {
         let border_color = self.surface_border(cx.theme);
 
         // No focus, no hover for Panel (pure chrome)
-        let corners = self.desktop_corners(cx.theme);
         let desktop_edge = if border_color.a > 0.0 && (self.theme_border || self.border.width.horizontal() > 0.0 || self.border.width.vertical() > 0.0) {
             border_width
         } else {
             0.0
         };
         let paint_surface = |cx: &mut PaintContext| {
-            cx.scene.push_rounded_rect(panel_rect, bg_color, corners, 0, None);
+            cx.scene.push_rounded_rect(panel_rect, bg_color, corners, u32::from(shadow), None);
             if desktop_edge > 0.0 {
-                cx.scene.push_border_rounded_rect(panel_rect, border_color, desktop_edge, corners, 1, None);
+                cx.scene
+                    .push_border_rounded_rect(panel_rect, border_color, desktop_edge, corners, 1 + u32::from(shadow), None);
             }
         };
 
-        // base_z=0 is the background/fill layer. Child content that must appear
-        // above it paints at LAYER_CONTENT or higher. SPEC-PM-007 forbids using
-        // traversal order as cross-batch layering authority at equal z.
+        // Flat fill/edge use 0/1. Explicit relief uses shadow/fill/edge at 0/1/2.
+        // The recipe's closed child order and inset allocation keep content above
+        // the face and disjoint from the edge. PM-007 never relies on batch ties.
         if let Some(contacts) = self.surface_contacts.borrow().as_ref() {
             // A declared cut omits the original commands; it is not a later
             // colored cover over already sealed border or shadow pixels.
@@ -407,10 +432,10 @@ impl Widget for Panel {
             let (allowed, omitted) = decoration_regions(bounds, contacts);
             for region in allowed.iter() {
                 cx.scene.begin_clip(region, None);
-                if shadow {
+                if let Some(radius) = shadow_radius {
                     cx.scene.push_shadow(
                         panel_rect,
-                        self.radius.top_left,
+                        radius,
                         ShadowMode::Drop,
                         (0.0, PANEL_SHADOW_Y),
                         0.0,

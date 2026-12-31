@@ -8,8 +8,8 @@ use super::super::{
 };
 use halcyon::{
     core::{
-        composition::{group_box, mount as install, widget},
-        layout::{Alignment, Axis, EdgeInsets, FlexParams},
+        composition::{group_box, mount as install, panel as panel_recipe, widget},
+        layout::{Alignment, Axis, FlexParams, Padding},
         math::Size,
         theme::{DensityMode, Theme},
         widget_tree::{NodeId, WidgetTree},
@@ -17,13 +17,16 @@ use halcyon::{
     widgets::{
         button::Button,
         container::Container,
-        control_preview::{ButtonPreview, ControlPreview, PreviewContent, PreviewState, TextPreview},
-        flex::{Flex, SurfaceEdge, SurfaceRole, SurfaceTreatment},
+        control_preview::{PreviewContent, PreviewState, TextPreview},
+        flex::{Flex, SurfaceEdge, SurfaceRole},
+        flex_spacer::FlexSpacer,
         form_row::{FormCaptionReserve, FormCaptionStyle},
         label::{Label, LabelColorRole},
         readout::{ReadoutCell, ReadoutColumn, ReadoutTable, ValueDirection, ValuePresentation, ValueTone},
     },
 };
+
+mod spacing;
 
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     use compose::panes::Divider;
@@ -117,32 +120,20 @@ fn grouping(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
             .with_align_items(Alignment::Stretch),
     );
     let swatches = compose::column(tree, depth, FlexParams::new(404.0, 1.0, 404.0), 8.0);
+    let swatch = Size::new(76.0, 26.0);
+    let swatch_edge = 1.0;
     for (index, caption) in ["Workspace", "Data well", "Field", "Panel", "Band", "Button"].into_iter().enumerate() {
-        let line = compose::row(tree, swatches, FlexParams::fixed(28.0), 12.0);
-        match index {
-            2 => {
-                compose::put(tree, line, halcyon::widgets::text_field::TextField::new(), FlexParams::fixed(78.0));
-            }
-            5 => {
-                compose::put(
-                    tree,
-                    line,
-                    ControlPreview::new(PreviewContent::Button(ButtonPreview::new("Button")), PreviewState::Rest).expect("stock face sample"),
-                    FlexParams::fixed(78.0),
-                );
-            }
-            _ => {
-                let role = match index {
-                    0 => SurfaceRole::Workspace,
-                    1 => SurfaceRole::DataWell,
-                    3 => SurfaceRole::WorkingSurface,
-                    _ => SurfaceRole::SectionBand,
-                };
-                let well = compose::put(tree, line, Container::empty().with_height(28.0), FlexParams::fixed(78.0));
-                let node = tree.resolve_widget(&well).expect("swatch extent");
-                compose::put(tree, node, Flex::column().with_surface(SurfaceTreatment::new(role).with_seam(SurfaceEdge::Top)), FlexParams::default());
-            }
-        }
+        let line = compose::row(tree, swatches, FlexParams::fixed(swatch.height + swatch_edge * 2.0), 12.0);
+        let (_, fill) = install(
+            tree,
+            line,
+            panel_recipe(widget(Container::empty().with_width(swatch.width).with_height(swatch.height)).capture())
+                .with_padding(Padding::zero())
+                .with_border(halcyon::core::paint::Color::TRANSPARENT, swatch_edge)
+                .with_theme_border()
+                .with_flex(FlexParams::fixed(swatch.width + swatch_edge * 2.0)),
+        )
+        .expect("ordinary framed color swatch");
         let label = compose::put(tree, line, Label::new(caption).with_size(12.0).with_color_role(LabelColorRole::Secondary), FlexParams::new(1.0, 1.0, 1.0));
         let mut previous = None;
         ui.theme.push(Box::new(move |tree, theme, _| {
@@ -155,6 +146,13 @@ fn grouping(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
                 _ => Some(theme.colors.controls.background),
             };
             if previous != Some(color) {
+                tree.update_widget(&fill, |fill, effects| {
+                    if fill.background != color {
+                        fill.background = color;
+                        effects.invalidate_paint();
+                    }
+                })
+                .expect("retained swatch fill");
                 let encode = |value| (halcyon::core::scene::linear_to_srgb(value) * 255.0).round().clamp(0.0, 255.0) as u8;
                 let text =
                     color.map_or_else(|| format!("{caption}  no fill"), |c| format!("{caption}  #{:02x}{:02x}{:02x}", encode(c.r), encode(c.g), encode(c.b)));
@@ -231,70 +229,7 @@ fn measurements(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions:
             ui::muted(tree, item, format!("{span:.0}  {caption}"));
         }
     }
-    let measured = compose::flow(
-        tree,
-        panel,
-        Flex::row()
-            .with_spacing(8.0)
-            .with_padding(compose::inset(12.0, 4.0))
-            .with_align_items(Alignment::Start),
-        FlexParams::fixed(168.0),
-    );
-    let pump = compose::surface(tree, measured, FlexParams::new(1.0, 1.0, 340.0), SurfaceRole::WorkingSurface, None);
-    ui::header(tree, pump, "Pump P-2150A", "");
-    let content = compose::padded(
-        tree,
-        pump,
-        FlexParams::default(),
-        EdgeInsets {
-            left:   0.0,
-            right:  0.0,
-            top:    9.0,
-            bottom: 0.0,
-        },
-        0.0,
-    );
-    let mut fields = Fields {
-        shared,
-        actions,
-        ui,
-        group: Group::Density,
-    };
-    {
-        let mut rows = ui::FormRows::new(tree, content, &["Target", "Rate"]);
-        rows.number(&mut fields, "Target", "density.target", 58.5, 0.0, 100.0, 1, "", "bar");
-        rows.number(&mut fields, "Rate", "density.rate", 2.0, 0.1, 10.0, 1, "", "bar/min");
-    }
-    let footer = compose::commands(tree, pump);
-    ui::tone(tree, footer, "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
-    let ruler = compose::column(tree, measured, FlexParams::fixed(70.0), 0.0);
-    let line = compose::row(tree, ruler, FlexParams::fixed(30.0), 8.0);
-    dimension(tree, line, 30.0, 8.0, true);
-    ui::muted(tree, line, "30");
-    let content = compose::padded(
-        tree,
-        ruler,
-        FlexParams::default(),
-        EdgeInsets {
-            left:   0.0,
-            right:  0.0,
-            top:    12.0,
-            bottom: 0.0,
-        },
-        0.0,
-    );
-    let line = compose::row(tree, content, FlexParams::fixed(26.0), 8.0);
-    dimension(tree, line, 26.0, 8.0, true);
-    ui::muted(tree, line, "26");
-    let line = compose::row(tree, content, FlexParams::fixed(6.0), 8.0);
-    dimension(tree, line, 6.0, 8.0, true);
-    ui::muted(tree, line, "6");
-    let insets = compose::row(tree, panel, FlexParams::fixed(22.0), 12.0);
-    for (span, label) in [(12.0, "12"), (10.0, "10")] {
-        dimension(tree, insets, span, 6.0, false);
-        ui::muted(tree, insets, label);
-    }
-    ui::muted(tree, panel, "10 label-to-control · shared parameter start");
+    spacing::pump(tree, panel, shared, actions, ui);
     ui::header(tree, panel, "Fixed metrics", "Regular");
     let rows = [
         ("Pane header", "30", "0"),
@@ -317,14 +252,15 @@ fn measurements(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions:
         ]
     })
     .collect();
+    let table = compose::padded(tree, panel, FlexParams::default(), compose::inset(12.0, 0.0), 0.0);
     compose::put(
         tree,
-        panel,
+        table,
         ReadoutTable::new(
             vec![
-                ReadoutColumn::new("Element", 246.0),
-                ReadoutColumn::numeric("Size", 84.0),
-                ReadoutColumn::numeric("Radius", 88.0),
+                ReadoutColumn::new("Element", 52.0),
+                ReadoutColumn::numeric("Size", 20.0),
+                ReadoutColumn::numeric("Radius", 28.0),
             ],
             rows,
         )
@@ -371,15 +307,21 @@ fn nesting(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Act
     }
     let rejected = compose::column(tree, pair, FlexParams::new(1.0, 1.0, 246.0), 12.0);
     ui::label(tree, rejected, "× Nested cards");
-    let outer = install(tree, rejected, group_box("Ventilation", widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).with_padding(10.0))
-        .expect("comparative outer frame");
-    let outer = tree.resolve_widget(&outer).expect("nested outer");
-    let control = install(tree, outer, group_box("Control", widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).with_padding(10.0))
-        .expect("comparative control frame");
-    let control = tree.resolve_widget(&control).expect("nested control");
-    let inner = install(tree, control, group_box("Limits", widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).with_padding(10.0))
-        .expect("comparative limits frame");
-    let inner = tree.resolve_widget(&inner).expect("nested limits");
+    let mut inner = rejected;
+    for title in ["Ventilation", "Control", "Limits"] {
+        let (_, body) = install(
+            tree,
+            inner,
+            panel_recipe(widget(Flex::column().with_spacing(10.0).with_align_items(Alignment::Stretch)).capture())
+                .with_padding(Padding::all(10.0))
+                .with_theme_border()
+                .with_radius(9.0)
+                .with_drop_shadow(true),
+        )
+        .expect("ordinary raised nesting sample");
+        inner = tree.resolve_widget(&body).expect("nested Panel body");
+        ui::label(tree, inner, title);
+    }
     {
         let mut rows = ui::FormRows::new(tree, inner, &["FiO₂"]);
         rows.number(&mut fields, "FiO₂", "nest.fio2", 40.0, 21.0, 100.0, 0, "", "%");
@@ -432,15 +374,24 @@ fn densities(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
         let theme = Theme::dark_with_density(density);
         let height = theme.geometry.text_field.height;
         let text_size = theme.typography.font_size;
-        let heading = compose::row(tree, sample, FlexParams::fixed(30.0), 8.0);
+        let heading = compose::flow(
+            tree,
+            sample,
+            Flex::row()
+                .with_spacing(8.0)
+                .with_align_items(Alignment::Center)
+                .with_padding(compose::inset(12.0, 0.0)),
+            FlexParams::fixed(30.0),
+        );
         compose::put(
             tree,
             heading,
             Button::with_text(caption)
                 .with_inline_chrome()
                 .on_click(super::super::commands::click(actions, Command::Density(density))),
-            FlexParams::new(1.0, 1.0, 1.0),
+            FlexParams::new(0.0, 0.0, 0.0),
         );
+        compose::put(tree, heading, FlexSpacer::new(), FlexParams::new(1.0, 1.0, 1.0));
         ui::muted(
             tree,
             heading,

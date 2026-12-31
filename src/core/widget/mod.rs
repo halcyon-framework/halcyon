@@ -1124,6 +1124,23 @@ impl<'a> PaintContext<'a> {
         self.tree.get_absolute_paint_rect(self.current_node?)
     }
 
+    /// Reads only the current widget's direct ScrollArea owner's admitted rail.
+    pub(crate) fn prepared_content_trailing_clearance(&self) -> f32 {
+        let Some(parent) = self.current_node.and_then(|id| self.tree.node(id)).and_then(|node| node.parent) else {
+            return 0.0;
+        };
+        let Some(owner) = self
+            .tree
+            .node(parent)
+            .and_then(|node| node.widget().as_any().downcast_ref::<crate::widgets::scroll_area::ScrollArea>())
+        else {
+            return 0.0;
+        };
+        self.tree
+            .get_rect(parent)
+            .map_or(0.0, |rect| owner.prepared_content_trailing_clearance(Size::new(rect.width, rect.height)))
+    }
+
     pub(crate) fn own_presentation_geometry(&self) -> Option<OwnedWidgetPresentationGeometry> {
         Self::presentation_geometry_for_node(self.tree, self.current_node?, self.scale_factor, self.interpolated_rects)
     }

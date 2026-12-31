@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.327.0-beta] - 2026-12-31
+
+- Add retained-recipe forwarding for Button focus-cue modality and Panel corners and optional drop shadows, preserving flat Panel defaults.
+- Protect prepared List content from its direct ScrollArea's admitted vertical track while preserving full-width row ink and input allocations.
+- Polish Control Room's palette action and density sheet with passive framed swatches, associated measurement legends, inset metric columns, explicitly raised nested cards and intrinsic density buttons.
+
 ## [0.326.2-beta] - 2026-12-31
 
 - Keep direct pointer focus scroll-neutral and reveal viewport-relative focus allocations correctly in content-owned ScrollAreas, preserving keyboard navigation and explicit content-space reveals.

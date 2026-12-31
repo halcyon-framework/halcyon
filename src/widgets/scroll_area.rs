@@ -3074,6 +3074,13 @@ impl ScrollArea {
         self.scrollbar_axes_for(self.state.content_extent, self.state.viewport_extent)
     }
 
+    /// The admitted vertical track, independent of its current fade opacity.
+    pub(crate) fn prepared_content_trailing_clearance(&self, container: Size) -> f32 {
+        self.scrollbar_layouts(container)
+            .0
+            .map_or(0.0, |layout| layout.track.width.max(0.0).min(container.width.max(0.0)))
+    }
+
     /// Tests engagement only for bars admitted by the supplied overflow-axis pair.
     fn scrollbar_engaged(&self, (vertical, horizontal): (bool, bool)) -> bool {
         (vertical && self.scrollbar_v.state != ScrollbarState::Normal) || (horizontal && self.scrollbar_h.state != ScrollbarState::Normal)

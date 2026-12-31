@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "halcyon-rs"
-version = "0.326.2-beta"
+version = "0.327.0-beta"
 dependencies = [
  "arboard",
  "bitflags 2.13.2",

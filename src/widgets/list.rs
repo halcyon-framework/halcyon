@@ -941,6 +941,7 @@ impl Widget for List {
         // (RowId), mirroring selection (row_id-based), so the highlight tracks the row
         // under the pointer at any scroll offset.
         let hovered_row_id = self.hovered_index.and_then(|i| self.row_ids.get(i).copied());
+        let content_clearance = if self.items.is_some() { cx.prepared_content_trailing_clearance() } else { 0.0 };
 
         for row_proj in self.tabular.body().realized_rows() {
             let row_rect = presentation::row_rect(rect, row_proj.y_offset, row_proj.height);
@@ -972,7 +973,8 @@ impl Widget for List {
             // This ensures rows are visually distinguishable and verifies hit-test correctness.
             if let Some(items) = &self.items {
                 if let Some(item) = self.row_id_to_index(row_proj.row_id).and_then(|index| items.get(index)) {
-                    presentation::paint_item(cx.theme, cx, row_rect, item, text_color, self.disabled);
+                    let content_rect = RectF::new(row_rect.x, row_rect.y, (row_rect.width - content_clearance).max(0.0), row_rect.height);
+                    presentation::paint_item(cx.theme, cx, content_rect, item, text_color, self.disabled);
                 }
                 continue;
             }
