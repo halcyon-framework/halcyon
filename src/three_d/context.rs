@@ -462,69 +462,181 @@ pub enum PolicyBudget3D {
     CacheResidencyBytes,
 }
 
+/// The ordinary resource family carried by a context-qualified 3D key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceKind3D {
+    /// Canonical mesh geometry.
     Geometry,
+
+    /// Fragment appearance source and its bindings.
     Appearance,
+
+    /// Texture source data.
     Texture,
+
+    /// Texture-sampling state.
     Sampler,
 }
 
+/// Typed configuration, resource-admission, GPU-preparation, and accounting failure.
+///
+/// SPEC-HAL-355 keeps device constraints, policy budgets, context-qualified identity,
+/// and resource-generation lifetime distinct; the variants retain that distinction.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Context3DError {
+    /// A required finite configuration input is zero.
     #[error("finite 3D context limit {field} must be non-zero")]
-    InvalidConfiguration { field: &'static str },
+    InvalidConfiguration {
+        /// Name of the rejected configuration input.
+        field: &'static str,
+    },
+
+    /// A required capability exceeds the value reported by the captured device.
     #[error("hard device limit {limit:?} exceeded: requested {requested}, maximum {maximum}")]
-    HardDeviceLimitExceeded { limit: HardLimit3D, requested: u64, maximum: u64 },
+    HardDeviceLimitExceeded {
+        /// The device constraint checked at this boundary.
+        limit: HardLimit3D,
+
+        /// Required value in the units of the identified device constraint.
+        requested: u64,
+
+        /// Device-reported value of the identified constraint.
+        maximum: u64,
+    },
+
+    /// An operation would exceed an admitted context-policy budget.
     #[error("3D policy budget {budget:?} exceeded: requested {requested}, maximum {maximum}")]
     PolicyBudgetExceeded {
-        budget:    PolicyBudget3D,
+        /// The context-policy budget charged by the operation.
+        budget: PolicyBudget3D,
+
+        /// Requested charge in the units of the identified budget.
         requested: u64,
-        maximum:   u64,
+
+        /// Configured ceiling for the identified budget.
+        maximum: u64,
     },
+
+    /// The resource key was issued by a different context.
     #[error("resource handle belongs to another Context3D")]
     ContextMismatch,
+
+    /// The key or its current registry slot belongs to a different resource family.
     #[error("wrong resource kind: expected {expected:?}, got {actual:?}")]
-    WrongResourceKind { expected: ResourceKind3D, actual: ResourceKind3D },
+    WrongResourceKind {
+        /// Resource family required by the attempted operation.
+        expected: ResourceKind3D,
+
+        /// Resource family recorded in the key or current registry slot.
+        actual: ResourceKind3D,
+    },
+
+    /// The key's slot cannot be resolved in this context's resource registry.
     #[error("resource slot {slot} does not exist")]
-    SlotOutOfRange { slot: u32 },
+    SlotOutOfRange {
+        /// Unresolved zero-based registry slot.
+        slot: u32,
+    },
+
+    /// The requested slot generation is recorded as freed.
+    ///
+    /// An existing reader lease may still retain its source; registry identity retirement
+    /// is distinct from releasing every retained allocation.
     #[error("resource slot {slot} generation {generation} has been freed")]
-    FreedSlot { slot: u32, generation: u64 },
+    FreedSlot {
+        /// Registry slot whose requested identity is no longer live.
+        slot: u32,
+
+        /// Generation recorded as freed in that slot.
+        generation: u64,
+    },
+
+    /// The requested generation differs from the generation currently recognized by the slot.
     #[error("resource slot {slot} generation {requested} is stale; live generation is {live:?}")]
-    StaleGeneration { slot: u32, requested: u64, live: Option<u64> },
+    StaleGeneration {
+        /// Registry slot checked for current identity.
+        slot: u32,
+
+        /// Generation carried by the supplied key.
+        requested: u64,
+
+        /// Current ordinary-resource generation reported by the registry, if available.
+        live: Option<u64>,
+    },
+
+    /// The slot has no admissible successor generation; generation numbers never wrap.
     #[error("resource slot {slot} exhausted its non-wrapping generation space")]
-    GenerationExhausted { slot: u32 },
+    GenerationExhausted {
+        /// Registry slot with no admissible successor generation.
+        slot: u32,
+    },
+
+    /// A checked size, offset, count, or generation calculation overflowed.
     #[error("checked arithmetic overflow while {operation}")]
-    ArithmeticOverflow { operation: &'static str },
+    ArithmeticOverflow {
+        /// Calculation whose checked arithmetic failed.
+        operation: &'static str,
+    },
+
+    /// The geometry descriptor failed canonical packing validation.
     #[error("canonical geometry packing failed: {0}")]
     GeometryPacking(#[from] Geometry3DError),
+
+    /// Appearance source failed the existing admission/compiler contract.
     #[error("appearance admission failed: {0}")]
     AppearanceAdmission(#[from] Appearance3DAdmissionError),
+
+    /// The geometry does not provide every source semantic required by the appearance.
     #[error("appearance requires unavailable geometry semantics: required {required:?}, available {available:?}")]
     MissingGeometrySemantics {
-        required:  GeometrySemantics,
+        /// Source semantics required by the admitted appearance.
+        required: GeometrySemantics,
+
+        /// Source semantics actually present in the geometry descriptor.
         available: GeometrySemantics,
     },
+
+    /// GPU geometry preparation requires a live GPU-resources binding.
     #[error("GPU geometry materialization requires a live GpuResources binding")]
     GpuMaterializationUnavailable,
+
+    /// The resource registry's synchronized state could not be accessed.
     #[error("3D context resource registry is unavailable")]
     RegistryUnavailable,
+
+    /// Geometry-cache state could not be accessed.
     #[error("3D geometry cache is unavailable")]
     GeometryCacheUnavailable,
+
+    /// Appearance-cache state could not be accessed.
     #[error("3D appearance cache is unavailable")]
     AppearanceCacheUnavailable,
+
+    /// Texture-cache state could not be accessed.
     #[error("3D texture cache is unavailable")]
     TextureCacheUnavailable,
+
+    /// Sampler-cache state could not be accessed.
     #[error("3D sampler cache is unavailable")]
     SamplerCacheUnavailable,
+
+    /// Raster-cache state could not be accessed.
     #[error("3D raster cache is unavailable")]
     RasterCacheUnavailable,
+
+    /// Pipeline-cache state could not be accessed.
     #[error("3D pipeline cache is unavailable")]
     PipelineCacheUnavailable,
+
+    /// Viewport-accounting state could not be accessed.
     #[error("3D viewport accounting is unavailable")]
     ViewportAccountingUnavailable,
+
+    /// Dynamic-state accounting could not be accessed.
     #[error("3D dynamic-state accounting is unavailable")]
     DynamicStateAccountingUnavailable,
+
+    /// Pending-work accounting could not be accessed.
     #[error("3D pending-work accounting is unavailable")]
     PendingWorkAccountingUnavailable,
 }
@@ -3699,14 +3811,19 @@ impl ResourceRegistry {
     }
 
     fn validate_current(&self, key: &ResourceKey, expected: ResourceKind3D) -> Result<(usize, Arc<ResourceGeneration>, u64, bool), Context3DError> {
+        // A key can be resolved only by its issuing context.
         if !self.context.same_as(&key.context) {
             return Err(Context3DError::ContextMismatch);
         }
+
+        // Validate the key's family before interpreting its registry slot.
         if key.kind != expected {
             return Err(Context3DError::WrongResourceKind { expected, actual: key.kind });
         }
+
         let slot_index = usize::try_from(key.slot).map_err(|_| Context3DError::SlotOutOfRange { slot: key.slot })?;
         let slot = self.slots.get(slot_index).ok_or(Context3DError::SlotOutOfRange { slot: key.slot })?;
+
         match &slot.state {
             SlotState::Occupied {
                 kind,
@@ -3714,9 +3831,12 @@ impl ResourceRegistry {
                 no_further_generations,
                 record,
             } => {
+                // The live slot must still belong to the requested resource family.
                 if *kind != expected {
                     return Err(Context3DError::WrongResourceKind { expected, actual: *kind });
                 }
+
+                // A reused slot cannot make an earlier key current again.
                 if *generation != key.generation {
                     return Err(Context3DError::StaleGeneration {
                         slot:      key.slot,
@@ -3724,6 +3844,7 @@ impl ResourceRegistry {
                         live:      Some(*generation),
                     });
                 }
+
                 Ok((slot_index, record.clone(), *generation, *no_further_generations))
             }
             SlotState::Retiring { generation, kind, .. } => {
