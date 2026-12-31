@@ -241,7 +241,7 @@ impl Compositor {
     ///
     /// * `z_index` - Z-order for the surface (higher = on top)
     /// * `bounds` - Surface bounds in logical coordinates
-    /// * `scene_key` - Scene key identifying content (use `SceneKey::BASE` for base surface)
+    /// * `scene_key` - Explicit nonzero key identifying this surface's content
     pub fn create_surface(&mut self, z_index: i32, bounds: RectF, scene_key: SceneKey) -> SurfaceId {
         self.stack.create_surface(z_index, bounds, scene_key.get())
     }
@@ -255,11 +255,10 @@ impl Compositor {
         surface
     }
 
-    /// Remove a surface from the stack.
+    /// Removes a surface and, for a base surface, its overlay children.
     ///
-    /// # Returns
-    ///
-    /// `true` if the surface was found and removed, `false` otherwise.
+    /// Child removal follows SPEC-HAL-081C in the same call.
+    /// Returns `true` when the named surface existed, or `false` when absent.
     pub fn destroy_surface(&mut self, id: SurfaceId) -> bool {
         self.stack.destroy_surface(id)
     }
@@ -271,26 +270,25 @@ impl Compositor {
         self.stack.set_z_index(id, z_index);
     }
 
-    /// Update a surface's bounds.
+    /// Replaces a surface's logical bounds, ignoring an unknown identifier.
     pub fn set_surface_bounds(&mut self, id: SurfaceId, bounds: RectF) {
         self.stack.set_bounds(id, bounds);
     }
 
-    /// Update a surface's clip rectangle.
+    /// Replaces a surface's clip, with `None` clearing it.
+    /// An unknown surface identifier is ignored.
     pub fn set_surface_clip(&mut self, id: SurfaceId, clip: Option<RectF>) {
         self.stack.set_clip(id, clip);
     }
 
-    /// Update a surface's visibility.
+    /// Replaces the mechanical visibility flag for a base or overlay surface.
+    /// An unknown surface identifier is ignored; no lifecycle decision is made.
     pub fn set_surface_visibility(&mut self, id: SurfaceId, visibility: SurfaceVisibility) {
         self.stack.set_visibility(id, visibility);
     }
 
-    /// Update a surface's opacity.
-    ///
-    /// # Arguments
-    ///
-    /// * `opacity` - Opacity value in range [0.0, 1.0]
+    /// Applies opacity using [`f32::clamp`] with bounds `0.0` and `1.0`.
+    /// An unknown surface identifier is ignored.
     pub fn set_surface_opacity(&mut self, id: SurfaceId, opacity: f32) {
         self.stack.set_opacity(id, opacity.clamp(0.0, 1.0));
     }
@@ -305,6 +303,7 @@ impl Compositor {
     ///
     /// The scene_key is a typed `SceneKey` (non-zero u64), not a reference to
     /// SceneGraph nodes. Ownership remains with the scene producer.
+    /// An unknown surface identifier is ignored.
     pub fn set_surface_scene_key(&mut self, id: SurfaceId, scene_key: SceneKey) {
         self.stack.set_scene_key(id, scene_key);
     }
@@ -432,17 +431,18 @@ impl Compositor {
         self.stack.snapshot_unchecked()
     }
 
-    /// Get the number of surfaces in the stack.
+    /// Returns the total number of base and overlay surfaces in the stack.
     pub fn surface_count(&self) -> usize {
         self.stack.len()
     }
 
-    /// Check if a surface exists.
+    /// Returns whether a base or overlay surface has the supplied identifier.
     pub fn has_surface(&self, id: SurfaceId) -> bool {
         self.stack.contains(id)
     }
 
-    /// Read a surface's mechanical visibility without assigning lifecycle meaning.
+    /// Reads a surface's mechanical visibility without assigning lifecycle meaning.
+    /// Includes both roles and returns `None` when the identifier is absent.
     pub fn surface_visibility(&self, id: SurfaceId) -> Option<SurfaceVisibility> {
         self.stack.get_state(id).map(|surface| surface.visibility)
     }
@@ -450,7 +450,8 @@ impl Compositor {
     /// Get a surface descriptor by ID.
     ///
     /// Returns `None` if the surface does not exist OR if it is an overlay surface.
-    /// Note: This creates a temporary descriptor. For batch access, use `snapshot()`.
+    /// Returns a copied descriptor. For batch access, use [`Self::snapshot`] or
+    /// [`Self::snapshot_multi`] according to the selected base-surface contract.
     ///
     /// # Overlay Isolation (SPEC-HAL-081C)
     ///
@@ -503,12 +504,11 @@ impl Compositor {
     /// - `Some(parent_id)` if `id` is an overlay surface
     /// - `None` if `id` is a base surface or does not exist
     ///
-    /// # Explicit Overlay Visibility
+    /// # Descriptor Isolation
     ///
-    /// This method (and `overlays_of`) is the ONLY public path through which
-    /// overlay surfaces are visible. All other read APIs (`snapshot`, `get_surface`)
-    /// filter overlays out. Upstream routing code should use these methods for
-    /// overlay-aware decisions.
+    /// [`Self::snapshot`], [`Self::snapshot_multi`] and [`Self::get_surface`]
+    /// expose base descriptors only. This query exposes the parent identifier
+    /// without selecting input, focus or routing policy.
     pub fn overlay_parent(&self, id: SurfaceId) -> Option<SurfaceId> {
         self.stack.overlay_parent(id)
     }
@@ -522,12 +522,11 @@ impl Compositor {
     /// Overlay IDs in ascending z-index order.
     /// Empty if `parent` does not exist or is not a base surface.
     ///
-    /// # Explicit Overlay Visibility
+    /// # Descriptor Isolation
     ///
-    /// This method (and `overlay_parent`) is the ONLY public path through which
-    /// overlay surfaces are visible. All other read APIs (`snapshot`, `get_surface`)
-    /// filter overlays out. Upstream routing code should use these methods for
-    /// overlay-aware decisions.
+    /// [`Self::snapshot`], [`Self::snapshot_multi`] and [`Self::get_surface`]
+    /// expose base descriptors only. This query exposes child identifiers
+    /// without selecting input, focus or routing policy.
     pub fn overlays_of(&self, parent: SurfaceId) -> Vec<SurfaceId> {
         self.stack.overlays_of(parent)
     }
