@@ -188,7 +188,6 @@ impl<M: 'static> View<M> {
     /// A subsequent construction publishes a different notifier.
     pub fn on_mount(mut self, callback: impl Fn(ViewNotifier) + 'static) -> Self {
         self.on_mount = Some(Box::new(callback));
-
         self
     }
 
@@ -201,7 +200,6 @@ impl<M: 'static> View<M> {
     /// no model or widget mutation capability.
     pub fn on_error(mut self, observer: impl Fn(&ViewError) + 'static) -> Self {
         self.on_error = Some(Box::new(observer));
-
         self
     }
 
@@ -213,7 +211,6 @@ impl<M: 'static> View<M> {
     /// can project the view. Receipts are consumed once per settlement.
     pub fn on_command_failure(mut self, handler: impl Fn(&mut M, &LocalCommandReport) + 'static) -> Self {
         self.on_command_failure = Some(Box::new(handler));
-
         self
     }
 
@@ -232,7 +229,6 @@ impl<M: 'static> View<M> {
     pub fn mount_under(&mut self, cx: &mut ScreenFrameContext<'_>, parent: &WidgetHandle<Flex>) -> Result<WidgetHandle<Flex>, ViewMountError> {
         check_mount_phase()?;
         let parent = cx.tree.resolve_widget_for_mutation(parent).map_err(ViewMountError::Access)?;
-
         self.install(cx, parent)
     }
 
@@ -244,6 +240,7 @@ impl<M: 'static> View<M> {
         // SPEC-HAL-427 INV-427-MOUNT admits the actual construction parent
         // before any application recipe or initial source runs.
         cx.validate_view_parent(parent)?;
+
         let mut builder = ViewBuilder {
             layout:   Flex::column(),
             children: Vec::new(),
@@ -294,20 +291,30 @@ impl<M: 'static> View<M> {
                         outputs.push(Output::Progress(handle, source));
                     }
                     Declaration::Field(declaration) => {
-                        let (field, source, index) = form
-                            .as_mut()
-                            .expect("only a form recipe can declare fields")
-                            .prepare(declaration, model, &emitter, &mut handlers);
+                        let (field, source, index) =
+                            form.as_mut()
+                                .expect("only a form recipe can declare fields")
+                                .prepare(declaration, model, &emitter, &mut handlers);
                         let handle = scope.mount(widget(field).capture())?;
                         outputs.push(Output::Field(handle, source, index));
                     }
                 }
             }
 
-            Ok::<_, ViewMountError>((root, InstalledView { commands, handlers, outputs, form }, emitter))
+            Ok::<_, ViewMountError>((
+                root,
+                InstalledView {
+                    commands,
+                    handlers,
+                    outputs,
+                    form,
+                },
+                emitter,
+            ))
         })?;
 
         self.mounted = Some(mount);
+
         if let Some(callback) = &self.on_mount {
             callback(ViewNotifier { emitter });
         }
@@ -328,6 +335,7 @@ impl<M: 'static> Screen for View<M> {
 
         let on_error = self.on_error.as_deref();
         let scope = mount.commands.scope();
+
         // SPEC-HAL-427 INV-427-EDIT: an invalid, repeated, suspended or blocked
         // settlement cannot drain values before their original scope is eligible.
         let transferred = if let Some(form) = &mut mount.form {
@@ -339,6 +347,7 @@ impl<M: 'static> Screen for View<M> {
         } else {
             false
         };
+
         let mut projected = false;
         let reduce = |model: &mut M, command| {
             if let ViewCommand::Click(index) = command {
@@ -349,6 +358,7 @@ impl<M: 'static> Screen for View<M> {
             projected = true;
             project_outputs(model, &mount.outputs, mount.form.as_ref(), on_error, cx)
         };
+
         let settled = match self.policy {
             ProjectionPolicy::Readout => mount.commands.settle_readout_with(cx, &mut self.model, reduce, project),
             ProjectionPolicy::Required => mount.commands.settle_with(cx, &mut self.model, reduce, project),
@@ -359,10 +369,10 @@ impl<M: 'static> Screen for View<M> {
             Err(LocalCommandSettleError::Suspended) => return,
             Err(error) => {
                 diagnose(on_error, ViewError::Settlement(error));
-
                 return;
             }
         };
+
         let scope = mount.commands.scope();
         let mut feedback_pending = false;
         if receipt.has_failures_other_than_ineligibility() {
@@ -374,6 +384,7 @@ impl<M: 'static> Screen for View<M> {
                 feedback_pending = true;
             }
         }
+
         // SPEC-HAL-427 INV-427-FORM-PROJECTION covers a value-only transfer once, coalescing new receipt feedback.
         // SPEC-HAL-427 INV-427-ERROR leaves outstanding output for ordinary recovery; an eligible pass can present new receipt feedback.
         // SPEC-HAL-427 INV-427-FORM-RECOVERY forbids retrying a refused pass here.
@@ -586,12 +597,12 @@ fn project_outputs<M>(
 ) -> LocalCommandProjection {
     let Some(tree) = cx.tree.as_deref_mut() else {
         diagnose(on_error, ViewError::TreeUnavailable);
-
         return LocalCommandProjection::Refused;
     };
 
     let mut outcome = LocalCommandProjection::Complete;
     let mut index = 0;
+
     for output in outputs {
         let (kind, result) = match output {
             Output::Label(handle, source) => (ViewOutputKind::Label, tree.set_label_text(handle, source(model))),
@@ -601,6 +612,7 @@ fn project_outputs<M>(
                     outcome = LocalCommandProjection::Refused;
                     form.expect("a field output belongs to its form installation").diagnose(*field_index, cause);
                 }
+
                 // SPEC-HAL-427 §8. Fields use their own indices, so only labels and progress bars advance the shared index.
                 continue;
             }
@@ -612,6 +624,7 @@ fn project_outputs<M>(
             outcome = LocalCommandProjection::Refused;
             diagnose(on_error, ViewError::Output { index, kind, cause });
         }
+
         index += 1;
     }
 

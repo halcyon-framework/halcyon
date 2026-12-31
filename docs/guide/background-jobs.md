@@ -227,7 +227,7 @@ To show an admitted result through a View, keep this order.
 | --- | --- |
 | [`UiWakeHandle::wake`](../../src/core/app.rs#L8428-L8442) returns `Ok(())` | A native loop notification was queued. |
 | [`Model::admit`](../../examples/async_analysis/model.rs#L356-L407) accepts a completion | The application accepted that ticket's result under its own relevance rules. |
-| [`ViewNotifier::refresh`](../../src/core/composition/view.rs#L465-L467) returns `Ok(Queued)` or `Ok(QueuedNotificationUnavailable)` | The original View's bounded intake accepted a refresh. |
+| [`ViewNotifier::refresh`](../../src/core/composition/view.rs#L476-L478) returns `Ok(Queued)` or `Ok(QueuedNotificationUnavailable)` | The original View's bounded intake accepted a refresh. |
 | A checked source write completes | The mounted widget accepted that property value, including equality. |
 
 `QueuedNotificationUnavailable` means notification failed after the refresh

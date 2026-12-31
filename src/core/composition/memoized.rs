@@ -117,6 +117,7 @@ impl<M: 'static, V: 'static> Memoized<M, V> {
                         .as_ref()
                         .and_then(|(previous, value)| (previous == &current_key).then(|| Rc::clone(value)))
                 };
+
                 if let Some(value) = hit {
                     return value;
                 }
@@ -155,7 +156,6 @@ impl<M: 'static, V: 'static> Memoized<M, V> {
         F: Fn(&V) -> T + 'static,
     {
         let read = Rc::clone(&self.read);
-
         move |model| {
             let value = read(model);
             select(&value)

@@ -120,7 +120,6 @@ impl<M> ViewFormBuilder<M> {
         let Some(Declaration::Field(field)) = self.inner.children.last_mut() else {
             unreachable!("a field declaration was just installed");
         };
-
         ViewTextField { field }
     }
 
@@ -191,16 +190,19 @@ impl<M> FormMount<M> {
         let Field { source, edit, submit } = declaration;
         let mut field = TextField::new();
         field.set_text(source(model));
+
         let slot = self.binder.slot::<String>();
         let writer = slot.writer();
         // SPEC-HAL-427 INV-427-EDIT: only the owned value sink crosses this
         // callback; application edit and submit handlers stay with the View.
         field.set_on_change(move |text| writer.set(text.to_owned()));
+
         if let Some(handler) = submit {
             let mut callback = emitter.callback(ViewCommand::Click(handlers.len()));
             field.set_on_submit(move |_| callback());
             handlers.push(handler);
         }
+
         let index = self.inputs.len();
         self.inputs.push(Input { slot, edit });
 
@@ -219,6 +221,7 @@ impl<M> FormMount<M> {
             }
         });
         let transferred = !pending.is_empty();
+
         // End the binding borrow before invoking any application code.
         for (index, value) in pending {
             (self.inputs[index].edit)(model, value);
