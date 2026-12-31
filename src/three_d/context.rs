@@ -878,20 +878,27 @@ impl ResourceKey {
 
 macro_rules! typed_handle {
     ($name:ident, $kind:expr) => {
+        /// Opaque typed resource key qualified by its originating context.
+        ///
+        /// Equality includes exact context identity, kind, slot, and generation.
+        /// Cloning copies this key; it does not create a resource lease.
         #[derive(Clone)]
         pub struct $name {
             key: ResourceKey,
         }
 
         impl $name {
+            /// Returns the registry slot recorded in this context-qualified key.
             pub const fn slot(&self) -> u32 {
                 self.key.slot
             }
 
+            /// Returns the resource generation recorded in this key.
             pub const fn generation(&self) -> u64 {
                 self.key.generation
             }
 
+            /// Returns the resource kind fixed by this handle type.
             pub const fn kind(&self) -> ResourceKind3D {
                 $kind
             }
@@ -923,6 +930,7 @@ typed_handle!(AppearanceHandle, ResourceKind3D::Appearance);
 typed_handle!(TextureHandle, ResourceKind3D::Texture);
 typed_handle!(SamplerHandle, ResourceKind3D::Sampler);
 
+/// Shared reader retaining a geometry generation and its immutable CPU descriptor.
 #[derive(Clone)]
 pub struct GeometryLease {
     handle:     GeometryHandle,
@@ -948,10 +956,12 @@ impl GeometryLease {
         })
     }
 
+    /// Borrows the retained generation's typed geometry key.
     pub const fn handle(&self) -> &GeometryHandle {
         &self.handle
     }
 
+    /// Borrows the immutable geometry source descriptor retained by this lease.
     pub fn descriptor(&self) -> &GeometrySourceDescriptor {
         &self.descriptor
     }
@@ -963,6 +973,7 @@ impl fmt::Debug for GeometryLease {
     }
 }
 
+/// Shared reader retaining a texture generation and its immutable CPU texels.
 #[derive(Clone)]
 pub struct TextureLease {
     handle:     TextureHandle,
@@ -988,10 +999,12 @@ impl TextureLease {
         })
     }
 
+    /// Borrows the retained generation's typed texture key.
     pub const fn handle(&self) -> &TextureHandle {
         &self.handle
     }
 
+    /// Borrows the immutable texture source descriptor retained by this lease.
     pub fn descriptor(&self) -> &Texture3D {
         &self.descriptor
     }
@@ -1003,6 +1016,7 @@ impl fmt::Debug for TextureLease {
     }
 }
 
+/// Shared reader retaining a sampler generation and its immutable sampling policy.
 #[derive(Clone)]
 pub struct SamplerLease {
     handle:     SamplerHandle,
@@ -1028,10 +1042,12 @@ impl SamplerLease {
         })
     }
 
+    /// Borrows the retained generation's typed sampler key.
     pub const fn handle(&self) -> &SamplerHandle {
         &self.handle
     }
 
+    /// Returns the retained sampler description by value.
     pub const fn descriptor(&self) -> Sampler3D {
         self.descriptor
     }
@@ -1050,6 +1066,9 @@ struct AppearanceResource {
     sampler:    Option<SamplerLease>,
 }
 
+/// Shared reader retaining an appearance generation, source, and associated resource leases.
+///
+/// Retained CPU source is distinct from executable shader admission and front publication.
 #[derive(Clone)]
 pub struct AppearanceLease {
     handle:     AppearanceHandle,
@@ -1079,18 +1098,22 @@ impl AppearanceLease {
         })
     }
 
+    /// Borrows the retained generation's typed appearance key.
     pub const fn handle(&self) -> &AppearanceHandle {
         &self.handle
     }
 
+    /// Borrows the immutable appearance source descriptor retained by this lease.
     pub fn descriptor(&self) -> &AppearanceSourceDescriptor {
         &self.descriptor
     }
 
+    /// Borrows the retained texture lease when present.
     pub const fn texture(&self) -> Option<&TextureLease> {
         self.texture.as_ref()
     }
 
+    /// Borrows the retained sampler lease when present.
     pub const fn sampler(&self) -> Option<&SamplerLease> {
         self.sampler.as_ref()
     }
