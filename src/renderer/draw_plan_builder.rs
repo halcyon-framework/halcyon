@@ -270,18 +270,24 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
 
             if let Some(scene) = scene {
                 let scale_factor = scale_factor_for_surface(surface_id);
-                // Process this surface's scene
+
+                // Flatten this surface, resolving target-bound occurrences when supplied.
                 self.batcher.begin_frame(scene_key);
+
                 if let Some(recorder) = recorder.as_deref_mut() {
                     self.batcher
                         .flatten_scene_for_surface(&scene.root, mesh_cache, scale_factor, current_frame, surface_id, recorder);
                 } else {
                     self.batcher.flatten_scene(&scene.root, mesh_cache, scale_factor, current_frame);
                 }
+
+                // Admit Bloom against the complete composed surface.
                 let bloom = self
                     .batcher
                     .bloom_admission(surface_id, scale_factor)
                     .map_err(|(node_key, reason)| DrawPlanBuildError::Bloom { surface_id, node_key, reason })?;
+
+                // Refuse unsupported Local Ambient Glow clipping before recording this surface.
                 if let Some(refusal) = self.batcher.local_ambient_glow_refusal() {
                     return Err(DrawPlanBuildError::UnsupportedLocalAmbientGlowClip {
                         surface_id,
@@ -289,8 +295,11 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         rounded_clip_depth: refusal.rounded_clip_depth,
                     });
                 }
+
+                // Preserve the analytic refusal and its original source context.
                 if let Some(refusal) = self.batcher.analytic_surface_refusal() {
                     use crate::renderer::batcher::AnalyticSurfaceRefusal;
+
                     return Err(match refusal {
                         AnalyticSurfaceRefusal::UnsupportedClip { node_key, depth } => DrawPlanBuildError::UnsupportedAnalyticSurfaceClip {
                             surface_id,
@@ -305,7 +314,10 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         AnalyticSurfaceRefusal::InvalidTarget { node_key } => DrawPlanBuildError::InvalidAnalyticSurfaceTarget { surface_id, node_key },
                     });
                 }
+
+                // The analytic occurrence limit covers all surfaces processed so far.
                 analytic_count += self.batcher.analytic_surface_count();
+
                 if analytic_count > 512 {
                     return Err(DrawPlanBuildError::AnalyticSurfaceCapacityExceeded {
                         surface_id,
@@ -313,10 +325,13 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         requested: analytic_count,
                     });
                 }
+
+                // Admit Frosted Glass and bound its accumulated full-plan occurrences.
                 frost_count += self
                     .batcher
                     .frosted_glass_admission()
                     .map_err(|(node_key, reason)| DrawPlanBuildError::FrostedGlass { surface_id, node_key, reason })?;
+
                 if frost_count > 16 {
                     return Err(DrawPlanBuildError::FrostedGlass {
                         surface_id,
@@ -327,8 +342,9 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         },
                     });
                 }
-                let frame_batches = self.batcher.build_batches();
 
+                // Snapshot the admitted batches and CPU primitives for this surface together.
+                let frame_batches = self.batcher.build_batches();
                 let primitives = self.batcher.primitives().to_vec();
 
                 surface_data.insert(

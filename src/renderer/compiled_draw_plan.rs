@@ -53,6 +53,7 @@ impl SurfaceDrawCommand {
     pub(crate) fn in_main_underlay(&self) -> bool {
         self.order().in_main_underlay()
     }
+
     pub(crate) const fn z_index(&self) -> u32 {
         match self {
             Self::Batch { z_index, .. } | Self::FrostedGlass { z_index, .. } | Self::Path { z_index, .. } | Self::Text { z_index, .. } => *z_index,
@@ -86,22 +87,30 @@ impl SurfaceDrawRanges {
     pub(crate) fn compile(commands: &[SurfaceDrawCommand]) -> Self {
         let main_end = commands.partition_point(SurfaceDrawCommand::in_main_underlay);
         assert!(commands[main_end..].iter().all(|c| !c.in_main_underlay()), "INV-359-MODAL-COMPILED-PREFIX");
+
+        // Keep the main underlay prefix separate from the ordered continuation ranges.
         let mut continuation = Vec::new();
         let mut start = main_end;
+
         while start < commands.len() {
             let first = &commands[start];
             let class = (first.order().modal_band(), first.z_index() >= crate::core::paint::LAYER_OVERLAY);
             let mut end = start + 1;
+
             while end < commands.len() {
                 let c = &commands[end];
+
                 if (c.order().modal_band(), c.z_index() >= crate::core::paint::LAYER_OVERLAY) != class {
                     break;
                 }
+
                 end += 1;
             }
+
             continuation.push(start..end);
             start = end;
         }
+
         Self {
             main: 0..main_end,
             continuation,
@@ -110,6 +119,7 @@ impl SurfaceDrawRanges {
 
     pub(crate) fn for_scope(&self, scope: crate::renderer::render_graph::executor::PassDrawScope) -> impl Iterator<Item = &std::ops::Range<usize>> {
         use crate::renderer::render_graph::executor::PassDrawScope;
+
         std::iter::once(&self.main)
             .filter(move |_| scope == PassDrawScope::MainUnderlay)
             .chain(self.continuation.iter().filter(move |_| scope == PassDrawScope::Overlay))
@@ -212,31 +222,42 @@ impl<P: Contract> CompiledDrawPlan<P> {
 /// the buffers and atlas residency for its current preparation.
 #[derive(Debug, Clone)]
 pub struct SurfaceCompiledData {
-    pub(crate) text_realization:                crate::renderer::text_realization::SurfaceTextRealization,
+    pub(crate) text_realization: crate::renderer::text_realization::SurfaceTextRealization,
+
     /// Frame batches for this surface only.
-    pub(crate) frame_batches:                   FrameBatches,
+    pub(crate) frame_batches: FrameBatches,
+
     /// Text quads for this surface only.
-    pub(crate) text_quads:                      Vec<TextQuad>,
+    pub(crate) text_quads: Vec<TextQuad>,
+
     /// Offset, in text quads, into the frame-global text GPU buffers.
-    pub(crate) text_quad_offset:                u32,
+    pub(crate) text_quad_offset: u32,
+
     /// Offset, in path draws, into the frame-global path renderer batch.
-    pub(crate) path_draw_offset:                usize,
+    pub(crate) path_draw_offset: usize,
+
     /// SPEC-HAL-359: Immutable cross-pipeline execution order for this surface.
-    pub(crate) draw_commands:                   Vec<SurfaceDrawCommand>,
-    pub(crate) draw_ranges:                     SurfaceDrawRanges,
+    pub(crate) draw_commands: Vec<SurfaceDrawCommand>,
+    pub(crate) draw_ranges:   SurfaceDrawRanges,
+
     /// Clear color for this surface.
-    pub(crate) clear_color:                     wgpu::Color,
+    pub(crate) clear_color: wgpu::Color,
+
     /// Rounded clip offsets for this surface.
-    pub(crate) rounded_clip_offsets:            HashMap<u64, u32>,
+    pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
+
     /// SPEC-R-013-v2: Shadow params dynamic uniform offsets, keyed by ShadowParamsData batch_hash
-    pub(crate) shadow_params_offsets:           HashMap<u64, u32>,
+    pub(crate) shadow_params_offsets: HashMap<u64, u32>,
+
     /// SPEC-R-012-v2: Gradient params dynamic uniform offsets
     pub(crate) gradient_params_offsets:         HashMap<u64, u32>,
     pub(crate) analytic_surface_params_offsets: HashMap<u64, u32>,
+
     /// SPEC-HAL-272: ColorPicker SV params dynamic uniform offsets
-    pub(crate) color_picker_sv_params_offsets:  HashMap<u64, u32>,
+    pub(crate) color_picker_sv_params_offsets: HashMap<u64, u32>,
+
     /// SPEC-HAL-278: RadialGauge params dynamic uniform offsets
-    pub(crate) radial_gauge_params_offsets:     HashMap<u64, u32>,
+    pub(crate) radial_gauge_params_offsets: HashMap<u64, u32>,
 }
 
 impl SurfaceCompiledData {
@@ -300,10 +321,11 @@ impl SurfaceCompiledData {
 /// }
 /// ```
 pub struct MultiTargetDrawPlan {
-    pub(crate) frosted_surfaces:   HashMap<SurfaceId, crate::renderer::frosted_glass::FrostedSurfacePlan>,
-    pub(crate) presence:           HashMap<SurfaceId, Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>>,
-    pub(crate) preparation:        std::sync::Arc<()>,
-    pub(crate) preparation_epoch:  crate::renderer::FrameEpoch,
+    pub(crate) frosted_surfaces:  HashMap<SurfaceId, crate::renderer::frosted_glass::FrostedSurfacePlan>,
+    pub(crate) presence:          HashMap<SurfaceId, Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>>,
+    pub(crate) preparation:       std::sync::Arc<()>,
+    pub(crate) preparation_epoch: crate::renderer::FrameEpoch,
+
     // ========================================================================
     // Target Descriptors (one per base surface)
     // ========================================================================
@@ -327,8 +349,9 @@ pub struct MultiTargetDrawPlan {
 
     /// RenderGraph topology built from the DrawPlan during compile.
     pub(crate) render_graph_topology: RenderGraphTopology,
+
     /// Output attachment handle used by the RenderGraph passes.
-    pub(crate) render_graph_output:   AttachmentHandle,
+    pub(crate) render_graph_output: AttachmentHandle,
 
     /// Phase marker.
     pub(crate) _phase: Contracted<MultiSurfaceContract>,
@@ -448,6 +471,7 @@ impl MultiTargetRenderOutput {
             surface_output,
         }
     }
+
     pub(crate) fn into_submission_parts(self) -> (crate::renderer::frosted_glass::EncodedTargetCommands, wgpu::SurfaceTexture) {
         (self.commands, self.surface_output)
     }
