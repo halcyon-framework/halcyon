@@ -558,36 +558,28 @@ pub struct ProjectedSurfaceView {
     pub focused_surface: Option<SurfaceId>,
 }
 
-/// Immutable snapshot of the surface stack.
+/// Owned base-surface descriptors in compositor z-order.
 ///
-/// This is the primary interface for downstream consumers
-/// (DrawPlanBuilder, EventFlow router).
+/// Descriptors capture surface values when the snapshot is built, including
+/// hidden base surfaces. [`Self::visible`] filters that captured visibility.
+/// Both contract forms exclude overlay surfaces under SPEC-HAL-081C.
 ///
-/// # Contract Parameterization
+/// # Contracts
 ///
-/// The `P` type parameter encodes the compositor contract at the type level:
-/// - `SurfaceStackSnapshot<BaseContract>`: Single-surface constraint enforced
+/// [`Compositor::snapshot`](super::Compositor::snapshot) creates the
+/// [`BaseContract`] form and enforces the single-base limit.
+/// [`Compositor::snapshot_multi`](super::Compositor::snapshot_multi) creates
+/// the [`MultiSurfaceContract`] form for multiple base surfaces.
 ///
-/// Multi-surface composition would require a different contract marker type.
-/// This prevents unsupported multi-surface code from compiling without explicit
-/// introduction of new contract marker types.
-///
-/// # Surface Role (SPEC-HAL-081B)
-///
-/// Under `BaseContract`, all surfaces are `SurfaceDescriptor<BaseSurfaceTag>`.
-/// Overlay surfaces (`OverlaySurfaceTag`) require `MultiSurfaceContract`.
-///
-/// # INV-COMP-P03 Compliance
-///
-/// The snapshot provides "ordered, inspectable SurfaceStack descriptors"
-/// that upstream systems consume without compositor involvement in
-/// the actual routing or rendering execution.
+/// This is compositor-native renderer input under INV-COMP-P03. Upstream
+/// consumers inspect the descriptors; the compositor performs no routing.
 #[derive(Debug, Clone)]
 pub struct SurfaceStackSnapshot<P: Contract = BaseContract> {
-    /// Base surfaces (always present under any contract).
+    /// Captured base descriptors in ascending compositor z-order.
     surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
-    /// Phase marker for compile-time enforcement.
-    _phase:   Contracted<P>,
+
+    /// Contract marker carried by this snapshot's type.
+    _phase: Contracted<P>,
 }
 
 impl<P: Contract> SurfaceStackSnapshot<P> {
@@ -613,12 +605,12 @@ impl<P: Contract> SurfaceStackSnapshot<P> {
         self.surfaces.is_empty()
     }
 
-    /// Get visible base surfaces only.
+    /// Filters captured base descriptors using [`SurfaceDescriptor::is_visible`].
     pub fn visible(&self) -> impl Iterator<Item = &SurfaceDescriptor<BaseSurfaceTag>> {
         self.surfaces.iter().filter(|s| s.is_visible())
     }
 
-    /// Get a base surface by ID.
+    /// Finds a base descriptor by ID in this captured snapshot.
     pub fn get(&self, id: SurfaceId) -> Option<&SurfaceDescriptor<BaseSurfaceTag>> {
         self.surfaces.iter().find(|s| s.id == id)
     }
@@ -628,7 +620,7 @@ impl<P: Contract> SurfaceStackSnapshot<P> {
         &self.surfaces
     }
 
-    /// Get the phase name for debugging.
+    /// Returns the snapshot's contract marker name.
     pub fn phase_name(&self) -> &'static str {
         P::NAME
     }

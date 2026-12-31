@@ -396,35 +396,27 @@ impl Compositor {
         self.stack.apply_frame_projection(projection)
     }
 
-    /// Get a snapshot of the surface stack for rendering (BaseContract).
+    /// Captures base descriptors under [`BaseContract`] in ascending z-order.
     ///
-    /// Returns an immutable, ordered list of surface descriptors
-    /// suitable for consumption by DrawPlanBuilder.
+    /// Copies current surface values, retaining hidden bases and excluding
+    /// overlays. Upstream consumers inspect these descriptors; the compositor
+    /// performs no input routing or rendering execution.
+    /// Use [`Self::snapshot_multi`] for multiple base surfaces.
     ///
-    /// # INV-COMP-P03 Compliance
+    /// # Panics
     ///
-    /// This is the primary interface for downstream consumers
-    /// (EventFlow, RenderGraph). The compositor exposes descriptors
-    /// but does not execute routing or rendering.
-    ///
-    /// # Contract Enforcement (SPEC-HAL-081A)
-    ///
-    /// Enforces single base surface constraint. Panics in debug builds
-    /// if more than one base surface exists.
-    /// For multi-window/multi-surface, use `snapshot_multi()`.
+    /// Panics in both debug and release builds when more than one base surface
+    /// exists, as required by SPEC-HAL-081A.
     pub fn snapshot(&self) -> SurfaceStackSnapshot {
         self.stack.snapshot()
     }
 
-    /// Get a snapshot of the surface stack for multi-surface rendering (SPEC-HAL-081B).
+    /// Captures base descriptors under [`MultiSurfaceContract`] in ascending z-order.
     ///
-    /// Returns `SurfaceStackSnapshot<MultiSurfaceContract>`, which permits
-    /// multiple base surfaces. Overlay surfaces are still filtered out.
-    ///
-    /// # INV-COMP-P03 Compliance
-    ///
-    /// Same as `snapshot()` - compositor exposes descriptors without
-    /// executing routing or rendering.
+    /// Permits multiple base surfaces and copies their current values, including
+    /// hidden bases. Overlay surfaces remain excluded under SPEC-HAL-081C.
+    /// As with [`Self::snapshot`], the compositor exposes descriptors without
+    /// executing input routing or rendering.
     pub fn snapshot_multi(&self) -> SurfaceStackSnapshot<MultiSurfaceContract> {
         self.stack.snapshot_multi()
     }
