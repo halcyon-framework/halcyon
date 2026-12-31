@@ -199,7 +199,7 @@ The files and IDs are example choices (authority **none**, implementation
 | --- | --- | --- |
 | Provider order and windows | [HAL-353 sections 2–3 and 7](../specs/SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md), binding | Implemented [window types](../../src/widgets/tabular_view/data_adapter.rs#L357-L380) and TODO provider above |
 | Standard list assembly | [HAL-408 section 13](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md), binding | Implemented [`list_view` assembly](../../src/core/composition.rs#L2345-L2371) |
-| Broader data and tree contracts | [HAL-188](../specs/SPEC-HAL-188-Data-Source-and-Mutation-Contracts.md) and [HAL-262](../specs/SPEC-HAL-262-TreeView-Widget-Surface-Semantics-and-Parity-Law.md), draft-intent | Implemented [provider operations](../../src/widgets/tabular_view/data_adapter.rs#L572) and [tree setup](../../src/widgets/tree_view/tree_view.rs#L389-L446) used here |
+| Broader data and tree contracts | [HAL-188](../specs/SPEC-HAL-188-Data-Source-and-Mutation-Contracts.md) and [HAL-262](../specs/SPEC-HAL-262-TreeView-Widget-Surface-Semantics-and-Parity-Law.md), draft-intent | Implemented [provider operations](../../src/widgets/tabular_view/data_adapter.rs#L572) and [tree setup](https://github.com/halcyon-framework/halcyon/blob/29388647dd6dc9e5bbea177c94b09425194b16c4/src/widgets/tree_view/tree_view.rs#L389-L446) used here |
 
 Continue with [an editor that survives switching documents](document-workspace.md)
 or [results that arrive out of order](background-jobs.md).
