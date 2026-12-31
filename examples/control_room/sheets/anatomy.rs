@@ -470,32 +470,71 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     retained.add(rect(263.0, 71.0, 220.0, 164.0), Fit::Fill, list);
     retained.finish();
     column.finish();
-    let mut tooltip = pane.rigid(rect(503.0, 42.0, 305.0, 143.0), Surface::Well);
-    tooltip.frame();
-    for (index, text) in ["PIC-2041", "Discharge header pressure"].iter().enumerate() {
-        if index == 0 {
-            ui::label(&mut tooltip, rect(10.0, 7.0, 285.0, 24.0), *text);
-        } else {
-            ui::muted(&mut tooltip, rect(10.0, 7.0 + index as f32 * 25.0, 285.0, 24.0), *text);
-        }
-    }
-
-    for (index, (label, value)) in [("Range", "0–16 bar"), ("High limit", "12.50 bar"), ("Updated", "12:54:08")]
-        .into_iter()
-        .enumerate()
-    {
-        let y = 57.0 + index as f32 * 25.0;
-        ui::muted(&mut tooltip, rect(10.0, y, 125.0, 24.0), label);
-        ui::trailing_label(&mut tooltip, rect(140.0, y, 155.0, 24.0), Label::new(value));
-    }
-
-    tooltip.finish();
-    ui::icon_button(&mut pane, rect(503.0, 190.0, 26.0, 26.0), halcyon::core::icon::IconId::PAUSE, "Pause live update", actions, Command::Pause);
-    let mut tooltip = pane.rigid(rect(503.0, 220.0, 190.0, 27.0), Surface::Well);
-    tooltip.frame();
-    ui::muted(&mut tooltip, rect(8.0, 0.0, 174.0, 27.0), "Pause live update");
-    tooltip.finish();
-    let choice = ui::muted(&mut pane, rect(699.0, 220.0, 109.0, 27.0), "");
+    use halcyon::{
+        core::{
+            composition::{flex, mount, underlay, widget},
+            layout::{Alignment, EdgeInsets, FlexParams, Justification},
+        },
+        widgets::{divider::Divider, flex::Flex, label::LabelColorRole, readout::ValueReadout, tooltip_surface::InlineHint},
+    };
+    let parent = pane.reserve(rect(503.0, 42.0, 305.0, 143.0), Fit::Rigid);
+    let [range, high, updated] = [("Range", "0–16", "bar"), ("High limit", "12.50", "bar"), ("Updated", "12:54:08", "")]
+        .map(|(key, value, unit)| ValueReadout::new(value, unit).expect("hint reading").with_row_caption(key).expect("hint key"));
+    mount(
+        pane.tree,
+        parent,
+        underlay(
+            widget(InlineHint::surface()),
+            flex(
+                Flex::column().with_align_items(Alignment::Stretch).with_padding(EdgeInsets {
+                    left:   10.0,
+                    right:  10.0,
+                    top:    7.0,
+                    bottom: 10.0,
+                }),
+                (
+                    flex(Flex::row().with_align_items(Alignment::Center), (widget(Label::new("PIC-2041")),)).with_flex(FlexParams::fixed(24.0)),
+                    flex(
+                        Flex::row().with_align_items(Alignment::Center),
+                        (widget(
+                            Label::new("Discharge header pressure")
+                                .with_size(12.0)
+                                .with_color_role(LabelColorRole::Secondary),
+                        ),),
+                    )
+                    .with_flex(FlexParams::fixed(25.0)),
+                    widget(Divider::horizontal()),
+                    widget(range).with_flex(FlexParams::fixed(25.0)),
+                    widget(high).with_flex(FlexParams::fixed(25.0)),
+                    widget(updated).with_flex(FlexParams::fixed(25.0)),
+                ),
+            ),
+        ),
+    )
+    .expect("ordinary retained information hint");
+    const PAUSE_CAPTION: &str = "Pause live update";
+    let parent = pane.reserve(rect(503.0, 190.0, 305.0, 57.0), Fit::Rigid);
+    let (line, (choice,)) = mount(
+        pane.tree,
+        parent,
+        flex(
+            Flex::column().with_spacing(4.0).with_align_items(Alignment::Stretch),
+            (
+                widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center))
+                    .with_flex(FlexParams::fixed(26.0))
+                    .capture(),
+                flex(
+                    Flex::row().with_justify_content(Justification::End).with_align_items(Alignment::Center),
+                    (widget(Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary)).capture(),),
+                )
+                .with_flex(FlexParams::fixed(27.0)),
+            ),
+        ),
+    )
+    .expect("live pause and passive hint");
+    let line = pane.tree.resolve_widget(&line).expect("pause row");
+    ui::icon_button_in(pane.tree, line, halcyon::core::icon::IconId::PAUSE, PAUSE_CAPTION, actions, Command::Pause);
+    mount(pane.tree, line, widget(InlineHint::new(PAUSE_CAPTION)).with_flex(FlexParams::new(0.0, 0.0, 0.0))).expect("visible pause hint");
     ui.dynamic(choice, move |model| {
         format!(
             "{}{}",

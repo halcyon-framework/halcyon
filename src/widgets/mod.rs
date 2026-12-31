@@ -158,7 +158,7 @@ pub use tab_switcher::TabSwitcher;
 pub use breadcrumbs::{Breadcrumbs, CrumbId};
 
 // SPEC-HAL-226: TooltipSurface (Overlay-Only, Non-Action)
-pub use tooltip_surface::TooltipSurface;
+pub use tooltip_surface::{InlineHint, TooltipSurface};
 // SPEC-HAL-226A: Layout-transparent consumer tooltip binding.
 pub use tooltip_host::TooltipHost;
 

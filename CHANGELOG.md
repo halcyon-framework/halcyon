@@ -12,6 +12,13 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.321.0-beta] - 2026-12-31
+
+- Add named stock Flex surfaces with one optional seam and complete-run omission for passive explanatory Labels.
+- Add sealed underlay and inline_frame compositions sharing the ordinary frame chrome, with separately mounted working content and actions.
+- Add retained InlineHint presentation and share bound text measurement with managed tooltips.
+- Compose Control Room workspace, pane and equipment headings, inline confirmations, hints and measurement examples from ordinary mounted controls.
+
 ## [0.320.0-beta] - 2026-12-31
 
 - Add measured leading FormRow captions and a guarded composition recipe retaining the body's typed controls.

@@ -2,15 +2,8 @@
 
 use super::{super::super::model::PointId, Actions, Command, DialogKind, Fields, Fit, GridBuilder, Group, Shared, Surface, Ui, rect, ui};
 use halcyon::{
-    core::{
-        composition::{mount as install, widget},
-        layout::{Constraints, LayoutResult},
-        math::{RectF, Size},
-        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::NodeId,
-    },
+    core::composition::{mount as install, widget},
     engines::cell_source::Severity,
-    utils::id::WidgetInternalId,
     widgets::{
         button::Button,
         label::{Label, LabelColorRole},
@@ -19,83 +12,6 @@ use halcyon::{
     },
 };
 use std::{cell::Cell, rc::Rc};
-
-/// Only free label space and gaps absorb width; every run is measured in its
-/// actual role before the state and command widths are assigned.
-struct AssetHeading {
-    id:      WidgetInternalId,
-    running: Rc<Cell<bool>>,
-    size:    Size,
-}
-
-impl WidgetDowncast for AssetHeading {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for AssetHeading {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-    fn hit_testable(&self) -> bool {
-        false
-    }
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        assert_eq!(children.len(), 6);
-        let size = constraints.constrain(Size::new(constraints.max_width, 44.0));
-        if size.width <= 0.0 || size.height <= 0.0 {
-            for &child in children {
-                cx.layout_child(child, Constraints::tight(Size::zero()));
-                cx.set_child_rect(child, RectF::zero());
-            }
-            self.size = Size::zero();
-            return LayoutResult::fit(self.size);
-        }
-
-        let state = if self.running.get() { 2 } else { 3 };
-        let order = [0, 1, state, 4, 5];
-        let natural: Vec<_> = order
-            .iter()
-            .map(|&index| cx.layout_child(children[index], Constraints::new(0.0, f32::INFINITY, 0.0, 26.0)))
-            .collect();
-        let width: f32 = natural.iter().map(|size| size.width).sum();
-        let gap = ((size.width - width) / 4.0).clamp(2.0, 8.0);
-        let split = width + gap * 4.0 > size.width;
-        for (start, end, top, height) in if split {
-            vec![(0, 3, 0.0, 18.0), (3, 5, 18.0, 26.0)]
-        } else {
-            vec![(0, 5, (size.height - 26.0) * 0.5, 26.0)]
-        } {
-            let used: f32 = natural[start..end].iter().map(|size| size.width).sum();
-            let gap = ((size.width - used) / (end - start - 1) as f32).clamp(0.0, 8.0);
-            let extra = (size.width - used - gap * (end - start - 1) as f32).max(0.0);
-            let mut x = if start == 3 { extra } else { 0.0 };
-            for index in start..end {
-                let width = natural[index].width + if index == 1 { extra } else { 0.0 };
-                let measured = cx.layout_child(children[order[index]], Constraints::new(width, width, 0.0, height));
-                cx.set_child_rect(children[order[index]], rect(x, top + (height - measured.height) * 0.5, width, measured.height));
-                x += width + gap;
-            }
-        }
-
-        let hidden = children[if self.running.get() { 3 } else { 2 }];
-        cx.layout_child(hidden, Constraints::tight(Size::zero()));
-        cx.set_child_rect(hidden, RectF::zero());
-        self.size = size;
-        LayoutResult::fit(size)
-    }
-    fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
-    fn clip_bounds(&self) -> Option<RectF> {
-        Some(rect(0.0, 0.0, self.size.width, self.size.height))
-    }
-    fn debug_type_name(&self) -> &'static str {
-        "ControlRoomAssetHeading"
-    }
-}
 
 pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     ui::header(grid, 0.0, 888.0, "Master–detail", "");
@@ -110,64 +26,87 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     master.finish();
 
     let mut detail = super::super::pane(grid, rect(249.0, 30.0, 639.0, 522.0), Surface::Pane);
-    let running = Rc::new(Cell::new(true));
-    let heading = detail.add(
-        rect(12.0, 0.0, 615.0, 44.0),
-        Fit::FixedHeight,
-        AssetHeading {
-            id:      WidgetInternalId::new(),
-            running: running.clone(),
-            size:    Size::zero(),
+    use halcyon::{
+        core::{
+            composition::flex,
+            layout::{Alignment, EdgeInsets, FlexParams, Justification},
         },
-    );
-    let parent = detail.tree.resolve_widget(&heading).expect("selected asset heading");
-    let tag = install(detail.tree, parent, widget(Label::new("")).capture()).expect("asset tag");
+        widgets::flex::Flex,
+    };
+    let parent = detail.reserve(rect(12.0, 0.0, 615.0, 44.0), Fit::FixedHeight);
+    let ((tag, description, state), (trend, stop)) = install(
+        detail.tree,
+        parent,
+        flex(
+            Flex::row()
+                .with_wrap()
+                .with_spacing(0.0)
+                .with_align_items(Alignment::Center)
+                .with_justify_content(Justification::End),
+            (
+                flex(
+                    Flex::row().with_spacing(8.0).with_align_items(Alignment::Center).with_padding(EdgeInsets {
+                        left:   0.0,
+                        right:  8.0,
+                        top:    0.0,
+                        bottom: 0.0,
+                    }),
+                    (
+                        widget(Label::new("")).with_flex(FlexParams::new(0.0, 0.0, 0.0)).capture(),
+                        widget(Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary))
+                            .with_flex(FlexParams::new(1.0, 1.0, 0.0))
+                            .capture(),
+                        widget(StatusBadge::new("RUNNING").with_severity(Severity::Success))
+                            .with_flex(FlexParams::new(0.0, 0.0, 0.0))
+                            .capture(),
+                    ),
+                )
+                .with_flex(FlexParams::new(1.0, 1.0, 0.0)),
+                flex(
+                    Flex::row().with_spacing(8.0).with_align_items(Alignment::Center),
+                    (
+                        widget(Button::with_text("Open trend").on_click(super::super::super::commands::click(actions, Command::ShowTrends)))
+                            .with_flex(FlexParams::new(0.0, 0.0, 0.0))
+                            .capture(),
+                        widget(
+                            Button::with_text("Stop")
+                                .with_tone(halcyon::core::appearance::ButtonTone::Destructive)
+                                .on_click(super::super::super::commands::click(actions, Command::Dialog(DialogKind::Stop))),
+                        )
+                        .with_flex(FlexParams::new(0.0, 0.0, 0.0))
+                        .capture(),
+                    ),
+                )
+                .with_flex(FlexParams::new(0.0, 0.0, 0.0)),
+            ),
+        ),
+    )
+    .expect("ordinary selected equipment heading");
     ui.dynamic(tag, |model| model.assets[model.selected_asset].tag.into());
-    let description =
-        install(detail.tree, parent, widget(Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary)).capture()).expect("asset description");
     ui.dynamic(description, |model| {
         let asset = &model.assets[model.selected_asset];
         format!("{} · {}", asset.title, asset.train)
     });
-    install(detail.tree, parent, widget(StatusBadge::new("RUNNING").with_severity(Severity::Success))).expect("asset state");
-    install(detail.tree, parent, widget(Label::new("STOPPED").with_size(12.0).with_color_role(LabelColorRole::Secondary))).expect("stopped state");
-    let trend = install(
-        detail.tree,
-        parent,
-        widget(Button::with_text("Open trend").on_click(super::super::super::commands::click(actions, Command::ShowTrends))).capture(),
-    )
-    .expect("asset trend command");
-    let stop = install(
-        detail.tree,
-        parent,
-        widget(Button::with_text("Stop").on_click(super::super::super::commands::click(actions, Command::Dialog(DialogKind::Stop)))).capture(),
-    )
-    .expect("asset stop command");
-    detail
-        .tree
-        .update_widget(&stop, |button, effects| {
-            button.set_tone(halcyon::core::appearance::ButtonTone::Destructive);
-            effects.invalidate_paint();
-        })
-        .expect("explicit stop tone");
     ui.projections.push(Box::new(move |tree, model| {
-        let live = model.assets[model.selected_asset].running;
-        if running.replace(live) != live {
-            tree.update_widget(&heading, |_, effects| effects.invalidate_layout())
-                .expect("asset running tag");
-        }
-        for (handle, enabled) in [(&stop, live), (&trend, true)] {
-            tree.request_widget_enabled_handle(handle, enabled).expect("asset command availability");
-        }
+        let running = model.assets[model.selected_asset].running;
+        tree.update_widget(&state, |badge, effects| {
+            let text = if running { "RUNNING" } else { "STOPPED" };
+            if badge.text() != text {
+                badge.set_text(text);
+                badge.set_severity(if running { Severity::Success } else { Severity::Neutral });
+                effects.invalidate_layout();
+                effects.invalidate_paint();
+            }
+        })
+        .expect("selected equipment state");
+        tree.request_widget_enabled_handle(&stop, running).expect("asset stop availability");
+        tree.request_widget_enabled_handle(&trend, true).expect("asset trend availability");
     }));
 
-    use halcyon::{
-        core::layout::FlexParams,
-        widgets::{
-            flex::MessageBandStyle,
-            readout::{Priority, PriorityBadge, ValueReadout},
-            retained_slot::RetainedSlot,
-        },
+    use halcyon::widgets::{
+        flex::MessageBandStyle,
+        readout::{Priority, PriorityBadge, ValueReadout},
+        retained_slot::RetainedSlot,
     };
     let alarm_visible = Rc::new(Cell::new(shared.lock().expect("initial alarm").asset_alarm().is_some()));
     let read = alarm_visible.clone();

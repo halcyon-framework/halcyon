@@ -32,10 +32,50 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
 
 fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     let mut trend = pane(grid, rect(888.0, 0.0, 652.0, 552.0), Surface::Well);
-    ui::header_with_title_width(&mut trend, 0.0, 652.0, "Live telemetry", "", 300.0);
-    for (index, (caption, window)) in [("5m", 300.0), ("30m", 1800.0), ("2h", 7200.0)].iter().enumerate() {
-        let button = ui::button(&mut trend, rect(473.0 + index as f32 * 55.0, 2.0, 50.0, 26.0), caption, actions, Command::Window(*window));
-        let window = *window;
+    use halcyon::{
+        core::{
+            composition::{flex, mount, widget},
+            layout::Alignment,
+        },
+        engines::cell_source::Severity,
+        widgets::{flex::Flex, readout::StatusMarker, tooltip_host::TooltipHost},
+    };
+    let interval = |caption: &str, window| Button::with_text(caption).on_click(click(actions, Command::Window(window)));
+    let (_, ((state, tip), five, thirty, two)) = ui::header_with_controls(
+        &mut trend,
+        0.0,
+        652.0,
+        "Live telemetry",
+        "",
+        (
+            flex(
+                Flex::row().with_spacing(6.0).with_align_items(Alignment::Center),
+                (
+                    widget(StatusMarker::new(Severity::Success)).with_flex(FlexParams::fixed(8.0)).capture(),
+                    widget(TooltipHost::new("Pause / resume live telemetry"))
+                        .with_flex(FlexParams::fixed(76.0))
+                        .capture(),
+                ),
+            )
+            .with_flex(FlexParams::fixed(90.0)),
+            widget(interval("5m", 300.0)).with_flex(FlexParams::fixed(50.0)).capture(),
+            widget(interval("30m", 1800.0)).with_flex(FlexParams::fixed(50.0)).capture(),
+            widget(interval("2h", 7200.0)).with_flex(FlexParams::fixed(50.0)).capture(),
+        ),
+    );
+    let tip = trend.tree.resolve_widget(&tip).expect("telemetry toggle tooltip");
+    let pause = mount(
+        trend.tree,
+        tip,
+        widget(
+            Button::with_text("Live")
+                .with_toolbar_chrome(halcyon::core::appearance::ToolbarButtonTone::Neutral)
+                .on_click(click(actions, Command::Pause)),
+        )
+        .capture(),
+    )
+    .expect("ordinary live toggle");
+    for (button, window) in [(five, 300.0), (thirty, 1800.0), (two, 7200.0)] {
         ui.projections.push(Box::new(move |tree, model| {
             tree.update_widget(&button, |button, effects| {
                 if button.set_toolbar_chrome(
@@ -51,22 +91,6 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             .expect("selected telemetry interval");
         }));
     }
-
-    let tip = trend.add(rect(372.0, 2.0, 90.0, 26.0), Fit::Fill, halcyon::widgets::tooltip_host::TooltipHost::new("Pause / resume live telemetry"));
-    let tip = trend.tree.resolve_widget(&tip).expect("telemetry toggle tooltip");
-    let pause = halcyon::core::composition::mount(
-        trend.tree,
-        tip,
-        halcyon::core::composition::widget(
-            Button::with_text("Live")
-                .with_toolbar_chrome(halcyon::core::appearance::ToolbarButtonTone::Neutral)
-                .on_click(click(actions, Command::Pause)),
-        )
-        .capture(),
-    )
-    .expect("ordinary live toggle");
-    let state =
-        trend.add(rect(378.0, 10.0, 10.0, 10.0), Fit::Fill, halcyon::widgets::readout::StatusMarker::new(halcyon::engines::cell_source::Severity::Success));
     ui.projections.push(Box::new(move |tree, model| {
         tree.update_widget(&pause, |button, effects| {
             let text = if model.telemetry.paused { "Paused" } else { "Live" };
@@ -77,12 +101,7 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         })
         .expect("live clock action");
         tree.update_widget(&state, |state, effects| {
-            let running = !model.telemetry.paused;
-            if state.set_severity(if running {
-                halcyon::engines::cell_source::Severity::Success
-            } else {
-                halcyon::engines::cell_source::Severity::Neutral
-            }) {
+            if state.set_severity(if model.telemetry.paused { Severity::Neutral } else { Severity::Success }) {
                 effects.invalidate_paint();
             }
         })

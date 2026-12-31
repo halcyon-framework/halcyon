@@ -186,7 +186,7 @@ fn grouping(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
 }
 
 fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    use super::super::presentation::Dimension;
+    use super::super::presentation::dimension;
     let mut panel = pane(grid, rect(938.0, 0.0, 442.0, 628.0), Surface::Pane);
     ui::header(&mut panel, 0.0, 442.0, "Spacing scale", "Logical pixels");
     for (index, (width, caption)) in [
@@ -202,7 +202,7 @@ fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, 
     {
         let x = 12.0 + (index % 2) as f32 * 216.0;
         let y = 52.0 + (index / 2) as f32 * 28.0;
-        panel.add(rect(x, y + 3.0, width, 14.0), Fit::Fill, Dimension::new(false));
+        dimension(&mut panel, rect(x, y + 3.0, width, 14.0), false);
         ui::muted(&mut panel, rect(x + 24.0, y, 184.0, 22.0), format!("{width:.0}  {caption}"));
     }
 
@@ -230,16 +230,14 @@ fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, 
         (rect(360.0, 186.0, 8.0, 26.0), true, rect(376.0, 188.0, 54.0, 22.0), "26"),
         (rect(360.0, 212.0, 8.0, 6.0), true, rect(376.0, 210.0, 54.0, 18.0), "6"),
     ] {
-        panel.add(bounds, Fit::Fill, Dimension::new(vertical));
+        dimension(&mut panel, bounds, vertical);
         ui::muted(&mut panel, label_bounds, text);
     }
 
     ui::muted(&mut panel, rect(12.0, 307.0, 418.0, 20.0), "10 label-to-control · shared parameter start");
     ui::header(&mut panel, 327.0, 442.0, "Fixed metrics", "Regular");
-    ui::muted(&mut panel, rect(12.0, 357.0, 246.0, 24.0), "Element");
-    ui::muted(&mut panel, rect(282.0, 357.0, 64.0, 24.0), "Size");
-    ui::muted(&mut panel, rect(366.0, 357.0, 64.0, 24.0), "Radius");
-    for (index, (caption, size, radius)) in [
+    use halcyon::widgets::readout::{ReadoutCell, ReadoutColumn, ReadoutTable, ValueDirection, ValuePresentation, ValueTone};
+    let rows = [
         ("Pane header", "30", "0"),
         ("Section header", "24", "0"),
         ("Control", "26", "2"),
@@ -252,15 +250,27 @@ fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, 
         ("Seam", "1", "0"),
     ]
     .into_iter()
-    .enumerate()
-    {
-        let y = 381.0 + index as f32 * 24.0;
-        ui::muted(&mut panel, rect(12.0, y, 246.0, 24.0), caption);
-        ui::label(&mut panel, rect(282.0, y, 64.0, 24.0), size);
-        ui::muted(&mut panel, rect(366.0, y, 64.0, 24.0), radius);
-        panel.seam(12.0, y + 23.0, 418.0, 1.0);
-    }
-
+    .map(|(caption, size, radius)| {
+        vec![
+            ReadoutCell::plain(caption),
+            ReadoutCell::reading(ValuePresentation::new(size, ValueDirection::None, ValueTone::Neutral)),
+            ReadoutCell::reading(ValuePresentation::new(radius, ValueDirection::None, ValueTone::Neutral)),
+        ]
+    })
+    .collect();
+    panel.add(
+        rect(12.0, 357.0, 418.0, 264.0),
+        Fit::FixedHeight,
+        ReadoutTable::new(
+            vec![
+                ReadoutColumn::new("Element", 246.0),
+                ReadoutColumn::numeric("Size", 84.0),
+                ReadoutColumn::numeric("Radius", 88.0),
+            ],
+            rows,
+        )
+        .with_density(DensityMode::Regular),
+    );
     panel.finish();
 }
 

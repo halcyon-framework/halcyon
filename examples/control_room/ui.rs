@@ -266,130 +266,7 @@ pub(super) fn caption(grid: &mut GridBuilder<'_>, bounds: RectF, text: impl Into
 
 pub(super) const CAPTION_SIZE: f32 = 12.0;
 
-pub(super) fn header(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str, subtitle: &str) -> WidgetHandle<Label> {
-    header_with_title_width(grid, y, width, text, subtitle, width)
-}
-
-struct HeaderContents {
-    id:          halcyon::utils::id::WidgetInternalId,
-    title_limit: f32,
-    size:        halcyon::core::math::Size,
-}
-
-impl halcyon::core::widget::WidgetDowncast for HeaderContents {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl halcyon::core::widget::Widget for HeaderContents {
-    fn id(&self) -> halcyon::utils::id::WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn paint(&self, _: &mut halcyon::core::widget::PaintContext, _: RectF, _: &[halcyon::core::widget_tree::NodeId]) {}
-    fn layout(
-        &mut self,
-        cx: &mut halcyon::core::widget::LayoutContext,
-        constraints: halcyon::core::layout::Constraints,
-        children: &[halcyon::core::widget_tree::NodeId],
-    ) -> halcyon::core::layout::LayoutResult {
-        use halcyon::core::{
-            layout::{Constraints, LayoutResult},
-            math::Size,
-        };
-        assert!(children.len() == 2 || children.len() == 3);
-        let size = constraints.constrain(Size::new(constraints.max_width, 30.0));
-        self.size = size;
-        let content_width = (size.width - if children.len() == 3 { 50.0 } else { 0.0 }).max(0.0);
-        let title = cx.layout_child(children[0], Constraints::new(0.0, self.title_limit.min(content_width), 0.0, size.height));
-        cx.set_child_rect(children[0], rect(0.0, 0.0, title.width, size.height));
-        // Keep the descriptor outside the complete measured Panel allocation,
-        // including its trailing inset and resident clip.
-        let start = title.width + 4.0;
-        let available = (content_width - start - 12.0).max(0.0);
-        let subtitle = cx.layout_child(children[1], Constraints::new(available, available, 0.0, size.height));
-        cx.set_child_rect(children[1], rect(start, (size.height - subtitle.height) * 0.5, available, subtitle.height));
-        if children.len() == 3 {
-            let extent = 26.0_f32.min(size.width).min(size.height);
-            cx.layout_child(children[2], Constraints::tight(Size::new(extent, extent)));
-            cx.set_child_rect(children[2], rect((size.width - 12.0 - extent).max(0.0), (size.height - extent) * 0.5, extent, extent));
-        }
-        LayoutResult::fit(size)
-    }
-
-    fn clip_bounds(&self) -> Option<RectF> {
-        Some(rect(0.0, 0.0, self.size.width, self.size.height))
-    }
-}
-
-pub(super) fn header_with_title_width(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str, subtitle: &str, title_width: f32) -> WidgetHandle<Label> {
-    header_contents(grid, y, width, text, subtitle, title_width, None)
-}
-
-pub(super) fn header_with_button(grid: &mut GridBuilder<'_>, width: f32, text: &str, button: Button) {
-    header_contents(grid, 0.0, width, text, "", width, Some(button));
-}
-
-fn header_contents(
-    grid: &mut GridBuilder<'_>,
-    y: f32,
-    width: f32,
-    text: &str,
-    subtitle: &str,
-    title_width: f32,
-    button: Option<Button>,
-) -> WidgetHandle<Label> {
-    let parent = grid.reserve(rect(0.0, y, width, 30.0), Fit::Fill);
-    let mut band = GridBuilder::new(grid.tree, parent, width, 30.0, super::layout::Surface::Header);
-    // The title's actual Panel allocation ends before the header's live commands.
-    // Its empty content Flex must not cover those sibling hit targets.
-    let flow = band.add(
-        rect(0.0, 0.0, width, 29.0),
-        Fit::Fill,
-        HeaderContents {
-            id:          halcyon::utils::id::WidgetInternalId::new(),
-            title_limit: title_width,
-            size:        halcyon::core::math::Size::zero(),
-        },
-    );
-    let panel_slot = band.tree.resolve_widget(&flow).expect("measured header contents");
-    let (panel, ()) = halcyon::core::composition::mount(
-        band.tree,
-        panel_slot,
-        halcyon::core::composition::panel(halcyon::core::composition::widget(halcyon::widgets::flex::Flex::column()))
-            .with_padding(halcyon::core::layout::Padding::all(0.0))
-            .with_border(halcyon::core::paint::Color::TRANSPARENT, 0.0)
-            .with_flex(halcyon::core::layout::FlexParams::flexible(1.0)),
-    )
-    .expect("ordinary titled header Panel");
-    band.tree
-        .update_widget(&panel, |panel, effects| {
-            panel.title = Some(text.to_owned());
-            effects.invalidate_layout();
-        })
-        .expect("stock pane title role");
-    let descriptor = halcyon::core::composition::mount(
-        band.tree,
-        panel_slot,
-        halcyon::core::composition::widget(Label::new(subtitle).with_size(12.0).with_color_role(LabelColorRole::Secondary)).capture(),
-    )
-    .expect("measured pane descriptor");
-    if let Some(button) = button {
-        halcyon::core::composition::mount(band.tree, panel_slot, halcyon::core::composition::widget(button)).expect("measured heading command");
-    }
-    band.seam(0.0, 29.0, width, 1.0);
-    band.finish();
-    descriptor
-}
+pub(super) use super::heading::{pane_header as header, pane_header_with_controls as header_with_controls};
 
 pub(super) fn band(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str) {
     grid.add(rect(0.0, y, width, 24.0), Fit::Fill, halcyon::widgets::SectionBandHeader::new(text));
@@ -408,6 +285,43 @@ pub(super) fn tone(grid: &mut GridBuilder<'_>, bounds: RectF, text: &str, appear
 }
 
 pub(super) fn icon_button(grid: &mut GridBuilder<'_>, bounds: RectF, icon: halcyon::core::icon::IconId, name: &str, actions: &Actions, command: Command) {
+    let host = grid.add(bounds, Fit::Compact, halcyon::widgets::tooltip_host::TooltipHost::new(name));
+    let parent = grid.tree.resolve_widget(&host).expect("command tooltip");
+    icon_button_body(grid.tree, parent, icon, name, actions, command);
+}
+
+pub(super) fn icon_button_in(
+    tree: &mut WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
+    icon: halcyon::core::icon::IconId,
+    name: &str,
+    actions: &Actions,
+    command: Command,
+) {
+    use halcyon::core::{
+        composition::{mount, widget},
+        layout::FlexParams,
+    };
+    let host = mount(
+        tree,
+        parent,
+        widget(halcyon::widgets::tooltip_host::TooltipHost::new(name))
+            .with_flex(FlexParams::fixed(26.0))
+            .capture(),
+    )
+    .expect("command tooltip");
+    let parent = tree.resolve_widget(&host).expect("command tooltip identity");
+    icon_button_body(tree, parent, icon, name, actions, command);
+}
+
+fn icon_button_body(
+    tree: &mut WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
+    icon: halcyon::core::icon::IconId,
+    name: &str,
+    actions: &Actions,
+    command: Command,
+) {
     use halcyon::{
         core::{
             composition::{mount, widget},
@@ -415,15 +329,13 @@ pub(super) fn icon_button(grid: &mut GridBuilder<'_>, bounds: RectF, icon: halcy
         },
         widgets::button::ButtonPresentation,
     };
-    let host = grid.add(bounds, Fit::Compact, halcyon::widgets::tooltip_host::TooltipHost::new(name));
-    let parent = grid.tree.resolve_widget(&host).expect("command tooltip");
     let button = Button::with_text(name)
         .try_with_icon(icon, IconSize::L)
         .expect("registered command symbol")
         .try_with_presentation(ButtonPresentation::Icon)
         .expect("named icon Button")
         .on_click(click(actions, command));
-    mount(grid.tree, parent, widget(button)).expect("ordinary named command Button");
+    mount(tree, parent, widget(button)).expect("ordinary named command Button");
 }
 
 pub(super) fn toolbar<C: halcyon::core::composition::Children>(grid: &mut GridBuilder<'_>, bounds: RectF, children: C) -> C::Output {

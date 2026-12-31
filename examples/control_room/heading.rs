@@ -1,177 +1,268 @@
-//! Measured content for the ordinary sheet-chooser Button.
+//! Mounted ordinary workspace and pane headings.
 
-use super::model::Page;
+use super::{
+    commands::{self, Actions, Command},
+    layout::{Fit, GridBuilder},
+    model::Page,
+};
 use halcyon::{
     core::{
-        layout::{Constraints, LayoutResult},
-        math::{RectF, Size},
+        appearance::ToolbarButtonTone,
+        composition::{Children, button, flex, mount, widget},
+        layout::{Alignment, EdgeInsets, FlexParams, Padding},
         paragraph::TextStyle,
-        theme::Theme,
-        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::NodeId,
+        widget_tree::{NodeId, WidgetHandle, WidgetTree},
     },
     platform::font_manager::FontWeight,
-    utils::id::WidgetInternalId,
-    widgets::label::{Label, LabelColorRole},
+    widgets::{
+        button::Button,
+        flex::{Flex, SurfaceEdge, SurfaceRole, SurfaceTreatment},
+        label::{Label, LabelColorRole},
+        tooltip_host::TooltipHost,
+    },
 };
 
-pub(super) struct Caption {
-    id:       WidgetInternalId,
-    number:   Label,
-    title:    Label,
-    measured: [Size; 2],
-}
-
-/// Text positions stay fixed while the real trigger reserves room for its cue.
 pub(super) const TRIGGER_INSET_X: f32 = 5.0;
 pub(super) const DESCRIPTOR_GAP: f32 = 14.0;
 
-/// A full-allocation caption keeps its trailing glyph inside the ordinary clip.
-pub(super) struct PaletteCaption {
-    id:       WidgetInternalId,
-    label:    Label,
-    measured: Size,
+pub(super) struct WorkspaceHeading {
+    pub trigger:         WidgetHandle<Button>,
+    pub number:          WidgetHandle<Label>,
+    pub title:           WidgetHandle<Label>,
+    pub descriptor:      WidgetHandle<Label>,
+    pub palette:         WidgetHandle<Label>,
+    pub palette_content: WidgetHandle<Flex>,
 }
 
-impl PaletteCaption {
-    pub fn new() -> Self {
-        Self {
-            id:       WidgetInternalId::new(),
-            label:    Label::new("Halcyon · critical-systems concept")
-                .with_size(12.0)
-                .with_color_role(LabelColorRole::Secondary),
-            measured: Size::zero(),
-        }
-    }
-
-    pub fn set_dark(&mut self, dark: bool) -> bool {
-        let text = if dark {
-            "Halcyon · critical-systems concept"
-        } else {
-            "Halcyon · critical-systems concept · Light"
-        };
-        if self.label.text == text {
-            return false;
-        }
-
-        self.label.set_text(text);
-        true
-    }
+pub(super) fn workspace_column() -> Flex {
+    Flex::column().with_align_items(Alignment::Stretch)
 }
 
-impl WidgetDowncast for PaletteCaption {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for PaletteCaption {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-    fn hit_testable(&self) -> bool {
-        false
-    }
-    fn theme_change_requires_layout(&self, before: &Theme, after: &Theme) -> bool {
-        self.label.theme_change_requires_layout(before, after)
-    }
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
-        self.measured = self
-            .label
-            .layout(cx, Constraints::new(0.0, (constraints.max_width - 7.0).max(0.0), 0.0, constraints.max_height), &[])
-            .size;
-        LayoutResult::fit(constraints.constrain(Size::new(constraints.max_width, self.measured.height)))
-    }
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        self.label.paint(
-            cx,
-            RectF::new(rect.right() - 7.0 - self.measured.width, rect.center().y - self.measured.height * 0.5, self.measured.width + 7.0, self.measured.height),
-            &[],
-        );
-    }
-}
-
-impl Caption {
-    pub fn new(page: Page) -> Self {
-        Self {
-            id:       WidgetInternalId::new(),
-            number:   Label::new(format!("{:02}", page.number()))
-                .with_size(13.0)
-                .with_color_role(LabelColorRole::Secondary),
-            title:    Label::new(page.title())
-                .with_typography(TextStyle::default().with_size(15.0).with_weight(FontWeight::SemiBold))
-                .expect("finite sheet heading typography"),
-            measured: [Size::zero(); 2],
-        }
-    }
-
-    fn label_rects(&self, rect: RectF) -> [RectF; 2] {
-        std::array::from_fn(|index| {
-            let size = self.measured[index];
-            RectF::new(rect.x + TRIGGER_INSET_X + index as f32 * 30.0, rect.center().y - size.height * 0.5, size.width, size.height)
+pub(super) fn workspace_row() -> Flex {
+    Flex::row()
+        .with_spacing(DESCRIPTOR_GAP - TRIGGER_INSET_X)
+        .with_padding(EdgeInsets {
+            left:   11.0,
+            right:  9.0,
+            top:    0.0,
+            bottom: 0.0,
         })
+        .with_align_items(Alignment::Stretch)
+        .with_surface(SurfaceTreatment::new(SurfaceRole::OuterChrome).with_seam(SurfaceEdge::Bottom))
+}
+
+pub(super) fn palette_text(dark: bool) -> &'static str {
+    if dark {
+        "Halcyon · critical-systems concept"
+    } else {
+        "Halcyon · critical-systems concept · Light"
     }
 }
 
-impl WidgetDowncast for Caption {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for Caption {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn theme_change_requires_layout(&self, before: &Theme, after: &Theme) -> bool {
-        self.number.theme_change_requires_layout(before, after) || self.title.theme_change_requires_layout(before, after)
-    }
-
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
-        self.measured[0] = self.number.layout(cx, Constraints::new(0.0, 30.0, 0.0, 40.0), &[]).size;
-        self.measured[1] = self
-            .title
-            .layout(cx, Constraints::new(0.0, (constraints.max_width - 30.0 - TRIGGER_INSET_X * 2.0).max(0.0), 0.0, 40.0), &[])
-            .size;
-        LayoutResult::fit(
-            constraints.constrain(Size::new(30.0 + self.measured[1].width + TRIGGER_INSET_X * 2.0, self.measured[0].height.max(self.measured[1].height))),
+pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page, actions: &Actions) -> WorkspaceHeading {
+    let (page_tip, descriptor, palette_tip) = mount(
+        tree,
+        parent,
+        flex(
+            workspace_row(),
+            (
+                widget(TooltipHost::new("Choose sheet · Ctrl+Shift+1–5"))
+                    .with_flex(FlexParams::new(0.0, 1.0, 0.0))
+                    .capture(),
+                flex(
+                    Flex::row().with_align_items(Alignment::Center),
+                    (widget(
+                        Label::new(page.descriptor())
+                            .with_size(12.0)
+                            .with_color_role(LabelColorRole::Secondary)
+                            .with_omit_if_clipped(true),
+                    )
+                    .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                    .capture(),),
+                )
+                .with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+                widget(TooltipHost::new("Switch Light / Dark · keep the current sheet and drafts"))
+                    .with_flex(FlexParams::new(0.0, 0.0, 0.0))
+                    .capture(),
+            ),
         )
-    }
+        .with_flex(FlexParams::fixed(40.0)),
+    )
+    .expect("ordinary workspace heading");
+    let page_parent = tree.resolve_widget(&page_tip).expect("chooser tooltip");
+    let (caption, (number, title)) = mount(
+        tree,
+        page_parent,
+        button(
+            flex(
+                Flex::row().with_align_items(Alignment::Center).with_padding(EdgeInsets {
+                    left:   5.0,
+                    right:  5.0,
+                    top:    0.0,
+                    bottom: 0.0,
+                }),
+                (
+                    widget(
+                        Label::new(format!("{:02}", page.number()))
+                            .with_size(13.0)
+                            .with_color_role(LabelColorRole::Secondary),
+                    )
+                    .with_flex(FlexParams::fixed(30.0))
+                    .capture(),
+                    widget(
+                        Label::new(page.title())
+                            .with_typography(TextStyle::default().with_size(15.0).with_weight(FontWeight::SemiBold))
+                            .expect("workspace title style"),
+                    )
+                    .with_flex(FlexParams::new(0.0, 0.0, 0.0))
+                    .capture(),
+                ),
+            )
+            .capture(),
+        )
+        .on_click(commands::click(actions, Command::ChooseSheet)),
+    )
+    .expect("ordinary sheet chooser");
+    let caption_node = tree.resolve_widget(&caption).expect("chooser content");
+    let trigger = tree
+        .widget_handle::<Button>(tree.parent(caption_node).expect("caption's Button"))
+        .expect("sheet chooser");
+    quiet_button(tree, &trigger);
 
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        for (label, bounds) in [&self.number, &self.title].into_iter().zip(self.label_rects(rect)) {
-            label.paint(cx, bounds, &[]);
-        }
+    let palette_parent = tree.resolve_widget(&palette_tip).expect("palette tooltip");
+    let (palette_content, (palette,)) = mount(
+        tree,
+        palette_parent,
+        button(
+            flex(
+                Flex::row().with_align_items(Alignment::Center).with_padding(EdgeInsets {
+                    left:   5.0,
+                    right:  7.0,
+                    top:    0.0,
+                    bottom: 0.0,
+                }),
+                (widget(Label::new(palette_text(true)).with_size(12.0).with_color_role(LabelColorRole::Secondary)).capture(),),
+            )
+            .capture(),
+        )
+        .on_click(commands::click(actions, Command::Palette)),
+    )
+    .expect("ordinary palette action");
+    let content = tree.resolve_widget(&palette_content).expect("palette content");
+    let palette_button = tree
+        .widget_handle::<Button>(tree.parent(content).expect("palette Button"))
+        .expect("palette action");
+    quiet_button(tree, &palette_button);
+    WorkspaceHeading {
+        trigger,
+        number,
+        title,
+        descriptor: descriptor.0,
+        palette,
+        palette_content,
     }
+}
+
+fn quiet_button(tree: &mut WidgetTree, handle: &WidgetHandle<Button>) {
+    tree.update_widget(handle, |button, effects| {
+        button.padding = Some(Padding::all(0.0));
+        button.set_toolbar_chrome(ToolbarButtonTone::Neutral, None);
+        effects.invalidate_layout();
+    })
+    .expect("ordinary heading Button");
+}
+
+fn pane_row() -> Flex {
+    Flex::row()
+        .with_spacing(4.0)
+        .with_align_items(Alignment::Center)
+        .with_padding(EdgeInsets {
+            left:   12.0,
+            right:  12.0,
+            top:    0.0,
+            bottom: 0.0,
+        })
+        .with_surface(SurfaceTreatment::new(SurfaceRole::PaneHeader).with_seam(SurfaceEdge::Bottom))
+}
+
+fn title(text: &str) -> Label {
+    Label::new(text).with_panel_heading()
+}
+
+pub(super) fn pane_header(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str, subtitle: &str) -> WidgetHandle<Label> {
+    let parent = grid.reserve(super::ui::rect(0.0, y, width, 30.0), Fit::FixedHeight);
+    mount_pane(grid.tree, parent, text, subtitle)
+}
+
+pub(super) fn mount_pane(tree: &mut WidgetTree, parent: NodeId, text: &str, subtitle: &str) -> WidgetHandle<Label> {
+    let (_title, descriptor) = mount(
+        tree,
+        parent,
+        flex(
+            pane_row(),
+            (
+                widget(title(text)).with_flex(FlexParams::new(0.0, 0.0, 0.0)).capture(),
+                widget(
+                    Label::new(subtitle)
+                        .with_size(12.0)
+                        .with_color_role(LabelColorRole::Secondary)
+                        .with_omit_if_clipped(true),
+                )
+                .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                .capture(),
+            ),
+        )
+        .with_flex(FlexParams::fixed(30.0)),
+    )
+    .expect("ordinary pane heading");
+    descriptor
+}
+
+pub(super) fn pane_header_with_controls<C: Children>(
+    grid: &mut GridBuilder<'_>,
+    y: f32,
+    width: f32,
+    text: &str,
+    subtitle: &str,
+    controls: C,
+) -> (WidgetHandle<Label>, C::Output) {
+    let parent = grid.reserve(super::ui::rect(0.0, y, width, 30.0), Fit::FixedHeight);
+    let (_title, descriptor, controls) = mount(
+        grid.tree,
+        parent,
+        flex(
+            pane_row(),
+            (
+                widget(title(text)).with_flex(FlexParams::new(0.0, 0.0, 0.0)).capture(),
+                widget(
+                    Label::new(subtitle)
+                        .with_size(12.0)
+                        .with_color_role(LabelColorRole::Secondary)
+                        .with_omit_if_clipped(true),
+                )
+                .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                .capture(),
+                flex(Flex::row().with_spacing(5.0).with_align_items(Alignment::Center), controls).with_flex(FlexParams::new(0.0, 0.0, 0.0)),
+            ),
+        ),
+    )
+    .expect("ordinary pane heading commands");
+    (descriptor, controls)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{super::Header, *};
+    use super::*;
     use halcyon::{
         core::{
             app::{EngineTicker, compute_absolute_positions, layout_tree},
-            appearance::ToolbarButtonTone,
-            composition::{button, mount, widget},
-            layout::Padding,
-            math::Point,
+            layout::Constraints,
+            math::{Point, Size},
             rect_authority::LayoutAuthorityGuard,
+            theme::Theme,
             widget_tree::WidgetTree,
         },
         platform::font_manager_text_engine::FontManagerTextEngine,
-        widgets::button::Button,
     };
 
     #[test]
@@ -180,28 +271,20 @@ mod tests {
         let mut text = FontManagerTextEngine::new();
         for page in [Page::Anatomy, Page::Rows, Page::Forms, Page::Console, Page::Density] {
             let mut tree = WidgetTree::new();
-            let root = tree.create_root(Box::new(Header { id: WidgetInternalId::new() }), None, 0);
-            let title = mount(&mut tree, root, button(widget(Caption::new(page)).capture())).unwrap();
-            let descriptor = mount(&mut tree, root, widget(Label::new(page.descriptor()).with_size(12.0)).capture()).unwrap();
-            let palette = mount(&mut tree, root, button(widget(PaletteCaption::new()).capture())).unwrap();
-            for content in [tree.resolve_widget(&title).unwrap(), tree.resolve_widget(&palette).unwrap()] {
-                let owner = tree.widget_handle::<Button>(tree.parent(content).unwrap()).unwrap();
-                tree.update_widget(&owner, |button, effects| {
-                    button.padding = Some(Padding::all(0.0));
-                    button.set_toolbar_chrome(ToolbarButtonTone::Neutral, None);
-                    effects.invalidate_layout();
-                })
-                .unwrap();
-            }
+            let root = tree.create_root(Box::new(workspace_column()), None, 0);
+            let actions: Actions = std::rc::Rc::new(|_| {});
+            let WorkspaceHeading {
+                trigger,
+                number,
+                title,
+                descriptor,
+                palette,
+                palette_content,
+            } = mount_workspace(&mut tree, root, page, &actions);
 
             let mut previous = None;
             for theme in [Theme::dark(), Theme::light(), Theme::dark()] {
-                tree.update_widget(&palette, |caption, effects| {
-                    if caption.set_dark(theme.is_dark()) {
-                        effects.invalidate_layout();
-                    }
-                })
-                .unwrap();
+                tree.set_label_text(&palette, palette_text(theme.is_dark())).unwrap();
                 ticker.begin_frame();
                 {
                     let _layout = LayoutAuthorityGuard::enter();
@@ -210,20 +293,19 @@ mod tests {
                 }
 
                 let title_node = tree.resolve_widget(&title).unwrap();
-                let button_node = tree.parent(title_node).unwrap();
-                let title_rect = tree.get_rect(button_node).unwrap();
+                let button_node = tree.resolve_widget(&trigger).unwrap();
+                let title_rect = tree.get_absolute_paint_rect(button_node).unwrap();
                 assert_eq!((title_rect.x, title_rect.y, title_rect.height), (11.0, 0.0, 40.0));
-                let xy = tree.get_absolute_xy(title_node).unwrap();
-                let rect = tree.get_rect(title_node).unwrap();
-                let glyphs = tree
-                    .read_widget(&title, |caption| caption.label_rects(RectF::new(xy.x, xy.y, rect.width, rect.height)))
-                    .unwrap();
+                let glyphs = [
+                    tree.get_absolute_paint_rect(tree.resolve_widget(&number).unwrap()).unwrap(),
+                    tree.get_absolute_paint_rect(title_node).unwrap(),
+                ];
                 assert_eq!((glyphs[0].x, glyphs[1].x), (16.0, 46.0));
                 assert!(glyphs[0].x >= title_rect.x + 5.0);
                 assert!(glyphs[1].right() <= title_rect.right() - 5.0, "both runs clear the ordinary inset focus frame");
-                let measured = tree.read_widget(&title, |caption| caption.measured[1]).unwrap();
+                let measured = tree.get_rect(title_node).unwrap();
                 let descriptor_node = tree.resolve_widget(&descriptor).unwrap();
-                let descriptor_rect = tree.get_rect(descriptor_node).unwrap();
+                let descriptor_rect = tree.get_absolute_paint_rect(descriptor_node).unwrap();
                 assert_eq!(descriptor_rect.x, 46.0 + measured.width + 14.0);
                 assert_eq!(descriptor_rect.center().y, 20.0);
                 let metrics = (title_rect.width, descriptor_rect.x);
@@ -233,12 +315,13 @@ mod tests {
 
                 previous = Some(metrics);
 
-                let palette_node = tree.resolve_widget(&palette).unwrap();
+                let palette_node = tree.resolve_widget(&palette_content).unwrap();
                 let palette_xy = tree.get_absolute_xy(palette_node).unwrap();
                 let palette_rect = tree.get_rect(palette_node).unwrap();
                 tree.read_widget(&palette, |caption| {
-                    assert_eq!(caption.label.text.ends_with(" · Light"), !theme.is_dark());
-                    assert!(caption.measured.width > 0.0 && caption.measured.width + 7.0 <= palette_rect.width);
+                    assert_eq!(caption.text.ends_with(" · Light"), !theme.is_dark());
+                    let measured = tree.get_rect(tree.resolve_widget(&palette).unwrap()).unwrap();
+                    assert!(measured.width > 0.0 && measured.width + 7.0 <= palette_rect.width);
                     assert_eq!(palette_xy.x + palette_rect.width - 7.0, 1904.0);
                 })
                 .unwrap();

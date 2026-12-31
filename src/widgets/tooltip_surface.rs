@@ -1,6 +1,11 @@
 //! Shared passive tooltip painting with caller-supplied visibility, content and anchor.
 //! Timing/placement remain external; the widget contributes zero layout size.
 
+mod inline;
+mod presentation;
+pub use inline::InlineHint;
+pub(crate) use presentation::measure_text;
+
 // SPEC-HAL-226: Draft design provenance for this existing informational surface.
 //
 // These labels describe passive source responsibilities, not whole-Draft adoption:
@@ -105,83 +110,9 @@ impl TooltipSurface {
     /// to preserve absolute fill geometry. No per-frame-allocation guarantee is made.
     /// This method owns no clock, viewport placement, focus, capture or visibility gate.
     pub fn paint_standalone(cx: &mut PaintContext, anchor: Point, content: &TooltipPayload) {
-        let text = match content {
-            TooltipPayload::Text(s) => s.as_str(),
-        };
-
-        let font_size = cx.theme.typography.font_size;
-        let bg_color = cx.theme.colors.surfaces.level3;
-        let border_color = cx.theme.colors.borders.default;
-        let text_color = cx.theme.colors.typography.primary;
-
-        let run = cx.theme.ui_body(font_size).shape(cx.text_engine, text);
-        let tooltip_width = run.width + TOOLTIP_PADDING_X * 2.0;
-        let tooltip_height = run.height + TOOLTIP_PADDING_Y * 2.0;
-
-        let tooltip_rect = RectF {
-            x:      anchor.x,
-            y:      anchor.y,
-            width:  tooltip_width,
-            height: tooltip_height,
-        };
-
-        let desktop = cx.theme.desktop_tooltip_surface();
-        let recipe = cx.theme.tooltip_surface_recipe();
-        let (offset_y, blur, alpha) = cx.theme.tooltip_shadow(recipe.is_some());
-        let bounds = if desktop.is_some() || recipe.is_some() {
-            let scale = cx.scale_factor;
-            let x = snap_to_physical(tooltip_rect.x, scale);
-            let y = snap_to_physical(tooltip_rect.y, scale);
-            RectF::new(x, y, snap_to_physical(tooltip_rect.right(), scale) - x, snap_to_physical(tooltip_rect.bottom(), scale) - y)
-        } else {
-            tooltip_rect
-        };
-
-        // INV-TYPO-TOOLTIP-PLACEMENT: use the painted run's metrics and actual surface bounds.
-        let text_y = bounds.y + compute_control_text_baseline_y(bounds.height, run.ascent, run.descent, cx.theme.typography.baseline_offset) - run.ascent;
-
-        let extent = bounds.width.min(bounds.height);
-        let radius = if recipe.is_some() { 4.0_f32.min(extent * 0.5) } else { 0.0 };
-
-        if alpha > 0.0 {
-            cx.scene
-                .push_shadow(bounds, radius, ShadowMode::Drop, (0.0, offset_y), 0.0, blur, Color::from_srgb(0.0, 0.0, 0.0, alpha), LAYER_OVERLAY, None);
-        }
-
-        let (text_layer, backgrounds) = if let Some((fill, edge)) = desktop {
-            cx.scene.push_rect(bounds, fill, LAYER_OVERLAY + 1, None);
-            cx.scene.push_border_rect(bounds, edge, cx.one_px(), LAYER_OVERLAY + 2, None);
-            (LAYER_OVERLAY + 3, Vec::new())
-        } else if let Some(recipe) = recipe {
-            cx.scene
-                .push_rounded_rect(bounds, recipe.edge, RoundedCorners::uniform(radius), LAYER_OVERLAY + 1, None);
-
-            for (index, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
-                let inset = cx.one_px() * (index as f32 + 1.0);
-                if extent > 2.0 * inset {
-                    cx.scene
-                        .push_gradient_rect(bounds.expand(-inset), (radius - inset).max(0.0), gradient, LAYER_OVERLAY + 2 + index as u32, None);
-                }
-            }
-
-            (LAYER_OVERLAY + 4, Vec::new())
-        } else {
-            cx.scene.push_border_rect(tooltip_rect, border_color, TOOLTIP_BORDER_WIDTH, LAYER_OVERLAY, None);
-
-            (
-                LAYER_OVERLAY + 1,
-                vec![TextBackgroundSpan {
-                    x_offset: -TOOLTIP_PADDING_X,
-                    y_offset: tooltip_rect.y - text_y,
-                    width:    tooltip_width,
-                    height:   tooltip_height,
-                    color:    bg_color,
-                }],
-            )
-        };
-
-        cx.scene
-            .push_text_with_backgrounds(&run, tooltip_rect.x + TOOLTIP_PADDING_X, text_y, text_color, backgrounds, text_layer, None);
+        let TooltipPayload::Text(text) = content;
+        let size = measure_text(cx.text_engine, cx.theme, text);
+        presentation::paint(cx, RectF::new(anchor.x, anchor.y, size.width, size.height), Some(text), LAYER_OVERLAY);
     }
 }
 

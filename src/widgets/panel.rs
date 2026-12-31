@@ -23,6 +23,10 @@ const PANEL_SHADOW_BLUR: f32 = 10.0;
 const PANEL_SHADOW_Y: f32 = 2.0;
 const TITLE_INSET: f32 = 12.0;
 
+pub(crate) fn heading_size(theme: &Theme) -> f32 {
+    theme.typography.font_size + 2.0
+}
+
 struct PanelHeading {
     font:        UiText,
     lines:       Vec<String>,
@@ -297,7 +301,7 @@ impl Widget for Panel {
 
         let mut heading_width = 0.0_f32;
         self.heading = self.title.as_deref().map(|title| {
-            let font = cx.theme.ui_text(cx.theme.typography.font_size + 2.0, DesktopFont::SemiBold);
+            let font = cx.theme.ui_text(heading_size(cx.theme), DesktopFont::SemiBold);
             let width = (constraints.max_width - self.margin.horizontal() - border.width.horizontal() - 2.0 * TITLE_INSET).max(0.0);
             let lines = font.wrap(cx.text_engine, title, width);
             for line in &lines {

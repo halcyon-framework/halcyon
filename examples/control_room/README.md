@@ -31,6 +31,16 @@ the same outer edges. Inspector columns remain stable while filtering or folding
 hidden rows preserve their real editors and drafts in `RetainedSlot`. Raw and
 Scaled ranges use equal fields, and point units update the existing numeric editors.
 
+Workspace and pane headings use ordinary `Flex` surfaces, mounted Labels and real
+Buttons with TooltipHosts. Optional explanatory text disappears as a complete run
+when it does not fit. The selected equipment heading keeps its status and commands
+in the same measured flow. Inline confirmations use `inline_frame` with the same
+chrome and body as the real modal; their independent dismissal preserves the
+background rows and the other frame's position through `underlay` composition.
+The visible information and pause hints use `InlineHint`, sharing the managed
+tooltip's stock material and measured font. Spacing brackets are ordinary Dividers,
+and the fixed-metric reference is a retained `ReadoutTable`.
+
 Feedback bands use ordinary `Flex` rows with a stock message treatment, mounted
 Labels, PriorityBadges and real Buttons. Labels resolve semantic foregrounds from
 the active Theme. Pending editors display only their own TextField feedback.

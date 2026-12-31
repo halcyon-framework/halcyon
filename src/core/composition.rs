@@ -63,6 +63,9 @@ use crate::{
 
 pub use crate::core::widget_tree::{SeparatorOwner, SharedEdgeRole, SharedSurfaceEdge, SharedSurfaceError, shared_surface};
 
+mod layers;
+pub use layers::{InlineFrameRecipe, UnderlayRecipe, inline_frame, underlay};
+
 /// A real Panel and one owned content root, installed through the existing
 /// sealed root-slot path. The output explicitly includes its typed Panel.
 pub struct PanelRecipe<R: Mount> {
@@ -1961,6 +1964,9 @@ pub enum MountError {
 
     /// Carries a checked capture failure after cleanup of the newly installed candidate.
     Access(WidgetAccessError),
+
+    /// Carries an ordinary closed-group wiring refusal after candidate cleanup.
+    Order(crate::core::widget_tree::ControlSubtreeOrderError),
 }
 
 impl fmt::Display for MountError {
@@ -1970,6 +1976,7 @@ impl fmt::Display for MountError {
             Self::WrongPhase => f.write_str("cannot mount during Layout or Paint"),
             Self::ParentMissing { parent } => write!(f, "mount parent {parent:?} is absent"),
             Self::Access(error) => write!(f, "mount capture failed: {error}"),
+            Self::Order(error) => write!(f, "mount subtree order failed: {error}"),
         }
     }
 }
@@ -1979,6 +1986,7 @@ impl std::error::Error for MountError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Access(error) => Some(error),
+            Self::Order(error) => Some(error),
             _ => None,
         }
     }

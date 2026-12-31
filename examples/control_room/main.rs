@@ -40,101 +40,30 @@ use commands::{Actions, Command};
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-        composition::{button, mount, scroll_area, widget},
-        layout::{Constraints, LayoutResult},
-        math::{RectF, Size},
-        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
+        composition::{mount, scroll_area, widget},
         widget_tree::{NodeId, WidgetHandle},
     },
     prelude::{LocalCommandProjection, LocalCommandWork, LocalCommands},
-    utils::id::WidgetInternalId,
-    widgets::{
-        button::Button,
-        label::{Label, LabelColorRole},
-    },
+    widgets::label::{Label, LabelColorRole},
 };
 use model::{Model, Page, Shared};
 use std::rc::Rc;
 
 #[cfg(test)]
-use halcyon::widgets::flex::Flex;
-
-struct Header {
-    id: WidgetInternalId,
-}
-
-impl WidgetDowncast for Header {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for Header {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        assert_eq!(children.len(), 3);
-        let size = constraints.constrain(Size::new(constraints.max_width, 40.0));
-        let palette = 330.0_f32.min(size.width * 0.43);
-        let title_limit = (size.width - palette - 24.0).max(0.0);
-        let natural_title = cx.layout_child(children[0], Constraints::new(0.0, f32::INFINITY, 0.0, 40.0));
-        let title = natural_title.width.min(title_limit);
-        let title_x = 16.0 - heading::TRIGGER_INSET_X;
-        let descriptor_x = title_x + title + heading::DESCRIPTOR_GAP - heading::TRIGGER_INSET_X;
-        for (&child, rect) in children.iter().zip([
-            RectF::new(title_x, 0.0, title, 40.0),
-            RectF::new(descriptor_x, 0.0, (size.width - palette - 16.0 - descriptor_x).max(0.0), 40.0),
-            RectF::new(size.width - palette - 9.0, 0.0, palette, 40.0),
-        ]) {
-            let mut allocation = rect;
-            if child == children[1] {
-                let measured = cx.layout_child(child, Constraints::new(rect.width, rect.width, 0.0, 40.0));
-                allocation.y = (40.0 - measured.height).max(0.0) * 0.5;
-                allocation.height = measured.height;
-                if cx.tree.get_content_size(child).is_some_and(|natural| natural.width > rect.width) {
-                    allocation.width = 0.0;
-                    allocation.height = 0.0;
-                }
-            } else if child == children[0] {
-                allocation.height = 40.0;
-                allocation.y = 0.0;
-                cx.layout_child(child, Constraints::tight(Size::new(rect.width, allocation.height)));
-            } else {
-                cx.layout_child(child, Constraints::tight(Size::new(rect.width, rect.height)));
-            }
-
-            cx.set_child_rect(child, allocation);
-        }
-
-        LayoutResult::fit(size)
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        cx.scene.push_rect(rect, cx.theme.colors.surfaces.chrome, 0, None);
-        cx.scene
-            .push_rect(RectF::new(rect.x, rect.bottom() - 1.0, rect.width, 1.0), cx.theme.colors.borders.subtle, 1, None);
-    }
-
-    fn debug_type_name(&self) -> &'static str {
-        "ControlRoomTitleStrip"
-    }
-}
+use halcyon::{
+    core::{
+        layout::Constraints,
+        math::{RectF, Size},
+        widget::Widget,
+    },
+    widgets::{button::Button, flex::Flex},
+};
 
 struct Workspace {
     model:           Shared,
     ui:              ui::Ui,
     sheet_menu:      navigation::SheetMenu,
-    palette_caption: WidgetHandle<heading::PaletteCaption>,
+    palette_caption: WidgetHandle<Label>,
     footer:          WidgetHandle<Label>,
     clock:           Option<clock::Clock>,
     revision:        u64,
@@ -143,61 +72,47 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn mount(cx: &mut ScreenFrameContext<'_>, model: Shared, actions: &Actions, root: &WidgetHandle<layout::Shell>) -> Self {
+    fn mount(cx: &mut ScreenFrameContext<'_>, model: Shared, actions: &Actions, root: &WidgetHandle<halcyon::widgets::flex::Flex>) -> Self {
         let parent = cx.tree.resolve_widget(root).expect("new application root");
-        let header = mount(cx.tree, parent, widget(Header { id: WidgetInternalId::new() }).capture()).expect("title strip");
-        let header_node = cx.tree.resolve_widget(&header).expect("title identity");
         let page = model.lock().expect("application model").page;
-        let page_tip = mount(cx.tree, header_node, widget(halcyon::widgets::tooltip_host::TooltipHost::new("Choose sheet · Ctrl+Shift+1–5")).capture())
-            .expect("sheet chooser tooltip");
-        let page_parent = cx.tree.resolve_widget(&page_tip).expect("chooser tooltip identity");
-        let caption =
-            mount(cx.tree, page_parent, button(widget(heading::Caption::new(page)).capture()).on_click(commands::click(actions, Command::ChooseSheet)))
-                .expect("ordinary sheet chooser Button");
-        let caption_node = cx.tree.resolve_widget(&caption).expect("sheet heading identity");
-        let trigger = cx
-            .tree
-            .widget_handle::<Button>(cx.tree.parent(caption_node).expect("sheet heading Button"))
-            .expect("sheet chooser type");
-        cx.tree
-            .update_widget(&trigger, |button, effects| {
-                button.padding = Some(halcyon::core::layout::Padding::all(0.0));
-                button.set_toolbar_chrome(halcyon::core::appearance::ToolbarButtonTone::Neutral, None);
-                effects.invalidate_layout();
-            })
-            .expect("sheet chooser content allocation");
-        let sheet_menu = navigation::SheetMenu::new(trigger);
-        mount(cx.tree, header_node, widget(Label::new(page.descriptor()).with_color_role(LabelColorRole::Secondary).with_size(12.0)))
-            .expect("sheet descriptor");
-        let palette_tip = mount(
+        let heading = heading::mount_workspace(cx.tree, parent, page, actions);
+        let sheet_menu = navigation::SheetMenu::new(heading.trigger);
+        let palette_caption = heading.palette;
+        let content = mount(
             cx.tree,
-            header_node,
-            widget(halcyon::widgets::tooltip_host::TooltipHost::new("Switch Light / Dark · keep the current sheet and drafts")).capture(),
+            parent,
+            scroll_area(widget(layout::Grid::board()).capture())
+                .with_horizontal_scrollbar(true)
+                .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
         )
-        .expect("palette tooltip");
-        let palette_parent = cx.tree.resolve_widget(&palette_tip).expect("palette tooltip identity");
-        let palette_caption =
-            mount(cx.tree, palette_parent, button(widget(heading::PaletteCaption::new()).capture()).on_click(commands::click(actions, Command::Palette)))
-                .expect("palette action");
-        let caption_node = cx.tree.resolve_widget(&palette_caption).expect("palette caption");
-        let palette_button = cx
-            .tree
-            .widget_handle::<Button>(cx.tree.parent(caption_node).expect("ordinary caption owner"))
-            .expect("palette Button");
-        cx.tree
-            .update_widget(&palette_button, |button, effects| {
-                button.set_toolbar_chrome(halcyon::core::appearance::ToolbarButtonTone::Neutral, None);
-                button.padding = Some(halcyon::core::layout::Padding::all(0.0));
-                effects.invalidate_layout();
-            })
-            .expect("quiet palette action");
-        let content = mount(cx.tree, parent, scroll_area(widget(layout::Grid::board()).capture()).with_horizontal_scrollbar(true)).expect("board viewport");
+        .expect("board viewport");
         let ui = sheets::mount_board(cx.tree, content, &model, actions);
-        let mut footer_grid = layout::GridBuilder::new(cx.tree, parent, 1920.0, 24.0, layout::Surface::Chrome);
-        let footer = ui::muted(&mut footer_grid, ui::rect(16.0, 0.0, 1600.0, 24.0), "");
-        ui::muted(&mut footer_grid, ui::rect(1800.0, 0.0, 104.0, 24.0), "Sample data");
-        footer_grid.seam(0.0, 0.0, 1920.0, 1.0);
-        footer_grid.finish();
+        let (footer, ()) = mount(
+            cx.tree,
+            parent,
+            halcyon::core::composition::flex(
+                halcyon::widgets::flex::Flex::row()
+                    .with_align_items(halcyon::core::layout::Alignment::Center)
+                    .with_padding(halcyon::core::layout::EdgeInsets {
+                        left:   16.0,
+                        right:  16.0,
+                        top:    0.0,
+                        bottom: 0.0,
+                    })
+                    .with_surface(
+                        halcyon::widgets::flex::SurfaceTreatment::new(halcyon::widgets::flex::SurfaceRole::OuterChrome)
+                            .with_seam(halcyon::widgets::flex::SurfaceEdge::Top),
+                    ),
+                (
+                    widget(Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary))
+                        .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                    widget(Label::new("Sample data").with_size(12.0).with_color_role(LabelColorRole::Secondary)),
+                ),
+            )
+            .with_flex(halcyon::core::layout::FlexParams::fixed(24.0)),
+        )
+        .expect("ordinary application footer");
         let clock = if {
             let state = model.lock().expect("application model");
             state.telemetry_visible() && !state.telemetry.paused
@@ -247,32 +162,42 @@ impl Workspace {
             Command::ToggleColumn(column) => {
                 let Some(tree) = cx.tree.as_deref_mut() else { return };
                 if let Some(table) = &self.ui.point_table {
-                    let changed = tree.update_widget(table.handle(), |list, effects| {
-                        let changed = list.toggle_column_visible(column);
-                        if changed {
-                            effects.invalidate_layout();
-                        }
-                        changed
-                    }).expect("ordinary point column visibility");
+                    let changed = tree
+                        .update_widget(table.handle(), |list, effects| {
+                            let changed = list.toggle_column_visible(column);
+                            if changed {
+                                effects.invalidate_layout();
+                            }
+                            changed
+                        })
+                        .expect("ordinary point column visibility");
                     if changed {
                         let body = table.body_node(tree).expect("current point column body");
                         tree.mark_layout_dirty(body);
                     }
                     if let Some(menu) = &self.ui.column_menu {
-                        let items = tree.read_widget(table.handle(), |list| self.ui.columns.iter().enumerate().map(|(index, (id, label))| {
-                            halcyon::model::menu_item::MenuItem::ActionRow {
-                                id: index as u32 + 1,
-                                label: label.clone(),
-                                icon: list.is_column_visible(*id).then_some(halcyon::core::icon::IconId::CHECK),
-                                shortcut: None,
-                                disabled: false,
-                                submenu: None,
-                            }
-                        }).collect()).expect("actual point column state");
+                        let items = tree
+                            .read_widget(table.handle(), |list| {
+                                self.ui
+                                    .columns
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, (id, label))| halcyon::model::menu_item::MenuItem::ActionRow {
+                                        id:       index as u32 + 1,
+                                        label:    label.clone(),
+                                        icon:     list.is_column_visible(*id).then_some(halcyon::core::icon::IconId::CHECK),
+                                        shortcut: None,
+                                        disabled: false,
+                                        submenu:  None,
+                                    })
+                                    .collect()
+                            })
+                            .expect("actual point column state");
                         tree.update_widget(menu, |menu, effects| {
                             menu.set_actions(items);
                             effects.invalidate_paint();
-                        }).expect("point table column choices");
+                        })
+                        .expect("point table column choices");
                     }
                     return;
                 }
@@ -527,12 +452,8 @@ impl Workspace {
 
         self.ui.project_theme(tree, &cx.app.theme, &snapshot);
         let dark = cx.app.theme.is_dark();
-        tree.update_widget(&self.palette_caption, |caption, effects| {
-            if caption.set_dark(dark) {
-                effects.invalidate_layout();
-            }
-        })
-        .expect("retained palette caption");
+        tree.set_label_text(&self.palette_caption, heading::palette_text(dark))
+            .expect("retained palette caption");
         let theme = &cx.app.theme;
         let text = snapshot.error.clone().unwrap_or_else(|| {
             format!(
@@ -633,7 +554,7 @@ impl Screen for ControlRoom {
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         navigation::install(cx.app);
         self.commands = commands::inbox();
-        let root = cx.mount(widget(layout::Shell::new()).capture()).expect("Control Room root");
+        let root = cx.mount(widget(heading::workspace_column()).capture()).expect("Control Room root");
         let emitter = cx.bind_local_commands_to(&mut self.commands, &root).expect("Control Room local scope");
         let actions: Actions = Rc::new(move |command| emitter.emit(command));
         self.workspace = Some(Workspace::mount(cx, self.model.clone(), &actions, &root));

@@ -22,75 +22,7 @@ pub(crate) use numeric_rows::assert_sheet03_numeric_rows;
 pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     grouped(grid, shared, actions, ui);
     plan::mount(grid, shared, actions, ui);
-    let mut right = pane(grid, rect(1380.0, 0.0, 540.0, 1016.0), Surface::Well);
-    ui::header(&mut right, 0.0, 540.0, "Modal dialog", "Local sample only");
-    for (index, (caption, reading)) in [
-        ("K-2101  Booster compressor", "1420 rpm"),
-        ("K-2102  Export compressor", "1385 rpm"),
-        ("P-2150A  Lube oil pump", "Run"),
-        ("P-2150B  Standby pump", "Stby"),
-    ]
-    .iter()
-    .cycle()
-    .take(30)
-    .enumerate()
-    {
-        let y = 38.0 + index as f32 * 32.0;
-        let row = right.add(rect(12.0, y, 516.0, 24.0), Fit::Fill, backdrop::BackdropRow::new(caption, if index == 0 || index == 2 { "" } else { reading }));
-        ui.projections.push(Box::new(move |tree, model| {
-            // These are simultaneous local illustrations, not two modal stacks.
-            // Clip only the portion beneath each face, preserving both margins.
-            let obscured = [("preview.setpoint", 162.0, 602.0), ("preview.trip", 640.0, 884.0)]
-                .into_iter()
-                .any(|(key, top, bottom)| model.fields[&FieldKey(key)].value.flag() && y < bottom && y + 24.0 > top);
-            tree.update_widget(&row, |row, effects| {
-                if row.occluded != obscured {
-                    row.occluded = obscured;
-                    effects.invalidate_paint();
-                }
-            })
-            .expect("illustrated equipment occlusion");
-        }));
-    }
-
-    ui::button(&mut right, rect(344.0, 38.0, 172.0, 26.0), "Change setpoint", actions, Command::Dialog(DialogKind::Setpoint));
-    ui::button(&mut right, rect(344.0, 102.0, 172.0, 26.0), "Trip pump", actions, Command::Dialog(DialogKind::Trip));
-    for (y, height, kind, title) in [
-        (162.0, 440.0, DialogKind::Setpoint, "Change compressor setpoint"),
-        (640.0, 244.0, DialogKind::Trip, "Trip pump P-2150A"),
-    ] {
-        let key = FieldKey(if kind == DialogKind::Setpoint { "preview.setpoint" } else { "preview.trip" });
-        shared
-            .lock()
-            .expect("dialog specimen visibility")
-            .register(key, Group::Session, Value::Flag(true), Rule::Flag);
-        let mut frame = pane(&mut right, rect(24.0, y, 492.0, height), Surface::Pane);
-        frame.frame();
-        let header = frame.reserve(rect(1.0, 1.0, 490.0, 30.0), Fit::Fill);
-        let mut header = GridBuilder::new(frame.tree, header, 490.0, 30.0, Surface::Header);
-        ui::header_with_button(
-            &mut header,
-            490.0,
-            title,
-            halcyon::widgets::button::Button::with_text("×").on_click(super::super::commands::click(actions, Command::Value(key, Value::Flag(false)))),
-        );
-        header.finish();
-        let parent = frame.reserve(rect(12.0, 38.0, 468.0, height - 46.0), Fit::Fill);
-        modal_content(frame.tree, parent, shared, actions, ui, kind, false);
-        let frame = frame.finish();
-        ui.projections.push(Box::new(move |tree, model| {
-            let visible = model.fields[&key].value.flag();
-            tree.update_widget(&frame, |frame, effects| {
-                if frame.visible != visible {
-                    frame.visible = visible;
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("actual inline dialog dismissal");
-        }));
-    }
-
-    right.finish();
+    backdrop::mount(grid, shared, actions, ui);
     grid.seam(560.0, 0.0, 1.0, 1016.0);
     grid.seam(1380.0, 0.0, 1.0, 1016.0);
 }

@@ -6,6 +6,8 @@
 
 use std::{any::Any, cell::RefCell};
 
+mod inline;
+
 use crate::{
     core::{
         icon::IconId,
@@ -104,6 +106,9 @@ pub(crate) struct HeadingLayout {
 
     /// Reserved leading text offset for a configured icon, even if its registry definition is absent.
     pub text_offset: f32,
+
+    /// Actual header text/icon clip after any real action reservation.
+    pub clip_width: f32,
 }
 
 pub(crate) fn heading_font(theme: &Theme) -> UiText {
@@ -114,8 +119,12 @@ pub(crate) fn heading_font(theme: &Theme) -> UiText {
 /// Wraps the heading beside any configured icon reservation and measures its height.
 /// Icon presence is configuration, not a registry lookup; missing definitions do not remove that reservation.
 pub(crate) fn measure_heading(engine: &mut dyn TextEngine, theme: &Theme, title: &str, metrics: &CardMetrics, has_icon: bool) -> HeadingLayout {
-    let font = heading_font(theme);
     let width = (metrics.width - 2.0 * metrics.chrome_inset(theme)).max(0.0);
+    measure_heading_in_width(engine, theme, title, width, has_icon)
+}
+
+fn measure_heading_in_width(engine: &mut dyn TextEngine, theme: &Theme, title: &str, width: f32, has_icon: bool) -> HeadingLayout {
+    let font = heading_font(theme);
     let text_offset = if has_icon { (ICON_SIZE + ICON_GAP).min(width) } else { 0.0 };
     let lines = font.wrap(engine, title, (width - text_offset).max(0.0));
     let line_height = font.measure(engine, "Ag").1;
@@ -127,18 +136,22 @@ pub(crate) fn measure_heading(engine: &mut dyn TextEngine, theme: &Theme, title:
         line_height,
         height,
         text_offset,
+        clip_width: width,
     }
 }
 
 /// Paints current Theme scrim/card/shadow/borders/icon/heading at base through base+6.
 /// Uses supplied measured geometry only; no actions, modal lifetime or input ownership is acquired.
 pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, heading: &HeadingLayout, icon: Option<IconId>, destructive: bool, base: u32) {
+    cx.scene.push_rect(viewport, Color::BLACK.with_alpha(0.30), base, None);
+    paint_frame_chrome(cx, card, heading, icon, destructive, base);
+}
+
+fn paint_frame_chrome(cx: &mut PaintContext, card: RectF, heading: &HeadingLayout, icon: Option<IconId>, destructive: bool, base: u32) {
     let metrics = CardMetrics::for_width(card.width);
     let radius = CARD_RADIUS;
     let heading_top = card.y + metrics.heading_top(cx.theme);
     let heading_inset = metrics.chrome_inset(cx.theme);
-
-    cx.scene.push_rect(viewport, Color::BLACK.with_alpha(0.30), base, None);
 
     let elevation = cx.theme.shadows.elevation[2];
     for (offset, blur, alpha) in [
@@ -167,7 +180,12 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
     }
 
     {
-        let title_clip = RectF::new(card.x + heading_inset, heading_top, (card.width - 2.0 * heading_inset).max(0.0), heading.height.min(card.height));
+        let title_clip = RectF::new(
+            card.x + heading_inset,
+            heading_top,
+            heading.clip_width.min((card.width - 2.0 * heading_inset).max(0.0)),
+            heading.height.min(card.height),
+        );
         cx.scene.begin_clip(title_clip, None);
     }
 
@@ -210,6 +228,8 @@ pub(crate) struct ModalFrame {
 
     /// Latest layout-published local card rectangle and measured heading.
     geometry: RefCell<(RectF, HeadingLayout)>,
+
+    inline_action: Option<bool>,
 }
 
 impl ModalFrame {
@@ -221,7 +241,14 @@ impl ModalFrame {
             title,
             icon,
             geometry: RefCell::new((RectF::zero(), HeadingLayout::default())),
+            inline_action: None,
         }
+    }
+
+    pub(crate) fn inline(title: String, icon: Option<IconId>, action: bool) -> Self {
+        let mut frame = Self::new(title, icon);
+        frame.inline_action = Some(action);
+        frame
     }
 }
 
@@ -238,6 +265,9 @@ impl WidgetDowncast for ModalFrame {
 }
 
 impl Widget for ModalFrame {
+    fn hit_testable(&self) -> bool {
+        self.inline_action.is_none()
+    }
     /// Returns the private frame's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
@@ -246,6 +276,9 @@ impl Widget for ModalFrame {
     /// Checks the closed one-child invariant, measures that real body and centers the shared card.
     /// Publishes child placement and cached heading/card geometry without changing topology.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+        if let Some(action) = self.inline_action {
+            return self.layout_inline(cx, constraints, children, action);
+        }
         // NOTE: The closed recipe installs the complete single body before layout can run.
         let [body] = children else {
             panic!("HAL-408: modal frame requires its one installed body")
@@ -282,7 +315,13 @@ impl Widget for ModalFrame {
     /// Paints shared chrome from cached layout geometry; the real body keeps its Main16 composition.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let geometry = self.geometry.borrow();
-        paint_chrome(cx, rect, geometry.0.translate(rect.x, rect.y), &geometry.1, self.icon, false, 0);
+        if self.inline_action.is_some() {
+            if rect.width > 0.0 && rect.height > 0.0 {
+                paint_frame_chrome(cx, geometry.0.translate(rect.x, rect.y), &geometry.1, self.icon, false, 0);
+            }
+        } else {
+            paint_chrome(cx, rect, geometry.0.translate(rect.x, rect.y), &geometry.1, self.icon, false, 0);
+        }
     }
 }
 

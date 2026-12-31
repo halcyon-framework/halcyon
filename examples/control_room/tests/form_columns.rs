@@ -485,9 +485,16 @@ fn control_room_window_fit_caption_columns_measure_once_and_share_retained_edges
         let shared = Model::shared(page);
         let actions: Actions = Rc::new(|_| {});
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(Box::new(layout::Shell::new()), None, 0);
+        let root = tree.create_root(Box::new(heading::workspace_column()), None, 0);
         layout::GridBuilder::new(&mut tree, root, 1920.0, 40.0, layout::Surface::Chrome).finish();
-        let board = mount(&mut tree, root, scroll_area(widget(layout::Grid::board()).capture()).with_horizontal_scrollbar(true)).unwrap();
+        let board = mount(
+            &mut tree,
+            root,
+            scroll_area(widget(layout::Grid::board()).capture())
+                .with_horizontal_scrollbar(true)
+                .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
+        )
+        .unwrap();
         let mut ui = sheets::mount_board(&mut tree, board, &shared, &actions);
         layout::GridBuilder::new(&mut tree, root, 1920.0, 24.0, layout::Surface::Chrome).finish();
         let mut stable = None;

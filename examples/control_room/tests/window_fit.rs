@@ -62,9 +62,16 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
         let shared = Model::shared(page);
         let actions: Actions = Rc::new(|_| {});
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(Box::new(layout::Shell::new()), None, 0);
+        let root = tree.create_root(Box::new(heading::workspace_column()), None, 0);
         layout::GridBuilder::new(&mut tree, root, 1920.0, 40.0, layout::Surface::Chrome).finish();
-        let board = mount(&mut tree, root, scroll_area(widget(layout::Grid::board()).capture()).with_horizontal_scrollbar(true)).unwrap();
+        let board = mount(
+            &mut tree,
+            root,
+            scroll_area(widget(layout::Grid::board()).capture())
+                .with_horizontal_scrollbar(true)
+                .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
+        )
+        .unwrap();
         let mut ui = sheets::mount_board(&mut tree, board.clone(), &shared, &actions);
         layout::GridBuilder::new(&mut tree, root, 1920.0, 24.0, layout::Surface::Chrome).finish();
         let snapshot = shared.lock().unwrap().clone();
@@ -346,50 +353,44 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                     );
                 }
                 if page == Page::Forms && width >= 1440.0 {
+                    let mut scene = halcyon::core::app::RetainedSceneTestHarness::new();
+                    let icons = halcyon::core::icons::builtin_registry();
+                    scene.frame(&mut tree, root, Constraints::tight(Size::new(width, height)), &theme, &mut text, &icons);
                     for title in ["Change compressor setpoint", "Trip pump P-2150A"] {
-                        let title = tree
-                            .iter_nodes()
-                            .find_map(|(id, node)| {
-                                node.widget()
-                                    .as_any()
-                                    .downcast_ref::<halcyon::widgets::panel::Panel>()
-                                    .filter(|panel| panel.title.as_deref() == Some(title))
-                                    .map(|_| id)
-                            })
-                            .unwrap();
-                        let title_rect = tree.get_absolute_paint_rect(title).unwrap();
-                        let mut ancestor = tree.parent(title);
-                        let frame = loop {
-                            let node = ancestor.expect("title belongs to its actual framed preview");
-                            if tree
-                                .node(node)
-                                .unwrap()
-                                .widget()
-                                .as_any()
-                                .downcast_ref::<layout::Grid>()
-                                .is_some_and(|grid| grid.framed)
-                            {
-                                break node;
-                            }
-                            ancestor = tree.parent(node);
-                        };
-                        let frame_rect = tree.get_absolute_paint_rect(frame).unwrap();
-                        assert_eq!(title_rect.x, frame_rect.x + 1.0);
-                        assert_eq!(title_rect.y, frame_rect.y + 1.0);
-                        assert_eq!(title_rect.height, 29.0, "the title allocation stops before the shared bottom rule");
+                        let close_name = format!("Close {title}");
                         let close = tree
                             .iter_nodes()
                             .find_map(|(id, node)| {
                                 node.widget()
                                     .as_any()
                                     .downcast_ref::<Button>()
-                                    .filter(|button| button.text.as_deref() == Some("×") && inside(&tree, id, frame))
+                                    .filter(|button| button.text.as_deref() == Some(close_name.as_str()))
                                     .map(|_| id)
                             })
                             .unwrap();
+                        let frame = tree.parent(close).unwrap();
+                        let frame_rect = tree.get_absolute_paint_rect(frame).unwrap();
+                        let fragment = scene.local_fragment(tree.widget_id_for_node(frame).unwrap()).unwrap();
+                        let title_rect = fragment
+                            .iter()
+                            .find_map(|node| match node {
+                                halcyon::core::scene::SceneNode::Rect(rect) if rect.z_index == 3 => Some(rect.rect.translate(frame_rect.x, frame_rect.y)),
+                                _ => None,
+                            })
+                            .unwrap();
+                        let title_clip = fragment
+                            .iter()
+                            .find_map(|node| match node {
+                                halcyon::core::scene::SceneNode::Clip(clip) => Some(clip.rect.translate(frame_rect.x, frame_rect.y)),
+                                _ => None,
+                            })
+                            .unwrap();
+                        assert_eq!(title_rect.x, frame_rect.x + 1.0);
+                        assert_eq!(title_rect.y, frame_rect.y + 1.0);
+                        assert_eq!(title_rect.height, 29.0, "the title allocation stops before the shared bottom rule");
                         let close = tree.get_absolute_paint_rect(close).unwrap();
                         assert_eq!((close.width, close.height), (26.0, 26.0));
-                        assert!(close.x > title_rect.right() && close.right() < frame_rect.right() - 1.0);
+                        assert!(close.x > title_clip.right() && close.right() < frame_rect.right() - 1.0);
                     }
                 }
             }

@@ -30,10 +30,10 @@ impl Flex {
     /// Replace the role; an equal echo is inert and a role change needs paint.
     /// First enrollment additionally installs stock band metrics and needs Layout.
     pub fn set_message_band(&mut self, style: MessageBandStyle) -> bool {
-        if self.message_band == Some(style) {
+        if self.message_band() == Some(style) {
             return false;
         }
-        if self.message_band.is_none() {
+        if self.message_band().is_none() {
             self.padding = EdgeInsets {
                 left:   11.0,
                 right:  8.0,
@@ -44,14 +44,17 @@ impl Flex {
             self.align_items = Alignment::Center;
             self.band_layout_dirty = true;
         }
-        self.message_band = Some(style);
+        self.treatment = Some(FlexTreatment::Message(style));
         self.band_paint_dirty = true;
         true
     }
 
     /// The explicit material, without inferring severity from any child.
     pub fn message_band(&self) -> Option<MessageBandStyle> {
-        self.message_band
+        match self.treatment {
+            Some(FlexTreatment::Message(style)) => Some(style),
+            _ => None,
+        }
     }
 
     pub(super) fn paint_message_band(&self, cx: &mut PaintContext, rect: RectF, style: MessageBandStyle) {

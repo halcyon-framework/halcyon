@@ -1962,11 +1962,7 @@ impl TooltipSceneInput<'_> {
             return None;
         }
         let crate::model::tooltip::TooltipPayload::Text(text) = &current.content;
-        let run = text_engine.shape(text, theme.typography.font_size);
-        let size = Size::new(
-            run.width + crate::widgets::tooltip_surface::TOOLTIP_PADDING_X * 2.0,
-            run.height + crate::widgets::tooltip_surface::TOOLTIP_PADDING_Y * 2.0,
-        );
+        let size = crate::widgets::tooltip_surface::measure_text(text_engine, theme, text);
         Some(TooltipRenderState {
             anchor:  crate::model::tooltip::compute_tooltip_anchor(current.trigger_rect, size, viewport, theme.tooltip.gap, current.placement),
             content: current.content.clone(),
@@ -2251,30 +2247,38 @@ enum DeferredAppInput {
 /// Preserve physical client facts until the receiving attachment's geometry
 /// is ready. This is the original ordinary event, not another input stream.
 struct DeferredNativePointer {
-    window: WindowId,
-    event: winit::event::WindowEvent,
+    window:                   WindowId,
+    event:                    winit::event::WindowEvent,
     previous_physical_cursor: (f64, f64),
-    modifiers: crate::core::event::Modifiers,
-    time: Instant,
-    source: Option<crate::core::event::native_geometry::NativePointerSample>,
+    modifiers:                crate::core::event::Modifiers,
+    time:                     Instant,
+    source:                   Option<crate::core::event::native_geometry::NativePointerSample>,
 }
 
 impl DeferredAppInput {
     fn native(
-        raw: RawInputEvent, source: Option<crate::core::event::native_geometry::NativePointerSample>,
-        event: &winit::event::WindowEvent, previous_physical_cursor: Option<(f64, f64)>, modifiers: crate::core::event::Modifiers,
+        raw: RawInputEvent,
+        source: Option<crate::core::event::native_geometry::NativePointerSample>,
+        event: &winit::event::WindowEvent,
+        previous_physical_cursor: Option<(f64, f64)>,
+        modifiers: crate::core::event::Modifiers,
     ) -> Self {
         if !cfg!(target_arch = "wasm32") {
             let time = match &raw {
-                RawInputEvent::PointerMoved { time, .. } | RawInputEvent::PointerButton { time, .. }
-                | RawInputEvent::PointerWheel { time, .. } | RawInputEvent::Touch { time, .. } => Some(*time),
+                RawInputEvent::PointerMoved { time, .. }
+                | RawInputEvent::PointerButton { time, .. }
+                | RawInputEvent::PointerWheel { time, .. }
+                | RawInputEvent::Touch { time, .. } => Some(*time),
                 _ => None,
             };
             if let Some(time) = time {
                 return Self::NativeRaw(DeferredNativePointer {
-                    window: raw.window_id(), event: event.clone(),
+                    window: raw.window_id(),
+                    event: event.clone(),
                     previous_physical_cursor: previous_physical_cursor.unwrap_or((0.0, 0.0)),
-                    modifiers, time, source,
+                    modifiers,
+                    time,
+                    source,
                 });
             }
         }
@@ -2286,16 +2290,32 @@ impl DeferredAppInput {
 /// physical sample and forced loss, without admitting ordinary new hits.
 fn native_raw_bypasses_geometry(raw: &RawInputEvent, state: &crate::core::event::InteractionDomainState) -> bool {
     matches!(raw, RawInputEvent::FocusChanged { .. })
-        || state.native_geometry.as_ref().is_some_and(|owner| owner.committed(crate::core::event::PointerId::MOUSE)
-            && matches!(raw, RawInputEvent::PointerMoved { .. }
-                | RawInputEvent::PointerButton { button: crate::core::event::PointerButton::Primary, state: crate::core::event::RawButtonState::Released, .. }))
+        || state.native_geometry.as_ref().is_some_and(|owner| {
+            owner.committed(crate::core::event::PointerId::MOUSE)
+                && matches!(
+                    raw,
+                    RawInputEvent::PointerMoved { .. }
+                        | RawInputEvent::PointerButton {
+                            button: crate::core::event::PointerButton::Primary,
+                            state: crate::core::event::RawButtonState::Released,
+                            ..
+                        }
+                )
+        })
 }
 
 fn native_input_bypasses_geometry(input: &SessionQualifiedInput, state: &crate::core::event::InteractionDomainState) -> bool {
     matches!(input.event(), FusedInputEvent::FocusChanged { .. })
-        || state.native_geometry.as_ref().is_some_and(|owner| owner.belongs_to_input(input)
-            && matches!(input.event(), FusedInputEvent::PointerMove { .. } | FusedInputEvent::DragUpdate { .. }
-                | FusedInputEvent::DragEnd { .. } | FusedInputEvent::PointerUp { .. }))
+        || state.native_geometry.as_ref().is_some_and(|owner| {
+            owner.belongs_to_input(input)
+                && matches!(
+                    input.event(),
+                    FusedInputEvent::PointerMove { .. }
+                        | FusedInputEvent::DragUpdate { .. }
+                        | FusedInputEvent::DragEnd { .. }
+                        | FusedInputEvent::PointerUp { .. }
+                )
+        })
 }
 
 /// The raw prefix has already reached App ingress. Stop at a browser report,
@@ -2314,10 +2334,18 @@ fn fuse_deferred_raw_prefix(
             Some(DeferredAppInput::NativeRaw(input)) => {
                 let (x, y) = input.previous_physical_cursor;
                 let previous = crate::utils::coords::physical_xy_to_logical_point(x, y, admitted_scale.into());
-                let Some(raw) = crate::platform::window::convert_window_event_at(&input.event, input.window, admitted_scale,
-                    (previous.x, previous.y), input.modifiers, input.time).into_iter().find_map(|event| {
-                        if let crate::platform::window::HalcyonEvent::RawInput(raw) = event { Some(raw) } else { None }
-                    }) else { continue };
+                let Some(raw) = crate::platform::window::convert_window_event_at(
+                    &input.event,
+                    input.window,
+                    admitted_scale,
+                    (previous.x, previous.y),
+                    input.modifiers,
+                    input.time,
+                )
+                .into_iter()
+                .find_map(|event| if let crate::platform::window::HalcyonEvent::RawInput(raw) = event { Some(raw) } else { None }) else {
+                    continue;
+                };
                 (raw, input.source)
             }
             _ => unreachable!("the raw prefix was just checked"),
@@ -2325,15 +2353,7 @@ fn fuse_deferred_raw_prefix(
         let Some(domain) = domains.domain_for_window(raw.window_id()) else { continue };
         let Some(state) = domains.state_mut(domain) else { continue };
         let gate = EventRouter::relative_ingress_gate(state);
-        fusion.process_raw_with_native_geometry(
-            raw,
-            domain,
-            &mut state.gesture_registry,
-            tree,
-            gate.as_ref(),
-            native,
-            fused,
-        );
+        fusion.process_raw_with_native_geometry(raw, domain, &mut state.gesture_registry, tree, gate.as_ref(), native, fused);
     }
 }
 
@@ -2503,14 +2523,28 @@ impl AppInputDelivery<'_> {
             }
             if let Some(window) = *window {
                 let active = interaction_domains.active_window();
-                app_root.settle_chrome_commands(widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), active, window);
+                app_root.settle_chrome_commands(
+                    widget_tree,
+                    event_router,
+                    interaction_domains.state_mut(target_domain).expect("admitted input domain"),
+                    active,
+                    window,
+                );
             }
             let active = interaction_domains.active_window();
-            app_root.refresh_geometry_admission(widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), active);
+            app_root.refresh_geometry_admission(
+                widget_tree,
+                event_router,
+                interaction_domains.state_mut(target_domain).expect("admitted input domain"),
+                active,
+            );
             app_root.observe_action_route(widget_tree, interaction_domains.state(target_domain).expect("admitted input domain"));
             app_root.publish_action_exposures(widget_tree);
             let state = interaction_domains.state(target_domain).expect("admitted input domain");
-            let qualified = if state.native_geometry.as_ref().is_some_and(|owner| owner.committed(crate::core::event::PointerId::MOUSE))
+            let qualified = if state
+                .native_geometry
+                .as_ref()
+                .is_some_and(|owner| owner.committed(crate::core::event::PointerId::MOUSE))
                 && widget_tree.has_pending_widget_availability_in_root(app_root.active_root_node())
             {
                 let mut ready = None;
@@ -2761,9 +2795,15 @@ impl AppInputDelivery<'_> {
             };
 
             if native_state_transition && domain_state.native_geometry.as_ref().is_some_and(|owner| owner.has_interaction_intent()) {
-                if let Some(owner) = domain_state.native_geometry.as_mut() { owner.cancel(None); }
-                event_router.cancel_pointer_session_with_tree(widget_tree, crate::core::event::PointerId::MOUSE,
-                    crate::core::event::CancellationReason::SystemCancel, domain_state);
+                if let Some(owner) = domain_state.native_geometry.as_mut() {
+                    owner.cancel(None);
+                }
+                event_router.cancel_pointer_session_with_tree(
+                    widget_tree,
+                    crate::core::event::PointerId::MOUSE,
+                    crate::core::event::CancellationReason::SystemCancel,
+                    domain_state,
+                );
             }
             cancel_relative_overlay_takeover(app_root, widget_tree, event_router, domain_state);
             #[cfg(any(target_arch = "wasm32", test))]
@@ -2876,7 +2916,13 @@ impl AppInputDelivery<'_> {
         }
         if let Some(window) = *window {
             let active = interaction_domains.active_window();
-            app_root.settle_managed_geometry(widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), active, window);
+            app_root.settle_managed_geometry(
+                widget_tree,
+                event_router,
+                interaction_domains.state_mut(target_domain).expect("admitted input domain"),
+                active,
+                window,
+            );
         }
         if widget_tree.has_pending_widget_availability_in_root(app_root.active_root_node()) {
             AppInputDrain::AvailabilityPending
@@ -3187,11 +3233,11 @@ fn cancel_window_touch_input(
     }
     deferred.retain(|input| {
         !matches!(input, DeferredAppInput::NativeRaw(input) if input.window == window_id && matches!(input.event, winit::event::WindowEvent::Touch(_)))
-        && !matches!(
-            input,
-            DeferredAppInput::Raw(RawInputEvent::Touch { window_id: window, .. })
-                if *window == window_id
-        )
+            && !matches!(
+                input,
+                DeferredAppInput::Raw(RawInputEvent::Touch { window_id: window, .. })
+                    if *window == window_id
+            )
     });
     app.modal_dismiss_touch_sequences.retain(|(window, _)| *window != window_id);
 }
@@ -6140,18 +6186,17 @@ impl RetainedSceneCache {
             // ordinary Theme paint is already current. This carries only that
             // pending fact. Terminal unavailability and active-size gates stay
             // with their material owners.
-            let palette_pending = publication.is_none() && prior.is_some_and(|prior| {
-                match (prior.source, current.source) {
+            let palette_pending = publication.is_none()
+                && prior.is_some_and(|prior| match (prior.source, current.source) {
                     (SdfMaterialSource::V3 { dark: old }, SdfMaterialSource::V3 { dark: new }) => old != new || prior.palette_pending,
                     _ => false,
-                }
-            });
+                });
             let mut input = ButtonSdfPaintInput {
                 requested_revision: current.request_revision,
-                key:                publication.map(|publication| publication.key().clone()).unwrap_or(current.key),
-                source:             current.source,
+                key: publication.map(|publication| publication.key().clone()).unwrap_or(current.key),
+                source: current.source,
                 palette_pending,
-                image:              None,
+                image: None,
             };
             if let Some(SdfMaterialStatus::Ready { binding }) = publication.map(|p| p.status()) {
                 let identity = binding.identity();
@@ -6535,7 +6580,7 @@ struct CompiledAppAttempt {
     #[cfg(not(target_arch = "wasm32"))]
     native_redraw_origin: Option<WindowId>,
     #[cfg(not(target_arch = "wasm32"))]
-    native_bases: Vec<window_views::NativeFrameBasis>,
+    native_bases:         Vec<window_views::NativeFrameBasis>,
 }
 
 impl CompiledAppAttempt {
@@ -7350,7 +7395,9 @@ fn paint_tree_reusing(
             #[cfg(feature = "inspector")]
             let transients_unchanged = transients_unchanged && {
                 // SPEC-HAL-426 INV-426-PANEL allows clean reuse when inspector output is stable.
-                let panel = root_scene.window_popups.is_empty()
+                let panel = root_scene
+                    .window_popups
+                    .is_empty()
                     .then(|| crate::core::inspector::snapshot_panel(tree, root, scale_factor, interpolated_rects))
                     .flatten();
                 retained_cache.inspector_panel.as_deref() == panel.as_ref()
@@ -8178,13 +8225,7 @@ fn dispatch_engine_action(
                 // SPEC-HAL-328 §3.2 / INV-KBD-MODE-4: Escape unconditionally
                 // releases capture. No widget consultation. No veto.
                 if *key_code == crate::core::event::KeyCode::Escape {
-                    event_router.handle_structural_capture_escape(
-                        widget_tree,
-                        Some(active_root),
-                        domain_state,
-                        text_engine,
-                        animation,
-                    )
+                    event_router.handle_structural_capture_escape(widget_tree, Some(active_root), domain_state, text_engine, animation)
                 } else if modifiers.ctrl || modifiers.alt || modifiers.meta {
                     // SPEC-HAL-328 §2.4: Modifier combos fall through so
                     // route_input_event can offer them to the widget first
@@ -9574,8 +9615,8 @@ pub struct AppRoot {
 }
 
 mod app_root;
-mod window_views;
 pub(crate) mod window_chrome;
+mod window_views;
 pub use window_chrome::{WindowChrome, WindowChromeContext, WindowChromeError, WindowChromeSlot, WindowCommand, WindowGeometry, WindowResizeDirection};
 pub use window_views::{
     WindowAccessError, WindowCloseDecision, WindowOpenError, WindowOpenErrorKind, WindowOptions, WindowViewFailure, WindowViewFailureKind, WindowViewHandle,

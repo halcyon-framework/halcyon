@@ -75,12 +75,14 @@ pub struct Label {
     /// Literal foreground. With `None`, the current [`LabelColorRole`] supplies the color.
     pub color: Option<Color>,
 
-    color_role:     LabelColorRole,
-    feedback_role:  Option<crate::core::theme::FeedbackTextRole>,
-    typography:     Option<crate::core::paragraph::TextStyle>,
-    paint_disabled: bool,
-    default_font:   DesktopFont,
-    form_caption:   bool,
+    color_role:      LabelColorRole,
+    feedback_role:   Option<crate::core::theme::FeedbackTextRole>,
+    typography:      Option<crate::core::paragraph::TextStyle>,
+    paint_disabled:  bool,
+    default_font:    DesktopFont,
+    form_caption:    bool,
+    omit_if_clipped: bool,
+    panel_heading:   bool,
 
     /// Layout's request is also used by selection hit testing, which has no Theme.
     resolved_font: UiText,
@@ -186,7 +188,11 @@ impl Label {
     }
 
     fn label_size(&self, theme: &Theme) -> f32 {
-        form_caption::font_size(theme, self.size, self.form_caption)
+        if self.panel_heading && self.size.is_none() {
+            crate::widgets::panel::heading_size(theme)
+        } else {
+            form_caption::font_size(theme, self.size, self.form_caption)
+        }
     }
 
     /// Create a label with the supplied text and theme-driven size and color.
@@ -194,19 +200,21 @@ impl Label {
     /// No explicit typography, text selection or forwarded activation target is installed.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            id:             WidgetInternalId::new(),
-            text:           text.into(),
-            size:           None, // Default: use theme.typography.font_size
-            color:          None,
-            color_role:     LabelColorRole::Primary,
-            feedback_role:  None,
-            default_font:   DesktopFont::Regular,
-            form_caption:   false,
-            typography:     None,
-            paint_disabled: false,
-            resolved_font:  crate::core::text_engine::UiText::new(13.0, None),
-            text_selection: None,
-            for_widget_id:  None,
+            id:              WidgetInternalId::new(),
+            text:            text.into(),
+            size:            None, // Default: use theme.typography.font_size
+            color:           None,
+            color_role:      LabelColorRole::Primary,
+            feedback_role:   None,
+            default_font:    DesktopFont::Regular,
+            form_caption:    false,
+            omit_if_clipped: false,
+            panel_heading:   false,
+            typography:      None,
+            paint_disabled:  false,
+            resolved_font:   crate::core::text_engine::UiText::new(13.0, None),
+            text_selection:  None,
+            for_widget_id:   None,
         }
     }
 
@@ -224,6 +232,31 @@ impl Label {
     pub fn with_size(mut self, size: f32) -> Self {
         self.size = Some(size);
         self
+    }
+
+    /// Omit a complete passive explanatory run when its actual advance does not
+    /// fit. Selectable and associated labels retain ordinary drawing and input.
+    pub fn with_omit_if_clipped(mut self, omit: bool) -> Self {
+        self.omit_if_clipped = omit;
+        self
+    }
+
+    /// Use the ordinary Panel heading's live font size and bound face. Explicit
+    /// size and typography retain precedence. This remains a passive Label.
+    pub fn with_panel_heading(mut self) -> Self {
+        self.panel_heading = true;
+        self.default_font = DesktopFont::SemiBold;
+        self
+    }
+
+    /// Change passive omission without changing measurement or semantic text.
+    /// A true result requires local paint; an equal echo is inert.
+    pub fn set_omit_if_clipped(&mut self, omit: bool) -> bool {
+        if self.omit_if_clipped == omit {
+            return false;
+        }
+        self.omit_if_clipped = omit;
+        true
     }
 
     /// Select a theme-relative foreground without changing the text or its metrics.
@@ -318,7 +351,8 @@ impl Widget for Label {
         self.resolved_font = self.caption_font(cx.theme, font_size);
 
         // SPEC-HAL-011 Section 3.5: Use LayoutContext text metrics to measure text
-        let natural = form_caption::measure(&self.text, cx.theme, cx.text_engine, self.size, self.default_font, self.form_caption, self.typography.as_ref());
+        let size = self.size.or_else(|| self.panel_heading.then(|| crate::widgets::panel::heading_size(cx.theme)));
+        let natural = form_caption::measure(&self.text, cx.theme, cx.text_engine, size, self.default_font, self.form_caption, self.typography.as_ref());
         let (width, height) = (natural.width, natural.height);
 
         // Constrain to bounds
@@ -359,6 +393,9 @@ impl Widget for Label {
         // SPEC-HAL-078B §7: Interpolated geometry positions text; completed
         // layout owns clipping. An unbound caller supplies its own bounds.
         let clip_rect = cx.authoritative_rect_for_paint().unwrap_or(rect);
+        if self.omit_if_clipped && self.text_selection.is_none() && self.for_widget_id.is_none() && run.width > clip_rect.width {
+            return;
+        }
         let needs_clip = run.width > clip_rect.width + 0.5;
 
         if needs_clip {

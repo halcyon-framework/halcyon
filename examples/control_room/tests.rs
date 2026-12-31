@@ -589,7 +589,21 @@ fn control_room_restored_dialog_illustrations_occlude_and_reveal_the_same_backgr
     let mut ui = sheets::mount(&mut tree, root, &model, &actions);
     let rows: Vec<_> = tree
         .iter_nodes()
-        .filter_map(|(id, node)| node.widget().as_any().is::<sheets::forms::backdrop::BackdropRow>().then_some(id))
+        .filter_map(|(id, node)| {
+            node.widget()
+                .as_any()
+                .downcast_ref::<Label>()
+                .filter(|label| {
+                    [
+                        "K-2101  Booster compressor",
+                        "K-2102  Export compressor",
+                        "P-2150A  Lube oil pump",
+                        "P-2150B  Standby pump",
+                    ]
+                    .contains(&label.text.as_str())
+                })
+                .and_then(|_| tree.parent(id))
+        })
         .collect();
     assert_eq!(rows.len(), 30);
     let identities: Vec<_> = rows.iter().map(|&id| tree.widget_id_for_node(id)).collect();
@@ -611,19 +625,39 @@ fn control_room_restored_dialog_illustrations_occlude_and_reveal_the_same_backgr
             compute_absolute_positions(&mut tree, root, Point::zero());
         }
 
+        let faces: Vec<_> = tree
+            .iter_nodes()
+            .filter_map(|(id, node)| {
+                node.widget()
+                    .as_any()
+                    .downcast_ref::<Button>()
+                    .filter(|button| matches!(button.text.as_deref(), Some("Close Change compressor setpoint" | "Close Trip pump P-2150A")))
+                    .and_then(|_| tree.parent(id))
+                    .map(|frame| {
+                        let xy = tree.get_absolute_xy(frame).unwrap();
+                        let rect = tree.get_rect(frame).unwrap();
+                        RectF::new(xy.x, xy.y, rect.width, rect.height)
+                    })
+            })
+            .filter(|rect| rect.width > 0.0 && rect.height > 0.0)
+            .collect();
         let mut clipped = 0;
         for &id in &rows {
             let rect = tree.get_rect(id).unwrap();
             assert_eq!(rect.height, 24.0, "the backdrop continues through both illustrated faces");
-            let row = tree
-                .node(id)
-                .unwrap()
-                .widget()
-                .as_any()
-                .downcast_ref::<sheets::forms::backdrop::BackdropRow>()
-                .unwrap();
-            let regions = row.exposed_regions(RectF::new(0.0, 0.0, rect.width, rect.height));
-            let y = tree.get_absolute_xy(id).unwrap().y;
+            let xy = tree.get_absolute_xy(id).unwrap();
+            let row = RectF::new(xy.x, xy.y, rect.width, rect.height);
+            let face = faces.iter().find(|face| row.intersection(face).is_some());
+            let regions = face.map_or_else(
+                || vec![row],
+                |face| {
+                    vec![
+                        RectF::new(row.x, row.y, (face.x - row.x).max(0.0), row.height),
+                        RectF::new(face.right(), row.y, (row.right() - face.right()).max(0.0), row.height),
+                    ]
+                },
+            );
+            let y = xy.y;
             let obscured = visible
                 && [(162.0, 602.0), (640.0, 884.0)]
                     .iter()

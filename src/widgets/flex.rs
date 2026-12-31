@@ -5,7 +5,10 @@
 // (SPEC-PM-005 §7).
 
 mod message_band;
+mod surface;
 pub use crate::core::theme::MessageBandStyle;
+use surface::FlexTreatment;
+pub use surface::{SurfaceEdge, SurfaceRole, SurfaceTreatment};
 
 use crate::{
     core::{
@@ -37,7 +40,7 @@ pub struct Flex {
     wrap:                FlexWrap,
     toolbar:             bool,
     toolbar_dividers:    Vec<RectF>,
-    message_band:        Option<MessageBandStyle>,
+    treatment:           Option<FlexTreatment>,
     band_paint_dirty:    bool,
     band_layout_dirty:   bool,
     band_size:           Size,
@@ -86,7 +89,7 @@ impl Flex {
             wrap:                FlexWrap::NoWrap,
             toolbar:             false,
             toolbar_dividers:    Vec::new(),
-            message_band:        None,
+            treatment:           None,
             band_paint_dirty:    false,
             band_layout_dirty:   false,
             band_size:           Size::zero(),
@@ -112,7 +115,7 @@ impl Flex {
             wrap:                FlexWrap::NoWrap,
             toolbar:             false,
             toolbar_dividers:    Vec::new(),
-            message_band:        None,
+            treatment:           None,
             band_paint_dirty:    false,
             band_layout_dirty:   false,
             band_size:           Size::zero(),
@@ -1131,7 +1134,7 @@ impl WidgetDowncast for Flex {
 
 impl Widget for Flex {
     fn hit_testable(&self) -> bool {
-        self.message_band.is_none()
+        self.message_band().is_none()
     }
 
     fn update(&mut self, _: f32, cx: &mut crate::core::widget::UpdateContext) {
@@ -1144,7 +1147,7 @@ impl Widget for Flex {
     }
 
     fn clip_bounds(&self) -> Option<RectF> {
-        self.message_band.map(|_| RectF::new(0.0, 0.0, self.band_size.width, self.band_size.height))
+        self.message_band().map(|_| RectF::new(0.0, 0.0, self.band_size.width, self.band_size.height))
     }
 
     fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
@@ -1181,10 +1184,14 @@ impl Widget for Flex {
             crate::widgets::divider::paint_divider(cx, RectF::new(rect.x + band.x, rect.y + band.y, band.width, band.height), cx.theme.colors.borders.default);
         }
         // Paint background if set
-        if let Some(style) = self.message_band {
-            self.paint_message_band(cx, rect, style);
-        } else if let Some(color) = self.background {
-            cx.scene.push_rect(rect, color, 0, cx.scene_key);
+        match self.treatment {
+            Some(FlexTreatment::Message(style)) => self.paint_message_band(cx, rect, style),
+            Some(FlexTreatment::Surface(style)) => self.paint_surface(cx, rect, style),
+            None => {
+                if let Some(color) = self.background {
+                    cx.scene.push_rect(rect, color, 0, cx.scene_key);
+                }
+            }
         }
         // Children are painted by traversal
     }

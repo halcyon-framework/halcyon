@@ -2,13 +2,7 @@
 
 use super::{model::Model, ui::Ui};
 use halcyon::{
-    core::{
-        layout::{Constraints, LayoutResult},
-        math::{RectF, Size},
-        widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::{NodeId, WidgetHandle},
-    },
-    utils::id::WidgetInternalId,
+    core::{math::RectF, widget_tree::WidgetHandle},
     widgets::{label::Label, text_field::TextField},
 };
 
@@ -61,61 +55,45 @@ pub(super) fn line_tone(ui: &mut Ui, handle: WidgetHandle<Label>, tone: impl Fn(
     }));
 }
 
-/// The dimensions are the actual local line segments, rather than a spacing string.
-pub(super) struct Dimension {
-    id:       WidgetInternalId,
-    vertical: bool,
-}
-
-impl Dimension {
-    pub fn new(vertical: bool) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            vertical,
-        }
-    }
-}
-
-impl WidgetDowncast for Dimension {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for Dimension {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn layout(&mut self, _: &mut LayoutContext, c: Constraints, _: &[NodeId]) -> LayoutResult {
-        LayoutResult::fit(c.constrain(Size::new(1.0, 1.0)))
-    }
-
-    fn paint(&self, cx: &mut PaintContext, r: RectF, _: &[NodeId]) {
-        let ink = cx.theme.colors.typography.secondary;
-        let segments = if self.vertical {
-            [
-                RectF::new(r.center().x, r.y, 1.0, r.height),
-                RectF::new(r.x, r.y, r.width, 1.0),
-                RectF::new(r.x, r.bottom() - 1.0, r.width, 1.0),
-            ]
-        } else {
-            [
-                RectF::new(r.x, r.center().y, r.width, 1.0),
-                RectF::new(r.x, r.y, 1.0, r.height),
-                RectF::new(r.right() - 1.0, r.y, 1.0, r.height),
-            ]
-        };
-        for segment in segments {
-            cx.scene.push_rect(segment, ink, 3, None);
-        }
+/// A bracket made from three ordinary Dividers at the actual offered span.
+pub(super) fn dimension(grid: &mut super::layout::GridBuilder<'_>, bounds: RectF, vertical: bool) {
+    use halcyon::{
+        core::{
+            composition::{flex, mount, underlay, widget},
+            layout::{Alignment, Justification},
+        },
+        widgets::{divider::Divider, flex::Flex},
+    };
+    let parent = grid.reserve(bounds, super::layout::Fit::Rigid);
+    if vertical {
+        mount(
+            grid.tree,
+            parent,
+            underlay(
+                flex(Flex::row().with_justify_content(Justification::Center).with_align_items(Alignment::Stretch), (widget(Divider::vertical()),)),
+                flex(
+                    Flex::column()
+                        .with_justify_content(Justification::SpaceBetween)
+                        .with_align_items(Alignment::Stretch),
+                    (widget(Divider::horizontal()), widget(Divider::horizontal())),
+                ),
+            ),
+        )
+        .expect("ordinary vertical measurement");
+    } else {
+        mount(
+            grid.tree,
+            parent,
+            underlay(
+                flex(Flex::column().with_justify_content(Justification::Center).with_align_items(Alignment::Stretch), (widget(Divider::horizontal()),)),
+                flex(
+                    Flex::row()
+                        .with_justify_content(Justification::SpaceBetween)
+                        .with_align_items(Alignment::Stretch),
+                    (widget(Divider::vertical()), widget(Divider::vertical())),
+                ),
+            ),
+        )
+        .expect("ordinary horizontal measurement");
     }
 }
