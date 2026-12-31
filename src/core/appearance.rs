@@ -420,7 +420,6 @@ pub(crate) struct ListViewCellEdgeAllocation {
     pub hovered:           bool,
     pub pinned:            bool,
     pub row_hovered:       bool,
-    pub full_surface_bool: bool,
     pub display_only_date: bool,
 }
 

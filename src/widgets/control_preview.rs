@@ -811,16 +811,15 @@ impl Widget for ControlPreview {
                 }
             }
             PreviewContent::Checkbox(value) => super::checkbox::visual::CheckboxVisual {
-                label:        value.label.as_deref(),
-                checked:      value.value,
-                disabled:     self.state.disabled(),
-                check_t:      u8::from(value.value) as f32,
-                hover_t:      self.state.hovered(),
-                press:        0.0,
-                focus_cue:    self.state.focused(),
-                captured:     false,
-                integrated:   false,
-                full_surface: false,
+                label:      value.label.as_deref(),
+                checked:    value.value,
+                disabled:   self.state.disabled(),
+                check_t:    u8::from(value.value) as f32,
+                hover_t:    self.state.hovered(),
+                press:      0.0,
+                focus_cue:  self.state.focused(),
+                captured:   false,
+                integrated: false,
             }
             .paint(theme, cx, rect),
             PreviewContent::Radio(value) => {

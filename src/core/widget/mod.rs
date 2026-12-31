@@ -1335,32 +1335,6 @@ impl<'a> PaintContext<'a> {
         }
     }
 
-    pub(crate) fn list_view_full_surface_bool_rects(&self, row: u64) -> Vec<RectF> {
-        let Some(owner) = self.current_node.and_then(|node| self.tree.widget_id_for_node(node)) else {
-            return Vec::new();
-        };
-        let Some(projection) = self.tree.list_view_cell_edges.get(&owner) else {
-            return Vec::new();
-        };
-        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else {
-            return Vec::new();
-        };
-        if !projection.declaration.body.is_live()
-            || !projection.declaration.header.is_live()
-            || !projection.declaration.scroll.is_live()
-            || projection.window != facts.window()
-            || projection.domain != facts.interaction_domain()
-        {
-            return Vec::new();
-        }
-        projection
-            .allocations
-            .iter()
-            .filter(|a| a.row == row && a.full_surface_bool)
-            .filter_map(|a| a.rect.intersection(&a.clip))
-            .collect()
-    }
-
     /// HAL391 §17.1: the fixed header is the sole common-boundary emitter.
     /// Its peer contribution is only the already admitted immutable partition.
     pub(crate) fn paint_list_view_header_boundary(&mut self, body: Option<crate::utils::id::TreeWidgetId>, rect: RectF, layer: u32, exterior_edges: bool) {
@@ -1447,12 +1421,15 @@ impl<'a> PaintContext<'a> {
                 continue;
             }
             let state = crate::core::appearance::cell_edge_state(state, selected, hovered);
-            let validation = self.tree.cell_edges.get(&owner).and_then(|edges| edges.get(&(row, column)))
+            let validation = self
+                .tree
+                .cell_edges
+                .get(&owner)
+                .and_then(|edges| edges.get(&(row, column)))
                 .filter(|edge| edge.editor.is_live() && edge.consumer.is_live() && edge.window == facts.window() && edge.domain == facts.interaction_domain())
                 .map_or(crate::core::theme::ControlValidationState::Neutral, |edge| edge.validation);
-            let priority = crate::core::appearance::cell_edge_priority(state).max(
-                if validation != crate::core::theme::ControlValidationState::Neutral { 3 } else { 0 }
-            );
+            let priority =
+                crate::core::appearance::cell_edge_priority(state).max(if validation != crate::core::theme::ControlValidationState::Neutral { 3 } else { 0 });
             let sf = self.scale_factor;
             let x0 = crate::core::math::snap_to_physical(rect.x, sf);
             let y0 = crate::core::math::snap_to_physical(rect.y, sf);

@@ -12,6 +12,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.325.0-beta] - 2026-12-31
+
+- Render CMS Boolean cells with the shared compact, centered themed Checkbox indicator, including cached fallback presentation, while preserving continuous ListView row fills, full cell hit allocations and retained editor ownership.
+
 ## [0.324.0-beta] - 2026-12-31
 
 - Make Control Room's functional panes user-resizable with stock compact SplitPane dividers across all five sheets, retaining settled proportions across sheet navigation in the current window.

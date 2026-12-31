@@ -2064,11 +2064,19 @@ fn checked_cell_cases(cases: &[(bool, bool, f32)]) {
                 let i = ((y * scale) as usize * width + (x * scale) as usize) * 4;
                 crate::core::paint::Color::from_srgb(pixels[i] as f32 / 255.0, pixels[i + 1] as f32 / 255.0, pixels[i + 2] as f32 / 255.0, 1.0)
             };
-            let fill = pixel(rect.x + 3.0, rect.y + 3.0);
+            let size = theme.geometry.checkbox.size;
+            let snap = |value| crate::core::math::snap_to_physical(value, scale);
+            let left = snap(rect.x + (rect.width - size) * 0.5);
+            let top = snap(rect.y + (rect.height - size) * 0.5);
+            let right = snap(rect.x + (rect.width + size) * 0.5);
+            let bottom = snap(rect.y + (rect.height + size) * 0.5);
+            let inset = 2.0 * theme.geometry.checkbox.border_thickness;
+            let interior = RectF::new(left + inset, top + inset, (right - left - 2.0 * inset).max(0.0), (bottom - top - 2.0 * inset).max(0.0));
+            let fill = pixel(interior.x + 1.0 / scale, interior.y + 1.0 / scale);
             let mut contrast = 1.0_f32;
-            for y in 5..19 {
-                for x in 5..19 {
-                    contrast = contrast.max(contrast_ratio(pixel(rect.x + x as f32, rect.y + y as f32), fill));
+            for y in 0..(interior.height * scale).floor() as usize {
+                for x in 0..(interior.width * scale).floor() as usize {
+                    contrast = contrast.max(contrast_ratio(pixel(interior.x + (x as f32 + 0.5) / scale, interior.y + (y as f32 + 0.5) / scale), fill));
                 }
             }
             assert!(contrast >= 4.5, "actual composed checked glyph contrast: {stage} dark={dark} {contrast}");

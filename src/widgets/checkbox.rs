@@ -73,6 +73,22 @@ pub(super) fn paint_binary_indicator_with_theme(
     }
 }
 
+/// Paint an accepted data Boolean at its endpoint, without an editor or animation.
+pub(crate) fn paint_cell_indicator(cx: &mut PaintContext, rect: RectF, checked: bool, disabled: bool) {
+    visual::CheckboxVisual {
+        label: None,
+        checked,
+        disabled,
+        check_t: if checked { 1.0 } else { 0.0 },
+        hover_t: 0.0,
+        press: 0.0,
+        focus_cue: false,
+        captured: false,
+        integrated: true,
+    }
+    .paint(cx.theme, cx, rect);
+}
+
 // ============================================================================
 // Core Reducer (SPEC-HAL-111 Stage 7 + Stage 8)
 // ============================================================================
@@ -163,12 +179,6 @@ pub struct Checkbox {
 control::forward_check_widget!(Checkbox);
 
 impl Checkbox {
-    pub(crate) fn set_listview_full_cell_surface(&mut self, full_cell: bool) -> bool {
-        let changed = self.control.value.listview_full_cell_surface != full_cell;
-        self.control.value.listview_full_cell_surface = full_cell;
-        changed
-    }
-
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
             disabled: self.control.value.state.disabled,
@@ -257,10 +267,6 @@ impl Checkbox {
     /// Return the current persistent checked value.
     pub fn is_checked(&self) -> bool {
         self.control.value.state.checked
-    }
-
-    pub(crate) fn list_view_full_surface(&self) -> bool {
-        self.control.value.listview_full_cell_surface && self.control.label.is_none()
     }
 
     #[cfg(test)]

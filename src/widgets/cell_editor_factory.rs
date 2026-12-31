@@ -26,14 +26,6 @@ use crate::engines::cell_source::{CellEditorFactory, ComboBoxCellEditorSpec, Dat
 // Stateless default mapping; other CellEditorFactory implementations may choose differently.
 pub(crate) struct DefaultCellEditorFactory;
 
-// Only Checkbox participates; forward its setter result and return false for other widgets.
-pub(crate) fn set_listview_bool_surface(widget: &mut dyn Widget, full_cell: bool) -> bool {
-    widget
-        .as_any_mut()
-        .downcast_mut::<Checkbox>()
-        .is_some_and(|checkbox| checkbox.set_listview_full_cell_surface(full_cell))
-}
-
 // Concrete Bool observation stays with its factory; synchronization remains the
 // existing silent operation and unknown widget families retain Layout ownership.
 pub(crate) fn sync_listview_bool_editor(factory: &dyn CellEditorFactory, widget: &mut dyn Widget, checked: bool, disabled: bool) -> Option<bool> {

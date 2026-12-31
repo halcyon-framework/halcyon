@@ -673,7 +673,7 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
     }
 
     // Builds shared-edge allocations only from the concrete facade declaration,
-    // current resolved slots and realized rows; protect owned Bool/date cell faces.
+    // current resolved slots and realized rows, including display-only date cells.
     fn list_view_cell_edges(&self, rect: RectF) -> Option<crate::core::appearance::ListViewCellEdgeInput> {
         use crate::core::appearance::{ListViewCellEdgeAllocation, ListViewCellEdgeInput};
         let core = self.core.borrow();
@@ -726,7 +726,6 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
                     hovered: false,
                     pinned,
                     row_hovered: self.hovered_row == Some(row.row_id),
-                    full_surface_bool: core.cms.has_always_mounted_editor(row.row_id.raw(), slot.column_id),
                     display_only_date: core.realized_readonly_date(row.row_id.raw(), slot.column_id),
                 });
             }
@@ -881,8 +880,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     /// Paints the current realized rows, cells, shared edges and expansion decoration.
     ///
     /// Row fill prioritizes context, then selection, then hover, ahead of provider
-    /// presentation/zebra/default backgrounds. Uses prepared or fallback cell edges, preserves full-surface Bool
-    /// faces, paints scrollable cells before pinned cells and keeps expansion
+    /// presentation/zebra/default backgrounds. Uses prepared or fallback cell edges,
+    /// paints scrollable cells before pinned cells and keeps expansion
     /// backgrounds below child content.
     ///
     /// Holds an immutable core borrow across custom painter calls. A painter must
@@ -955,7 +954,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             let row_height = row_projection.height;
             // SPEC-HAL-313: Cell strip uses collapsed height; expanded region is
             // painted by the child widget, not by cell painter backgrounds.
-            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_height(row_projection) } else { row_height };
+            let cell_h = if self.host.is_mounted(row_projection.row_id) {
+                collapsed_height(row_projection)
+            } else {
+                row_height
+            };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
 
             let is_focused = core.is_row_focused(row_projection.row_id);
@@ -1039,7 +1042,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             for row_projection in realized_rows {
                 let row_y = rect.y + row_projection.y_offset;
                 let row_height = row_projection.height;
-                let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_height(row_projection) } else { row_height };
+                let cell_h = if self.host.is_mounted(row_projection.row_id) {
+                    collapsed_height(row_projection)
+                } else {
+                    row_height
+                };
                 let is_selected = core.is_selected(row_projection.row_id);
 
                 for slot in &scrollable_slots {
@@ -1128,7 +1135,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
-            let cell_h = if self.host.is_mounted(row_projection.row_id) { collapsed_height(row_projection) } else { row_height };
+            let cell_h = if self.host.is_mounted(row_projection.row_id) {
+                collapsed_height(row_projection)
+            } else {
+                row_height
+            };
             let is_selected = core.is_selected(row_projection.row_id);
 
             // Pinned background tint per row: after row background, before cell text.
@@ -1405,32 +1416,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
             if let Some(overlay_color) = row_state_color(row_projection.row_id) {
-                // Current full-row-height Bool faces own their fill; exclude those
-                // intersections from this overlay without changing other cell families.
-                let mut owned_faces = cx.list_view_full_surface_bool_rects(row_projection.row_id.raw());
-                owned_faces.sort_by(|a, b| a.x.total_cmp(&b.x));
-                let mut cursor = row_rect.x;
-                for face in owned_faces {
-                    let Some(face) = face.intersection(&row_rect) else {
-                        continue;
-                    };
-
-                    if face.y > row_rect.y || face.bottom() < row_rect.bottom() {
-                        continue;
-                    }
-
-                    if face.x > cursor {
-                        cx.scene
-                            .push_rect(RectF::new(cursor, row_rect.y, face.x - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
-                    }
-
-                    cursor = cursor.max(face.right());
-                }
-
-                if cursor < row_rect.right() {
-                    cx.scene
-                        .push_rect(RectF::new(cursor, row_rect.y, row_rect.right() - cursor, row_rect.height), overlay_color, BODY_ROW_STATE_LAYER, None);
-                }
+                cx.scene.push_rect(row_rect, overlay_color, BODY_ROW_STATE_LAYER, None);
                 if cx.theme.desktop_row_selection() && core.is_selected(row_projection.row_id) {
                     let mark = RectF::new(row_rect.x + scroll_x, row_rect.y, rect.width.min(3.0), row_rect.height);
                     cx.scene.push_rect(mark, list_colors.selection_indicator, BODY_ROW_STATE_LAYER + 1, None);

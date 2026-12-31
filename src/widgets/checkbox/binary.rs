@@ -1,24 +1,22 @@
-//! Binary-only value publication and ListView presentation policy.
+//! Binary-only value publication and integrated-cell presentation policy.
 
 use super::{
-    control::{ControlValue, IndicatorPresentation, ordinary_pointer_inside},
+    control::{ControlValue, ordinary_pointer_inside},
     *,
 };
 
 pub(super) struct BinaryPolicy {
-    pub(super) state:                      CheckboxState,
-    pub(super) on_toggle_changed:          Option<Box<dyn FnMut(bool)>>,
-    pub(super) binding:                    Option<(BindingKey, ChangeWriter)>,
-    pub(super) listview_full_cell_surface: bool,
+    pub(super) state:             CheckboxState,
+    pub(super) on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
+    pub(super) binding:           Option<(BindingKey, ChangeWriter)>,
 }
 
 impl BinaryPolicy {
     pub(super) fn new(checked: bool) -> Self {
         Self {
-            state:                      CheckboxState { checked, ..Default::default() },
-            on_toggle_changed:          None,
-            binding:                    None,
-            listview_full_cell_surface: false,
+            state:             CheckboxState { checked, ..Default::default() },
+            on_toggle_changed: None,
+            binding:           None,
         }
     }
 }
@@ -49,11 +47,8 @@ impl ControlValue for BinaryPolicy {
         }
         result
     }
-    fn presentation(&self, labelled: bool, cx: &PaintContext) -> IndicatorPresentation {
-        IndicatorPresentation {
-            integrated:   !labelled && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated,
-            full_surface: self.listview_full_cell_surface,
-        }
+    fn cell_integrated(&self, labelled: bool, cx: &PaintContext) -> bool {
+        !labelled && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated
     }
     fn pointer_inside(&self, cx: &EventContext, event: &PointerEvent, bounds: Size, content_width: f32, labelled: bool) -> bool {
         if !labelled && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {

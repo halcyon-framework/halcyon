@@ -20,7 +20,6 @@ use std::{
 use crate::{
     core::{
         composite_text_edit::{CompositeEditOutcome, CompositeEditorId},
-        icon::IconId,
         layout::Constraints,
         math::{RectF, Size},
         paint::LAYER_CONTENT,
@@ -175,7 +174,9 @@ impl ResidentCellTarget {
             }
             Self::Text(mount) => {
                 self.valid(tree)
-                    && tree.find_by_id(mount.owner()).and_then(|node| tree.node(node))
+                    && tree
+                        .find_by_id(mount.owner())
+                        .and_then(|node| tree.node(node))
                         .is_some_and(|node| matches!(node.resident_cell_host, crate::core::widget_tree::ResidentCellHost::Text { ready: true }))
             }
         }
@@ -729,7 +730,7 @@ impl CellMechanicsSubstrate {
     ///
     /// Uses current data-view padding, theme colors and baseline metrics. Noneditable
     /// or outer `ReadOnly` values use secondary text; selected editable values use
-    /// selected text. Color adds a swatch, Bool uses an outline/check-icon fallback,
+    /// selected text. Color adds a swatch, Bool uses the shared inert Checkbox indicator,
     /// Badge draws severity text, and other values use their display text.
     ///
     /// This call formats/shapes text and mutates the scene/text-engine context while
@@ -774,16 +775,7 @@ impl CellMechanicsSubstrate {
                 content_x = cell_inner_x + swatch_size + 4.0;
             }
             PropertyValue::Bool(b) => {
-                let box_size = (row_height - 8.0).max(0.0);
-                let box_x = cell_inner_x;
-                let box_y = row_y + (row_height - box_size) / 2.0;
-                cx.scene
-                    .push_border_rect(RectF::new(box_x, box_y, box_size, box_size), theme.colors.borders.default, 1.0, LAYER_CONTENT, None);
-                if *b {
-                    if let Some(def) = cx.icon_registry.get(IconId::CHECK) {
-                        cx.scene.push_icon(def, box_x, box_y, box_size, value_color, LAYER_CONTENT + 1);
-                    }
-                }
+                crate::widgets::checkbox::paint_cell_indicator(cx, cell_rect, *b, !cell.editable);
                 render_text = false;
             }
             PropertyValue::Badge(label, severity) => {
@@ -1153,15 +1145,6 @@ impl CellMechanicsSubstrate {
 
                 child
             };
-
-            let surface_changed = cx.tree.node_mut(child_node).is_some_and(|node| {
-                node.parent == Some(self_node_id)
-                    && node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated
-                    && crate::widgets::cell_editor_factory::set_listview_bool_surface(node.widget.as_mut(), listview_cell_rect.is_some())
-            });
-            if surface_changed {
-                cx.tree.mark_paint_dirty(child_node);
-            }
 
             if let Some((slot_x, slot_width)) = slot_geom.get(&col_id) {
                 if let Some(rect) = allocation {

@@ -4,8 +4,8 @@ use super::*;
 
 pub(super) trait ControlValue {
     const TYPE_NAME: &'static str;
-    fn presentation(&self, _labelled: bool, _cx: &PaintContext) -> IndicatorPresentation {
-        IndicatorPresentation::default()
+    fn cell_integrated(&self, _labelled: bool, _cx: &PaintContext) -> bool {
+        false
     }
     fn pointer_inside(&self, _cx: &EventContext, event: &PointerEvent, bounds: Size, content_width: f32, _labelled: bool) -> bool {
         ordinary_pointer_inside(event, bounds, content_width)
@@ -55,12 +55,6 @@ pub(super) fn reduce_interaction(disabled: bool, focused: &mut bool, active: &mu
             false
         }
     }
-}
-
-#[derive(Default)]
-pub(super) struct IndicatorPresentation {
-    pub(super) integrated:   bool,
-    pub(super) full_surface: bool,
 }
 
 pub(super) fn ordinary_pointer_inside(event: &PointerEvent, bounds: Size, content_width: f32) -> bool {
@@ -270,18 +264,17 @@ impl<P: ControlValue> Control<P> {
             }
         }
 
-        let presentation = self.value.presentation(self.label.is_some(), cx);
+        let integrated = self.value.cell_integrated(self.label.is_some(), cx);
         visual::CheckboxVisual {
-            label:        self.label.as_deref(),
-            checked:      self.value.marked(),
-            disabled:     self.value.disabled(),
-            check_t:      self.check_t,
-            hover_t:      self.hover_t,
-            press:        self.press_t.get(),
-            focus_cue:    cx.has_focus_cue(),
-            captured:     cx.has_capture(),
-            integrated:   presentation.integrated,
-            full_surface: presentation.full_surface,
+            label: self.label.as_deref(),
+            checked: self.value.marked(),
+            disabled: self.value.disabled(),
+            check_t: self.check_t,
+            hover_t: self.hover_t,
+            press: self.press_t.get(),
+            focus_cue: cx.has_focus_cue(),
+            captured: cx.has_capture(),
+            integrated,
         }
         .paint_mark(cx.theme, cx, rect, self.value.mark());
     }

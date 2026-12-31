@@ -1311,7 +1311,11 @@ impl WidgetTree {
                                 window: facts.window(),
                                 domain: facts.interaction_domain(),
                                 state,
-                                validation: self.node(editor).unwrap().widget.as_any()
+                                validation: self
+                                    .node(editor)
+                                    .unwrap()
+                                    .widget
+                                    .as_any()
                                     .downcast_ref::<crate::widgets::text_field::TextField>()
                                     .map_or(crate::core::theme::ControlValidationState::Neutral, |field| field.cell_feedback()),
                             },
@@ -1428,20 +1432,6 @@ impl WidgetTree {
                     && cell.rect.width > 0.0
                     && cell.rect.height > 0.0
             });
-            for cell in &mut input.allocations {
-                let Some(edge) = edges.get(&(cell.row, cell.column)) else {
-                    cell.full_surface_bool = false;
-                    continue;
-                };
-                cell.full_surface_bool &= self.find_by_id(edge.editor.owner()).and_then(|id| self.node(id)).is_some_and(|node| {
-                    node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated
-                        && node
-                            .widget
-                            .as_any()
-                            .downcast_ref::<crate::widgets::checkbox::Checkbox>()
-                            .is_some_and(|checkbox| checkbox.list_view_full_surface())
-                });
-            }
             let row_hovered_editors = input
                 .allocations
                 .iter()
@@ -2038,65 +2028,65 @@ impl WidgetTree {
     /// For direct tree construction, insert the root with [`Self::create_root`].
     pub fn new() -> Self {
         Self {
-            anchored_popover:                          Default::default(),
-            modal_composition:                         HashMap::new(),
-            host_allocations:                          Vec::new(),
-            tree_lifetime:                             WidgetTreeLifetimeToken(Arc::new(())),
-            next_concrete_mount_generation:            0,
+            anchored_popover:                              Default::default(),
+            modal_composition:                             HashMap::new(),
+            host_allocations:                              Vec::new(),
+            tree_lifetime:                                 WidgetTreeLifetimeToken(Arc::new(())),
+            next_concrete_mount_generation:                0,
             #[cfg(feature = "inspector")]
-            inspector_state:                          Default::default(),
-            pending_widget_availability:               None,
-            pending_split_pane_placements:             Vec::new(),
-            shared_surface_owners:                     Vec::new(),
-            pending_text_handoffs:                     None,
-            cell_editor_members:                       Vec::new(),
-            cell_edges:                                HashMap::new(),
-            list_view_cell_edges:                      HashMap::new(),
-            availability_targets:                      HashMap::new(),
-            pending_sdf_requests:                      None,
-            composite_editors:                         None,
-            geometry_lifetime:                         Rc::new(()),
-            geometry_sequence:                         0,
-            geometry_origins:                          HashMap::new(),
-            geometry_subtree_origins:                  HashMap::new(),
-            geometry_root_allocation:                  None,
-            geometry_allocation_pending:               None,
-            geometry_protected_owners:                 HashSet::new(),
-            root:                                      None,
-            nodes:                                     Vec::new(),
-            id_to_node:                                HashMap::new(),
-            next_widget_id:                            1,
-            next_node_id:                              0,
-            free_list:                                 Vec::new(),
-            hit_test_grid:                             None,
-            host_hit_test_grids:                       HashMap::new(),
-            hit_test_nodes:                            Vec::new(),
-            control_subtree_orders:                    HashMap::new(),
-            control_subtree_affordances:               HashMap::new(),
-            overlay_hit_regions:                       Vec::new(),
-            root_creation_count:                       0,
-            pending_widget_removals:                   Vec::new(),
-            pending_removal_hosts:                     HashMap::new(),
-            pending_relative_pointer_semantic_cancels: Vec::new(),
-            pending_node_removals:                     Vec::new(),
-            scroll_anchor_nodes:                       Vec::new(),
-            scroll_intent_admission:                   Default::default(),
-            custom_render_participant_nodes:           Vec::new(),
-            aligned_order_book_nodes:                  Vec::new(),
-            menu_surface_nodes:                        Vec::new(),
-            input_projections:                         HashMap::new(),
-            layout_transition_store:                   LayoutTransitionStore::new(),
-            authority_registry:                        AuthorityRegistry::new(),
-            intent_buffers:                            IntentBuffers::new(),
-            action_activations:                        std::collections::VecDeque::new(),
-            component_action_requests:                 std::collections::VecDeque::new(),
-            pending_action_provider_mounts:            Vec::new(),
-            action_revision:                           0,
-            action_invalidations:                      Vec::new(),
-            structure_generation:                      0,
-            deferred_focus:                            None,
-            deferred_focus_sequence:                   Vec::new(),
-            presentation_inbox:                        None,
+            inspector_state:                               Default::default(),
+            pending_widget_availability:                   None,
+            pending_split_pane_placements:                 Vec::new(),
+            shared_surface_owners:                         Vec::new(),
+            pending_text_handoffs:                         None,
+            cell_editor_members:                           Vec::new(),
+            cell_edges:                                    HashMap::new(),
+            list_view_cell_edges:                          HashMap::new(),
+            availability_targets:                          HashMap::new(),
+            pending_sdf_requests:                          None,
+            composite_editors:                             None,
+            geometry_lifetime:                             Rc::new(()),
+            geometry_sequence:                             0,
+            geometry_origins:                              HashMap::new(),
+            geometry_subtree_origins:                      HashMap::new(),
+            geometry_root_allocation:                      None,
+            geometry_allocation_pending:                   None,
+            geometry_protected_owners:                     HashSet::new(),
+            root:                                          None,
+            nodes:                                         Vec::new(),
+            id_to_node:                                    HashMap::new(),
+            next_widget_id:                                1,
+            next_node_id:                                  0,
+            free_list:                                     Vec::new(),
+            hit_test_grid:                                 None,
+            host_hit_test_grids:                           HashMap::new(),
+            hit_test_nodes:                                Vec::new(),
+            control_subtree_orders:                        HashMap::new(),
+            control_subtree_affordances:                   HashMap::new(),
+            overlay_hit_regions:                           Vec::new(),
+            root_creation_count:                           0,
+            pending_widget_removals:                       Vec::new(),
+            pending_removal_hosts:                         HashMap::new(),
+            pending_relative_pointer_semantic_cancels:     Vec::new(),
+            pending_node_removals:                         Vec::new(),
+            scroll_anchor_nodes:                           Vec::new(),
+            scroll_intent_admission:                       Default::default(),
+            custom_render_participant_nodes:               Vec::new(),
+            aligned_order_book_nodes:                      Vec::new(),
+            menu_surface_nodes:                            Vec::new(),
+            input_projections:                             HashMap::new(),
+            layout_transition_store:                       LayoutTransitionStore::new(),
+            authority_registry:                            AuthorityRegistry::new(),
+            intent_buffers:                                IntentBuffers::new(),
+            action_activations:                            std::collections::VecDeque::new(),
+            component_action_requests:                     std::collections::VecDeque::new(),
+            pending_action_provider_mounts:                Vec::new(),
+            action_revision:                               0,
+            action_invalidations:                          Vec::new(),
+            structure_generation:                          0,
+            deferred_focus:                                None,
+            deferred_focus_sequence:                       Vec::new(),
+            presentation_inbox:                            None,
         }
     }
 

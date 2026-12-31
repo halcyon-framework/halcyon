@@ -7170,7 +7170,7 @@ mod cell_integrated_chrome_tests {
                         .expect("PropertyEditor mounts a resident Bool");
                     let widget = tree.node(node).unwrap();
                     let checkbox = widget.widget.as_any().downcast_ref::<Checkbox>().unwrap();
-                    assert!(checkbox.is_checked() && !checkbox.list_view_full_surface());
+                    assert!(checkbox.is_checked());
                     assert_eq!(widget.cell_editor_presentation, CellEditorPresentation::CellIntegrated);
                     let cell = tree.get_absolute_paint_rect(node).unwrap();
                     let mut indicator = None;

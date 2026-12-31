@@ -12,16 +12,15 @@ pub enum CheckMark {
 }
 
 pub(crate) struct CheckboxVisual<'a> {
-    pub(crate) label:        Option<&'a str>,
-    pub(crate) checked:      bool,
-    pub(crate) disabled:     bool,
-    pub(crate) check_t:      f32,
-    pub(crate) hover_t:      f32,
-    pub(crate) press:        f32,
-    pub(crate) focus_cue:    bool,
-    pub(crate) captured:     bool,
-    pub(crate) integrated:   bool,
-    pub(crate) full_surface: bool,
+    pub(crate) label:      Option<&'a str>,
+    pub(crate) checked:    bool,
+    pub(crate) disabled:   bool,
+    pub(crate) check_t:    f32,
+    pub(crate) hover_t:    f32,
+    pub(crate) press:      f32,
+    pub(crate) focus_cue:  bool,
+    pub(crate) captured:   bool,
+    pub(crate) integrated: bool,
 }
 
 pub(crate) fn measure(theme: &Theme, text: &mut dyn TextEngine, label: Option<&str>, constraints: Constraints) -> (Size, f32) {
@@ -49,7 +48,6 @@ impl CheckboxVisual<'_> {
         let geom = &theme.geometry.checkbox;
 
         let integrated = self.integrated;
-        let full_surface = integrated && self.full_surface;
 
         if integrated {
             cx.scene.begin_clip(rect, None);
@@ -70,11 +68,7 @@ impl CheckboxVisual<'_> {
             if self.checked { theme.colors.borders.default } else { theme.colors.surfaces.content }
         } else {
             let unchecked_fill = theme.colors.surfaces.content.lerp(theme.colors.surfaces.level2, hover_t);
-            let checked_fill = if full_surface {
-                theme.colors.accents.background.lerp(theme.colors.accents.hover, 0.10 * hover_t)
-            } else {
-                theme.colors.accents.primary.lerp(theme.colors.accents.hover, hover_t)
-            };
+            let checked_fill = theme.colors.accents.primary.lerp(theme.colors.accents.hover, hover_t);
             unchecked_fill.lerp(checked_fill, check_t)
         };
 
@@ -99,22 +93,17 @@ impl CheckboxVisual<'_> {
         let bh = bb - by;
         let snapped_box = RectF::new(bx, by, bw, bh);
 
-        let surface = if full_surface {
-            let x = crate::core::math::snap_to_physical(rect.x, scale);
-            let y = crate::core::math::snap_to_physical(rect.y, scale);
-            RectF::new(
-                x,
-                y,
-                (crate::core::math::snap_to_physical(rect.right(), scale) - x).max(0.0),
-                (crate::core::math::snap_to_physical(rect.bottom(), scale) - y).max(0.0),
-            )
-        } else {
-            snapped_box
-        };
+        let surface = snapped_box;
         let press_val = self.press;
         let mut composed_fill = bg_color;
-        let mechanical = !full_surface && theme.ordinary_checkbox();
-        let glyph_layer = if mechanical { LAYER_CONTENT + 5 } else { LAYER_CONTENT + 2 };
+        let mechanical = theme.ordinary_checkbox();
+        let glyph_layer = if mechanical {
+            LAYER_CONTENT + 5
+        } else if integrated {
+            LAYER_CONTENT + 3
+        } else {
+            LAYER_CONTENT + 2
+        };
 
         if mechanical {
             let radius = geom.radius.min(bw.min(bh).max(0.0) * 0.5);
@@ -130,27 +119,26 @@ impl CheckboxVisual<'_> {
                 cx.paint_control_focus(surface, radius, clearance, false, glyph_layer - 1);
             }
         } else {
-            cx.scene.push_rect(surface, bg_color, 2, cx.scene_key);
-            if !full_surface {
-                for edge in [
-                    RectF::new(bx, by, bw, one_px),
-                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-                    RectF::new(bx, bb - one_px, bw, one_px),
-                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-                ] {
-                    cx.scene.push_rect(edge, border_color, 3, None);
-                }
+            let face_layer = if integrated { LAYER_CONTENT + 1 } else { 2 };
+            cx.scene.push_rect(surface, bg_color, face_layer, cx.scene_key);
+            for edge in [
+                RectF::new(bx, by, bw, one_px),
+                RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+                RectF::new(bx, bb - one_px, bw, one_px),
+                RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            ] {
+                cx.scene.push_rect(edge, border_color, face_layer + 1, None);
             }
             if press_val > 0.001 {
                 let alpha = press_val * press_val * 0.15;
                 let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha);
                 composed_fill = bg_color.lerp(Color::BLACK, alpha);
-                cx.scene.push_rect(surface, overlay_color, 3, None);
+                cx.scene.push_rect(surface, overlay_color, face_layer + 1, None);
             } else if press_val < -0.001 {
                 let alpha = press_val.abs() * 0.5;
                 let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
                 composed_fill = bg_color.lerp(Color::WHITE, alpha);
-                cx.scene.push_rect(surface, overlay_color, 3, None);
+                cx.scene.push_rect(surface, overlay_color, face_layer + 1, None);
             }
         }
 
@@ -160,12 +148,12 @@ impl CheckboxVisual<'_> {
                 theme.checkbox_disabled_mark()
             } else if self.disabled {
                 theme.colors.surfaces.content
-            } else if full_surface {
-                let mut color = crate::core::appearance::contrasted_color(theme.colors.accents.primary, composed_fill, theme.is_dark());
-                color.a *= check_t;
-                color
             } else if mechanical {
                 theme.desktop_selector_mark().with_alpha(check_t)
+            } else if integrated {
+                let mut color = crate::core::appearance::contrasted_color(Color::WHITE, composed_fill, theme.is_dark());
+                color.a *= check_t;
+                color
             } else {
                 crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, check_t)
             };
