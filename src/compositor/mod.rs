@@ -91,6 +91,10 @@ use std::{
 
 static NEXT_COMPOSITOR_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
+/// Opaque process-local identity of one compositor instance.
+///
+/// Projection and prepared semantic owners use this value to reject a different
+/// mechanical store. The identity grants no surface, navigation or input authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CompositorIdentity(u64);
 
@@ -326,6 +330,18 @@ impl Compositor {
         Ok(())
     }
 
+    /// Resolves one complete frame's testimony against this compositor.
+    ///
+    /// Checks the captured compositor identity first, resolves ordered navigation
+    /// entries to base descriptors, and validates supplied active, overlay and
+    /// focus identifiers. Context grouping and every supplied order are preserved;
+    /// this read-only operation selects no context, active surface or focus target.
+    /// Runtime glue passes the complete result to ScreenHost under SPEC-HAL-248.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameProjectionError`] on a foreign compositor identity, missing
+    /// surface or invalid navigation/overlay role or active-context membership.
     pub fn apply_frame_projection(&self, projection: &NavigationFrameProjection) -> Result<ProjectedSurfaceView, FrameProjectionError> {
         if projection.compositor_identity() != self.identity {
             return Err(FrameProjectionError::WrongCompositor {
@@ -333,6 +349,7 @@ impl Compositor {
                 actual:   self.identity,
             });
         }
+
         self.stack.apply_frame_projection(projection)
     }
 

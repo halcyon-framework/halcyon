@@ -179,27 +179,37 @@ impl SurfaceStack {
     }
 
     pub fn apply_frame_projection(&self, projection: &NavigationFrameProjection) -> Result<ProjectedSurfaceView, FrameProjectionError> {
+        // Preserve context and path order while resolving navigation descriptors.
         let mut navigation_contexts = Vec::with_capacity(projection.navigation_contexts.len());
+
         for (context_index, context) in projection.navigation_contexts.iter().enumerate() {
             let mut navigation_surfaces = Vec::with_capacity(context.navigation_surfaces.len());
+
             for surface in &context.navigation_surfaces {
                 let state = self.get_state(*surface).ok_or(FrameProjectionError::MissingNavigationSurface {
                     context_index,
                     surface: *surface,
                 })?;
+
+                // Navigation entries must name base surfaces.
                 if !state.is_base() {
                     return Err(FrameProjectionError::NavigationSurfaceRoleMismatch {
                         context_index,
                         surface: *surface,
                     });
                 }
+
                 navigation_surfaces.push(state.to_descriptor());
             }
+
+            // Preserve the supplied active identifier after validating its context.
             if let Some(active_surface) = context.active_surface {
                 let state = self.get_state(active_surface).ok_or(FrameProjectionError::MissingActiveSurface {
                     context_index,
                     surface: active_surface,
                 })?;
+
+                // The active surface must be a base in this same context.
                 if !state.is_base() || !context.navigation_surfaces.contains(&active_surface) {
                     return Err(FrameProjectionError::ActiveSurfaceOutsideContext {
                         context_index,
@@ -207,18 +217,23 @@ impl SurfaceStack {
                     });
                 }
             }
+
             navigation_contexts.push(ProjectedNavigationContext {
                 navigation_surfaces,
                 active_surface: context.active_surface,
             });
         }
 
+        // Overlay testimony retains identifiers and must refer to overlay surfaces.
         for surface in &projection.overlay_surfaces {
             let state = self.get_state(*surface).ok_or(FrameProjectionError::MissingOverlaySurface(*surface))?;
+
             if !state.is_overlay() {
                 return Err(FrameProjectionError::OverlaySurfaceRoleMismatch(*surface));
             }
         }
+
+        // Focus testimony needs an existing surface; its selection remains upstream.
         if let Some(surface) = projection.focused_surface
             && !self.contains(surface)
         {
@@ -395,21 +410,45 @@ impl SurfaceStack {
     }
 }
 
+/// Navigation testimony for one explicitly bound context.
+///
+/// Runtime glue preserves the source's path order and active identifier under
+/// SPEC-HAL-246/248. Context order is supplied separately by the frame binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationProjectionContext {
+    /// Navigation-owned surface identifiers in the source's declared path order.
     pub navigation_surfaces: Vec<SurfaceId>,
-    pub active_surface:      Option<SurfaceId>,
+
+    /// Active identifier supplied by this context's navigation authority.
+    /// Resolution requires a base surface present in `navigation_surfaces`.
+    pub active_surface: Option<SurfaceId>,
 }
 
+/// Call-scoped navigation, overlay and focus testimony assembled by runtime glue.
+///
+/// SPEC-HAL-248 keeps each field's semantic authority with its source.
+/// [`Compositor::apply_frame_projection`](super::Compositor::apply_frame_projection) resolves this value for ScreenHost;
+/// runtime glue must obtain fresh testimony on each frame rather than cache it.
+/// Rendering independently consumes [`SurfaceStackSnapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationFrameProjection {
-    compositor_identity:     CompositorIdentity,
+    compositor_identity: CompositorIdentity,
+
+    /// Context testimony in the order declared by the frame binding.
     pub navigation_contexts: Vec<NavigationProjectionContext>,
-    pub overlay_surfaces:    Vec<SurfaceId>,
-    pub focused_surface:     Option<SurfaceId>,
+
+    /// Overlay identifiers in the order supplied by the overlay authority.
+    pub overlay_surfaces: Vec<SurfaceId>,
+
+    /// Surface identifier supplied by the independent focus authority.
+    pub focused_surface: Option<SurfaceId>,
 }
 
 impl NavigationFrameProjection {
+    /// Stores the supplied compositor identity and authority testimony verbatim.
+    ///
+    /// This constructor performs no lookup, role check or context selection.
+    /// [`Compositor::apply_frame_projection`](super::Compositor::apply_frame_projection) validates against the live compositor.
     pub fn new(
         compositor_identity: CompositorIdentity,
         navigation_contexts: Vec<NavigationProjectionContext>,
@@ -424,53 +463,99 @@ impl NavigationFrameProjection {
         }
     }
 
+    /// Returns the compositor identity captured when this frame value was built.
     pub const fn compositor_identity(&self) -> CompositorIdentity {
         self.compositor_identity
     }
 }
 
+/// Identity or surface-validation failure while resolving a complete frame.
+///
+/// [`Compositor::apply_frame_projection`](super::Compositor::apply_frame_projection) returns an error instead of omitting an
+/// unresolved entry or publishing a partial [`ProjectedSurfaceView`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameProjectionError {
+    /// The receiving compositor differs from the one named by the projection.
     WrongCompositor {
+        /// Compositor identity captured in the supplied projection.
         expected: CompositorIdentity,
-        actual:   CompositorIdentity,
+
+        /// Identity of the compositor performing resolution.
+        actual: CompositorIdentity,
     },
+
+    /// A navigation entry does not exist in the receiving compositor.
     MissingNavigationSurface {
+        /// Zero-based index in the supplied frame's context order.
         context_index: usize,
-        surface:       SurfaceId,
+
+        /// Navigation surface identifier that could not be resolved.
+        surface: SurfaceId,
     },
+
+    /// A navigation entry names an overlay instead of a base surface.
     NavigationSurfaceRoleMismatch {
+        /// Zero-based index in the supplied frame's context order.
         context_index: usize,
-        surface:       SurfaceId,
+
+        /// Existing surface with the wrong role for a navigation entry.
+        surface: SurfaceId,
     },
+
+    /// A context's supplied active identifier does not exist.
     MissingActiveSurface {
+        /// Zero-based index in the supplied frame's context order.
         context_index: usize,
-        surface:       SurfaceId,
+
+        /// Active surface identifier that could not be resolved.
+        surface: SurfaceId,
     },
+
+    /// A context's active surface is an overlay or is absent from its path.
     ActiveSurfaceOutsideContext {
+        /// Zero-based index in the supplied frame's context order.
         context_index: usize,
-        surface:       SurfaceId,
+
+        /// Active identifier that fails the context's base-surface membership check.
+        surface: SurfaceId,
     },
+
+    /// The contained overlay identifier does not exist in the receiving compositor.
     MissingOverlaySurface(SurfaceId),
+
+    /// The contained overlay identifier resolves to a base surface.
     OverlaySurfaceRoleMismatch(SurfaceId),
+
+    /// The contained focused identifier does not exist in the receiving compositor.
     MissingFocusedSurface(SurfaceId),
 }
 
+/// One context's resolved navigation descriptors and supplied active identifier.
 #[derive(Debug, Clone)]
 pub struct ProjectedNavigationContext {
+    /// Base descriptors in exactly the input context's navigation order.
     pub navigation_surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
-    pub active_surface:      Option<SurfaceId>,
+
+    /// Validated active identifier retained from the input context.
+    pub active_surface: Option<SurfaceId>,
 }
 
-/// Navigation-projected view of compositor surfaces.
+/// Complete resolved frame testimony stored only by ScreenHost.
 ///
-/// Produced by `SurfaceStack::apply_frame_projection()`. Resolves surface IDs
-/// without reordering, inference, retention, or silent omission.
+/// [`Compositor::apply_frame_projection`](super::Compositor::apply_frame_projection) resolves navigation descriptors and
+/// validates retained active, overlay and focus identifiers without reordering
+/// or selecting contexts. Runtime glue replaces ScreenHost's complete view per
+/// successful pull under SPEC-HAL-248; rendering uses [`SurfaceStackSnapshot`].
 #[derive(Debug, Clone)]
 pub struct ProjectedSurfaceView {
+    /// Resolved contexts in the frame binding's declared testimony order.
     pub navigation_contexts: Vec<ProjectedNavigationContext>,
-    pub overlay_surfaces:    Vec<SurfaceId>,
-    pub focused_surface:     Option<SurfaceId>,
+
+    /// Validated overlay identifiers in their supplied order.
+    pub overlay_surfaces: Vec<SurfaceId>,
+
+    /// Validated identifier supplied by the focus authority.
+    pub focused_surface: Option<SurfaceId>,
 }
 
 /// Immutable snapshot of the surface stack.
