@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Let the browser Control Room start on a chosen sheet and palette, report actual first presentation or errors, and synchronize live palette changes with its host.
 - Add Wireframe, a native editor and typed Rust library for composing, editing and saving retained Halcyon designs, with opt-in local JSON commands.
 - Validate Form Field titles at the Save checkpoint and retain the last feedback while typing.
 - Add a Shipment Review example that validates an editable quantity and reserves stock once through ordinary local commands.

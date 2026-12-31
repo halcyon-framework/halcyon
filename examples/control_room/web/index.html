@@ -12,9 +12,13 @@ canvas{display:block;width:100vw!important;height:100vh!important;outline:none}
 <pre id="boot-error" hidden></pre>
 <script type="module">
 import init from './web_control_room.js';
+const output = document.getElementById('boot-error');
+window.addEventListener('halcyon-control-room-error', () => {
+    output.hidden = false;
+    output.textContent = 'Control Room failed. See the browser console for details.';
+}, { once: true });
 try { await init(); }
 catch (error) {
-    const output = document.getElementById('boot-error');
     output.hidden = false;
     output.textContent = String(error);
     console.error(error);

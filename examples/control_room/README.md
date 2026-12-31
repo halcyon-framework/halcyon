@@ -259,6 +259,17 @@ same model, widgets and Screen as native. The page adds no web-only toolbar.
 Its client follows the browser host size; a larger host does not leave an
 unused fixed-size region beside the board.
 
+To embed the example, set its child window fragment to `#theme=light&page=4`,
+using `dark` or `light` and a sheet number from 1 through 5. Missing or invalid
+values independently use Dark and sheet 04. Listen on the child window before
+initializing WASM for `halcyon-control-room-ready`, emitted once after the App
+reports real primary output, submission and a present call. Startup refusals
+and panics emit `halcyon-control-room-error` with details in the browser console.
+Dispatch `halcyon-control-room-light` or `halcyon-control-room-dark` on that same
+window to change the palette in place. Actual changes, including the in-app
+palette action, emit `halcyon-control-room-is-light` or `halcyon-control-room-is-dark`.
+All six signals are plain DOM events.
+
 Run the example-local checks:
 
 ```sh

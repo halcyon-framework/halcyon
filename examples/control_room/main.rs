@@ -1,6 +1,8 @@
 //! Control Room: an independent five-sheet native and browser application.
 //! See README.md for navigation, local sample semantics and qualification.
 
+#[cfg(target_arch = "wasm32")]
+mod browser_host;
 mod charts;
 mod clock;
 mod commands;
@@ -21,6 +23,9 @@ mod specimens;
 mod tables;
 mod ui;
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use browser_host::{report_error as report_browser_error, run_web};
+
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use sheets::assert_sheet03_numeric_rows;
@@ -40,7 +45,7 @@ pub(crate) use tests::assert_variant_aggregate_requests;
 use commands::{Actions, Command};
 use halcyon::{
     core::{
-        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        app::{AppConfig, Screen, ScreenContext, ScreenFrameContext},
         composition::{mount, scroll_area, widget},
         widget_tree::WidgetHandle,
     },
@@ -174,6 +179,15 @@ impl Workspace {
 
             Command::Palette => {
                 cx.toggle_theme();
+                return;
+            }
+
+            #[cfg(target_arch = "wasm32")]
+            Command::BrowserPalette { dark } => {
+                if cx.app.theme.is_dark() != dark {
+                    cx.toggle_theme();
+                }
+
                 return;
             }
 
@@ -535,18 +549,22 @@ struct ControlRoom {
     rebuild:     bool,
     screen_rate: screen_rate::ScreenRate,
     panes:       compose::panes::Preferences,
+    #[cfg(target_arch = "wasm32")]
+    browser:     Option<browser_host::Host>,
 }
 
 impl ControlRoom {
     fn new(page: Page) -> Self {
         Self {
-            model:       Model::shared(page),
-            commands:    commands::inbox(),
-            actions:     None,
-            workspace:   None,
-            rebuild:     false,
-            screen_rate: screen_rate::ScreenRate::new(),
-            panes:       Default::default(),
+            model:                                  Model::shared(page),
+            commands:                               commands::inbox(),
+            actions:                                None,
+            workspace:                              None,
+            rebuild:                                false,
+            screen_rate:                            screen_rate::ScreenRate::new(),
+            panes:                                  Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            browser:                                None,
         }
     }
 }
@@ -594,6 +612,10 @@ impl Screen for ControlRoom {
         let emitter = cx.bind_local_commands_to(&mut self.commands, &root).expect("Control Room local scope");
         let actions: Actions = Rc::new(move |command| emitter.emit(command));
         self.workspace = Some(Workspace::mount(cx, self.model.clone(), &actions, &root, self.screen_rate.caption(), self.panes.clone()));
+        #[cfg(target_arch = "wasm32")]
+        if let Some(browser) = &mut self.browser {
+            browser.bind_palette(&actions);
+        }
         self.actions = Some(actions);
     }
 
@@ -629,6 +651,10 @@ impl Screen for ControlRoom {
 
         workspace.project(cx);
         self.rebuild |= workspace.navigation;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(browser) = &mut self.browser {
+            browser.publish_palette(cx.app.theme.is_dark());
+        }
     }
 
     fn mark_rebuild(&mut self) {
@@ -636,6 +662,11 @@ impl Screen for ControlRoom {
     }
 
     fn update(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(browser) = &self.browser {
+            browser.observe_presentation();
+        }
+
         let rate_changed = self.screen_rate.record_update();
         if let Some(workspace) = self.workspace.as_mut() {
             if rate_changed {
@@ -684,15 +715,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    App::new(config()).run(ControlRoom::new(page));
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn run_web(on_error: impl FnOnce(halcyon::renderer::wgpu_renderer::RendererInitError) + 'static) {
-    let window = web_sys::window().expect("browser window");
-    let width = window.inner_width().expect("browser host width").as_f64().expect("numeric host width") as f32;
-    let height = window.inner_height().expect("browser host height").as_f64().expect("numeric host height") as f32;
-    App::new(config().with_size(width, height)).run_with_gpu_init_error_handler(ControlRoom::new(Page::Console), on_error);
+    halcyon::core::app::App::new(config()).run(ControlRoom::new(page));
 }
 
 #[cfg(test)]
