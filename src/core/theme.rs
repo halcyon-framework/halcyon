@@ -3419,11 +3419,6 @@ impl Theme {
             && self.colors.borders.subtle == defaults.borders.subtle
     }
 
-    pub(crate) fn breadcrumb_current_recipe(&self) -> Option<InsetSurfaceRecipe> {
-        self.ordinary_breadcrumbs()
-            .then(|| self.raised_control(self.colors.controls.background_pressed, 0.0, 1.0))
-    }
-
     pub(crate) fn inactive_track_color(&self) -> Color {
         if self.colors.surfaces.content == self.stock_material_colors().surfaces.content {
             self.desktop_color(graphite::TRACK)

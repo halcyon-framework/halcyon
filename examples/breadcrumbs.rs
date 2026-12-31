@@ -1,234 +1,413 @@
-// SPEC-HAL-220 + SPEC-HAL-228: Breadcrumbs Demo (NavigationHost-wired)
-// SPEC-HAL-018: Uses App + Screen pattern
-//
-// Demonstrates:
-// - Breadcrumbs as pure projection of NavigationHost state (INV-228-D1)
-// - Click a crumb → NavigateTo intent → host truncates path deterministically
-// - No local path mutation — path comes from host.path()
-// - Double-click safe — idempotent by construction
-// - Disabled crumb behavior (INV-220-F2)
-// - Optional dropdown on current crumb (INV-220-C3)
-// - Keyboard: N=deeper, B=back, Tab/Left/Right/Enter/Space for crumb nav
-
-use std::{cell::Cell, rc::Rc};
+//! One NavigationHost with distinct history, structural Up and explicit locations.
 
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-        event::FusedInputEvent,
-        widget::Widget,
+        composition::{build, flex, scroll_area, widget},
+        event::{BindingKey, KeyCode},
+        layout::{Alignment, EdgeInsets, FlexParams},
+        widget_tree::{WidgetHandle, WidgetTree},
     },
     model::{
         breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink},
-        dropdown_menu::{DropdownMenuHandle, dropdown_menu_handle},
-        menu_item::{MenuItem, MenuItemId},
-        navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId},
+        dropdown_menu::dropdown_menu_handle,
+        menu_item::MenuItem,
+        navigation_host::{NavigationControlProjection, NavigationEntry, NavigationHost, NavigationIntent, NavigationNodeId, NavigationOutcome},
     },
-    prelude::*,
+    prelude::{LocalCommandEmitter, LocalCommandProjection, LocalCommandWork, LocalCommands},
+    runtime::{
+        actions::{ActionClaim, ActionDefinition, ActionFacts, ActionId, ActionKey, ActionOutcome, ActionRefusal, ActionRequest, ActionSubject},
+        binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern},
+    },
     widgets::{
         breadcrumbs::{Breadcrumbs, CrumbId},
-        divider::Divider,
+        button::Button,
+        flex::{Flex, SurfaceEdge, SurfaceRole, SurfaceTreatment},
+        label::{Label, LabelColorRole},
+        text_block::TextBlock,
     },
 };
 
-fn main() {
-    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
-
-    println!("=== Breadcrumbs Demo (SPEC-HAL-220 + SPEC-HAL-228) ===");
-    println!("Click a past crumb to navigate back.");
-    println!("N     — navigate deeper");
-    println!("B     — navigate back");
-    println!("Crumb 'Archived' is disabled (inert).");
-    println!("Current crumb has a dropdown (click or Enter to open).");
-    println!("Close the window to exit");
-    println!("====================================================\n");
-
-    let app = App::new(AppConfig::new("Breadcrumbs Demo").with_size(600.0, 300.0));
-    app.run(BreadcrumbsDemoScreen::new());
+#[derive(Clone, Copy)]
+enum Command {
+    Back,
+    Forward,
+    Up,
+    Crumb(CrumbId),
+    Deeper,
+    Reference,
+    LongPath,
+    AlarmLog,
+    Compressor,
+    Palette,
 }
 
-fn node_label(id: u32) -> &'static str {
-    match id {
-        1 => "Home",
-        2 => "Library",
-        3 => "Archived",
-        4 => "Laptops",
-        _ => "Unknown",
-    }
+struct Location {
+    crumb:   CrumbId,
+    entry:   NavigationEntry,
+    label:   &'static str,
+    enabled: bool,
 }
 
-fn node_enabled(id: u32) -> bool {
-    match id {
-        3 => false, // Archived is disabled (inert)
-        _ => true,
-    }
-}
+struct Locations(Vec<Location>);
 
-/// Canonical tree: Home → Library → Archived → Laptops
-fn next_child(id: u32) -> Option<u32> {
-    match id {
-        1 => Some(2),
-        2 => Some(3),
-        3 => Some(4),
-        _ => None,
-    }
-}
-
-struct BreadcrumbsDemoScreen {
-    needs_rebuild:   bool,
-    placeholder:     Label,
-    host:            NavigationHost,
-    sink:            BreadcrumbsSink,
-    dropdown_handle: DropdownMenuHandle,
-    dropdown_sink:   Rc<Cell<Option<MenuItemId>>>,
-    last_event:      Option<String>,
-}
-
-impl BreadcrumbsDemoScreen {
+impl Locations {
     fn new() -> Self {
-        // Build initial path: Home → Library → Archived → Laptops
-        let mut host = NavigationHost::new(NavigationNodeId(1));
-        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(2).into()));
-        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(3).into()));
-        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(4).into()));
+        Self(
+            [
+                (0, "Plant", true),
+                (10, "Alarm log", true),
+                (11, "Area", true),
+                (12, "K-2102", true),
+                (1, "Home", true),
+                (2, "Library", true),
+                (3, "Archived", false),
+                (4, "Laptops", true),
+                (20, "Specifications", true),
+                (21, "Connectivity", true),
+                (22, "Network settings", true),
+            ]
+            .into_iter()
+            .map(|(id, label, enabled)| Location {
+                crumb: CrumbId(id),
+                entry: NavigationEntry::new(NavigationNodeId(id))
+                    .with_parameter("view", label)
+                    .with_restoration_key(format!("location-{id}")),
+                label,
+                enabled,
+            })
+            .collect(),
+        )
+    }
 
-        let sink = breadcrumbs_sink();
-        let (dropdown_handle, dropdown_sink) = dropdown_menu_handle();
+    fn location(&self, id: u32) -> &Location {
+        self.0.iter().find(|location| location.crumb.0 == id).expect("authored location")
+    }
+
+    fn path(&self, ids: &[u32]) -> Vec<NavigationEntry> {
+        ids.iter().map(|id| self.location(*id).entry.clone()).collect()
+    }
+
+    fn from_entry(&self, entry: &NavigationEntry) -> Option<&Location> {
+        self.0.iter().find(|location| location.entry == *entry)
+    }
+
+    fn prefix(&self, projection: &NavigationControlProjection, id: CrumbId) -> Option<NavigationIntent> {
+        let location = self.0.iter().find(|location| location.crumb == id && location.enabled)?;
+        let index = projection.path.iter().position(|entry| *entry == location.entry)?;
+        Some(NavigationIntent::NavigatePath(projection.path[..=index].to_vec()))
+    }
+
+    fn deeper(&self, current: &NavigationEntry) -> Option<NavigationEntry> {
+        let id = self.from_entry(current)?.crumb.0;
+        let next = match id {
+            0 => 1,
+            1 => 2,
+            2 => 3,
+            3 => 4,
+            4 => 20,
+            20 => 21,
+            21 => 22,
+            _ => return None,
+        };
+        Some(self.location(next).entry.clone())
+    }
+
+    fn intent(&self, host: &NavigationHost, command: Command) -> Option<NavigationIntent> {
+        Some(match command {
+            Command::Back => NavigationIntent::HistoryBack,
+            Command::Forward => NavigationIntent::HistoryForward,
+            Command::Up => NavigationIntent::NavigateUp,
+            Command::Crumb(id) => self.prefix(&host.control_projection(), id)?,
+            Command::Deeper => NavigationIntent::NavigateTo(self.deeper(&host.control_projection().current)?),
+            Command::Reference => NavigationIntent::NavigatePath(self.path(&[0, 1, 2, 3, 4])),
+            Command::LongPath => NavigationIntent::NavigatePath(self.path(&[0, 1, 2, 3, 4, 20, 21, 22])),
+            Command::AlarmLog => NavigationIntent::NavigatePath(self.path(&[0, 10])),
+            Command::Compressor => NavigationIntent::NavigatePath(self.path(&[0, 11, 12])),
+            Command::Palette => return None,
+        })
+    }
+}
+
+struct View {
+    crumbs:  WidgetHandle<Breadcrumbs>,
+    back:    WidgetHandle<Button>,
+    forward: WidgetHandle<Button>,
+    up:      WidgetHandle<Button>,
+    deeper:  WidgetHandle<Button>,
+    current: WidgetHandle<Label>,
+    outcome: WidgetHandle<Label>,
+}
+
+impl View {
+    fn mount(
+        cx: &mut ScreenFrameContext<'_>,
+        locations: &Locations,
+        projection: &NavigationControlProjection,
+        commands: LocalCommandEmitter<Command>,
+        sink: BreadcrumbsSink,
+    ) -> Self {
+        let crumbs = projected_crumbs(locations, projection, sink);
+        let ((back, forward, up, crumbs, ()), (current, deeper, outcome)) = cx.mount(flex(
+            Flex::column().with_align_items(Alignment::Stretch),
+            (
+                flex(
+                    Flex::row().with_spacing(6.0).with_align_items(Alignment::Center)
+                        .with_padding(EdgeInsets { left: 12.0, right: 12.0, top: 0.0, bottom: 0.0 })
+                        .with_surface(SurfaceTreatment::new(SurfaceRole::OuterChrome).with_seam(SurfaceEdge::Bottom)),
+                    (
+                        widget(Button::with_text("Back").with_enabled(projection.can_history_back).on_click(commands.callback(Command::Back))).capture(),
+                        widget(Button::with_text("Forward").with_enabled(projection.can_history_forward).on_click(commands.callback(Command::Forward))).capture(),
+                        widget(Button::with_text("Up").with_enabled(projection.can_navigate_up).on_click(commands.callback(Command::Up))).capture(),
+                        widget(crumbs).with_flex(FlexParams::new(1.0, 1.0, 1.0)).capture(),
+                        widget(Button::with_text("Light / Dark").on_click(commands.callback(Command::Palette))),
+                    ),
+                ).with_flex(FlexParams::fixed(40.0)),
+                scroll_area(flex(
+                    Flex::column().with_spacing(12.0).with_padding(EdgeInsets::all(12.0)).with_align_items(Alignment::Stretch),
+                    build(|body| {
+                        let current = body.mount(widget(Label::new(locations.from_entry(&projection.current).expect("authored current entry").label).with_panel_heading()).capture())?;
+                        body.mount(widget(TextBlock::new("Breadcrumbs show the current declared location. Back and Forward follow history. Up opens the preceding location.")))?;
+                        body.mount(flex(Flex::row().with_spacing(8.0).with_wrap(), (
+                            widget(Button::with_text("Alarm log").on_click(commands.callback(Command::AlarmLog))),
+                            widget(Button::with_text("Open K-2102").on_click(commands.callback(Command::Compressor))),
+                            widget(Button::with_text("Home / Library sample").on_click(commands.callback(Command::Reference))),
+                            widget(Button::with_text("Long path").on_click(commands.callback(Command::LongPath))),
+                        )))?;
+                        let deeper = body.mount(widget(Button::with_text("Next level · N").with_enabled(locations.deeper(&projection.current).is_some()).on_click(commands.callback(Command::Deeper))).capture())?;
+                        body.mount(widget(Label::new("B opens the parent level.").with_color_role(LabelColorRole::Secondary)))?;
+                        body.mount(widget(TextBlock::new("Home / Library retains the disabled Archived crumb and Laptops. The current crumb's optional menu lists supplied preceding locations. A separate ellipsis exposes hidden levels when the window narrows.")))?;
+                        let outcome = body.mount(widget(Label::new("Current location is committed.").with_color_role(LabelColorRole::Secondary)).capture())?;
+                        Ok((current, deeper, outcome))
+                    }),
+                )).with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+            ),
+        )).expect("ordinary location example");
+
         Self {
-            needs_rebuild: true,
-            placeholder: Label::new(""),
+            crumbs,
+            back,
+            forward,
+            up,
+            deeper,
+            current,
+            outcome,
+        }
+    }
+
+    fn project(&self, tree: &mut WidgetTree, locations: &Locations, projection: &NavigationControlProjection) -> Result<(), String> {
+        let current = locations.from_entry(&projection.current).expect("committed authored destination");
+        tree.update_widget(&self.crumbs, |crumbs, effects| {
+            configure_path(crumbs, locations, projection);
+            effects.invalidate_layout();
+        })
+        .map_err(|error| error.to_string())?;
+        tree.set_label_text(&self.current, current.label).map_err(|error| error.to_string())?;
+        for (handle, enabled) in [
+            (&self.back, projection.can_history_back),
+            (&self.forward, projection.can_history_forward),
+            (&self.up, projection.can_navigate_up),
+            (&self.deeper, locations.deeper(&projection.current).is_some()),
+        ] {
+            tree.request_widget_enabled_handle(handle, enabled).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+fn configure_current_menu(crumbs: &mut Breadcrumbs, locations: &[&Location]) {
+    let (controller, sink) = dropdown_menu_handle();
+    let items = locations[..locations.len().saturating_sub(1)]
+        .iter()
+        .map(|location| MenuItem::ActionRow {
+            id:       location.crumb.0,
+            label:    location.label.into(),
+            icon:     None,
+            shortcut: None,
+            disabled: !location.enabled,
+            submenu:  None,
+        })
+        .collect();
+    crumbs.enable_dropdown(controller, sink, items);
+}
+
+fn projected_crumbs(locations: &Locations, projection: &NavigationControlProjection, sink: BreadcrumbsSink) -> Breadcrumbs {
+    let mut crumbs = Breadcrumbs::new(sink);
+    configure_path(&mut crumbs, locations, projection);
+    crumbs
+}
+
+fn configure_path(crumbs: &mut Breadcrumbs, locations: &Locations, projection: &NavigationControlProjection) {
+    let offered = projection
+        .path
+        .iter()
+        .map(|entry| locations.from_entry(entry).expect("authored entry"))
+        .collect::<Vec<_>>();
+    crumbs.set_crumbs(
+        &offered
+            .iter()
+            .map(|location| (location.crumb, location.label, location.enabled))
+            .collect::<Vec<_>>(),
+    );
+    crumbs.set_current_crumb(Some(locations.from_entry(&projection.current).unwrap().crumb));
+    configure_current_menu(crumbs, &offered);
+}
+
+const NEXT: ActionKey<()> = ActionKey::unit(ActionId(22001));
+const UP: ActionKey<()> = ActionKey::unit(ActionId(22002));
+const ACTIONS: &[ActionDefinition] = &[
+    NEXT.definition("breadcrumbs.next", "Next level", "Open the next declared sample level", "Navigation"),
+    UP.definition("breadcrumbs.up", "Up", "Open the preceding declared level", "Navigation"),
+];
+
+struct BreadcrumbsExample {
+    locations: Locations,
+    host:      NavigationHost,
+    sink:      BreadcrumbsSink,
+    commands:  LocalCommands<Command>,
+    emitter:   Option<LocalCommandEmitter<Command>>,
+    view:      Option<View>,
+}
+
+impl BreadcrumbsExample {
+    fn new() -> Self {
+        let locations = Locations::new();
+        let host = NavigationHost::new(locations.location(0).entry.clone());
+        assert!(matches!(host.execute(NavigationIntent::NavigatePath(locations.path(&[0, 10])), None, None), Ok(NavigationOutcome::Committed { .. })));
+        Self {
+            locations,
             host,
-            sink,
-            dropdown_handle,
-            dropdown_sink,
-            last_event: None,
+            sink: breadcrumbs_sink(),
+            commands: LocalCommands::new(),
+            emitter: None,
+            view: None,
+        }
+    }
+
+    fn action(&self, request: &ActionRequest) -> Option<Command> {
+        if NEXT.arguments(request).is_some() && self.locations.deeper(&self.host.control_projection().current).is_some() {
+            Some(Command::Deeper)
+        } else if UP.arguments(request).is_some() && self.host.control_projection().can_navigate_up {
+            Some(Command::Up)
+        } else {
+            None
         }
     }
 }
 
-impl Screen for BreadcrumbsDemoScreen {
-    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let root = cx.mount_child(Box::new(Flex::column()));
+impl Screen for BreadcrumbsExample {
+    fn action_definitions(&self) -> &[ActionDefinition] {
+        ACTIONS
+    }
 
-        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
-        cx.tree
-            .add_child(root, Box::new(Label::new("Breadcrumbs Demo (SPEC-HAL-220 + SPEC-HAL-228)")), None, 1);
-        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(4.0)), None, 2);
-        cx.tree.add_child(root, Box::new(Divider::horizontal()), None, 3);
-        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+        if subject.is_some_and(|subject| subject.value::<ActionId>() != Some(&request.id())) {
+            return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+        }
+        if self.action(request).is_some() {
+            ActionClaim::present(ActionSubject::new(request.id()), ActionFacts::enabled())
+        } else {
+            ActionClaim::Absent
+        }
+    }
 
-        // Breadcrumbs — pure projection of NavigationHost state
-        let mut breadcrumbs = Breadcrumbs::new(self.sink.clone());
-        let crumbs: Vec<(CrumbId, &str, bool)> = self.host.path().iter().map(|n| (CrumbId(n.0), node_label(n.0), node_enabled(n.0))).collect();
-        breadcrumbs.set_crumbs(&crumbs);
-        breadcrumbs.set_current_crumb(Some(CrumbId(self.host.current().0)));
-
-        // Optional dropdown on current crumb (INV-220-C3)
-        breadcrumbs.enable_dropdown(
-            self.dropdown_handle.clone(),
-            self.dropdown_sink.clone(),
-            vec![
-                MenuItem::ActionRow {
-                    id:       1,
-                    label:    "Home".to_string(),
-                    icon:     None,
-                    shortcut: None,
-                    disabled: false,
-                    submenu:  None,
-                },
-                MenuItem::ActionRow {
-                    id:       2,
-                    label:    "Library".to_string(),
-                    icon:     None,
-                    shortcut: None,
-                    disabled: false,
-                    submenu:  None,
-                },
-            ],
-        );
-
-        cx.tree.add_child(root, Box::new(breadcrumbs), None, 5);
-
-        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
-
-        // Status: current node (from host)
-        let current_label = format!("Current: {} (id={})", node_label(self.host.current().0), self.host.current().0);
-        cx.tree.add_child(root, Box::new(Label::new(&current_label)), None, 7);
-
-        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 8);
-
-        // Status: path (from host)
-        let path_labels: Vec<&str> = self.host.path().iter().map(|n| node_label(n.0)).collect();
-        let path_str = format!("Path: {}", path_labels.join(" > "));
-        cx.tree.add_child(root, Box::new(Label::new(&path_str)), None, 9);
-
-        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 10);
-
-        // Status: last navigation event
-        let event_label = match &self.last_event {
-            Some(msg) => msg.clone(),
-            None => "No navigation yet".to_string(),
+    fn execute_action(&mut self, _: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
+        let Some(command) = self.action(request) else {
+            return ActionOutcome::Rejected(ActionRefusal::Absent);
         };
-        cx.tree.add_child(root, Box::new(Label::new(&event_label)), None, 11);
-
-        cx.tree.add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 12);
-        cx.tree
-            .add_child(root, Box::new(Label::new("Click crumb=navigate, N=deeper, B=back. Close the window to exit")), None, 13);
-
-        &mut self.placeholder
+        if subject.value::<ActionId>() != Some(&request.id()) {
+            return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
+        }
+        let Some(emitter) = &self.emitter else {
+            return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
+        };
+        emitter.emit(command);
+        ActionOutcome::Handled
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        // Poll breadcrumb sink → apply to host
-        if let Some(crumb_id) = self.sink.take() {
-            let node_id = NavigationNodeId(crumb_id.0);
-            let state = self.host.apply(NavigationIntent::NavigateTo(node_id.into()));
-            let label = node_label(state.current().node_id().0);
-            println!("Crumb click: NavigateTo {} → Path: {:?}", label, state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>());
-            self.last_event = Some(format!("Navigated to: {} (id={})", label, state.current().node_id().0));
-            self.needs_rebuild = true;
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        cx.app.registry.binding_registry.remove_by_tag("breadcrumbs.sample");
+        for (key, action) in [('n', NEXT), ('b', UP)] {
+            for (key, shift) in [(key, false), (key.to_ascii_uppercase(), true)] {
+                cx.app.registry.binding_registry.add(Binding {
+                    pattern:   InputPattern {
+                        key: BindingKey::Logical(KeyCode::Character(key)),
+                        ctrl: false,
+                        shift,
+                        alt: false,
+                        meta: false,
+                    },
+                    action_id: action.id(),
+                    layer:     BindingLayer::App,
+                    priority:  BindingPriority::Normal,
+                    tag:       Some("breadcrumbs.sample"),
+                });
+            }
         }
+        let emitter = cx.bind_local_commands(&mut self.commands).expect("location commands");
+        self.view = Some(View::mount(cx, &self.locations, &self.host.control_projection(), emitter.clone(), self.sink.clone()));
+        self.emitter = Some(emitter);
+    }
 
-        // Poll dropdown sink → apply to host
-        if let Some(menu_id) = self.dropdown_sink.take() {
-            let node_id = NavigationNodeId(menu_id);
-            let state = self.host.apply(NavigationIntent::NavigateTo(node_id.into()));
-            let label = node_label(state.current().node_id().0);
-            println!("Dropdown: NavigateTo {} → Path: {:?}", label, state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>());
-            self.last_event = Some(format!("Dropdown to: {} (id={})", label, state.current().node_id().0));
-            self.needs_rebuild = true;
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let Some(view) = &self.view else { return };
+        if let Some(id) = self.sink.take()
+            && let Some(emitter) = &self.emitter
+        {
+            emitter.emit(Command::Crumb(id));
         }
-
-        match event {
-            FusedInputEvent::TextInput { text, .. } if text == "n" || text == "N" => {
-                if let Some(child_id) = next_child(self.host.current().0) {
-                    let state = self.host.apply(NavigationIntent::NavigateTo(NavigationNodeId(child_id).into()));
-                    let label = node_label(state.current().node_id().0);
-                    println!("Deeper: NavigateTo {} → Path: {:?}", label, state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>());
-                    self.last_event = Some(format!("Navigated deeper to: {} (id={})", label, state.current().node_id().0));
-                    self.needs_rebuild = true;
+        let host = &self.host;
+        let locations = &self.locations;
+        let commands = &mut self.commands;
+        let report = commands.settle(cx, |work, cx| {
+            let (project, message) = match work {
+                LocalCommandWork::ProjectOnly => (true, "Current location is committed."),
+                LocalCommandWork::Command(Command::Palette) => {
+                    cx.toggle_theme();
+                    return LocalCommandProjection::Complete;
                 }
-                true
+                LocalCommandWork::Command(command) => {
+                    let Some(intent) = locations.intent(host, command) else {
+                        return LocalCommandProjection::Complete;
+                    };
+                    match host.execute(intent, None, None) {
+                        Ok(NavigationOutcome::Committed { redirected: true }) => (true, "Opened the available location."),
+                        Ok(NavigationOutcome::Committed { redirected: false }) => (true, "Location updated."),
+                        Ok(NavigationOutcome::Denied) => (false, "This navigation was not allowed."),
+                        Ok(NavigationOutcome::Unavailable) => (false, "That location is unavailable."),
+                        Ok(NavigationOutcome::NoOp) => (false, "Already at this location."),
+                        Err(_) => (false, "The location could not be opened. Try again."),
+                    }
+                }
+            };
+            let Some(tree) = cx.tree.as_deref_mut() else {
+                return LocalCommandProjection::Refused;
+            };
+            let result = if project { view.project(tree, locations, &host.control_projection()) } else { Ok(()) }
+                .and_then(|_| tree.set_label_text(&view.outcome, message).map(|_| ()).map_err(|error| error.to_string()));
+            match result {
+                Ok(()) => LocalCommandProjection::Complete,
+                Err(error) => {
+                    tracing::error!(?error, "Location projection refused");
+                    LocalCommandProjection::Refused
+                }
             }
-            FusedInputEvent::TextInput { text, .. } if text == "b" || text == "B" => {
-                let state = self.host.apply(NavigationIntent::NavigateUp);
-                let label = node_label(state.current().node_id().0);
-                println!("Back → Path: {:?}", state.path().iter().map(|entry| entry.node_id().0).collect::<Vec<_>>());
-                self.last_event = Some(format!("Navigated back to: {} (id={})", label, state.current().node_id().0));
-                self.needs_rebuild = true;
-                true
-            }
-            _ => false,
+        });
+        if let Err(error) = report {
+            tracing::error!(?error, "Location command refused");
         }
-    }
-
-    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
-
-    fn mark_rebuild(&mut self) {
-        self.needs_rebuild = true;
     }
 
     fn take_rebuild_flag(&mut self) -> bool {
-        std::mem::take(&mut self.needs_rebuild)
+        false
     }
 }
+
+fn main() {
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
+    App::new(AppConfig::new("Location and history").with_size(920.0, 420.0)).run(BreadcrumbsExample::new());
+}
+
+#[cfg(test)]
+#[path = "breadcrumbs/tests.rs"]
+mod tests;

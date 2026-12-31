@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.329.0-beta] - 2026-12-31
+
+- Present explicitly resolved Breadcrumbs locations with flat stock chrome in both palettes and measured hidden-level overflow through the ordinary menu owner.
+- Keep current-crumb actions independent and retire stale menu sessions when their source or settled geometry changes.
+- Update the native Breadcrumbs example with distinct Back, Forward and Up controls, complete declared paths and independent chronological history.
+
 ## [0.328.0-beta] - 2026-12-31
 
 - Add opt-in passive TabBar entry hints and visible five-sheet navigation in Control Room, retaining shortcuts, the supplementary chooser and theme action.

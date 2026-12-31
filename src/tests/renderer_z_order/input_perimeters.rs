@@ -1174,7 +1174,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             ("Other tab", FontWeight::Regular, theme.colors.typography.primary),
             ("Disabled tab", FontWeight::Regular, theme.colors.typography.muted),
             ("Current location", FontWeight::SemiBold, theme.colors.typography.primary),
-            ("Project", FontWeight::Regular, theme.colors.typography.primary),
+            ("Project", FontWeight::Regular, theme.colors.typography.secondary),
         ] {
             assert!(labels.contains(&(caption.into(), weight, color.into())), "{caption}: {labels:?}");
         }

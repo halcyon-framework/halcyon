@@ -9,42 +9,11 @@
 
 ## 0. Purpose
 
-This SPEC defines **engine-grade invariants** for the Breadcrumbs navigation control.
-
-Breadcrumbs provide **contextual navigation visibility** and **explicit jump-back affordances**
-within a resolved navigation path.
-
-This SPEC exists to prevent Breadcrumbs from turning into:
-- hidden routers
-- stateful navigation controllers
-- implicit history managers
-- hierarchy or taxonomy representations
-
-Breadcrumbs **expose a resolved path**, they do not **own navigation** or **represent structure**.
-
----
+Breadcrumbs show one externally resolved path and offer explicit navigation to its preceding entries. The application supplies the meaning of that path. The control neither discovers hierarchy nor owns routing, history or content.
 
 ## 1. Conceptual Definition (Binding)
 
-Breadcrumbs represent the **resolved navigation path** as produced by NavigationHost (SPEC-HAL-228).
-
-The path is ordered by **navigation resolution**, not by taxonomy, hierarchy, or category structure.
-
-```
-Home / Electronics / Laptops
-```
-
-This path means: the user navigated Home → Electronics → Laptops.
-It does **not** mean: Laptops is a child of Electronics is a child of Home.
-
-Breadcrumbs allow the user to:
-- understand where they are in the navigation sequence
-- navigate explicitly to earlier points in the resolved path
-
-Breadcrumbs do **not**:
-- manage routing, history, or content
-- represent hierarchical relationships
-- infer or enforce structural ordering
+Breadcrumbs project the current resolved path supplied through NavigationHost. An application can supply a domain location by resolving a complete declared path under one host. It can also use an ordinary navigation sequence with no parent-child meaning. Both use the same presentation and selection mechanism. The complete ordered path remains distinct from chronological Back and Forward.
 
 ---
 
@@ -103,7 +72,7 @@ Breadcrumbs represent a **strictly ordered sequence**.
 No branching.
 No graph semantics.
 
-The ordering is determined by navigation resolution, not by any structural relationship between nodes.
+The host supplies the committed order. Any structural relationship is declared externally by the application before resolution.
 
 ---
 
@@ -115,7 +84,7 @@ The current crumb represents the active location.
 
 ---
 
-### INV-B3: Past Crumbs Are Navigable
+### INV-B3: Preceding Crumbs Are Navigable
 
 Crumbs **before** the current one:
 - may be activated
@@ -157,7 +126,7 @@ If enabled:
 - it lists **valid jump targets earlier in the path**
 - selecting an item emits a navigation intent
 
-This behavior is **opt-in** and **never implicit**.
+The current-crumb menu is opt-in. The separate hidden-level menu follows section 3.
 
 ---
 
@@ -173,12 +142,9 @@ Breadcrumbs do not reimplement menu behavior.
 
 ---
 
-### INV-D2: No Hidden Navigation Logic
+### INV-D2: Declared Targets Only
 
-The dropdown:
-- does not infer destinations
-- does not auto-populate
-- reflects only explicitly provided targets
+The current-crumb dropdown reflects only explicitly supplied menu actions. The separate overflow dropdown may project exactly the currently hidden preceding entries under section 3. Neither menu infers destinations or adds a routing authority. Both follow INV-D1 and INV-D3.
 
 ---
 
@@ -289,60 +255,33 @@ New behavior requires a new SPEC.
 
 ---
 
-## 3. Semantic Boundary: Breadcrumbs Are Not Hierarchy
+## 3. Location and constrained presentation (2026-12-31)
 
-Breadcrumbs are **not** and must never be interpreted as:
-- category paths
-- taxonomy indicators
-- hierarchy locators
-- tree projections
-- parent/child representations
+**Binding.** This section replaces the former ban on showing externally resolved domain paths. It does not introduce hierarchy discovery.
 
-Breadcrumbs reflect **where the user navigated**, not **where something is located** in a structural sense.
+### 3.1 Location, history and Up
 
-### Canonical Example
+The application can request a complete declared location through one guarded NavigatePath. Every path starts with the same exact root NavigationEntry of its host. Equality includes parameters and the optional restoration key. Never reuse a node ID alone as a complete destination or conflate two different entries. The projection owner maps stable, distinct CrumbId values to exact entries and resolves an accepted crumb request to its supplied prefix. Revalidate against the current projection. Never concatenate locations or reconstruct one from focus.
 
-Consider this navigation sequence:
+For example, Plant › Alarm log can lead to Plant › Area › K-2102. From the compressor, HistoryBack returns to the journal. NavigateUp instead requests Plant › Area. After that commit, HistoryBack returns to the compressor. A denied, unavailable, retry or no-op outcome contributes no new location. Project the actual final committed state after any guard replacement. Separate hosts retain explicit contexts and independent histories.
 
-1. User starts at Home
-2. User navigates to Electronics
-3. User navigates to Laptops
-4. User navigates to Library
+### 3.2 Presentation on a finite offer
 
-Breadcrumbs show: `Home / Electronics / Laptops / Library`
+Layout measures the offered labels, separator, current typography and controls. Keep the complete path when it fits. Otherwise preserve current and as much context as fits, preferring root and immediate parent, then root and current, then current. Replace omitted preceding entries with one labelled ellipsis control in path order. Show it only when it represents at least one hidden entry. Short paths need no artificial collapse. Permit measured label shortening when needed, with readable complete identities available. At extreme widths prioritize a reachable overflow trigger where possible and keep every published region inside its allocation. Never split a text cluster or draw, focus or hit a clipped-away cell. Widening recomputes from the full supplied path. Empty input has zero footprint and no interaction.
 
-This path is **valid**. Library is not a child of Laptops. There is no parent/child relationship implied. The path records navigation resolution order — nothing more.
+One settled Layout result supplies painting, separators, primary hit regions, roving targets, menu anchor and hidden membership. Preserve roving identity where eligible. A newly hidden roving entry maps to overflow. Retire obsolete geometry and menu sessions when their source, anchor, availability or offer ceases to be valid. No mutation of path, focus or navigation from Paint or Layout.
 
-A hierarchical UI would show Library under a different parent entirely. That is a different concept, a different control, and a different SPEC.
+### 3.3 Hidden entries
 
-### Terminology Lock-In
+Explicit pointer or keyboard activation of the ellipsis opens the ordinary shared menu with each hidden preceding entry in order, preserving its full label, enabled state and exact identity. Opening, scrolling, moving focus, dismissal and reflow do not navigate. Choose only a still-offered, eligible hidden entry from that same session. Emit its original CrumbId once. Do not overload a caller ID as an overflow sentinel. The current-crumb menu remains independently configured and may coexist. Opening one menu cannot misroute a result to the other. Preserve the existing ordinary menu lifecycle, dismissal, focus and Capture rules under HAL-218, HAL-223 and HAL-328.
 
-Any UI component that represents canonical hierarchy, taxonomy, or category location is **not Breadcrumbs** and requires a separate model and SPEC.
+## 4. Non-goals
 
-This boundary is permanent.
-
----
-
-## 4. Non-Goals (Explicit)
-
-This SPEC does **not** define:
-- routing implementation
-- history stacks
-- breadcrumb auto-generation
-- deep-linking or URLs
-- hierarchical structure representation
-
-Those belong to higher-level navigation systems or separate SPECs.
-
----
+Routing, history storage, graph or taxonomy lookup, deep links, application data restoration and surface lifecycle belong to their existing owners.
 
 ## 5. Summary (Non-Normative)
 
-- Breadcrumbs expose **where you navigated**
-- Path order is **navigation resolution order**, not structural order
-- Navigation is **explicit and external**
-- Authority is **NavigationHost** — Breadcrumbs are a pure projection
-- Optional dropdown on the current crumb is allowed — **only if declared**
+One committed path can express a location. Back and Forward traverse the host's chronological history. Up requests a shorter path. Breadcrumbs only project and emit. Both menus use the same stock menu machinery and distinct target sets.
 - Breadcrumbs are permanently **not hierarchy**
 
 This SPEC locks Breadcrumbs as a **transparent navigation surface**, not a controller, and not a structural indicator.

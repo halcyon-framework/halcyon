@@ -8129,6 +8129,18 @@ fn apply_deferred_focus_requests_in_root(
     text_engine: &mut dyn TextEngine,
     root: NodeId,
 ) {
+    // A retired menu can leave layout without an input event. Settle only that
+    // explicit request through the ordinary interaction owner before new focus.
+    if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture
+        && let Some(node) = domain_state.focus_manager.focused().and_then(|owner| widget_tree.find_node_by_widget_id(owner))
+        && widget_tree.is_descendant_or_same(node, root)
+        && widget_tree
+            .node(node)
+            .is_some_and(|node| crate::widgets::menu_surface::take_capture_retirement(node.widget.as_ref()))
+    {
+        event_router.handle_engine_action(widget_tree, crate::runtime::actions::ActionId::RELEASE_CAPTURE, Some(root), domain_state, text_engine, None);
+    }
+
     for focus_node in widget_tree.take_deferred_focus_requests_in_root(root) {
         let Some(widget_id) = widget_tree.widget_id_for_node(focus_node) else {
             continue;

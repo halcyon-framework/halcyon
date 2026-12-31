@@ -898,6 +898,14 @@ pub(crate) fn prepare_widget(widget: &dyn crate::core::widget::Widget, text: &mu
     false
 }
 
+// Only an explicitly retired menu publishes this post-layout interaction work.
+pub(crate) fn take_capture_retirement(widget: &dyn crate::core::widget::Widget) -> bool {
+    widget
+        .as_any()
+        .downcast_ref::<crate::widgets::breadcrumbs::Breadcrumbs>()
+        .is_some_and(|host| host.take_capture_retirement())
+}
+
 /// Queries actual prepared visibility through the same closed host family.
 pub(crate) fn window_popup_open(widget: &dyn crate::core::widget::Widget) -> bool {
     macro_rules! open { ($($family:path),+) => { $(

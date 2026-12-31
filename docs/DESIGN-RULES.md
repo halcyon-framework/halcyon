@@ -889,14 +889,14 @@ Mark each applicable item **Yes** or **No**. A No is a finding. Use **N/A** for 
 
 **Navigation and help**
 
-Apply the proposed domain-path, flat-crumb, overflow, palette and guidance visual questions only to an expressly selected profile. Otherwise use N/A. A conforming current HAL-220 resolved path or HAL-012 capsule is not a failed proposed visual test. Use Unverified for missing evidence rather than claiming implementation or acceptance.
+Apply the adopted HAL-220 location/overflow and HAL-012 flat stock treatment within their declared scopes. Apply the remaining proposed palette and guidance questions only to an expressly selected profile, otherwise use N/A. Explicit custom styles retain their owners. Use Unverified for missing evidence rather than claiming implementation or acceptance.
 
-34. Within the selected navigation pattern, is current location projected from final resolved state, with history Back distinct from Up and any domain-path display identified as the proposed profile?
+34. Within the selected navigation pattern, is current location projected from final resolved state, with history Back distinct from Up and any domain relationship explicitly supplied by the application?
 35. Does a cross-location jump use one complete same-root NavigatePath or an explicit application-routed target-host context, without splicing paths or merging history?
 36. After denied, unavailable or no-op navigation, are history, path, selection and drafts unchanged, with replacements projected only after their actual final commit?
 37. Where visible primary navigation is the selected pattern, are its sections and navigation controls discoverable at rest without depending on a title menu or shortcut?
-38. For the proposed long-path profile, are genuinely hidden levels reachable through labelled overflow, with real text measurement, no hard clipping and no empty … menu?
-39. For the proposed flat-crumb profile, is geometry the same in both palettes, with current text distinct and eligible keyboard cues visible inside their allocation?
+38. For HAL-220 constrained paths, are genuinely hidden levels reachable through labelled overflow, with real text measurement, no hard clipping and no empty … menu?
+39. For stock flat Breadcrumbs, is geometry the same in both palettes, with current text distinct and eligible keyboard cues visible inside their allocation?
 40. Do effective navigation and Help shortcuts preserve Capture and text, tree and property-editor routes, with no global interception or fallback after a claim?
 41. Does the command palette use the invoking context, request close before token revalidation, run nothing on stale/refused input and follow the real focus-return owner?
 42. Are essential instructions visible in the workspace without requiring a tooltip?
@@ -947,20 +947,20 @@ These seven editorial decisions defer to the adopted owning contracts.
 
 This section is advisory application design under [HAL-404 §6.1 and §12](specs/SPEC-HAL-404-Application-Chrome-and-Command-Surfaces.md). The patterns are choices for a task, not a universal shell. New dimensions are proposed Regular references in logical px, with the same geometry in both palettes. Existing Theme roles and explicit styles retain their owners.
 
-Keep three scopes distinct. Current Breadcrumbs project a resolved path under [HAL-220](specs/SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md). The proposed domain-path, flat-crumb and automatic-overflow profile needs express HAL-220 and [HAL-012](specs/SPEC-HAL-012-Theming.md) revisions. The proposed palette and guidance presentations are design directions, not declarations of implemented controls. Review only the selected profile, with N/A or Unverified where appropriate.
+Keep three scopes distinct. Breadcrumbs project one externally resolved path under [HAL-220](specs/SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md), including an explicitly supplied domain location. The 2026-12-31 scoped amendments adopt hidden-level overflow, flat stock [HAL-012](specs/SPEC-HAL-012-Theming.md) presentation and the corresponding [HAL-328](specs/SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md) route after this section's review baseline. Remaining palette, badge and guidance proposals are design directions, not declarations of implemented controls. Review only the applicable scope, with N/A or Unverified where appropriate.
 
 ### 25.1 Location, history and structural parent
 
 | Concept | Question it answers | Owner or proposed presentation |
 |---|---|---|
-| Current Breadcrumbs | What is the current resolved path? | External NavigationHost projection, not taxonomy and not the chronological history list |
-| Proposed domain path | Where is this object in the application's declared structure? | Application-authored path such as Plant › Area › K-2102, requiring the HAL-220 revision described in 25.13 |
+| Current Breadcrumbs | What is the current resolved path? | External NavigationHost projection, without hierarchy discovery or a chronological history list |
+| Declared domain location | Where is this object in the application's declared structure? | Application-authored complete path such as Plant › Area › K-2102, admitted by HAL-220 §3 |
 | Back / Forward | Which retained committed location precedes or follows this one? | Host-local HistoryBack / HistoryForward |
 | Up | What preceding entry is the intended parent in this application's path? | Explicit NavigateUp, separate from history traversal |
 
-- NV-1. Current HAL-220 Breadcrumbs project the supplied resolved navigation path. They do not infer taxonomy and do not display the host's chronological history list. The proposed domain-path profile would instead show an explicitly authored root-to-object structure and needs express HAL-220 revision.
+- NV-1. HAL-220 Breadcrumbs project the supplied resolved path, which can be a declared domain location or an ordinary navigation sequence. They do not infer taxonomy or display the host's chronological history list. Any root-to-object relationship is supplied by the application.
 - NV-2. Keep HistoryBack, HistoryForward and NavigateUp distinct. In the existing host mechanics, accepted Back/Forward move the history cursor. An accepted state-changing Up creates one new committed state. Guard and commit ownership remain with the navigation application, not the controls.
-- NV-3. For the proposed domain display, a same-host alarm-to-equipment jump changes Plant › Alarm log to Plant › Area › K-2102 through one guarded NavigatePath. From the compressor, Back returns to Alarm log, whereas Up opens Area. If Up commits, the next Back returns to K-2102. These are separate choices from the same compressor state, not successive edits to a history list.
+- NV-3. A same-host alarm-to-equipment jump changes Plant › Alarm log to Plant › Area › K-2102 through one guarded NavigatePath. From the compressor, Back returns to Alarm log, whereas Up opens Area. If Up commits, the next Back returns to K-2102. These are separate choices from the same compressor state, not successive edits to a history list. The [native example](../examples/breadcrumbs.rs) uses one host and complete declared entries.
 - NV-4. The application supplies complete entries and any declared domain relationships. Breadcrumbs project the final resolved path without computing, reordering or discovering it from widgets or focus. Empty input still produces no output under HAL-220.
 - NV-5. Use one NavigatePath with the complete destination path for an alarm-to-equipment, related-record or object-search jump. NavigateTo mechanically appends a new entry or returns to an equal ancestor. It does not discover a domain edge. Use it for a child only when the application has explicitly established that relationship.
 - NV-6. A supplied path begins with the owning host's exact immutable root NavigationEntry and contains no duplicate complete entry. Preserve node identity, parameters and restoration key. Matching a route ID alone is insufficient. Do not splice a destination path into the old path or duplicate its root.
@@ -992,9 +992,9 @@ Choose by the main task under HAL-404 §6.1. A hybrid application can use differ
 | Settings | People change groups of preferences | Visible groups, measured settings rows and hints, a pending count plus Revert/Apply where editing is deferred |
 
 - NV-11. In an operations pattern, prefer a faceplate in a suitable inline pane or nonblocking panel. Use NV-5 for a cross-location jump and retain access to urgent alarm information. Opening a faceplate never implies acknowledgement.
-- NV-12. In a record-centric pattern, keep current-section and selected-record cues independent. Use W-24 where the actual row owner admits that treatment. A Customers › Customer 1042 domain path is an application-authored proposal under NV-1. Details, Orders and History are peer views of that record.
+- NV-12. In a record-centric pattern, keep current-section and selected-record cues independent. Use W-24 where the actual row owner admits that treatment. A Customers › Customer 1042 location is explicitly authored under NV-1. Details, Orders and History are peer views of that record.
 - NV-13. In a document pattern, keep the selected object, its tree projection and inspector subject consistent. Unsaved document tabs can use the F-19 pending cue where admitted. Closing a document is distinct from changing its view and follows the application's guard.
-- NV-14. In settings, keep groups visible and search supplementary. A domain breadcrumb is useful only for a sufficiently deep chosen hierarchy, such as three levels, and remains the proposed NV-1 profile. A flat settings page needs no decorative path.
+- NV-14. In settings, keep groups visible and search supplementary. A domain breadcrumb is useful only for a sufficiently deep chosen hierarchy, such as three levels, explicitly authored under NV-1. A flat settings page needs no decorative path.
 
 ### 25.3 General navigation rules
 
@@ -1002,7 +1002,7 @@ Choose by the main task under HAL-404 §6.1. A hybrid application can use differ
 - NV-16. A collapsible rail or tree needs a visible labelled way to restore it. Prefer visible primary navigation on first use. Below the supported layout size, keep an explicit reachable overflow route rather than silently dropping destinations.
 - NV-17. Use tabs for peer views and avoid nested strips or using one strip as a multilevel hierarchy. A small flat application's primary screens can be peers too. Preserve [TabBar's ownership](specs/SPEC-HAL-219-TabBar-Control-Invariants.md).
 - NV-18. Control Room's current 40 px [header](../examples/control_room/heading.rs) uses one visible stock TabBar with 01 Widgets, 02 Fields, 03 Forms, 04 Composition and 05 Density. Its intrinsic Regular strip is 28 px and vertically centered. Each entry's passive hint retains the full sheet title, description and actual shortcut. A compact supplementary all-sheets chooser and the [Normal Ctrl+Shift+1–5 screen actions](../examples/control_room/navigation.rs) remain available in the [application](../examples/control_room/main.rs). This records the implementation after this section's review baseline, not a universal shell.
-- NV-19. Make navigation legible at rest. Use familiar names on rail/tree rows and an accessible name plus tooltip for an icon-only action. Proposed domain crumbs use › separators. A navigation target should not become discoverable only on hover.
+- NV-19. Make navigation legible at rest. Use familiar names on rail/tree rows and an accessible name plus tooltip for an icon-only action. Stock Breadcrumbs use › separators. A navigation target should not become discoverable only on hover.
 - NV-20. Show the current primary section with the actual owner's neutral selection treatment. A proposed rail can use the W-24 leading bar. Tabs keep their own W-23 cue. Do not substitute focus cyan for current-location state.
 - NV-21. Name sections with the user's nouns, such as Alarms, Customers and Invoices. Framework names and internal IDs are not destination labels.
 - NV-22. For a selected hierarchy/history shell, the proposed 40 px bar orders Back, Forward, optional Up, a 1 px strong divider with 4 px margins, the location presentation and trailing application controls. Use 12 px side insets and vertically centered controls. Other shells keep Y-1.
@@ -1011,34 +1011,34 @@ Choose by the main task under HAL-404 §6.1. A hybrid application can use differ
 - NV-25. App-owned history candidates are Alt+Left/Right on Windows/Linux and Cmd+[ and Cmd+] on macOS, only where the existing action policy admits them. Alt+Up is a Windows/Linux Up proposal. Cmd+Up on macOS is conditional and conflicts with TreeView and PropertyEditor routes, including MoveFocusPrevious. Bind nothing globally. Keep visible Up and palette access when unbound, and show only the actual effective binding.
 - NV-26. Preserve HAL-020B/D and [HAL-328](specs/SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md) priority, Capture and the focused owner's existing navigation/editing routes. An app navigation action can run only if the key remains unclaimed and that action is available. There is no navigation fallback after another owner claims or refuses it.
 - NV-27. Keep destinations keyboard-reachable through their admitted controls. An accepted content change follows the actual focus/restoration owner. It does not universally move focus to the first child or treat navigation as activation.
-- NV-28. Navigation rows or tabs can show A-7 priority counts. In the proposed domain-path profile, an ancestor badge can follow its label when measured as part of that item. Keep the whole badge visible and do not turn crumb text into alarm color.
+- NV-28. Navigation rows or tabs can show A-7 priority counts. An ancestor-badge extension remains a separate design proposal, measured as part of its item. Keep the whole badge visible and do not turn crumb text into alarm color. The scoped Breadcrumbs adoption adds no badge API.
 - NV-29. For the proposed responsive shell, let lower-priority commands and the middle path yield before losing current location and history access. Use labelled overflow where needed. Measure controls and their focus clearance at the actual width rather than assuming a nominal minimum fits.
 
 ### 25.4 Proposed flat breadcrumb appearance
 
-This subsection is a proposed replacement profile, not current HAL-220/HAL-012 conformance. The current capsule and optional current-crumb menu remain valid until express revisions.
+The flat stock treatment below was adopted in the scoped 2026-12-31 HAL-012/HAL-220 amendments. The heading and section review baseline retain the proposal's history. Additional planning references and accessibility advice do not assert implementation or platform support. Explicit custom styles and the optional current-crumb menu retain their owners.
 
-- NV-30. Proposed flat crumbs use single-line 13/18 text at Regular, with 12 at Compact and 14 at Comfortable. Ancestors use weight 400 and secondary ink (#a6aaae / #424242). Current uses 600 and primary ink (#e3e5e7 / #1d1d1d). The decorative › can use contrast-qualified tertiary ink (#7b7f83 / #555555).
-- NV-31. In this proposed flat profile, omit the capsule, gradient, resting fill, border and rounded corners. Keep radius 0 and identical geometry in both themes. This differs from the current HAL-012 current-crumb treatment and does not reject it.
-- NV-32. Proposed crumb height follows 22/26/30 controls, with horizontal padding 4/6/8 for Compact/Regular/Comfortable. Center the real text vertically and account for its measured font.
+- NV-30. Flat stock Breadcrumbs use actual themed typography. Planning references are single-line 13/18 at Regular, 12 at Compact and 14 at Comfortable, subject to the configured face and metrics. Ancestors use weight 400 and secondary ink (#a6aaae / #424242). Current uses true 600 and primary ink (#e3e5e7 / #1d1d1d). The decorative › uses the theme's muted role, with the contrast considerations of K-1..6.
+- NV-31. The adopted stock profile omits the capsule, gradient, resting fill, border and rounded corners. Keep radius 0 and identical geometry in both themes. Preserve explicit nonstock appearance and typeface choices.
+- NV-32. Stock crumb height follows the density's 22/26/30 controls, with horizontal inset 4/6/8 for Compact/Regular/Comfortable. Center the real text vertically and account for its measured font.
 - NV-33. Put 2 px between each padded crumb and its adjacent separator. At Regular, the two 6 px paddings plus two 2 px gaps give 16 px in addition to the separator glyph. Omit a trailing separator.
-- NV-34. Proposed ancestor hover uses primary underlined text and the button hover role (#474a4d / #f7f7f7). Press uses the actual button pressed role (#2a2c2e / #d8d8d8). These states change no metrics.
-- NV-35. The current crumb is passive by default, with no navigation activation or focus target. Keep the current HAL-220 explicitly configured current-crumb DropdownMenu separate from that default. It is not the proposed automatic path-overflow menu.
-- NV-36. Proposed ancestor and overflow keyboard cues use the eligible focus role (#86c1dc / #126b8f), 2 px with 1 px offset. A proposed single Tab stop with Left/Right movement and Enter/Space activation needs an admitted control route. It does not override existing Breadcrumbs, Capture or owner keyboard policy.
+- NV-34. Stock hover uses primary underlined text without changing metrics. The earlier proposed hover (#474a4d / #f7f7f7) and pressed-face (#2a2c2e / #d8d8d8) examples remain styling references, not extra stock Breadcrumbs states. Opening a menu does not invent a pressed fact.
+- NV-35. The current crumb is passive by default, with no navigation activation or focus target. Keep HAL-220's explicitly configured current-crumb menu independent of the hidden-level menu. Neither menu gives the widget routing authority.
+- NV-36. The adopted scoped route has one focus owner and an internal target. Left/Right skips disabled or passive entries. Eligible ancestor and overflow cues use the focus role (#86c1dc / #126b8f), 2 px with 1 px clearance inside allocation. Only explicit menu activation may request its existing Capture lifecycle. Preserve actual activation precedence and add no global shortcut.
 - NV-37. Treat separators as decoration, not part of a destination's accessible name. Project location/group semantics only through supported accessibility owners under K-14. This is not a platform-support claim.
 - NV-38. Hover never navigates. A qualified ancestor activation requests that explicit path prefix through its bound navigation context. Only an actual final commit changes the displayed location.
 
 ### 25.5 Proposed long-path overflow
 
-Automatic path-derived overflow requires HAL-220 revision. It is distinct from the existing explicitly configured current-crumb menu.
+HAL-220 §3 now admits measured overflow from the supplied preceding entries. It remains distinct from the explicitly configured current-crumb menu. Further presentation advice below stays advisory.
 
-- NV-39. Show the whole proposed path when it fits. Otherwise first retain root, parent and current, replacing genuinely hidden middle levels with one … control. Next hide the parent into that menu. Then budget the root and current labels using measured text. References of 64 px for root and 96 for current are planning offers, not forced widths or guarantees. Do not shorten a short label to meet those numbers. If they cannot fit with controls and cues, show overflow plus current in the available span. At an extreme width, provide reachable enclosing overflow rather than paint outside the allocation.
+- NV-39. Show the complete supplied path when it fits. Otherwise prefer root, parent and current, then root and current, then overflow with current. Replace omitted preceding entries with one … control in path order. References of 64 px for root and 96 for current are planning offers, not forced widths or guarantees. Do not shorten a short label to meet those numbers. At an extreme width, prioritize reachable overflow where it fits rather than paint or publish hits outside allocation.
 - NV-40. Widening reverses the collapse choices from the full supplied path. Resolve from current measurement at Layout, not an accumulated hidden-path copy. Theme swaps preserve the current committed identity.
-- NV-41. In this proposed profile, do not hard-clip, fade or wrap path labels. Ellipsize only when the full identity remains reachable under T-8, using middle ellipsis where the end distinguishes an ID. Keep units and badges intact. A passive current crumb needs a page/pane heading or another admitted display of its full name.
-- NV-42. The proposed … control has the same height and admitted states as an ancestor. Give it a meaningful visible label such as Path where space permits, the accessible name Show hidden path levels and a readable full explanation. Show it only when at least one hidden level exists, never for an empty menu.
-- NV-43. Its proposed DropdownMenu lists hidden levels from the same supplied path in order, with full labels. Use W-26 menu roles, 1 px edge (#62666a / #929292), 3 px vertical inset and 24 px Regular rows. Bound both axes to the real window and scroll when necessary. Do not infer new targets.
+- NV-41. Do not hard-clip, fade or wrap path labels. Shortening must preserve graphemes and shaped clusters, with complete identities reachable under T-8. Stock shortening currently uses a trailing ellipsis. Middle ellipsis where an ID's end distinguishes it remains additional design advice, not an implemented option. Keep units and badges intact. A passive current crumb needs a page/pane heading or another admitted display of its full name.
+- NV-42. The … target shares the ancestor height and admitted states. Explain its hidden-level meaning, using the supported accessible projection under K-14 without claiming new platform delivery. A richer visible label such as Path remains profile advice where supported. Show the control only when at least one preceding entry is hidden, never for an empty menu.
+- NV-43. The hidden-level menu lists those supplied entries in order, with full labels, enabled state and exact original IDs. Use W-26 menu roles, 1 px edge (#62666a / #929292), 3 px vertical inset and 24 px Regular rows. Bound both axes to the real window and scroll when necessary. Do not infer new targets or overload an application ID as an overflow sentinel.
 - NV-44. Choosing an overflow entry requests that explicit prefix. Opening, closing or dismissing the menu does not navigate. Escape and focus return follow the actual popup/focus owner, not a global handler.
-- NV-45. Keep the 2 px cue plus 1 px offset inside the allocated bar, with 3 px clearance on each side. A 26 px target needs 32 px including that clearance and fits a 40 px reference bar. Measure wider labels and narrow allocations instead of relying on that example alone.
+- NV-45. Keep the stock 2 px cue plus 1 px clearance inside the target allocation. An authored 40 px bar can leave 3 px outside each side of a 26 px control, giving a 32 px planning offer. That outer space does not enlarge the control or its hit target. Measure wider labels and narrow allocations instead of relying on the reference alone.
 
 ### 25.6 Wizards and steppers
 
@@ -1140,14 +1140,14 @@ Domain-object search is future capability, separate from current commands and no
 
 ### 25.12 Profile-specific anti-patterns
 
-Judge these against the selected proposed profile. Conforming current HAL-220/HAL-012 breadcrumbs are not defects for differing from that proposal.
+Judge adopted stock Breadcrumbs within the scoped HAL-220/HAL-012 clauses and respect explicit custom styles. Other proposed profiles still require selection before review.
 
 | Anti-pattern within the selected scope | Why it fails | Use instead |
 |---|---|---|
-| Presenting a visit history as the proposed domain location | Back and declared parent become ambiguous | App-authored domain display after express HAL-220 revision, with separate host-local history |
-| Capsule or gradient in the proposed flat-crumb profile | Conflicts with that chosen visual profile | Proposed plain text, while the current stock capsule remains conforming |
+| Presenting visit history as the domain location | Back and declared parent become ambiguous | App-authored resolved location under HAL-220, with separate host-local history |
+| Capsule or gradient in stock Breadcrumbs | Conflicts with the adopted scoped stock treatment | Flat stock text, retaining explicit custom styles |
 | Hiding primary sections in a title menu when visible primary navigation was selected | Conceals the chosen workspace structure | Labelled rail/tree/tabs or admitted labelled overflow, not an automatic rejection of the current Control Room menu |
-| Hard-clipped proposed paths or an empty … menu | Loses identity or invents an affordance | Measured proposed overflow with actual hidden entries and full labels |
+| Hard-clipped paths or an empty … menu | Loses identity or invents an affordance | Measured overflow with actual hidden entries and full labels |
 | Timer-driven or blocking task tours | Confuses interaction with success and interrupts work | Explicit start, confirmed intended-target success and independent Skip |
 | Emphasis covering a focus cue, neighbor or alarm | Hides more authoritative information | Safe neutral dotted emphasis or omission |
 | Essential instructions only in a tooltip | The task depends on transient discovery | Normal-flow instructions and reachable help |
@@ -1169,8 +1169,8 @@ The cross-references in earlier sections preserve their existing meanings.
 
 | Reference | Current status and consequence |
 |---|---|
-| [HAL-219](specs/SPEC-HAL-219-TabBar-Control-Invariants.md) and [HAL-220](specs/SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md) | Binding controls. HAL-220 §3 forbids hierarchy interpretation. Its optional current-crumb menu is explicit, never automatically populated. |
-| [HAL-012](specs/SPEC-HAL-012-Theming.md) | Binding adopted appearance. Current-crumb capsule/weight/ink remain current until revised. The proposed flat display needs coordinated Light/Dark changes. |
+| [HAL-219](specs/SPEC-HAL-219-TabBar-Control-Invariants.md) and [HAL-220](specs/SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md) | Binding controls. HAL-220 §3 admits externally declared domain locations and measured hidden-level overflow, without hierarchy discovery or history ownership. Its current-crumb menu remains separately explicit. |
+| [HAL-012](specs/SPEC-HAL-012-Theming.md) | Binding adopted appearance. The scoped 2026-12-31 Breadcrumbs addition replaces the stock capsule with flat treatment in both palettes and preserves explicit custom styling. |
 | [HAL-228](specs/SPEC-HAL-228-NavigationHost-Navigation-State-Authority-and-Resolution.md), [229](specs/SPEC-HAL-229-NavigationHost-Surface-Scoping-and-Projection-Binding.md) and [231](specs/SPEC-HAL-231-Application-Navigation-Guard-and-Resolution-Override.md) | Retain Draft headers and their applicable existing scoped mechanics/guard boundaries. This guide grants no blanket adoption or change. Complete entries, exact root and final committed projection remain necessary in the current owner. |
 | [HAL-232](specs/SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md) and [247](specs/SPEC-HAL-247-Runtime-Authority-Map-Post-Navigation.md) | Binding navigation governance and runtime ownership. No ambient host discovery, history merging or routing by keyboard focus follows from a design choice. |
 | [HAL-233](specs/SPEC-HAL-233-Step-Oriented-Surface-Progression-Contract.md) and [237](specs/SPEC-HAL-237-Multiroot-Navigation-Isolation-and-Delegation-Contracts.md) | Draft step and multiroot contracts. Their explicit backward/jump and target-context distinctions inform the examples without new adoption. |
@@ -1179,15 +1179,15 @@ The cross-references in earlier sections preserve their existing meanings.
 | [HAL-310 §8.6](specs/SPEC-HAL-310-Navigator.md#86-runtime-migration-note-01600-beta) | Draft migration note. Current [Navigator](../src/widgets/navigator/navigator.rs) directly applies its host and its Navigated event is not a reliable application-commit acknowledgement. Do not use it to complete a task or release a draft. |
 | [HAL-316 §8](specs/SPEC-HAL-316-Annotation-Layer.md#8-tutorial--guide-system) | Draft proposes another guide sequence, timed triggers and spotlight blocking. Those conflict with the desired visual-only direction here. No revision, implementation or approval is implied. |
 
-A domain-path/flat-breadcrumb/automatic-overflow decision would require express revisions to HAL-220's semantic boundary, current-menu and automatic-target restrictions, and HAL-012's two-palette treatment. The existing optional current-crumb menu remains a separate explicit choice. Valid same-root NavigatePath mechanics do not themselves require changing HAL-228.
+The 2026-12-31 scoped HAL-220, HAL-012 and HAL-328 revisions admit declared locations, flat stock presentation, measured hidden-level menus and their ordinary activation route. The optional current-crumb menu remains a separate explicit choice. Valid same-root NavigatePath mechanics do not themselves change HAL-228. This adoption does not approve the other proposed palette, badge, guidance or product migrations.
 
 Current [Breadcrumbs](../src/widgets/breadcrumbs.rs), [NavigationHost](../src/model/navigation_host.rs), [NavigatorBody](../src/widgets/navigator/body.rs), [ActionPalette](../src/widgets/action_palette.rs), [ActionPaletteModal](../src/core/action_palette_modal.rs), [TutorialController](../src/model/tutorial.rs) and [anchored placement](../src/core/app/anchored_popover.rs) remain their actual owners. References establish source locations, not runtime conformance.
 
 ### 25.14 Open product directions
 
-These questions remain open. No control, binding, contract revision or application migration is approved by this guide.
+The remaining application choices below stay open. The scoped Breadcrumbs amendments are adopted separately by their SPECs. This guide approves no further control, binding, contract revision or application migration.
 
-1. Choose whether to revise HAL-220 and HAL-012 for an explicit domain path, flat current crumb and automatic hidden-level menu. Retain the current resolved-path control until that choice is expressly adopted.
+1. Choose each application's declared locations and complete paths within the adopted HAL-220/HAL-012 profile. Ordinary navigation sequences remain valid. The scoped native example is not a product-wide Navigator migration or automatic discovery of domain relationships.
 2. Choose whether commands alone suffice or a separate future object-search mode is useful. Define participating objects, authorized target contexts, unclaimed app shortcuts and any combined result view before implementation.
 3. Choose whether to revise HAL-316 in place or split a visual-only annotation scope from its Draft §8 guide system. Keep HAL-227 §7 as the existing linear sequence owner. Placement, connectors and emphasis do not acquire timer, input or navigation authority.
 4. Choose the scope and timing of the HAL-310 §8.6 migration to projected semantic locations, intent-only navigation and bounded data windows. Until then, treat the live host reference and Navigated event as the documented compatibility path, not proof of final commit.

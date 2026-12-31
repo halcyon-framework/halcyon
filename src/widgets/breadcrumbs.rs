@@ -1,12 +1,9 @@
-//! Explicit resolved-path navigation display for HAL220.
+//! Externally resolved paths with ordinary, separately scoped menu sessions.
 //!
-//! The application supplies path order, current identity, and destination meaning.
-//! Breadcrumbs keeps local focus and menu presentation state and writes chosen
-//! [`CrumbId`] values to a shared single-slot [`BreadcrumbsSink`]; it does not
-//! perform navigation or infer a hierarchy.
-//!
-//! Current-crumb menus use the existing shared dropdown/overlay owners described
-//! by HAL218 and HAL223. Configuration setters do not schedule layout or paint.
+//! The application supplies order, identity and destination meaning. Breadcrumbs
+//! emits intents and keeps only its current presentation and internal target.
+
+mod layout;
 
 use std::{cell::Cell, rc::Rc};
 
@@ -14,55 +11,24 @@ use crate::{
     core::{
         event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
         layout::{Constraints, LayoutResult},
-        math::{RectF, Size, snap_to_physical},
-        paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners},
-        paragraph::TextStyle,
-        theme::InsetSurfaceRecipe,
+        math::{Point, RectF, Size},
+        paint::{LAYER_CONTENT, LAYER_FOCUS},
+        text_engine::GlyphRun,
+        theme::Theme,
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
     model::{
         breadcrumbs::BreadcrumbsSink,
-        dropdown_menu::DropdownMenuHandle,
+        dropdown_menu::{DropdownMenuHandle, dropdown_menu_handle},
         menu_item::{MenuItem, MenuItemId},
+        tooltip::TooltipPayload,
     },
-    platform::font_manager::FontWeight,
+    platform::font_manager::DesktopFont,
     utils::id::{TreeWidgetId, WidgetInternalId},
     widgets::menu_surface::MenuSurfaceOverlay,
 };
-
-/// Paints the selected-crumb recipe inside snapped insets of the supplied allocation.
-/// The caller retains the original outer rectangle as the dropdown anchor.
-fn paint_current_crumb(cx: &mut PaintContext, rect: RectF, recipe: &InsetSurfaceRecipe) {
-    let scale = cx.scale_factor;
-    let x_inset = if rect.width > 2.0 { 1.0 } else { 0.0 };
-    let y_inset = if rect.height > 4.0 { 2.0 } else { 0.0 };
-    let left = snap_to_physical(rect.x + x_inset, scale);
-    let top = snap_to_physical(rect.y + y_inset, scale);
-    let width = snap_to_physical(rect.right() - x_inset, scale) - left;
-    let height = snap_to_physical(rect.bottom() - y_inset, scale) - top;
-    let extent = width.min(height);
-    if extent <= 0.0 {
-        return;
-    }
-
-    let radius = 4.0_f32.min(extent * 0.5);
-    cx.scene
-        .push_rounded_rect(RectF::new(left, top, width, height), recipe.edge, RoundedCorners::uniform(radius), LAYER_CONTENT, None);
-
-    for (i, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
-        let inset = cx.one_px() * (i as f32 + 1.0);
-        if extent > 2.0 * inset {
-            cx.scene.push_gradient_rect(
-                RectF::new(left + inset, top + inset, width - 2.0 * inset, height - 2.0 * inset),
-                (radius - inset).max(0.0),
-                gradient,
-                LAYER_CONTENT + i as u32 + 1,
-                None,
-            );
-        }
-    }
-}
+use layout::{CrumbCell, CrumbTarget};
 
 /// Caller-defined navigation key carried by Breadcrumbs intents.
 ///
@@ -74,486 +40,488 @@ pub struct CrumbId(
     pub u32,
 );
 
-/// Separator character rendered between crumbs.
-const SEPARATOR: &str = "\u{203A}"; // › (single right-pointing angle quotation mark)
+const SEPARATOR: &str = "›";
 
-/// Displays a caller-supplied resolved path and emits explicit navigation choices.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuKind {
+    Current,
+    Overflow,
+}
+
+#[derive(Clone, Copy)]
+struct MenuSession {
+    kind:   MenuKind,
+    anchor: RectF,
+    token:  u64,
+}
+
+/// Displays one caller-supplied path and emits explicit navigation choices.
 ///
-/// The application owns the ordered path, current identity, and routing. The widget
-/// keeps local focus and dropdown presentation state; an activation writes to the
-/// provided [`BreadcrumbsSink`] rather than navigating. New writes replace unread
-/// slot values.
+/// The application owns the complete path, current identity and routing. A
+/// preceding crumb writes its original ID to the supplied single-slot sink.
+/// Hidden preceding entries use a separate ordinary dropdown. The current menu
+/// remains opt-in and contains only explicitly supplied actions.
 ///
-/// Current selection is explicit: None does not select the last crumb automatically.
-/// Configuration setters do not request layout/paint invalidation; mounted callers
-/// supply the required invalidation through their ordinary mutation owner.
+/// Current identity is explicit. Configuration setters do not schedule layout
+/// or paint; mounted callers retain normal invalidation responsibilities.
 pub struct Breadcrumbs {
-    /// Stable identity of this widget instance.
-    id: WidgetInternalId,
-
-    /// Shared single-slot output, written by activation and consumed by the application.
-    sink: BreadcrumbsSink,
-
-    /// Owned ordered (ID, label, enabled) snapshot; it carries no routing authority.
-    crumbs: Vec<(CrumbId, String, bool)>,
-
-    /// Explicit current identity; None and unmatched values are retained as supplied.
-    current_crumb: Option<CrumbId>,
-
-    /// Local keyboard index, clamped to endpoints on nonempty paths.
-    focus_index: usize,
-
-    /// Local observation of framework Focus.
-    focused: bool,
-
-    /// Local input/activation gate, independent of popup lifetime settlement.
-    disabled: bool,
-
-    /// Most recently laid-out widget-local crumb allocations.
-    crumb_rects: Vec<RectF>,
-
-    /// Explicitly supplied shared dropdown controller.
+    id:                  WidgetInternalId,
+    sink:                BreadcrumbsSink,
+    crumbs:              Vec<(CrumbId, String, bool)>,
+    current_crumb:       Option<CrumbId>,
+    roving:              Option<CrumbTarget>,
+    hovered:             Option<CrumbTarget>,
+    disabled:            bool,
+    cells:               Vec<CrumbCell>,
+    hidden:              Vec<usize>,
+    layout_size:         Size,
     dropdown_controller: Option<DropdownMenuHandle>,
-
-    /// Legacy menu result slot consumed by the raw-ID bridge.
-    dropdown_sink: Option<Rc<Cell<Option<MenuItemId>>>>,
-
-    /// Explicit menu declarations cloned when opening; no destinations are inferred.
-    dropdown_items: Vec<MenuItem>,
-
-    /// Existing prepared shared-menu projection and popup renderer.
-    overlay: MenuSurfaceOverlay,
-
-    /// Last absolute rectangle painted for an explicit current crumb.
-    cached_current_rect: Cell<RectF>,
+    dropdown_sink:       Option<Rc<Cell<Option<MenuItemId>>>>,
+    dropdown_items:      Vec<MenuItem>,
+    overflow_controller: DropdownMenuHandle,
+    overflow_sink:       Rc<Cell<Option<MenuItemId>>>,
+    pending_menu:        Option<MenuKind>,
+    session:             Cell<Option<MenuSession>>,
+    retired_capture:     Cell<bool>,
+    overlay:             MenuSurfaceOverlay,
 }
 
 impl Breadcrumbs {
-    /// Prepares shared menu geometry from supplied owner/viewport and cached crumb cells.
-    /// A missing current match falls back to the last cell or owner for anchoring only;
-    /// this never infers or changes the current crumb identity.
-    pub(crate) fn prepare_menu_surface(
-        &self,
-        text: &mut dyn crate::core::text_engine::TextEngine,
-        theme: &crate::core::theme::Theme,
-        owner: RectF,
-        viewport: RectF,
-    ) -> bool {
-        let Some(controller) = &self.dropdown_controller else {
-            return false;
-        };
-
-        let index = self
-            .crumbs
-            .iter()
-            .position(|(id, _, _)| Some(*id) == self.current_crumb)
-            .or_else(|| self.crumbs.len().checked_sub(1));
-        let cell = index.and_then(|index| self.crumb_rects.get(index));
-        let current = cell.map_or(owner, |cell| RectF::new(owner.x + cell.x, owner.y + cell.y, cell.width, cell.height));
-        self.overlay
-            .prepare(text, theme, controller.borrow().surface(), (current.x, current.bottom()), current.width.max(120.0), owner, viewport)
-    }
-
-    /// Reports the prepared shared host's window-popup state for the configured controller.
-    pub(crate) fn window_menu_open(&self) -> bool {
-        self.dropdown_controller
-            .as_ref()
-            .is_some_and(|controller| self.overlay.window_popup_open(controller.borrow().surface()))
-    }
-
-    /// Creates an empty, enabled, unfocused navigation display using the supplied slot.
-    ///
-    /// No current crumb or dropdown is selected and the focus index starts at zero.
-    /// The supplied sink is retained without clearing a value already stored in it.
+    /// Creates an empty enabled display. It preserves any unread navigation intent.
     pub fn new(sink: BreadcrumbsSink) -> Self {
+        let (overflow_controller, overflow_sink) = dropdown_menu_handle();
         Self {
             id: WidgetInternalId::new(),
             sink,
             crumbs: Vec::new(),
             current_crumb: None,
-            focus_index: 0,
-            focused: false,
+            roving: None,
+            hovered: None,
             disabled: false,
-            crumb_rects: Vec::new(),
+            cells: Vec::new(),
+            hidden: Vec::new(),
+            layout_size: Size::zero(),
             dropdown_controller: None,
             dropdown_sink: None,
             dropdown_items: Vec::new(),
+            overflow_controller,
+            overflow_sink,
+            pending_menu: None,
+            session: Cell::new(None),
+            retired_capture: Cell::new(false),
             overlay: MenuSurfaceOverlay::new(),
-            cached_current_rect: Cell::new(RectF::new(0.0, 0.0, 0.0, 0.0)),
         }
     }
 
-    /// Copies (ID, label, enabled) entries in their supplied order, replacing the path snapshot.
+    /// Replaces the offered path without inferring hierarchy or current identity.
     ///
-    /// The focus index is clamped only when the new path is nonempty and the index is
-    /// out of range. Current identity and the navigation slot remain unchanged. This
-    /// does not validate IDs, dismiss an existing dropdown, or request layout/paint;
-    /// the caller retains path coherence and mounted invalidation responsibilities.
+    /// Equal content is inert. Changed content retires the old menu and geometry.
+    /// Callers own stable distinct IDs, path coherence and mounted invalidation.
     pub fn set_crumbs(&mut self, crumbs: &[(CrumbId, &str, bool)]) {
-        self.crumbs.clear();
-        for &(id, label, enabled) in crumbs {
-            self.crumbs.push((id, label.to_string(), enabled));
+        if self.crumbs.len() == crumbs.len()
+            && self
+                .crumbs
+                .iter()
+                .zip(crumbs)
+                .all(|(old, new)| old.0 == new.0 && old.1 == new.1 && old.2 == new.2)
+        {
+            return;
         }
 
-        if !self.crumbs.is_empty() && self.focus_index >= self.crumbs.len() {
-            self.focus_index = self.crumbs.len() - 1;
-        }
+        self.retire_menu();
+        self.pending_menu = None;
+        self.crumbs = crumbs.iter().map(|(id, label, enabled)| (*id, (*label).to_owned(), *enabled)).collect();
+        self.cells.clear();
+        self.hidden.clear();
+        self.hovered = None;
     }
 
-    /// Stores the explicitly supplied current identity without inferring a replacement.
+    /// Stores the explicit current identity. None infers no replacement.
     ///
-    /// None leaves no current crumb; a value is not checked for membership or uniqueness.
-    /// This does not navigate or request invalidation.
+    /// A change retires obsolete geometry and menus, without navigating or
+    /// requesting invalidation.
     pub fn set_current_crumb(&mut self, id: Option<CrumbId>) {
-        self.current_crumb = id;
+        if self.current_crumb != id {
+            self.retire_menu();
+            self.pending_menu = None;
+            self.current_crumb = id;
+            self.cells.clear();
+        }
     }
 
-    /// Stores the local disabled flag used by input, activation, and focus eligibility.
+    /// Stores the input gate and retires a menu when disabling the display.
     ///
-    /// This assignment does not itself settle Focus, dismiss a menu, clear the output
-    /// slot, or request paint. It is not a mounted availability transaction.
+    /// This does not replace the ordinary mounted availability transaction.
     pub fn set_disabled(&mut self, disabled: bool) {
-        self.disabled = disabled;
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            if disabled {
+                self.retire_menu();
+                self.pending_menu = None;
+                self.hovered = None;
+            }
+        }
     }
 
-    /// Replaces the explicit current-crumb dropdown controller, selection slot, and items.
+    /// Configures the independent, optional current-crumb menu.
     ///
-    /// Nothing is inferred, validated, opened, or invalidated by configuration. An enabled
-    /// current crumb opens this menu only with a controller and nonempty items. Chosen
-    /// menu IDs are converted to [`CrumbId`] values; callers own the destination mapping.
+    /// IDs remain caller-authored intents. Replacing the configuration retires
+    /// any existing session. The caller supplies normal mounted invalidation.
     pub fn enable_dropdown(&mut self, controller: DropdownMenuHandle, sink: Rc<Cell<Option<MenuItemId>>>, items: Vec<MenuItem>) {
+        self.retire_menu();
+        self.pending_menu = None;
         self.dropdown_controller = Some(controller);
         self.dropdown_sink = Some(sink);
         self.dropdown_items = items;
     }
 
-    /// Compares the supplied ID with the explicit current value; None matches no ID.
-    fn is_current(&self, id: CrumbId) -> bool {
-        self.current_crumb == Some(id)
-    }
-
-    /// Requires a configured controller and at least one explicitly supplied menu item.
     fn has_dropdown(&self) -> bool {
         self.dropdown_controller.is_some() && !self.dropdown_items.is_empty()
     }
 
-    /// Attempts the indexed activation under the local widget/crumb enabled gates.
-    /// The current-menu branch returns true after invoking open; other enabled crumbs
-    /// write their raw ID and still return false. False therefore does not imply no effect.
-    fn activate_crumb(&mut self, index: usize) -> bool {
-        if self.disabled {
-            return false;
-        }
-
-        if let Some((id, _, enabled)) = self.crumbs.get(index) {
-            // SPEC-HAL-220 INV-F2 makes disabled crumbs ineligible for navigation or dropdown activation.
-            if !enabled {
-                return false; // INV-F2: disabled crumb is inert
-            }
-
-            // SPEC-HAL-220 INV-C2 and INV-C3 limit current-crumb activation to an explicitly configured dropdown.
-            if self.is_current(*id) {
-                // INV-C2: current crumb is non-navigational by default
-                // INV-C3: unless dropdown is configured
-                if self.has_dropdown() {
-                    self.open_dropdown();
-                    return true;
-                }
-                return false;
-            }
-
-            // Past crumb: emit navigation intent (INV-G1)
-            self.sink.set(Some(*id));
-        }
-
-        false
-    }
-
-    /// Clones configured declarations and opens the controller at the last painted current rectangle.
-    fn open_dropdown(&mut self) {
-        if let Some(ref controller) = self.dropdown_controller {
-            let trigger_rect = self.cached_current_rect.get();
-            let items = self.dropdown_items.clone();
-            controller.borrow_mut().show(trigger_rect, items);
+    fn controller(&self, kind: MenuKind) -> Option<&DropdownMenuHandle> {
+        match kind {
+            MenuKind::Current => self.dropdown_controller.as_ref(),
+            MenuKind::Overflow => Some(&self.overflow_controller),
         }
     }
 
-    /// Consumes one menu result and wraps its raw ID for the navigation slot.
-    /// The bridge does not revalidate path membership or change current/path state.
-    fn bridge_dropdown_selection(&self) {
-        if let Some(ref sink) = self.dropdown_sink {
-            if let Some(menu_item_id) = sink.take() {
-                self.sink.set(Some(CrumbId(menu_item_id)));
+    fn retire_menu(&self) {
+        if let Some(session) = self.session.take()
+            && let Some(controller) = self.controller(session.kind)
+        {
+            self.retired_capture.set(true);
+            let mut controller = controller.borrow_mut();
+            if controller.surface().session() == session.token {
+                controller.dismiss();
             }
         }
     }
 
-    /// Scans the focus index in the requested direction without wrapping.
-    /// Endpoint clamping precedes the enabled test and can leave the index on a disabled edge.
+    pub(crate) fn take_capture_retirement(&self) -> bool {
+        self.retired_capture.replace(false) && self.session.get().is_none()
+    }
+
+    fn eligible(&self, target: CrumbTarget) -> bool {
+        self.cells
+            .iter()
+            .find(|cell| cell.target == target)
+            .is_some_and(|cell| self.cell_eligible(cell))
+    }
+
+    fn cell_eligible(&self, cell: &CrumbCell) -> bool {
+        !self.disabled && cell.enabled && (!cell.current || self.has_dropdown())
+    }
+
+    fn input_geometry_current(&self, cx: &EventContext) -> bool {
+        !self.cells.is_empty() && cx.widget_viewport_rect().is_some_and(|owner| owner.size() == self.layout_size)
+    }
+
+    fn focus_target(&self) -> Option<CrumbTarget> {
+        let target = self.roving.map(|target| match target {
+            CrumbTarget::Entry(id) if self.hidden.iter().any(|index| self.crumbs[*index].0 == id) => CrumbTarget::Overflow,
+            other => other,
+        });
+        target
+            .filter(|target| self.cells.iter().any(|cell| cell.target == *target) && self.eligible(*target))
+            .or_else(|| self.cells.iter().find(|cell| self.cell_eligible(cell)).map(|cell| cell.target))
+    }
+
     fn move_focus(&mut self, delta: isize) {
-        if self.crumbs.is_empty() {
+        let Some(target) = self.focus_target() else { return };
+        let index = self.cells.iter().position(|cell| cell.target == target).unwrap();
+        let mut next = index as isize + delta;
+        while next >= 0 && next < self.cells.len() as isize {
+            let target = self.cells[next as usize].target;
+            if self.cell_eligible(&self.cells[next as usize]) {
+                self.roving = Some(target);
+                return;
+            }
+            next += delta;
+        }
+    }
+
+    fn activate(&mut self, target: CrumbTarget, cx: &mut EventContext) {
+        if !self.eligible(target) {
             return;
         }
-
-        let len = self.crumbs.len();
-        let mut idx = self.focus_index as isize;
-        for _ in 0..len {
-            idx += delta;
-            if idx < 0 {
-                idx = 0;
-                break;
+        let menu = match target {
+            CrumbTarget::Overflow => Some(MenuKind::Overflow),
+            CrumbTarget::Entry(id) if Some(id) == self.current_crumb => Some(MenuKind::Current),
+            CrumbTarget::Entry(id) => {
+                self.sink.set(Some(id));
+                None
             }
-            if idx >= len as isize {
-                idx = (len - 1) as isize;
-                break;
-            }
-
-            if self.crumbs[idx as usize].2 {
-                break;
-            }
+        };
+        if let Some(kind) = menu {
+            self.pending_menu = Some(kind);
+            cx.request_keyboard_capture();
         }
-
-        self.focus_index = idx.clamp(0, (len - 1) as isize) as usize;
+        cx.invalidate_paint();
     }
 
-    /// Reads the controller's logical open state, independently of physical presentation.
-    fn is_dropdown_open(&self) -> bool {
-        self.dropdown_controller.as_ref().is_some_and(|c| c.borrow().is_open())
+    fn menu_target(&self, kind: MenuKind) -> Option<CrumbTarget> {
+        match kind {
+            MenuKind::Current => self.current_crumb.map(CrumbTarget::Entry),
+            MenuKind::Overflow => Some(CrumbTarget::Overflow),
+        }
+    }
+
+    fn menu_anchor(&self, kind: MenuKind, owner: RectF) -> Option<RectF> {
+        let target = self.menu_target(kind)?;
+        let cell = self.cells.iter().find(|cell| cell.target == target && self.eligible(target))?;
+        Some(cell.rect.translate(owner.x, owner.y))
+    }
+
+    fn bridge_selection(&self) {
+        let Some(session) = self.session.get() else { return };
+        let Some(controller) = self.controller(session.kind) else { return };
+        if controller.borrow().surface().session() != session.token {
+            return;
+        }
+        let selected = match session.kind {
+            MenuKind::Current => self.dropdown_sink.as_ref().and_then(|sink| sink.take()),
+            MenuKind::Overflow => self
+                .overflow_sink
+                .take()
+                .filter(|id| self.hidden.iter().any(|index| self.crumbs[*index].0.0 == *id && self.crumbs[*index].2)),
+        };
+        if let Some(id) = selected {
+            self.sink.set(Some(CrumbId(id)));
+        }
+    }
+
+    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &Theme, owner: RectF, viewport: RectF) -> bool {
+        let Some(session) = self.session.get() else { return false };
+        if owner.size() != self.layout_size || self.menu_anchor(session.kind, owner) != Some(session.anchor) {
+            self.retire_menu();
+            return false;
+        }
+        let Some(controller) = self.controller(session.kind) else { return false };
+        let controller = controller.borrow();
+        if controller.surface().session() != session.token || !controller.is_open() {
+            return false;
+        }
+        self.overlay
+            .prepare(text, theme, controller.surface(), (session.anchor.x, session.anchor.bottom()), session.anchor.width.max(120.0), owner, viewport)
+    }
+
+    pub(crate) fn window_menu_open(&self) -> bool {
+        self.session.get().is_some_and(|session| {
+            self.controller(session.kind).is_some_and(|controller| {
+                let controller = controller.borrow();
+                controller.surface().session() == session.token && self.overlay.window_popup_open(controller.surface())
+            })
+        })
     }
 }
 
+fn label_run(theme: &Theme, text: &mut dyn crate::core::text_engine::TextEngine, caption: &str, current: bool) -> GlyphRun {
+    let font = if current {
+        theme.ui_text(theme.typography.font_size, DesktopFont::SemiBold)
+    } else {
+        theme.ui_body(theme.typography.font_size)
+    };
+    font.shape(text, caption)
+}
+
 impl WidgetDowncast for Breadcrumbs {
-    /// Exposes this concrete widget for immutable type inspection.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-
-    /// Exposes this concrete widget for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for Breadcrumbs {
-    /// Measures labels/separators and caches widget-local crumb rectangles.
-    ///
-    /// Height comes from the theme's button geometry; the reported width is capped by a
-    /// finite parent maximum. Cells retain their measured geometry for clipped painting.
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        let font_size = cx.theme.typography.font_size;
-        let padding_x = cx.theme.geometry.button.padding_x;
-        let height = cx.theme.geometry.button.height;
-        let body = cx.theme.ui_body(font_size);
-        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
-
-        self.crumb_rects.clear();
-        let mut cursor_x = 0.0f32;
-
-        let separator_run = body.shape(cx.text_engine, SEPARATOR);
-        let separator_gap = separator_run.width + padding_x;
-
-        for (i, (_, label, _)) in self.crumbs.iter().enumerate() {
-            // Separator gap before each crumb except the first
-            if i > 0 {
-                cursor_x += separator_gap;
-            }
-
-            let run = body.shape(cx.text_engine, label);
-            let width = if active.font.is_some() {
-                active
-                    .shape_styled(cx.text_engine, label, None)
-                    .map_or(run.width, |active_run| run.width.max(active_run.width))
-            } else {
-                run.width
-            };
-            let crumb_width = width + padding_x * 2.0;
-            self.crumb_rects.push(RectF::new(cursor_x, 0.0, crumb_width, height));
-            cursor_x += crumb_width;
-        }
-
-        // INV-E3: Geometry is self-contained.
-        let width = if constraints.max_width.is_finite() { cursor_x.min(constraints.max_width) } else { cursor_x };
-
-        LayoutResult::fit(Size::new(width, height))
+    fn id(&self) -> WidgetInternalId {
+        self.id
     }
 
-    /// Paints the cached path cells, separators, and explicit current/focus presentation.
-    ///
-    /// The live theme supplies recipes and text styling. Painting records the absolute
-    /// rectangle of a painted current crumb for dropdown anchoring; an empty path emits
-    /// no ordinary crumb paint.
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if self.crumbs.is_empty() {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
+        let projection = layout::resolve(&self.crumbs, self.current_crumb, cx, constraints);
+        if self.cells != projection.cells || self.hidden != projection.hidden || self.layout_size != projection.size {
+            self.retire_menu();
+            self.pending_menu = None;
+            self.hovered = None;
+        }
+        self.cells = projection.cells;
+        self.hidden = projection.hidden;
+        self.layout_size = projection.size;
+        LayoutResult::fit(self.layout_size)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+        if self.cells.is_empty() {
             return;
         }
-
-        let font_size = cx.theme.typography.font_size;
-        let controls = &cx.theme.colors.controls;
-        let recipe = cx.theme.breadcrumb_current_recipe();
-        let mechanical = recipe.is_some();
-        let medium = TextStyle {
-            font_size,
-            weight: FontWeight::Medium,
-            ..TextStyle::default()
-        };
-
-        // INV-E3: Clip to widget bounds (overflow = clip).
+        let stock = cx.theme.ordinary_breadcrumbs();
+        let inset = layout::inset(cx.theme);
+        let separator = cx.theme.ui_body(cx.theme.typography.font_size).shape(cx.text_engine, SEPARATOR);
+        let focus_target = self.focus_target();
+        let tip_clip = cx.own_presentation_geometry().and_then(|geometry| {
+            geometry
+                .clip
+                .translate(geometry.cumulative_scroll.0, geometry.cumulative_scroll.1)
+                .intersection(&rect)
+        });
         cx.scene.begin_clip(rect, None);
-
-        let body = cx.theme.ui_body(font_size);
-        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
-        let separator_run = body.shape(cx.text_engine, SEPARATOR);
-
-        for (i, ((id, label, enabled), crumb_rect)) in self.crumbs.iter().zip(self.crumb_rects.iter()).enumerate() {
-            let abs_rect = RectF::new(rect.x + crumb_rect.x, rect.y + crumb_rect.y, crumb_rect.width, crumb_rect.height);
-
-            // Separator between crumbs (painted in the gap before this crumb)
-            if i > 0 {
-                let prev = &self.crumb_rects[i - 1];
-                let gap_start = rect.x + prev.x + prev.width;
-                let gap_end = abs_rect.x;
-                let sep_x = gap_start + (gap_end - gap_start - separator_run.width) / 2.0;
-                let sep_y = abs_rect.y + (abs_rect.height - separator_run.height) / 2.0;
-                cx.scene
-                    .push_text_with_backgrounds(&separator_run, sep_x, sep_y, cx.theme.colors.typography.muted, vec![], LAYER_CONTENT + 1, None);
+        for cell in &self.cells {
+            let bounds = cell.rect.translate(rect.x, rect.y);
+            let current = cell.current;
+            let enabled = self.cell_eligible(cell);
+            if let Some(gap) = cell.separator {
+                let gap = gap.translate(rect.x, rect.y);
+                cx.scene.push_text_with_backgrounds(
+                    &separator,
+                    gap.x + (gap.width - separator.width) * 0.5,
+                    gap.y + (gap.height - separator.height) * 0.5,
+                    cx.theme.colors.typography.muted,
+                    vec![],
+                    LAYER_CONTENT + 1,
+                    None,
+                );
             }
-
-            let is_current = self.is_current(*id);
-
-            // Background for current crumb (INV-E2: visually distinct)
-            if is_current {
-                if let Some(recipe) = &recipe {
-                    paint_current_crumb(cx, abs_rect, recipe);
-                } else {
-                    cx.scene.push_rect(abs_rect, controls.background_pressed, LAYER_CONTENT, None);
-                }
-
-                // The actual allocation remains the dropdown anchor.
-                self.cached_current_rect.set(abs_rect);
+            if current && !stock {
+                cx.scene.push_rect(bounds, cx.theme.colors.controls.background_pressed, LAYER_CONTENT, None);
             }
-
-            // Text label
-            let text_color = if !*enabled || (mechanical && self.disabled) {
-                cx.theme.colors.typography.muted // INV-F2: disabled = muted
-            } else if mechanical {
+            let unavailable = self.disabled || !cell.enabled;
+            let color = if unavailable {
+                cx.theme.disabled_control_ink()
+            } else if !stock {
+                cx.theme.colors.controls.text
+            } else if current || (enabled && self.hovered == Some(cell.target)) {
                 cx.theme.colors.typography.primary
             } else {
-                controls.text
+                cx.theme.colors.typography.secondary
             };
-
-            let mut run = if is_current && active.font.is_some() {
-                active.shape(cx.text_engine, label)
-            } else {
-                body.shape(cx.text_engine, label)
-            };
-            let mut text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
-            if mechanical && is_current && active.font.is_none() {
-                if let Ok(styled) = cx.text_engine.shape_styled(label, Some(&medium), font_size) {
-                    text_y += run.ascent - styled.ascent;
-                    run = styled;
+            let run = label_run(cx.theme, cx.text_engine, &cell.caption, current);
+            cx.scene.push_text_with_backgrounds(
+                &run,
+                bounds.x + inset.min((bounds.width - run.width).max(0.0) * 0.5),
+                bounds.y + (bounds.height - run.height) * 0.5,
+                color,
+                vec![],
+                LAYER_CONTENT + 1,
+                None,
+            );
+            if enabled && self.hovered == Some(cell.target) {
+                cx.scene.push_rect(
+                    RectF::new(bounds.x + inset.min(bounds.width * 0.5), bounds.bottom() - 3.0, (bounds.width - inset * 2.0).max(0.0), cx.one_px()),
+                    cx.theme.colors.borders.strong,
+                    LAYER_CONTENT + 2,
+                    None,
+                );
+            }
+            if enabled && cx.has_focus_cue() && focus_target == Some(cell.target) && bounds.width >= 6.0 && bounds.height >= 6.0 {
+                cx.scene.push_border_rect(
+                    RectF::new(bounds.x + 1.0, bounds.y + 1.0, bounds.width - 2.0, bounds.height - 2.0),
+                    cx.theme.colors.borders.focus,
+                    2.0,
+                    LAYER_FOCUS,
+                    None,
+                );
+            }
+            if cell.shortened {
+                let caption = match cell.source {
+                    None => "Hidden locations",
+                    Some(index) => &self.crumbs[index].1,
+                };
+                if let Some(visible) = tip_clip.and_then(|clip| bounds.intersection(&clip)) {
+                    cx.register_tooltip(visible, TooltipPayload::Text(caption.to_owned()));
                 }
             }
-            let text_x = abs_rect.x + (abs_rect.width - run.width) * 0.5;
-            cx.scene
-                .push_text_with_backgrounds(&run, text_x, text_y, text_color, vec![], LAYER_CONTENT + if mechanical { 3 } else { 1 }, None);
-
-            let focus_target = if mechanical {
-                !self.disabled && *enabled && (!is_current || self.has_dropdown())
-            } else {
-                !is_current
-            };
-
-            if self.focused && i == self.focus_index && focus_target {
-                cx.scene
-                    .push_border_rect(abs_rect, cx.theme.colors.borders.strong.with_alpha(0.35), cx.one_px(), LAYER_FOCUS + u32::from(mechanical), None);
-            }
         }
-
         cx.scene.end_clip();
     }
 
-    /// Delegates an open controller's menu overlay using the cached current anchor.
-    ///
-    /// Menu projection, painting, and popup ownership remain with the shared overlay.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        if let Some(ref controller) = self.dropdown_controller {
-            let ctrl = controller.borrow();
-            if !ctrl.is_open() {
-                return;
-            }
-
-            // Anchor dropdown below current crumb
-            let current_rect = self.cached_current_rect.get();
-            let min_width = current_rect.width.max(120.0);
-            self.overlay
-                .paint(cx, ctrl.surface(), (current_rect.x, current_rect.y + current_rect.height), min_width, tree_widget_id, Some(rect), rect);
+        let Some(session) = self.session.get() else { return };
+        let Some(controller) = self.controller(session.kind) else { return };
+        let controller = controller.borrow();
+        if controller.is_open() && controller.surface().session() == session.token {
+            self.overlay.paint(
+                cx,
+                controller.surface(),
+                (session.anchor.x, session.anchor.bottom()),
+                session.anchor.width.max(120.0),
+                tree_widget_id,
+                Some(rect),
+                rect,
+            );
         }
     }
 
-    /// Handles enabled target-phase input, offering an open menu the event first.
-    ///
-    /// Primary pointer Down activates a cached local cell. Key Down Left/Right moves the
-    /// bounded local index; Enter/Space attempts activation. Handling can request frames
-    /// or publish a slot value without executing application navigation.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase != EventPhase::Target {
+        if phase != EventPhase::Target || self.disabled {
             return false;
         }
-
-        // INV-F1: Disabled breadcrumbs are absolute.
-        if self.disabled {
+        if !self.input_geometry_current(cx) {
+            self.on_capture_leave(cx);
+            cx.release_keyboard_capture();
             return false;
         }
-
-        let dropdown_open = self.is_dropdown_open();
-
-        // If dropdown is open, delegate to overlay first (INV-D1: follows SPEC-HAL-218).
-        if dropdown_open {
-            if let Some(ref controller) = self.dropdown_controller {
-                let mut ctrl = controller.borrow_mut();
-                let (reply, changed) = self.overlay.handle_event_observed(cx, ctrl.surface_mut(), event, true);
-                if let Some(consumed) = reply {
-                    if changed {
-                        cx.invalidate_paint();
-                    }
-
-                    drop(ctrl);
-                    // Bridge dropdown selection to BreadcrumbsSink (INV-D3: no breadcrumb state mutation)
-                    self.bridge_dropdown_selection();
-                    return consumed;
+        if let Some(session) = self.session.get()
+            && let Some(controller) = self.controller(session.kind).cloned()
+        {
+            let mut controller = controller.borrow_mut();
+            if controller.surface().session() != session.token {
+                drop(controller);
+                self.overlay.cancel_pointer_press(cx);
+                self.retire_menu();
+                cx.release_keyboard_capture();
+                return true;
+            }
+            let (reply, changed) = self.overlay.handle_event_observed(cx, controller.surface_mut(), event, true);
+            let closed = !controller.is_open();
+            drop(controller);
+            if let Some(consumed) = reply {
+                if changed {
+                    cx.invalidate_paint();
                 }
+                if closed {
+                    self.bridge_selection();
+                    self.session.set(None);
+                    cx.release_keyboard_capture();
+                }
+                return consumed;
             }
         }
-
         match event {
-            Event::Pointer(pe) => {
-                if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) {
-                    let (lx, ly) = pe.local_pos;
-                    for (i, crumb_rect) in self.crumb_rects.iter().enumerate() {
-                        if lx >= crumb_rect.x && lx < crumb_rect.x + crumb_rect.width && ly >= crumb_rect.y && ly < crumb_rect.y + crumb_rect.height {
-                            self.focus_index = i;
-                            self.activate_crumb(i);
-                            cx.request_continuous_frames();
-                            return true;
-                        }
+            Event::Pointer(pointer) => {
+                let (x, y) = pointer.local_pos;
+                let point = Point::new(x, y);
+                let visible = cx.owner_visible_region().is_some_and(|region| region.contains(point));
+                let target = self.cells.iter().find(|cell| visible && cell.rect.contains(point)).map(|cell| cell.target);
+                if pointer.kind == PointerEventKind::Move {
+                    let hovered = target.filter(|target| self.eligible(*target));
+                    if self.hovered != hovered {
+                        self.hovered = hovered;
+                        cx.invalidate_paint();
                     }
+                    return false;
+                }
+                if pointer.kind == PointerEventKind::Down
+                    && pointer.button == Some(PointerButton::Primary)
+                    && let Some(target) = target.filter(|target| self.eligible(*target))
+                {
+                    self.roving = Some(target);
+                    self.activate(target, cx);
+                    return true;
                 }
                 false
             }
-            Event::Key(ke) if ke.is_down => match ke.key_code {
-                KeyCode::Left => {
-                    self.move_focus(-1);
-                    cx.request_continuous_frames();
+            Event::Key(key) if key.is_down => match key.key_code {
+                KeyCode::Left | KeyCode::Right => {
+                    self.move_focus(if key.key_code == KeyCode::Left { -1 } else { 1 });
+                    cx.invalidate_paint();
                     true
                 }
-                KeyCode::Right => {
-                    self.move_focus(1);
-                    cx.request_continuous_frames();
-                    true
-                }
-                KeyCode::Enter | KeyCode::Space => {
-                    self.activate_crumb(self.focus_index);
-                    cx.request_continuous_frames();
+                KeyCode::Enter | KeyCode::Space if !key.is_repeat => {
+                    if let Some(target) = self.focus_target() {
+                        self.activate(target, cx);
+                    }
                     true
                 }
                 _ => false,
@@ -562,57 +530,105 @@ impl Widget for Breadcrumbs {
         }
     }
 
-    /// Returns this widget instance's stable internal identity.
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    /// Allows framework Focus unless the local disabled flag is set.
     fn focusable(&self) -> bool {
-        !self.disabled
+        self.focus_target().is_some()
     }
-
-    /// Records Focus and chooses the first enabled crumb when one exists.
-    fn on_focus(&mut self, _cx: &mut EventContext) {
-        self.focused = true;
-
-        if let Some(idx) = self.crumbs.iter().position(|(_, _, enabled)| *enabled) {
-            self.focus_index = idx;
-        }
+    fn hit_testable(&self) -> bool {
+        self.focus_target().is_some()
     }
-
-    /// Clears local Focus and calls the existing dropdown dismissal when it is open.
-    fn on_blur(&mut self, _cx: &mut EventContext) {
-        self.focused = false;
-
-        if self.is_dropdown_open() {
-            if let Some(ref controller) = self.dropdown_controller {
-                controller.borrow_mut().dismiss();
-            }
-        }
-    }
-
-    /// Allows the existing framework keyboard-activation entry while locally enabled.
     fn accepts_keyboard_activation(&self) -> bool {
-        !self.disabled
+        self.focus_target().is_some()
     }
 
-    /// Attempts activation at the local focus index when enabled.
-    ///
-    /// Paint is invalidated only for the helper's current-menu branch. An ordinary crumb
-    /// can publish its ID while that helper returns false and requests no local repaint.
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-        if self.disabled {
+        if !self.input_geometry_current(cx) {
+            self.on_capture_leave(cx);
+            cx.release_keyboard_capture();
             return;
         }
+        if let Some(target) = self.focus_target() {
+            self.activate(target, cx);
+        }
+    }
 
-        if self.activate_crumb(self.focus_index) {
+    fn capture_eligible(&self) -> bool {
+        !self.disabled && (self.pending_menu.is_some() || self.session.get().is_some())
+    }
+
+    fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        if !self.input_geometry_current(cx) {
+            self.on_capture_leave(cx);
+            cx.release_keyboard_capture();
+            return;
+        }
+        let Some(kind) = self.pending_menu.take() else {
+            cx.release_keyboard_capture();
+            return;
+        };
+        let Some(anchor) = cx.widget_viewport_rect().and_then(|owner| self.menu_anchor(kind, owner)) else {
+            cx.release_keyboard_capture();
+            return;
+        };
+        self.retire_menu();
+        self.retired_capture.set(false);
+        self.overlay.cancel_pointer_press(cx);
+        self.overlay = MenuSurfaceOverlay::new();
+        let items = match kind {
+            MenuKind::Current => self.dropdown_items.clone(),
+            MenuKind::Overflow => self
+                .hidden
+                .iter()
+                .map(|index| {
+                    let (id, label, enabled) = &self.crumbs[*index];
+                    MenuItem::ActionRow {
+                        id:       id.0,
+                        label:    label.clone(),
+                        icon:     None,
+                        shortcut: None,
+                        disabled: !enabled,
+                        submenu:  None,
+                    }
+                })
+                .collect(),
+        };
+        let Some(controller) = self.controller(kind) else {
+            cx.release_keyboard_capture();
+            return;
+        };
+        let mut controller = controller.borrow_mut();
+        controller.show(anchor, items);
+        self.session.set(Some(MenuSession {
+            kind,
+            anchor,
+            token: controller.surface().session(),
+        }));
+        cx.invalidate_paint();
+    }
+
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        self.overlay.cancel_pointer_press(cx);
+        self.pending_menu = None;
+        self.retire_menu();
+        self.retired_capture.set(false);
+        cx.invalidate_paint();
+    }
+
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        self.hovered = None;
+        self.on_capture_leave(cx);
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        if self.hovered.take().is_some() {
             cx.invalidate_paint();
         }
     }
 
-    /// Participates in framework hit testing; target routing still checks cached crumb cells.
-    fn hit_testable(&self) -> bool {
-        true
+    fn on_unmount(&mut self) {
+        self.pending_menu = None;
+        self.retire_menu();
     }
 }
+
+#[cfg(test)]
+mod tests;
