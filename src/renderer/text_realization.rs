@@ -198,7 +198,9 @@ enum RasterClassification {
 /// HAL360 §7.3: six geometry-only quads, with no change to the source advance.
 pub(crate) fn missing_cluster_rects(origin: [f32; 2], interval: (f32, f32), metrics: TextMetrics, scale: f32) -> Option<[crate::core::math::RectF; 6]> {
     use crate::core::math::RectF;
+
     let (x0, x1) = interval;
+
     if ![origin[0], origin[1], x0, x1, metrics.ascent, metrics.descent, scale]
         .iter()
         .all(|v| v.is_finite())
@@ -209,12 +211,15 @@ pub(crate) fn missing_cluster_rects(origin: [f32; 2], interval: (f32, f32), metr
     {
         return None;
     }
+
+    // Keep the marker visible without changing the original source advance.
     let minimum = 2.0 / scale;
     let width = (x1 - x0).max(minimum);
     let height = (metrics.ascent + metrics.descent).max(minimum);
     let x = origin[0] + x0;
     let y = origin[1] + metrics.ascent + metrics.descent - height;
     let t = (1.0 / scale).min(width * 0.5).min(height * 0.5);
+
     let rects = [
         RectF::new(x, y, width, t),
         RectF::new(x, y + height - t, width, t),
@@ -223,6 +228,8 @@ pub(crate) fn missing_cluster_rects(origin: [f32; 2], interval: (f32, f32), metr
         RectF::new(x + width * 0.5 - t * 0.5, y + t, t, height - 2.0 * t),
         RectF::new(x + t, y + height * 0.5 - t * 0.5, width - 2.0 * t, t),
     ];
+
+    // Validate the derived geometry before returning the complete marker.
     (minimum > 0.0
         && minimum.is_finite()
         && rects
@@ -233,11 +240,16 @@ pub(crate) fn missing_cluster_rects(origin: [f32; 2], interval: (f32, f32), metr
 
 fn classify_bitmap(key: &GlyphKey, bitmap: Option<GlyphBitmap>) -> Result<RasterClassification, TextRealizationFailureReason> {
     use TextRealizationFailureReason as Reason;
+
+    // A notdef key is missing regardless of the bitmap returned by the backend.
     if key.glyph_id == 0 {
         return Err(Reason::MissingGlyph);
     }
+
     let bitmap = bitmap.ok_or(Reason::RasterizationUnavailable)?;
     let metrics = bitmap.metrics;
+
+    // Match raster evidence to its key and require finite metrics.
     if bitmap.key != *key
         || bitmap.format != key.format
         || ![
@@ -253,9 +265,12 @@ fn classify_bitmap(key: &GlyphKey, bitmap: Option<GlyphBitmap>) -> Result<Raster
     {
         return Err(Reason::InvalidBitmap);
     }
+
+    // Only explicit empty storage with both dimensions zero is valid no-ink.
     if metrics.width == 0 && metrics.height == 0 && bitmap.pixels.is_empty() {
         return Ok(RasterClassification::NoInk);
     }
+
     let channels = match bitmap.format {
         GlyphFormat::Grayscale => 1,
         GlyphFormat::SubpixelRgb => 4,
@@ -263,9 +278,12 @@ fn classify_bitmap(key: &GlyphKey, bitmap: Option<GlyphBitmap>) -> Result<Raster
     let expected = (metrics.width as usize)
         .checked_mul(metrics.height as usize)
         .and_then(|pixels| pixels.checked_mul(channels));
+
+    // Nonempty raster storage must have the format's exact channel count.
     if metrics.width == 0 || metrics.height == 0 || expected != Some(bitmap.pixels.len()) {
         return Err(Reason::InvalidBitmap);
     }
+
     Ok(RasterClassification::Bitmap(bitmap))
 }
 
@@ -274,6 +292,7 @@ impl SurfaceTextDemand {
         let mut demand = Self::default();
         let previous_scale = engine.scale();
         engine.set_scale(scale);
+
         for (primitive_index, primitive) in primitives.iter().enumerate() {
             let PrimitiveData::Text {
                 text,
@@ -285,12 +304,16 @@ impl SurfaceTextDemand {
             else {
                 continue;
             };
+
+            // Validate shaping inputs before using the selected typography binding.
             let shaping_failure =
                 !font_size.is_finite() || *font_size <= 0.0 || !scale.is_finite() || scale <= 0.0 || (!text.is_empty() && !engine.has_shaper());
             if shaping_failure {
                 demand.fail(primitive_index, None, TextRealizationFailureReason::ShapingUnavailable);
                 break;
             }
+
+            // Shape through the existing bound or ordinary typography path.
             let (glyph_run, keys, metrics) = if let Some(binding) = binding {
                 match engine
                     .shape_bound_with_keys(text, *font_size, binding)
@@ -306,13 +329,18 @@ impl SurfaceTextDemand {
                 let (run, keys) = engine.shape_with_keys(text, *font_size);
                 (run, keys, engine.metrics_for_scale(*font_size, scale))
             };
+
+            // Every shaped occurrence needs a matching atlas key.
             if glyph_run.glyphs.len() != keys.len() || (!text.is_empty() && keys.is_empty()) {
                 demand.fail(primitive_index, None, TextRealizationFailureReason::ShapingUnavailable);
                 break;
             }
+
+            // Realize source ink only through its admitted binding.
             let ink = match binding.as_ref().and_then(|binding| binding.source_ink()) {
                 Some(paint) => {
                     use crate::core::text_engine::{TextEngine, TextInputError, TextRangeEffectError};
+
                     match engine
                         .font_face_catalog()
                         .ok_or(TextRangeEffectError::UnqualifiedRun)
@@ -332,18 +360,24 @@ impl SurfaceTextDemand {
                 }
                 None => Vec::new(),
             };
+
+            // Contain missing clusters without editing the original run or keys.
             let mut suppressed = Vec::new();
             let mut markers = Vec::new();
+
             if let Some(glyph_index) = keys.iter().position(|key| key.glyph_id == 0) {
                 let failure = TextRealizationFailure {
                     primitive_index,
                     glyph_index: Some(glyph_index),
                     reason: TextRealizationFailureReason::MissingGlyph,
                 };
+
+                // Containment requires a verified whole-run source mapping.
                 let Some(ranges) = engine.verified_glyph_source_ranges(&glyph_run) else {
                     demand.fail(primitive_index, Some(glyph_index), TextRealizationFailureReason::ShapingUnavailable);
                     break;
                 };
+
                 let missing: HashSet<_> = keys
                     .iter()
                     .zip(&ranges)
@@ -351,12 +385,16 @@ impl SurfaceTextDemand {
                     .map(|(_, range)| range.clone())
                     .collect();
                 suppressed = ranges.iter().map(|range| missing.contains(range)).collect();
+
+                // Keep one marker interval for each affected source cluster.
                 let mut seen = HashSet::new();
                 for cluster in &glyph_run.clusters {
                     if missing.contains(&cluster.source) && seen.insert(cluster.source.clone()) {
                         markers.push((cluster.x_start.min(cluster.x_end), cluster.x_start.max(cluster.x_end)));
                     }
                 }
+
+                // Require complete cluster coverage and usable baseline metrics.
                 if markers.len() != missing.len()
                     || ![
                         position.x,
@@ -375,8 +413,10 @@ impl SurfaceTextDemand {
                     demand.fail(primitive_index, Some(glyph_index), TextRealizationFailureReason::ShapingUnavailable);
                     break;
                 }
+
                 demand.first_missing.get_or_insert(failure);
             }
+
             demand.runs.push(TextRunDemand {
                 primitive_index,
                 glyph_run,
@@ -387,21 +427,28 @@ impl SurfaceTextDemand {
                 markers,
             });
         }
+
+        // Restore the caller's scale after collecting the surface demand.
         engine.set_scale(previous_scale);
         demand
     }
 
     pub fn outcome(&self) -> TextRealizationOutcome {
+        // A recorded hard failure takes precedence over the demand counts.
         if let Some(failure) = self.failure {
             return TextRealizationOutcome::Unavailable(failure);
         }
+
         let primitive_count = self.runs.len();
         let glyph_count = self.runs.iter().map(|run| run.keys.len()).sum();
         let no_ink_glyph_count = self.runs.iter().flat_map(|run| &run.keys).filter(|key| self.no_ink.contains(key)).count();
+
+        // Missing clusters remain unavailable until their markers are prepared.
         if let Some(first_failure) = self.first_missing {
             if !self.markers_prepared {
                 return TextRealizationOutcome::Unavailable(first_failure);
             }
+
             return TextRealizationOutcome::Degraded {
                 primitive_count,
                 glyph_count,
@@ -410,6 +457,7 @@ impl SurfaceTextDemand {
                 first_failure,
             };
         }
+
         TextRealizationOutcome::Complete {
             primitive_count,
             glyph_count,
@@ -450,21 +498,29 @@ impl SurfaceTextDemand {
         if self.failure.is_some() {
             return 0;
         }
+
         let mut keys = Vec::new();
         let mut seen = HashSet::new();
         let mut bitmaps = HashMap::new();
         let mut rasterizations = 0;
+
         for run in &self.runs {
             for (glyph_index, key) in run.keys.iter().enumerate() {
+                // Whole missing-cluster occurrences use marker geometry.
                 if run.suppressed.get(glyph_index) == Some(&true) {
                     continue;
                 }
+
+                // Classify each repeated key only once.
                 if !seen.insert(*key) {
                     continue;
                 }
+
+                // Resident glyphs need no new bitmap.
                 if atlas.get(key).is_none() {
                     let classification = classify_bitmap(key, backend.rasterize_glyph(key, scale));
                     rasterizations += 1;
+
                     match classification {
                         Ok(RasterClassification::NoInk) => {
                             self.no_ink.insert(*key);
@@ -483,10 +539,14 @@ impl SurfaceTextDemand {
                         }
                     }
                 }
+
                 keys.push((*key, run.primitive_index, glyph_index));
             }
         }
+
+        // Protect candidate keys alongside all previously admitted surfaces.
         let added: Vec<_> = keys.iter().map(|(key, _, _)| *key).filter(|key| protected.insert(*key)).collect();
+
         for (key, primitive_index, glyph_index) in keys {
             if let Some(bitmap) = bitmaps.remove(&key) {
                 if atlas
@@ -494,6 +554,8 @@ impl SurfaceTextDemand {
                     .is_none()
                 {
                     self.fail(primitive_index, Some(glyph_index), TextRealizationFailureReason::AtlasCapacity);
+
+                    // Release only this candidate's newly added protection.
                     for key in added {
                         protected.remove(&key);
                     }
@@ -501,6 +563,7 @@ impl SurfaceTextDemand {
                 }
             }
         }
+
         rasterizations
     }
 }
