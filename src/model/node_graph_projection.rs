@@ -83,26 +83,36 @@ pub struct NodeGraphSpatialAdapter;
 #[derive(Debug, Clone)]
 pub struct NodeProjection {
     /// Source graph node ID.
-    pub id:          u64,
+    pub id: u64,
+
     /// Catalog type ID.
-    pub type_id:     u64,
+    pub type_id: u64,
+
     /// Graph position plus the supplied additive node offset.
-    pub position:    WorldPoint,
+    pub position: WorldPoint,
+
     /// Title copied from the graph.
-    pub title:       String,
+    pub title: String,
+
     /// Default color copied from the catalog type.
-    pub color:       Color,
+    pub color: Color,
+
     /// Collapsed flag copied from the graph.
-    pub collapsed:   bool,
+    pub collapsed: bool,
+
     /// Caller-requested appearance, or `NodeVisualState::Default`.
-    pub state:       NodeVisualState,
+    pub state: NodeVisualState,
+
     /// Input-list projections in catalog order, placed on the left.
-    pub inputs:      Vec<PortProjection>,
+    pub inputs: Vec<PortProjection>,
+
     /// Output-list projections in catalog order, placed on the right.
-    pub outputs:     Vec<PortProjection>,
+    pub outputs: Vec<PortProjection>,
+
     /// Configured body height, or zero when collapsed.
     pub body_height: f64,
-    cached_size:     (f64, f64),
+
+    cached_size: (f64, f64),
 }
 
 /// Requested node appearance; these values do not compute execution state or animation.
@@ -111,14 +121,19 @@ pub enum NodeVisualState {
     /// Ordinary appearance and the derived default.
     #[default]
     Default,
+
     /// Requested hover appearance.
     Hovered,
+
     /// Requested selection appearance.
     Selected,
+
     /// Requested error appearance.
     Error,
+
     /// Requested running appearance, without graph execution.
     Running,
+
     /// Requested completed appearance.
     Completed,
 }
@@ -127,42 +142,56 @@ pub enum NodeVisualState {
 #[derive(Debug, Clone)]
 pub struct PortProjection {
     /// Source graph node ID.
-    pub node_id:          u64,
+    pub node_id: u64,
+
     /// Cloned catalog definition; layout does not rewrite its declared direction.
-    pub definition:       PortDefinition,
+    pub definition: PortDefinition,
+
     /// Count of document edges incident to either side of this node/port ID, narrowed to `u32`.
     pub connection_count: u32,
+
     /// Row center on the side selected by its input/output catalog list.
-    pub world_pos:        WorldPoint,
+    pub world_pos: WorldPoint,
+
     /// Registry color, or transparent when the type is absent.
-    pub color:            Color,
+    pub color: Color,
 }
 
 /// Visible edge snapshot with resolved endpoint positions and a generated path.
 #[derive(Debug, Clone)]
 pub struct WireProjection {
     /// Source graph connection ID.
-    pub id:        u64,
+    pub id: u64,
+
     /// Source node ID.
     pub from_node: u64,
+
     /// Source port ID.
     pub from_port: u32,
+
     /// Target node ID.
-    pub to_node:   u64,
+    pub to_node: u64,
+
     /// Target port ID.
-    pub to_port:   u32,
+    pub to_port: u32,
+
     /// Optional display color; this builder stores `Some` of the output port's registry color.
-    pub color:     Option<Color>,
+    pub color: Option<Color>,
+
     /// Configured path style.
-    pub style:     WireStyle,
+    pub style: WireStyle,
+
     /// Caller-requested appearance, or `WireVisualState::Default`.
-    pub state:     WireVisualState,
+    pub state: WireVisualState,
+
     /// Resolved output-port position.
-    pub from_pos:  WorldPoint,
+    pub from_pos: WorldPoint,
+
     /// Resolved input-port position.
-    pub to_pos:    WorldPoint,
+    pub to_pos: WorldPoint,
+
     /// Generated `f32` path; no obstacle avoidance or graph mutation is performed.
-    pub path:      Path,
+    pub path: Path,
 }
 
 /// Path style used by [`wire_path`]; spatial route plans are a separate derived contribution.
@@ -171,8 +200,10 @@ pub enum WireStyle {
     /// Cubic curve style and the derived default; backward edges use two cubics.
     #[default]
     Bezier,
+
     /// One straight segment.
     Straight,
+
     /// Three orthogonal segments through the midpoint x coordinate.
     RightAngle,
 }
@@ -183,14 +214,19 @@ pub enum WireVisualState {
     /// Ordinary appearance at z50 and the derived default.
     #[default]
     Default,
+
     /// Hover emphasis at z90.
     Hovered,
+
     /// Selection emphasis at z90.
     Selected,
+
     /// Critical emphasis at z90, without computed execution status.
     Critical,
+
     /// Preview appearance in the ordinary z50 band.
     Preview,
+
     /// Dimmed appearance in the ordinary z50 band.
     Dimmed,
 }
@@ -204,23 +240,31 @@ pub enum WireVisualState {
 #[derive(Debug, Clone)]
 pub struct FrameProjection {
     /// Source graph frame ID.
-    pub id:              u64,
+    pub id: u64,
+
     /// Title copied from the graph.
-    pub title:           String,
+    pub title: String,
+
     /// Optional description copied from the graph.
-    pub description:     Option<String>,
+    pub description: Option<String>,
+
     /// Graph RGB bytes converted to an opaque sRGB color.
-    pub color:           Color,
+    pub color: Color,
+
     /// Graph position plus the supplied additive frame offset.
-    pub position:        WorldPoint,
+    pub position: WorldPoint,
+
     /// Graph size or the supplied absolute size override.
-    pub size:            (f64, f64),
+    pub size: (f64, f64),
+
     /// Collapsed flag copied from the graph; it does not shrink bounds.
-    pub collapsed:       bool,
+    pub collapsed: bool,
+
     /// Sorted node IDs assigned exclusively to this frame by the current geometric membership pass.
     pub contained_nodes: Vec<u64>,
+
     /// Caller-requested appearance, or `FrameVisualState::Default`.
-    pub state:           FrameVisualState,
+    pub state: FrameVisualState,
 }
 
 /// Requested frame appearance; it does not itself resize or select a frame.
@@ -229,10 +273,13 @@ pub enum FrameVisualState {
     /// Ordinary appearance and the derived default.
     #[default]
     Default,
+
     /// Requested hover appearance.
     Hovered,
+
     /// Requested selection appearance.
     Selected,
+
     /// Requested resize appearance, without geometry mutation.
     Resizing,
 }
@@ -241,17 +288,23 @@ pub enum FrameVisualState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeGraphProjectionGeometry {
     /// Cached node width; default `180`.
-    pub node_width:         f64,
+    pub node_width: f64,
+
     /// Title height preceding port rows; default `32`.
-    pub title_bar_height:   f64,
+    pub title_bar_height: f64,
+
     /// Vertical port-row step; default `24`.
-    pub port_row_height:    f64,
+    pub port_row_height: f64,
+
     /// Additional uncollapsed body height; default `0`.
-    pub body_height:        f64,
+    pub body_height: f64,
+
     /// Visual-radius hint, default `5`; this builder does not use it for hit circles.
-    pub port_radius:        f64,
+    pub port_radius: f64,
+
     /// Radius of separate port hit circles; default `10`.
-    pub port_hit_radius:    f64,
+    pub port_hit_radius: f64,
+
     /// Path-hit tolerance and endpoint-bounds expansion; default `5`.
     pub wire_hit_tolerance: f64,
 }
@@ -275,9 +328,11 @@ impl Default for NodeGraphProjectionGeometry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeGraphProjectionConfig {
     /// Unvalidated dimensions and hit tolerances.
-    pub geometry:        NodeGraphProjectionGeometry,
+    pub geometry: NodeGraphProjectionGeometry,
+
     /// Style used to generate visible wire paths.
-    pub wire_style:      WireStyle,
+    pub wire_style: WireStyle,
+
     /// Presentation hint; this builder adds no arrowhead geometry.
     pub show_arrowheads: bool,
 }
@@ -301,19 +356,25 @@ impl Default for NodeGraphProjectionConfig {
 #[derive(Debug, Clone, Default)]
 pub struct NodeGraphProjectionState {
     /// Caller salt added saturatingly to the projection revision; it is not a complete input fingerprint.
-    pub revision_salt:        u64,
+    pub revision_salt: u64,
+
     /// Additive `(x, y)` offsets keyed by node ID.
-    pub node_offsets:         HashMap<u64, (f64, f64)>,
+    pub node_offsets: HashMap<u64, (f64, f64)>,
+
     /// Additive `(x, y)` offsets keyed by frame ID.
-    pub frame_offsets:        HashMap<u64, (f64, f64)>,
+    pub frame_offsets: HashMap<u64, (f64, f64)>,
+
     /// Absolute `(width, height)` overrides keyed by frame ID.
     pub frame_size_overrides: HashMap<u64, (f64, f64)>,
+
     /// Requested appearances keyed by node ID.
-    pub node_states:          HashMap<u64, NodeVisualState>,
+    pub node_states: HashMap<u64, NodeVisualState>,
+
     /// Requested appearances keyed by connection ID.
-    pub wire_states:          HashMap<u64, WireVisualState>,
+    pub wire_states: HashMap<u64, WireVisualState>,
+
     /// Requested appearances keyed by frame ID.
-    pub frame_states:         HashMap<u64, FrameVisualState>,
+    pub frame_states: HashMap<u64, FrameVisualState>,
 }
 
 /// Owned projection diagnostics, without `Display` or standard error trait implementations.
@@ -323,28 +384,35 @@ pub enum NodeGraphProjectionError {
     UnknownNodeType {
         /// Affected node ID.
         node_id: u64,
+
         /// Unresolved catalog type ID.
         type_id: u64,
     },
+
     /// Diagnostic vocabulary for an absent connection node.
     ///
     /// Current construction helpers report `UnknownPort` for unresolved visible endpoints.
     MissingConnectionNode {
         /// Affected connection ID.
         connection_id: u64,
+
         /// Missing endpoint node ID.
-        node_id:       u64,
+        node_id: u64,
     },
+
     /// A visible endpoint cannot be found under its required node/port/direction key.
     UnknownPort {
         /// Affected connection ID.
         connection_id: u64,
+
         /// Endpoint node ID.
-        node_id:       u64,
+        node_id: u64,
+
         /// Unresolved port ID.
-        port_id:       u32,
+        port_id: u32,
+
         /// Required endpoint direction used for lookup.
-        direction:     PortDirection,
+        direction: PortDirection,
     },
 }
 

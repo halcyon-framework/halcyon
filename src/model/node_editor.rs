@@ -63,27 +63,37 @@ pub struct SessionRevision(
 #[derive(Debug, Clone)]
 pub struct NodeEditorSession {
     /// Stored Canvas viewport state.
-    pub viewport:     CanvasViewportState,
+    pub viewport: CanvasViewportState,
+
     /// Owned selection and anchor.
-    pub selection:    SelectionSet,
+    pub selection: SelectionSet,
+
     /// Requested editor tool, without input authority.
-    pub active_tool:  NodeEditorTool,
+    pub active_tool: NodeEditorTool,
+
     /// Optional move preview with captured frame memberships.
-    pub drag:         Option<DragSession>,
+    pub drag: Option<DragSession>,
+
     /// Optional frame-size preview.
     pub frame_resize: Option<FrameResizeSession>,
+
     /// Optional connection or reroute preview.
-    pub wire_drag:    Option<WireDragSession>,
+    pub wire_drag: Option<WireDragSession>,
+
     /// Optional selection-band preview.
-    pub rubber_band:  Option<RubberBandSession>,
+    pub rubber_band: Option<RubberBandSession>,
+
     /// Optional node-search query and cursor.
-    pub search:       Option<NodeSearchSession>,
+    pub search: Option<NodeSearchSession>,
+
     /// Optional title-edit draft.
-    pub inline_edit:  Option<InlineEditSession>,
+    pub inline_edit: Option<InlineEditSession>,
+
     /// Optional graph entity IDs into the current document, without copied graph data.
-    pub clipboard:    Option<NodeClipboard>,
+    pub clipboard: Option<NodeClipboard>,
+
     /// Stored method-driven revision; raw public edits need not update it.
-    pub revision:     SessionRevision,
+    pub revision: SessionRevision,
 }
 
 /// Requested session tool; choosing it does not grant input or graph-mutation authority.
@@ -92,8 +102,10 @@ pub enum NodeEditorTool {
     /// Selection mode and the derived default.
     #[default]
     Select,
+
     /// Viewport-pan mode.
     Pan,
+
     /// Connection mode.
     Connect,
 }
@@ -107,8 +119,9 @@ pub enum NodeEditorTool {
 pub struct SelectionSet {
     /// Ordered raw selection values.
     pub entities: Vec<CanvasEntityId>,
+
     /// Stored selection anchor, maintained by each helper's existing rules.
-    pub anchor:   Option<CanvasEntityId>,
+    pub anchor: Option<CanvasEntityId>,
 }
 
 /// Move preview with stable captured entity/member IDs and a raw additive delta.
@@ -117,13 +130,17 @@ pub struct SelectionSet {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DragSession {
     /// World point recorded when the drag began.
-    pub anchor:         WorldPoint,
+    pub anchor: WorldPoint,
+
     /// Primary dragged Canvas entity.
-    pub primary:        CanvasEntityId,
+    pub primary: CanvasEntityId,
+
     /// Explicit selection captured for the drag.
-    pub entities:       Vec<CanvasEntityId>,
+    pub entities: Vec<CanvasEntityId>,
+
     /// Raw additive world-coordinate movement.
-    pub delta:          (f64, f64),
+    pub delta: (f64, f64),
+
     /// Frame IDs and member-node IDs captured at drag start.
     pub frame_captures: Vec<FrameDragCapture>,
 }
@@ -132,19 +149,25 @@ pub struct DragSession {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlignmentSnapConfig {
     /// Enables candidate snapping; default `true`.
-    pub enabled:                    bool,
+    pub enabled: bool,
+
     /// Inclusive correction tolerance in world units; default `8`.
-    pub tolerance:                  f64,
+    pub tolerance: f64,
+
     /// Includes rectangle edge positions; default `true`.
-    pub snap_edges:                 bool,
+    pub snap_edges: bool,
+
     /// Includes rectangle centers; default `true`.
-    pub snap_centers:               bool,
+    pub snap_centers: bool,
+
     /// Requests nearby nonactive guides; default `true`.
-    pub structural_guides:          bool,
+    pub structural_guides: bool,
+
     /// Maximum structural guides emitted per axis; default `1`.
     pub structural_guides_per_axis: usize,
+
     /// Inclusive structural candidate radius; default `96`.
-    pub structural_guide_radius:    f64,
+    pub structural_guide_radius: f64,
 }
 
 impl Default for AlignmentSnapConfig {
@@ -167,6 +190,7 @@ impl Default for AlignmentSnapConfig {
 pub enum AlignmentGuideAxis {
     /// Fixed x position with a y span.
     Vertical,
+
     /// Fixed y position with an x span.
     Horizontal,
 }
@@ -176,6 +200,7 @@ pub enum AlignmentGuideAxis {
 pub enum AlignmentGuideRole {
     /// Guide for the selected per-axis correction.
     ActiveSnap,
+
     /// Nearby guide that adds no snap correction.
     Structural,
 }
@@ -184,15 +209,19 @@ pub enum AlignmentGuideRole {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlignmentGuide {
     /// Guide orientation.
-    pub axis:       AlignmentGuideAxis,
+    pub axis: AlignmentGuideAxis,
+
     /// Active-snap or structural role.
-    pub role:       AlignmentGuideRole,
+    pub role: AlignmentGuideRole,
+
     /// Fixed x coordinate for Vertical, or y coordinate for Horizontal.
-    pub position:   f64,
+    pub position: f64,
+
     /// Start y for Vertical, or start x for Horizontal.
     pub span_start: f64,
+
     /// End y for Vertical, or end x for Horizontal.
-    pub span_end:   f64,
+    pub span_end: f64,
 }
 
 impl From<AlignmentGuide> for SpatialGuidePlan {
@@ -226,7 +255,8 @@ pub fn spatial_guides_from_alignment_guides(guides: &[AlignmentGuide]) -> Vec<Sp
 #[derive(Debug, Clone, PartialEq)]
 pub struct AlignmentSnapResult {
     /// Requested delta plus the chosen per-axis corrections.
-    pub delta:  (f64, f64),
+    pub delta: (f64, f64),
+
     /// Active and structural guide proposals.
     pub guides: Vec<AlignmentGuide>,
 }
@@ -238,6 +268,7 @@ pub struct AlignmentSnapResult {
 pub struct FrameDragCapture {
     /// Captured frame ID.
     pub frame_id: u64,
+
     /// Member-node IDs copied from the supplied frame projection.
     pub node_ids: Vec<u64>,
 }
@@ -246,20 +277,24 @@ pub struct FrameDragCapture {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameResizeSession {
     /// Target frame ID.
-    pub frame_id:      u64,
+    pub frame_id: u64,
+
     /// Size recorded at preview start.
     pub original_size: (f64, f64),
+
     /// Current proposed `(width, height)`.
-    pub current_size:  (f64, f64),
+    pub current_size: (f64, f64),
 }
 
 /// Raw world-coordinate rubber-band preview, without selection application.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RubberBandSession {
     /// Initial world point.
-    pub start:    WorldPoint,
+    pub start: WorldPoint,
+
     /// Current world point.
-    pub current:  WorldPoint,
+    pub current: WorldPoint,
+
     /// Whether selection-band commit should extend existing selection.
     pub additive: bool,
 }
@@ -269,8 +304,9 @@ pub struct RubberBandSession {
 pub struct InlineEditSession {
     /// Requested title target; normal helpers admit Node and Frame kinds.
     pub entity: CanvasEntityId,
+
     /// Proposed replacement title.
-    pub draft:  String,
+    pub draft: String,
 }
 
 /// Session clipboard containing graph entity IDs, not copied graph records or OS clipboard data.
@@ -284,9 +320,11 @@ pub struct NodeClipboard {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PortEndpoint {
     /// Referenced graph node ID.
-    pub node_id:   u64,
+    pub node_id: u64,
+
     /// Catalog port ID within that node type.
-    pub port_id:   u32,
+    pub port_id: u32,
+
     /// Requested endpoint direction.
     pub direction: PortDirection,
 }
@@ -295,9 +333,11 @@ pub struct PortEndpoint {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireDragSession {
     /// Starting endpoint or reroute data.
-    pub origin:       WireDragOrigin,
+    pub origin: WireDragOrigin,
+
     /// Raw current world position.
-    pub cursor:       WorldPoint,
+    pub cursor: WorldPoint,
+
     /// Optional candidate endpoint supplied by the owner.
     pub snapped_port: Option<PortEndpoint>,
 }
@@ -307,14 +347,18 @@ pub struct WireDragSession {
 pub enum WireDragOrigin {
     /// A drag beginning from the supplied output endpoint.
     Output(PortEndpoint),
+
     /// An input-origin drag; `begin_wire_drag` uses this when no incoming reroute edge is found.
     Input(PortEndpoint),
+
     /// A reroute captured from an input's first matching current connection.
     Reroute {
         /// Captured old connection ID; later proposal construction does not require that edge still exist.
-        connection_id:  u64,
+        connection_id: u64,
+
         /// Captured output endpoint.
-        output:         PortEndpoint,
+        output: PortEndpoint,
+
         /// Input endpoint recorded at drag start.
         original_input: PortEndpoint,
     },
@@ -324,7 +368,8 @@ pub enum WireDragOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DanglingWireContext {
     /// Endpoint whose direction determines the candidate port side.
-    pub endpoint:  PortEndpoint,
+    pub endpoint: PortEndpoint,
+
     /// Type supplied for directional registry compatibility filtering.
     pub port_type: PortTypeId,
 }
@@ -333,21 +378,28 @@ pub struct DanglingWireContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeSearchEntry {
     /// Catalog type ID returned by a search choice.
-    pub type_id:           u64,
+    pub type_id: u64,
+
     /// Searchable type name.
-    pub name:              String,
+    pub name: String,
+
     /// Searchable category and sort key.
-    pub category:          String,
+    pub category: String,
+
     /// Optional searchable description.
-    pub description:       Option<String>,
+    pub description: Option<String>,
+
     /// Input-list port types copied in catalog order.
-    pub input_port_types:  Vec<PortTypeId>,
+    pub input_port_types: Vec<PortTypeId>,
+
     /// Output-list port types copied in catalog order.
     pub output_port_types: Vec<PortTypeId>,
+
     /// Optional display icon.
-    pub icon:              Option<IconId>,
+    pub icon: Option<IconId>,
+
     /// Caller-supplied frequency, used for empty-query ranking; no usage counter is updated here.
-    pub frequency:         u32,
+    pub frequency: u32,
 }
 
 /// Optional search metadata supplied separately from the node catalog.
@@ -357,23 +409,28 @@ pub struct NodeSearchEntry {
 pub struct NodeSearchMetadata {
     /// Optional searchable description.
     pub description: Option<String>,
+
     /// Optional display icon.
-    pub icon:        Option<IconId>,
+    pub icon: Option<IconId>,
+
     /// Caller-maintained empty-query ranking frequency.
-    pub frequency:   u32,
+    pub frequency: u32,
 }
 
 /// Raw open-search state; results are supplied or computed explicitly elsewhere.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeSearchSession {
     /// World position associated with a potential create request.
-    pub position:       WorldPoint,
+    pub position: WorldPoint,
+
     /// Stored query text.
-    pub query:          String,
+    pub query: String,
+
     /// Raw result index, without universal normalization.
     pub selected_index: usize,
+
     /// Optional connection context for filtering and create-and-connect choice.
-    pub dangling_wire:  Option<DanglingWireContext>,
+    pub dangling_wire: Option<DanglingWireContext>,
 }
 
 /// Direction requested for an open search cursor.
@@ -381,6 +438,7 @@ pub struct NodeSearchSession {
 pub enum SearchCursorDelta {
     /// Decrements the index, wrapping zero to the caller's last result.
     Previous,
+
     /// Increments and reduces modulo the caller's result count.
     Next,
 }
@@ -392,46 +450,61 @@ pub enum SearchCursorDelta {
 pub enum SelectionIntent {
     /// Replaces selection with one supported Canvas entity.
     Replace(CanvasEntityId),
+
     /// Toggles the first matching supported entity using current anchor rules.
     Toggle(CanvasEntityId),
+
     /// Requests all selectable entities in current projection order.
     SelectAll,
+
     /// Clears selection and its anchor.
     Clear,
+
     /// Commits a projection-bound selection band and clears the active band preview.
     RubberBandCommit {
         /// World-coordinate region used for the projection query.
-        rect:     WorldRect,
+        rect: WorldRect,
+
         /// Whether hits extend rather than replace selection.
         additive: bool,
     },
+
     /// Starts a move preview, replacing selection when the supported primary was not selected.
     BeginMove {
         /// Recorded drag-start world point.
-        anchor:  WorldPoint,
+        anchor: WorldPoint,
+
         /// Primary dragged entity.
         primary: CanvasEntityId,
     },
+
     /// Updates delta only when a move preview exists.
     UpdateMove {
         /// Raw additive world movement.
         delta: (f64, f64),
     },
+
     /// Clears the move preview.
     CancelMove,
+
     /// Clears the move preview; document movement must be proposed and applied separately.
     CommitMove,
+
     /// Graph-deletion request; session-only handling performs no deletion.
     DeleteSelected,
+
     /// Graph-duplication request; session-only handling performs no duplication.
     DuplicateSelected,
+
     /// Copies supported graph IDs into the session clipboard, without graph data or OS clipboard access.
     CopySelected,
+
     /// Graph-paste request; session-only handling performs no paste.
     PasteClipboard {
         /// Requested world anchor for a paste proposal.
         position: WorldPoint,
     },
+
     /// Copies supported graph IDs into the session clipboard; graph deletion remains separate.
     CutSelected,
 }
@@ -442,29 +515,38 @@ pub enum NodeSearchIntent {
     /// Opens a fresh query at index zero.
     Open {
         /// World position associated with a potential create request.
-        position:      WorldPoint,
+        position: WorldPoint,
+
         /// Optional connection-filtering context.
         dangling_wire: Option<DanglingWireContext>,
     },
+
     /// Replaces query text and resets an open search cursor to zero.
     UpdateQuery(String),
+
     /// Requests movement using the supplied cursor direction and external result count.
     MoveCursor(SearchCursorDelta),
+
     /// Closes the current search.
     Close,
+
     /// Requests creation of a chosen catalog type.
     CommitCreate {
         /// Chosen catalog type ID.
-        type_id:  u64,
+        type_id: u64,
+
         /// Requested graph-local position.
         position: WorldPoint,
     },
+
     /// Requests creation plus connection using the supplied dangling context.
     CommitCreateAndConnect {
         /// Chosen catalog type ID.
-        type_id:       u64,
+        type_id: u64,
+
         /// Requested graph-local position.
-        position:      WorldPoint,
+        position: WorldPoint,
+
         /// Connection context to interpret at the owning boundary.
         dangling_wire: DanglingWireContext,
     },
@@ -475,44 +557,58 @@ pub enum NodeSearchIntent {
 pub enum SessionIntent {
     /// A selection or related graph-work request.
     Selection(SelectionIntent),
+
     /// A search-state or create request.
     Search(NodeSearchIntent),
+
     /// Starts a selection-band preview.
     BeginRubberBand {
         /// Initial world point.
-        start:    WorldPoint,
+        start: WorldPoint,
+
         /// Whether later commit should extend selection.
         additive: bool,
     },
+
     /// Updates an existing selection band.
     UpdateRubberBand {
         /// Current world point.
         current: WorldPoint,
     },
+
     /// Clears the selection-band preview.
     CancelRubberBand,
+
     /// Requests endpoint resolution and a connection-drag preview.
     BeginWireDrag {
         /// Starting raw endpoint.
         endpoint: PortEndpoint,
+
         /// Initial world cursor position.
-        cursor:   WorldPoint,
+        cursor: WorldPoint,
     },
+
     /// Updates a current connection preview.
     UpdateWireDrag {
         /// Current world cursor position.
-        cursor:       WorldPoint,
+        cursor: WorldPoint,
+
         /// Optional candidate endpoint.
         snapped_port: Option<PortEndpoint>,
     },
+
     /// Clears the connection preview.
     CancelWireDrag,
+
     /// Clears the frame-resize preview.
     CancelFrameResize,
+
     /// Clears the title draft.
     CancelInlineEdit,
+
     /// Requests replacement of session viewport state.
     SetViewport(CanvasViewportState),
+
     /// Requests a session tool, without granting input or graph authority.
     SetTool(NodeEditorTool),
 }
@@ -522,12 +618,16 @@ pub enum SessionIntent {
 pub enum NodeEditorIntent {
     /// A session-state request.
     Session(SessionIntent),
+
     /// A graph transaction proposal for the document owner.
     Graph(GraphTransaction),
+
     /// A document-history undo request.
     Undo,
+
     /// A document-history redo request.
     Redo,
+
     /// An application-facing context-menu request.
     ContextMenu(NodeContextMenuRequest),
 }
@@ -537,8 +637,9 @@ pub enum NodeEditorIntent {
 pub struct NodeContextMenuRequest {
     /// Requested world position.
     pub position: WorldPoint,
+
     /// Optional Canvas entity under consideration.
-    pub target:   Option<CanvasEntityId>,
+    pub target: Option<CanvasEntityId>,
 }
 
 /// Chosen search result data, without closing search or creating graph content.
@@ -549,10 +650,12 @@ pub enum NodeSearchCommit {
         /// Chosen catalog type ID.
         type_id: u64,
     },
+
     /// A type chosen with the stored dangling-wire context.
     CreateAndConnect {
         /// Chosen catalog type ID.
-        type_id:       u64,
+        type_id: u64,
+
         /// Stored context for later create-and-connect interpretation.
         dangling_wire: DanglingWireContext,
     },
@@ -562,19 +665,25 @@ pub enum NodeSearchCommit {
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeFlowConfig {
     /// Applies the coordinator's explicit refusal matrix, including refusal of Copy as well as graph edits.
-    pub read_only:           bool,
+    pub read_only: bool,
+
     /// Consumer minimap hint; default `true`.
-    pub show_minimap:        bool,
+    pub show_minimap: bool,
+
     /// Projection wire-path style; default `Bezier`.
-    pub wire_style:          WireStyle,
+    pub wire_style: WireStyle,
+
     /// Projection presentation hint; default `false`.
-    pub show_arrowheads:     bool,
+    pub show_arrowheads: bool,
+
     /// Selects grid-based nudge units in the coordinator; default `true`.
-    pub snap_to_grid:        bool,
+    pub snap_to_grid: bool,
+
     /// Consumer drop/search hint; default `true`.
     pub auto_search_on_drop: bool,
+
     /// Canvas background copied by `with_config`; default `Dots`.
-    pub background:          CanvasBackground,
+    pub background: CanvasBackground,
 }
 
 impl Default for NodeFlowConfig {
@@ -966,13 +1075,17 @@ impl Default for NodeFlowCoordinator {
 #[derive(Debug, Clone, Copy)]
 pub struct NodeFlowInputs<'a> {
     /// Current graph document, borrowed read-only.
-    pub document:          &'a NodeGraphDocument,
+    pub document: &'a NodeGraphDocument,
+
     /// Current editor session, borrowed read-only.
-    pub session:           &'a NodeEditorSession,
+    pub session: &'a NodeEditorSession,
+
     /// External node-type definitions.
-    pub catalog:           &'a NodeTypeCatalog,
+    pub catalog: &'a NodeTypeCatalog,
+
     /// External directional port-type compatibility.
-    pub port_registry:     &'a PortTypeRegistry,
+    pub port_registry: &'a PortTypeRegistry,
+
     /// Optional owner-supplied appearances, applied after selection states.
     pub execution_overlay: Option<&'a ExecutionOverlay>,
 }
@@ -982,6 +1095,7 @@ pub struct NodeFlowInputs<'a> {
 pub struct ExecutionOverlay {
     /// Node appearance overrides applied after selected states.
     pub node_states: HashMap<u64, NodeVisualState>,
+
     /// Wire appearance overrides applied after selected states.
     pub wire_states: HashMap<u64, WireVisualState>,
 }
@@ -994,30 +1108,37 @@ pub enum NodeEditorSessionError {
         /// Missing graph node ID.
         node_id: u64,
     },
+
     /// An endpoint node's type is absent from the catalog.
     UnknownNodeType {
         /// Affected node ID.
         node_id: u64,
+
         /// Unresolved catalog type ID.
         type_id: u64,
     },
+
     /// The requested endpoint cannot be resolved in its selected catalog list.
     UnknownPort {
         /// Unresolved raw endpoint.
         endpoint: PortEndpoint,
     },
+
     /// An endpoint payload does not have the direction required by this proposal.
     InvalidDirection {
         /// Rejected raw endpoint.
         endpoint: PortEndpoint,
     },
+
     /// Directional registry compatibility rejects this endpoint pair.
     IncompatiblePorts {
         /// Proposed output endpoint.
         from: PortEndpoint,
+
         /// Proposed input endpoint.
-        to:   PortEndpoint,
+        to: PortEndpoint,
     },
+
     /// An update or commit was requested without an active wire drag.
     NoWireDrag,
 }
@@ -1027,6 +1148,7 @@ pub enum NodeEditorSessionError {
 pub enum NodeFlowIntentStatus {
     /// The intent was queued, without application or execution.
     Accepted,
+
     /// The configured read-only matrix refused the intent.
     RejectedReadOnly,
 }
@@ -1042,17 +1164,22 @@ pub enum NodeFlowBuildError {
 #[derive(Debug, Clone, Copy)]
 pub struct NodeFlowActionContext<'a> {
     /// Current editor session.
-    pub session:          &'a NodeEditorSession,
+    pub session: &'a NodeEditorSession,
+
     /// Current graph document.
-    pub document:         &'a NodeGraphDocument,
+    pub document: &'a NodeGraphDocument,
+
     /// Optional current Canvas projection for projection-dependent commands.
-    pub projection:       Option<&'a CanvasProjection>,
+    pub projection: Option<&'a CanvasProjection>,
+
     /// Optional command position, preferred over viewport center where applicable.
     pub pointer_position: Option<WorldPoint>,
+
     /// Fallback world position for command proposals.
-    pub viewport_center:  WorldPoint,
+    pub viewport_center: WorldPoint,
+
     /// Raw nudge unit; command reduction applies `max(1.0)` and fast commands multiply by `10`.
-    pub grid_unit:        f64,
+    pub grid_unit: f64,
 }
 
 impl From<NodeGraphProjectionError> for NodeFlowBuildError {
