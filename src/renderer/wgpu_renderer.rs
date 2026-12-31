@@ -948,6 +948,8 @@ impl GpuResources {
         }
 
         let mut pending = self.pending_rgba8_registrations.pending.lock().unwrap_or_else(|error| error.into_inner());
+
+        // Observe retirement under the shared ingress lock.
         if pending.closed {
             return Err(ImageRgba8RegistrationError::RendererDestroyed);
         }
@@ -958,15 +960,20 @@ impl GpuResources {
         }
 
         let expected = image_rgba8_byte_count(width, height).ok_or(ImageRgba8RegistrationError::ByteCountOverflow { width, height })?;
+
+        // The payload must contain exactly the checked packed texels.
         if rgba.len() != expected {
             return Err(ImageRgba8RegistrationError::DataLengthMismatch { expected, actual: rgba.len() });
         }
 
         let limit = self.device.limits().max_texture_dimension_2d;
+
+        // Apply the device limit only after the payload shape has qualified.
         if width > limit || height > limit {
             return Err(ImageRgba8RegistrationError::DimensionLimitExceeded { width, height, limit });
         }
 
+        // Only admitted payloads create a request and occupy the queue.
         let (request, admission) = crate::renderer::image_binding::ImageBindingRequest::pending(texture_id);
         let items = pending.items.get_or_insert_with(Vec::new);
         let newly_pending = items.is_empty();
@@ -976,9 +983,11 @@ impl GpuResources {
             height,
             rgba,
         });
+
         self.pending_rgba8_registrations.has_items.store(true, std::sync::atomic::Ordering::Release);
         drop(pending);
 
+        // Notify after unlocking so the renderer can take the queued work.
         if newly_pending {
             self.image_admission.notify();
         }
