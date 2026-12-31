@@ -12,6 +12,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.318.2-beta] - 2026-12-31
+
+- Use full-width slider rows with fixed numeric editors and in-field units in Control Room, preserving raw drafts and qualified Inspector edits.
+
 ## [0.318.1-beta] - 2026-12-31
 
 - Share ordinary desktop command-menu text triggers with the stock selector body, caption, divided disclosure compartment and reversible fine chevron.

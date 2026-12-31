@@ -79,8 +79,7 @@ fn left(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut
     {
         let y = 523.0 + index as f32 * 32.0;
         row_caption(&mut pane, y, caption);
-        let slider = f.slider(&mut pane, rect(152.0, y, 246.0, 26.0), key, value, 0.0, max, decimals);
-        let input = f.unit_number(&mut pane, rect(410.0, y, 138.0, 26.0), key, value, 0.0, max, decimals, "", unit);
+        let (slider, input) = f.slider_number(&mut pane, rect(152.0, y, 396.0, 26.0), key, value, 0.0, max, decimals, unit);
         if index == 4 {
             for node in [
                 pane.tree.resolve_widget(&slider).expect("derivative slider"),

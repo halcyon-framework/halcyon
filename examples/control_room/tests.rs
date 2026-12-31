@@ -3,6 +3,7 @@ use halcyon::core::widget_tree::WidgetTree;
 
 mod form_columns;
 mod groups;
+mod slider_rows;
 mod variants;
 mod window_fit;
 

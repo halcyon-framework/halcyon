@@ -301,14 +301,26 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
                 ("Control", "Output") => {
                     let sender = actions.clone();
                     let current = binding.subject.clone();
-                    let slider = row.add(
-                        rect(142.0, 0.0, 134.0, height),
-                        Fit::Control,
-                        Slider::new(0.0, 100.0).on_value_changed(move |number| {
-                            if let Some(id) = current.get() {
-                                sender(Command::InspectorValue(id, Property::Setting(Setting::Output), Value::Number(number as f64)));
-                            }
-                        }),
+                    let slider = Slider::new(0.0, 100.0).on_value_changed(move |number| {
+                        if let Some(id) = current.get() {
+                            sender(Command::InspectorValue(id, Property::Setting(Setting::Output), Value::Number(number as f64)));
+                        }
+                    });
+                    let (_, slider) = super::numeric::mount_with(
+                        &mut row,
+                        shared,
+                        actions,
+                        binding.ui,
+                        super::numeric::Subject::Inspector(binding.subject.clone()),
+                        Property::Setting(Setting::Output),
+                        false,
+                        move |row, field| {
+                            let field = field
+                                .with_affixes(halcyon::widgets::text_field::TextAffixes::new("", "%").expect("output unit"))
+                                .expect("valid output affix");
+                            let (slider, input) = ui::slider_number_row(row, value_rect, 78.0, slider, field);
+                            (input, slider)
+                        },
                     );
                     binding.ui.projections.push(Box::new(move |tree, model| {
                         let number = model
@@ -323,8 +335,6 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
                         })
                         .expect("selected point output slider");
                     }));
-                    binding.number(&mut row, rect(284.0, 0.0, 60.0, height), Property::Setting(Setting::Output));
-                    ui::muted(&mut row, rect(350.0, 0.0, 18.0, height), "%");
                 }
 
                 ("Limits", "High" | "Low") => binding.number(

@@ -39,6 +39,19 @@ pub(super) fn mount(
     property: InspectorProperty,
     start_captured: bool,
 ) -> WidgetHandle<TextField> {
+    mount_with(grid, shared, actions, ui, subject, property, start_captured, move |grid, field| (grid.add(bounds, Fit::Control, field), ())).0
+}
+
+pub(super) fn mount_with<T>(
+    grid: &mut GridBuilder<'_>,
+    shared: &Shared,
+    actions: &Actions,
+    ui: &mut Ui,
+    subject: Subject,
+    property: InspectorProperty,
+    start_captured: bool,
+    install: impl FnOnce(&mut GridBuilder<'_>, TextField) -> (WidgetHandle<TextField>, T),
+) -> (WidgetHandle<TextField>, T) {
     let origin = NumericOrigin::Inspector;
     let initial = subject
         .get()
@@ -70,7 +83,7 @@ pub(super) fn mount(
     });
 
     // Projection updates the existing editor; it never replaces its live draft.
-    let handle = grid.add(bounds, Fit::Control, field);
+    let (handle, installed) = install(grid, field);
     let target = subject.clone();
     let send = actions.clone();
     let session = editing_key;
@@ -113,5 +126,5 @@ pub(super) fn mount(
             .is_some_and(|point| !matches!(property, InspectorProperty::Point(super::model::PointField::Setpoint)) || point.has_setpoint());
         tree.request_widget_enabled_handle(&retained, enabled).expect("numeric availability");
     }));
-    handle
+    (handle, installed)
 }

@@ -184,8 +184,7 @@ fn grouped(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &
         f.number(&mut pane, rect(308.0, 228.0, 150.0, 26.0), "loop.range.high", 100.0, 0.0, 1000.0, 1);
         ui::muted(&mut pane, rect(470.0, 228.0, 78.0, 26.0), "bar");
         row_caption(&mut pane, 260.0, "Filter");
-        f.slider(&mut pane, rect(142.0, 260.0, 230.0, 26.0), "loop.filter", 2.5, 0.0, 60.0, 1);
-        f.unit_number(&mut pane, rect(384.0, 260.0, 164.0, 26.0), "loop.filter", 2.5, 0.0, 60.0, 1, "", "s");
+        f.slider_number(&mut pane, rect(142.0, 260.0, 406.0, 26.0), "loop.filter", 2.5, 0.0, 60.0, 1, "s");
         pane.finish();
     }
 

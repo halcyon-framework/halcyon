@@ -1,6 +1,9 @@
 //! Shared ordinary controls and checked retained projections for the five sheets.
 
+mod slider_rows;
 mod tabs;
+
+pub(super) use slider_rows::mount as slider_number_row;
 
 use halcyon::{
     core::{
@@ -454,6 +457,13 @@ impl Fields<'_> {
         unit: &str,
     ) -> WidgetHandle<TextField> {
         let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
+        let field = self.unit_number_control(key, prefix, unit);
+        let handle = grid.add(bounds, Fit::Control, field);
+        self.observe_number(&handle, key);
+        handle
+    }
+
+    fn unit_number_control(&self, key: FieldKey, prefix: &str, unit: &str) -> TextField {
         let value = self.shared.lock().expect("joined input model").fields[&key].raw.clone();
         let sender = self.actions.clone();
         let mut field = TextField::new()
@@ -463,14 +473,14 @@ impl Fields<'_> {
             .with_affixes(halcyon::widgets::text_field::TextAffixes::new(prefix, unit).expect("authored single-line numeric labels"))
             .expect("valid numeric affixes");
         field.set_on_change(move |text| sender(Command::Text(key, text.to_owned())));
-        let handle = grid.add(bounds, Fit::Control, field);
+        field
+    }
 
+    fn observe_number(&mut self, handle: &WidgetHandle<TextField>, key: FieldKey) {
         let retained = handle.clone();
         self.ui.projections.push(Box::new(move |tree, model| {
             tree.set_text_field_text(&retained, &model.fields[&key].raw).expect("retained joined editor");
         }));
-
-        handle
     }
 
     pub fn radios(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
@@ -817,16 +827,22 @@ impl Fields<'_> {
         decimals: usize,
     ) -> WidgetHandle<Slider> {
         let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
+        let slider = self.slider_control(key, min, max);
+        let handle = grid.add(bounds, Fit::Control, slider);
+        self.observe_slider(&handle, key);
+        handle
+    }
+
+    fn slider_control(&self, key: FieldKey, min: f64, max: f64) -> Slider {
         let value = self.shared.lock().expect("UI model owner").fields[&key].value.number();
         let actions = self.actions.clone();
-        let handle = grid.add(
-            bounds,
-            Fit::Control,
-            Slider::new(min as f32, max as f32)
-                .with_value(value as f32)
-                .on_value_changed(move |value| actions(Command::Value(key, Value::Number(value as f64)))),
-        );
-        let output = handle.clone();
+        Slider::new(min as f32, max as f32)
+            .with_value(value as f32)
+            .on_value_changed(move |value| actions(Command::Value(key, Value::Number(value as f64))))
+    }
+
+    fn observe_slider(&mut self, handle: &WidgetHandle<Slider>, key: FieldKey) {
+        let handle = handle.clone();
         self.ui.projections.push(Box::new(move |tree, model| {
             tree.update_widget(&handle, |widget, effects| {
                 let value = model.fields[&key].value.number() as f32;
@@ -837,7 +853,6 @@ impl Fields<'_> {
             })
             .expect("retained slider");
         }));
-        output
     }
 
     pub fn spin(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: i64, min: i64, max: i64, unit: &str) {

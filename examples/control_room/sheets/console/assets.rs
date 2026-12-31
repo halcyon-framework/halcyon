@@ -311,9 +311,7 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     super::super::row_caption(&mut detail, 358.0, "Strategy");
     fields.segments(&mut detail, rect(142.0, 358.0, 485.0, 26.0), "console.strategy", &["Equal margin", "Equal flow", "Fixed"], 0);
     super::super::row_caption(&mut detail, 390.0, "Bias");
-    fields.slider(&mut detail, rect(142.0, 390.0, 347.0, 26.0), "console.bias", 5.0, -100.0, 100.0, 1);
-    fields.number(&mut detail, rect(499.0, 390.0, 96.0, 26.0), "console.bias", 5.0, -100.0, 100.0, 1);
-    ui::muted(&mut detail, rect(601.0, 390.0, 26.0, 26.0), "%");
+    fields.slider_number(&mut detail, rect(142.0, 390.0, 485.0, 26.0), "console.bias", 5.0, -100.0, 100.0, 1, "%");
     for (index, (caption, key, initial, unit, decimals)) in [
         ("Max step", "console.step", 25.0, "rpm/min", 0),
         ("Hold-off", "console.hold", 60.0, "s", 0),
