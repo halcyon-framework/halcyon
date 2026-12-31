@@ -973,10 +973,14 @@ fn inspect_source_block(block: &Block, function: &Function, function_span: Span,
             Statement::SubgroupBallot { .. } | Statement::SubgroupGather { .. } | Statement::SubgroupCollectiveOperation { .. } => Some("subgroup operation"),
             _ => None,
         };
+
+        // Preserve statement attribution, with the enclosing function as the existing fallback.
         if let Some(detail) = detail {
             let source_span = if span.is_defined() { *span } else { function_span };
             return Err(source_rejected(AppearanceSourceRule::ForbiddenStatement, detail, source_span, source));
         }
+
+        // Visit nested statement containers only after admitting the local operation.
         match statement {
             Statement::Block(nested) => inspect_source_block(nested, function, function_span, source)?,
             Statement::If { accept, reject, .. } => {
@@ -997,6 +1001,7 @@ fn inspect_source_block(block: &Block, function: &Function, function_span: Span,
             }
         }
     }
+
     Ok(())
 }
 
@@ -1128,6 +1133,7 @@ fn module_nesting(module: &Module) -> Result<u32, Appearance3DAdmissionError> {
 fn block_nesting(block: &Block, depth: u32) -> Result<u32, Appearance3DAdmissionError> {
     let mut maximum = depth;
     let nested_depth = depth.checked_add(1).ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
+
     for statement in block.iter() {
         match statement {
             Statement::Block(nested) => {
@@ -1149,17 +1155,22 @@ fn block_nesting(block: &Block, depth: u32) -> Result<u32, Appearance3DAdmission
             _ => {}
         }
     }
+
     Ok(maximum)
 }
 
 fn module_ir_nodes(module: &Module) -> Result<u64, Appearance3DAdmissionError> {
     let mut nodes = 0_u64;
+
+    // Count type declarations and their struct-member records together.
     add_len(&mut nodes, module.types.len())?;
     for (_, ty) in module.types.iter() {
         if let TypeInner::Struct { members, .. } = &ty.inner {
             add_len(&mut nodes, members.len())?;
         }
     }
+
+    // Charge module-level arenas before visiting function-local IR.
     add_len(&mut nodes, module.constants.len())?;
     add_len(&mut nodes, module.overrides.len())?;
     add_len(&mut nodes, module.global_variables.len())?;
@@ -1167,12 +1178,16 @@ fn module_ir_nodes(module: &Module) -> Result<u64, Appearance3DAdmissionError> {
     add_len(&mut nodes, module.functions.len())?;
     add_len(&mut nodes, module.entry_points.len())?;
     add_len(&mut nodes, module.diagnostic_filters.len())?;
+
+    // Apply the same local accounting to helpers and generated entry points.
     for (_, function) in module.functions.iter() {
         add_function_nodes(&mut nodes, function)?;
     }
+
     for entry in &module.entry_points {
         add_function_nodes(&mut nodes, &entry.function)?;
     }
+
     Ok(nodes)
 }
 
@@ -1181,6 +1196,7 @@ fn add_function_nodes(nodes: &mut u64, function: &Function) -> Result<(), Appear
     if function.result.is_some() {
         *nodes = nodes.checked_add(1).ok_or(Appearance3DAdmissionError::ArithmeticOverflow)?;
     }
+
     add_len(nodes, function.local_variables.len())?;
     add_len(nodes, function.expressions.len())?;
     add_len(nodes, function.named_expressions.len())?;
@@ -1189,6 +1205,7 @@ fn add_function_nodes(nodes: &mut u64, function: &Function) -> Result<(), Appear
 
 fn add_block_nodes(nodes: &mut u64, block: &Block) -> Result<(), Appearance3DAdmissionError> {
     add_len(nodes, block.len())?;
+
     for statement in block.iter() {
         match statement {
             Statement::Block(nested) => add_block_nodes(nodes, nested)?,
@@ -1208,6 +1225,7 @@ fn add_block_nodes(nodes: &mut u64, block: &Block) -> Result<(), Appearance3DAdm
             _ => {}
         }
     }
+
     Ok(())
 }
 
