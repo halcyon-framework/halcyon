@@ -374,6 +374,8 @@ impl ColumnModel {
     /// version once if either stored value changes. Pointer handling, neighboring
     /// widths and layout remain with their existing owners.
     pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) -> bool {
+        // User resizing requires both a current column and its resize permission.
+        // Refuse either condition before calculating or changing width state.
         let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
             return false;
         };
@@ -385,7 +387,10 @@ impl ColumnModel {
         let floor = col.min_width.max(MIN_COL_WIDTH);
         let new_width = proposed_width.max(floor).min(col.max_width);
 
+        // Apply fixed sizing and preferred width as one model change.
+        // Equal width can still retire an existing elastic weight.
         let mut changed = false;
+
         if col.flex.is_some() {
             col.flex = None;
             changed = true;
@@ -396,6 +401,7 @@ impl ColumnModel {
             changed = true;
         }
 
+        // Advance the version once for the combined mutation.
         if changed {
             self.version += 1;
         }
@@ -417,6 +423,8 @@ impl ColumnModel {
         let mut changed = false;
 
         for (id, resolved_width) in widths {
+            // Freeze only supplied IDs that still exist and remain elastic.
+            // Fixed or removed columns contribute no mutation.
             let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
                 continue;
             };
@@ -427,6 +435,7 @@ impl ColumnModel {
 
             let floor = col.min_width.max(MIN_COL_WIDTH);
             let frozen_width = resolved_width.max(floor).min(col.max_width);
+
             col.flex = None;
             changed = true;
 
@@ -450,11 +459,13 @@ impl ColumnModel {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
             if col.scroll_domain != domain {
                 col.scroll_domain = domain;
+
                 // INV-SCROLL-DOMAIN-ELASTIC: Pinned columns must not be elastic.
                 // Clear flex when pinning to prevent geometry engine panic.
                 if domain != ColumnScrollDomain::Scrollable {
                     col.flex = None;
                 }
+
                 self.version += 1;
                 return true;
             }
@@ -500,6 +511,8 @@ impl ColumnModel {
     // Reconstruct a visible-domain drag in full source order without moving locked slots.
     pub(crate) fn locked_drag_candidate(&self, dragged_id: ColumnId, admitted: &[ColumnId], proposed_index: usize) -> Option<(Vec<ColumnId>, usize)> {
         let dragged = self.get(dragged_id)?;
+
+        // A locked dragged column cannot produce a reorder candidate.
         if !dragged.reorderable {
             return None;
         }
@@ -511,6 +524,7 @@ impl ColumnModel {
             .filter(|(_, column)| column.visible && column.scroll_domain == dragged.scroll_domain)
             .collect();
 
+        // Qualify the exact current visible sequence for this scroll domain.
         if !slots.iter().map(|(_, column)| column.id).eq(admitted.iter().copied()) {
             return None;
         }
@@ -533,6 +547,8 @@ impl ColumnModel {
         let mut visible_order = admitted.to_vec();
         visible_order.remove(original);
         visible_order.insert(insertion, dragged_id);
+
+        // Map the visible permutation back into complete source order.
         let mut order: Vec<_> = self.columns.iter().map(|column| column.id).collect();
         for ((index, _), id) in slots.into_iter().zip(visible_order) {
             order[index] = id;
@@ -553,36 +569,41 @@ impl ColumnModel {
     /// panic. Those branches return `false` in release builds. This operation does
     /// not add, remove or otherwise reconfigure columns.
     pub fn reorder(&mut self, new_order: &[ColumnId]) -> bool {
+        // The candidate needs one position for every stored column.
         if new_order.len() != self.columns.len() {
             debug_assert!(false, "reorder: new_order length mismatch");
             return false;
         }
 
-        // Check for duplicates and existence.
+        // Validate unique model membership before consulting reorder locks.
         let mut seen = std::collections::HashSet::with_capacity(new_order.len());
         for id in new_order {
+            // Each candidate ID occurs at most once.
             if !seen.insert(id) {
                 debug_assert!(false, "reorder: duplicate ColumnId {:?}", id);
                 return false;
             }
 
+            // Every candidate ID must still belong to this model.
             if self.index_of(*id).is_none() {
                 debug_assert!(false, "reorder: unknown ColumnId {:?}", id);
                 return false;
             }
         }
 
+        // Locked columns retain full-model indices, including hidden positions.
         if !self.preserves_reorder_locks(new_order) {
             return false;
         }
 
-        // Check if already in given order.
+        // An identical permutation produces no mutation or version increment.
         let already_ordered = self.columns.iter().zip(new_order.iter()).all(|(c, id)| c.id == *id);
+
         if already_ordered {
             return false;
         }
 
-        // Build reordered vec.
+        // Clone into candidate order only after every refusal check has passed.
         let mut reordered = Vec::with_capacity(self.columns.len());
         for id in new_order {
             let idx = self.columns.iter().position(|c| c.id == *id).unwrap();
