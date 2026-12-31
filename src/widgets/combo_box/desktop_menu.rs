@@ -118,10 +118,14 @@ impl ComboBox {
         let full = self.menu_height(first, rows);
         let below = (viewport.1 - trigger.bottom()).max(0.0);
         let above = trigger.y.max(0.0);
-        let preferred_gap = if self.desktop_menu_layout { 3.0 } else { 0.0 };
+        let preferred_gap = if self.desktop_menu_layout { super::super::menu_surface::DESKTOP_MENU_EDGE_GAP } else { 0.0 };
         let down = below >= full + preferred_gap || (above < full + preferred_gap && below >= above);
         let available = if down { below } else { above };
-        let gap = preferred_gap.min((available - full).max(0.0));
+        let gap = if self.desktop_menu_layout {
+            super::super::menu_surface::dropdown_edge_clearance(available, full)
+        } else {
+            0.0
+        };
         let height = full.min((available - gap).max(0.0)) * self.popup_presentation.reveal;
         let y = if down { trigger.bottom() + gap } else { trigger.y - gap - height };
         let geometry = PopupGeometry {
@@ -179,24 +183,16 @@ impl ComboBox {
         let candidate_fill =
             selected.map_or_else(|| neutral.and_then(|chrome| chrome.fill).unwrap_or(theme.colors.list.row_selected), InputSurfaceAppearance::popup_highlight);
         let candidate_edge = selected.map_or_else(|| neutral.map_or(theme.colors.borders.strong, |chrome| chrome.border_color), InputSurfaceAppearance::border);
-        let edge = selected.map_or(theme.colors.borders.strong, InputSurfaceAppearance::border);
+        let edge =
+            selected.map_or_else(|| if self.desktop_menu_layout { theme.menu_edge() } else { theme.colors.borders.strong }, InputSurfaceAppearance::border);
         let radius = selected.map_or(0.0, InputSurfaceAppearance::radius);
         let shadows = &theme.shadows;
         if self.desktop_menu_layout && shadows.popup_alpha > 0.0 {
             // The detached menu may cast beside and below its face, but cannot
             // shade its retained trigger or the trigger's focus/Capture cue.
             let viewport = cx.viewport_size();
-            let top = if popup.y >= geometry.control.bottom() {
-                geometry.control.bottom().max(scroll.1)
-            } else {
-                scroll.1
-            };
-            let bottom = if popup.bottom() <= geometry.control.y {
-                geometry.control.y.min(scroll.1 + viewport.1)
-            } else {
-                scroll.1 + viewport.1
-            };
-            cx.scene.begin_clip(RectF::new(scroll.0, top, viewport.0, (bottom - top).max(0.0)), None);
+            let clip = super::super::menu_surface::dropdown_shadow_clip(RectF::new(scroll.0, scroll.1, viewport.0, viewport.1), geometry.control, popup);
+            cx.scene.begin_clip(clip, None);
             cx.scene.push_shadow(
                 popup,
                 radius,
@@ -239,6 +235,7 @@ impl ComboBox {
             cx.scene.push_rect(layout.thumb, thumb, POPUP_CHROME_LAYER, None);
         }
         cx.scene.end_clip();
-        cx.scene.push_border_rect(popup, edge, 1.0, POPUP_BORDER_LAYER, None);
+        let outline = if self.desktop_menu_layout { super::super::menu_surface::DESKTOP_MENU_OUTLINE_WIDTH } else { 1.0 };
+        cx.scene.push_border_rect(popup, edge, outline, POPUP_BORDER_LAYER, None);
     }
 }

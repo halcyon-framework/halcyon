@@ -21,6 +21,39 @@ fn inside(tree: &WidgetTree, node: halcyon::core::widget_tree::NodeId, root: hal
     false
 }
 
+fn assert_menu_offer_contained(tree: &WidgetTree, node: halcyon::core::widget_tree::NodeId, face: RectF) {
+    let scroll = tree.cumulative_scroll_offset(node);
+    let face = face.translate(-scroll.0, -scroll.1);
+    let last_row = RectF::new(face.x, face.bottom() - 3.0 - 24.0, face.width, 24.0);
+    let mut current = tree.parent(node);
+    let mut effective: Option<RectF> = None;
+    let mut inner_scroll = None;
+    let mut menu_pane = None;
+    while let Some(ancestor) = current {
+        let widget = tree.node(ancestor).unwrap().widget();
+        let allocation = tree.get_absolute_paint_rect(ancestor).unwrap();
+        let offset = tree.cumulative_scroll_offset(ancestor);
+        if let Some(local_clip) = widget.clip_bounds() {
+            let clip = local_clip.translate(allocation.x - offset.0, allocation.y - offset.1);
+            assert_eq!(face.intersection(&clip), Some(face), "the whole retained offer survives {}: {face:?} / {clip:?}", widget.debug_type_name());
+            assert!(last_row.y >= clip.y && last_row.bottom() + 3.0 <= clip.bottom(), "the last row and bottom padding survive: {last_row:?} / {clip:?}");
+            effective = Some(effective.map_or(clip, |previous| previous.intersection(&clip).unwrap()));
+            if inner_scroll.is_none()
+                && let Some(scroll_area) = widget.as_any().downcast_ref::<halcyon::widgets::scroll_area::ScrollArea>()
+            {
+                assert_eq!(scroll_area.supported_scroll_axis(), halcyon::core::scroll_link::ScrollAxis::Both);
+                inner_scroll = Some(clip);
+            } else if inner_scroll.is_some() && menu_pane.is_none() && widget.as_any().is::<layout::Grid>() {
+                menu_pane = Some(clip);
+            }
+        }
+        current = tree.parent(ancestor);
+    }
+    assert_eq!(inner_scroll.expect("the actual inner menu scrollport").height, 237.0);
+    assert_eq!(menu_pane.expect("the actual fixed-height menu pane").height, 267.0);
+    assert_eq!(face.intersection(&effective.unwrap()), Some(face));
+}
+
 #[test]
 fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() {
     let mut text = FontManagerTextEngine::new();
@@ -202,13 +235,13 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                         .filter_map(|(id, node)| {
                             let widget = node.widget().as_any();
                             (widget.is::<halcyon::widgets::choice_list::ChoiceList>() || widget.is::<halcyon::widgets::menu_list::MenuList>())
-                                .then(|| tree.get_absolute_paint_rect(id).unwrap())
+                                .then(|| (id, tree.get_absolute_paint_rect(id).unwrap()))
                         })
                         .collect();
-                    faces.sort_by(|a, b| a.x.total_cmp(&b.x));
+                    faces.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
                     assert_eq!(faces.len(), 2);
-                    assert!(faces[0].right() < faces[1].x);
-                    for (face, expected_width) in faces.iter().zip([230.0, 220.0]) {
+                    assert!(faces[0].1.right() < faces[1].1.x);
+                    for ((node, face), expected_width) in faces.iter().zip([230.0, 220.0]) {
                         assert_eq!(face.width, expected_width);
                         let trigger = tree
                             .iter_nodes()
@@ -221,6 +254,9 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                             .expect("the real trigger shares its specimen's exact edges");
                         assert_eq!(trigger.height, 26.0);
                         assert_eq!(face.y - trigger.bottom(), 3.0);
+                        if matches!((width, height), (1440.0, 960.0) | (1920.0, 1080.0)) {
+                            assert_menu_offer_contained(&tree, *node, *face);
+                        }
                     }
                     let event_body = tree
                         .iter_nodes()

@@ -29,7 +29,12 @@ impl MenuSurfaceOverlay {
         let z = geometry.z;
         let bounds = geometry.rect.translate(offset.0, offset.1);
         cx.scene.push_rect(bounds, cx.theme.menu_surface(), z + 1, None);
-        cx.scene.push_border_rect(bounds, cx.theme.menu_edge(), cx.one_px(), z + 3, None);
+        let outline = if cx.theme.desktop_menu() && (surface.is_retained() || (key.dropdown_root && level == 0)) {
+            DESKTOP_MENU_OUTLINE_WIDTH
+        } else {
+            cx.one_px()
+        };
+        cx.scene.push_border_rect(bounds, cx.theme.menu_edge(), outline, z + 3, None);
 
         cx.scene.begin_clip(bounds, None);
         for (index, (item, local_row)) in surface.items_at_level(level).iter().zip(&geometry.rows).enumerate() {

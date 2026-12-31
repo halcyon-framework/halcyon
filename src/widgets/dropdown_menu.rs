@@ -32,6 +32,10 @@ use crate::{
 
 const POPUP_MIN_WIDTH: f32 = 120.0;
 
+#[cfg(test)]
+#[path = "dropdown_menu/text_trigger_tests.rs"]
+mod text_trigger_tests;
+
 /// Retained action-menu trigger with an ordinary shared popup.
 ///
 /// The constructor label names the action surface, not a selected value. Pointer
@@ -83,6 +87,16 @@ pub struct DropdownMenu {
 }
 
 impl DropdownMenu {
+    /// Keep authored command-trigger materials and geometry on their existing path.
+    fn stock_text_trigger(&self, theme: &crate::core::theme::Theme) -> bool {
+        self.trigger_icons.is_none()
+            && theme.desktop_button()
+            && theme.desktop_input_colors()
+            && theme.ordinary_control_focus()
+            && theme.desktop_square_icon_button()
+            && theme.radii.s == crate::core::theme::RadiusSpec::default().s
+    }
+
     /// Prepares the dropdown root and cascade from the actual settled trigger/viewport.
     pub(crate) fn prepare_menu_surface(
         &self,
@@ -404,6 +418,20 @@ impl Widget for DropdownMenu {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         if self.sdf_trigger {
             self.paint_sdf_trigger(cx, rect);
+            return;
+        }
+
+        if self.stock_text_trigger(cx.theme) {
+            super::combo_box::visual::paint_command_trigger(
+                cx.theme,
+                cx,
+                rect,
+                &self.label,
+                !self.disabled,
+                !self.disabled && self.hovered,
+                self.controller.borrow().is_open(),
+                0,
+            );
             return;
         }
 
@@ -1092,9 +1120,35 @@ mod tests {
         theme.focus_ring = Theme::dark().focus_ring;
         tree.mark_subtree_dirty(root);
         frame!(&navigation_domains);
-        let stock_cues = focus_borders(&harness.local_fragment(owner).unwrap());
-        assert_eq!(stock_cues.len(), 1);
-        assert_eq!((stock_cues[0].0, stock_cues[0].2, stock_cues[0].3), (face.expand(-1.0), Color::from_hex(0x86c1dc).into(), 2.0));
+        fn stock_nodes(nodes: &[SceneNode]) -> Vec<&SceneNode> {
+            nodes
+                .iter()
+                .flat_map(|node| match node {
+                    SceneNode::Clip(clip) => stock_nodes(&clip.children),
+                    SceneNode::RetainedFragment(fragment) => stock_nodes(&fragment.children),
+                    _ => vec![node],
+                })
+                .collect()
+        }
+        let stock_edges = |nodes: &[SceneNode]| {
+            stock_nodes(nodes)
+                .into_iter()
+                .filter_map(|node| match node {
+                    SceneNode::BorderRect(edge) => Some((edge.rect, edge.fill_color, edge.border_color, edge.border_width, edge.radius, edge.z_index)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let focus = Color::from_hex(0x86c1dc).into();
+        let clear = Color::TRANSPARENT.into();
+        assert_eq!(
+            stock_edges(&harness.local_fragment(owner).unwrap()),
+            [
+                (face, clear, focus, 1.0, 2.0, crate::core::paint::LAYER_FOCUS + 1),
+                (face.expand(-1.0), clear, focus, 1.0, 1.0, crate::core::paint::LAYER_FOCUS + 2),
+            ],
+            "one actual selector edge and one inner cue band"
+        );
 
         router.route_input_event(
             &mut tree,
@@ -1114,9 +1168,46 @@ mod tests {
         );
         frame!(&navigation_domains);
         assert!(controller.borrow().is_open());
-        let pressed = ordinary(&harness.local_fragment(owner).unwrap());
-        assert_eq!(pressed.0, [(face, Color::from_hex(0x2a2c2e).into(), 2.0, LAYER_CONTENT)]);
-        assert_eq!(pressed.1[0].2, Color::from_hex(0x56595d).into());
+        let open = harness.local_fragment(owner).unwrap();
+        let nodes = stock_nodes(&open);
+        let faces: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::RoundedRect(value) if value.rect == face => Some((value.rect, value.color, value.radius, value.z_index)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(faces, [(face, Color::from_hex(0x34363a).into(), 2.0, LAYER_CONTENT + 3)]);
+        assert_eq!(
+            stock_edges(&open),
+            [
+                (face, clear, Color::from_hex(0xd5d8da).into(), 1.0, 2.0, crate::core::paint::LAYER_FOCUS + 1),
+                (face.expand(-1.0), clear, focus, 1.0, 1.0, crate::core::paint::LAYER_FOCUS + 2),
+            ]
+        );
+        let arrows: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Path(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(arrows.len(), 1);
+        assert!(arrows[0].is_stroke);
+        let (x, y) = (rect.right() - theme.geometry.combo_box.affordance_width * 0.5, rect.center().y);
+        let mut expected = crate::renderer::path::Path::new();
+        expected.move_to(x - 3.0, y + 1.5);
+        expected.line_to(x, y - 1.5);
+        expected.line_to(x + 3.0, y + 1.5);
+        let stroke = expected
+            .build_stroke_mesh(crate::renderer::path::StrokeParams {
+                width: 1.25,
+                ..Default::default()
+            })
+            .unwrap();
+        let actual = arrows[0].mesh.as_ref().unwrap();
+        assert_eq!(actual.vertices, stroke.vertices);
+        assert_eq!(actual.indices, stroke.indices);
         assert_eq!(tree.get_absolute_paint_rect(node), Some(rect));
     }
 
@@ -1288,6 +1379,15 @@ mod tests {
             })
         }
 
+        fn caption_binding(nodes: &[SceneNode]) -> Option<crate::core::text_engine::TextBinding> {
+            nodes.iter().find_map(|node| match node {
+                SceneNode::Text(text) if text.text == "Actions" => text.binding.clone(),
+                SceneNode::Clip(clip) => caption_binding(&clip.children),
+                SceneNode::RetainedFragment(fragment) => caption_binding(&fragment.children),
+                _ => None,
+            })
+        }
+
         fn caret(nodes: &[SceneNode], output: &mut Vec<RectF>) {
             for node in nodes {
                 match node {
@@ -1337,16 +1437,16 @@ mod tests {
                     let (actual_y, fitted_size) = caption(&fallback).unwrap();
                     assert!(fitted_size < theme.typography.font_size, "the actual descriptive fallback must fit this narrow trigger");
                     let mut text = FontManagerTextEngine::new();
-                    let metrics = if dark {
-                        let catalog = text.font_face_catalog().unwrap();
-                        let expected = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
-                        text.metrics_bound_text(fitted_size, &expected).unwrap()
-                    } else {
-                        text.font_metrics(fitted_size)
-                    };
+                    let catalog = text.font_face_catalog().unwrap();
+                    let expected = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+                    assert_eq!(caption_binding(&fallback), Some(expected.clone()), "actual Medium fallback binding in either palette");
+                    let metrics = text.metrics_bound_text(fitted_size, &expected).unwrap();
                     let expected_y =
                         crate::core::text_engine::compute_control_text_baseline_y(narrow.height, metrics.ascent, metrics.descent, offset) - metrics.ascent;
-                    assert!((actual_y - expected_y).abs() < 0.001, "fallback uses its displayed font's metrics");
+                    assert!(
+                        (actual_y - expected_y).abs() < 0.001,
+                        "fallback uses its displayed font's metrics: dark={dark}, sdf={sdf}, enabled={enabled}, offset={offset}, size={fitted_size}, actual={actual_y}, expected={expected_y}"
+                    );
                     let mut paths = Vec::new();
                     caret(&fallback, &mut paths);
                     assert!(paths.is_empty(), "the missing-icon fallback does not manufacture a vector icon");

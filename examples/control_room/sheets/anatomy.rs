@@ -350,7 +350,9 @@ fn variants(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
 
 fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     const SHORTCUTS: [&str; 6] = ["Enter", "Ctrl+T", "Ctrl+K", "", "Shift+I", ""];
-    let mut frame = pane(grid, rect(1100.0, 0.0, 820.0, 267.0), Surface::Pane);
+    let bounds = rect(1100.0, 0.0, 820.0, 267.0);
+    let parent = grid.reserve(bounds, Fit::FixedHeight);
+    let mut frame = GridBuilder::new(grid.tree, parent, bounds.width, bounds.height, Surface::Pane);
     ui::header(&mut frame, 0.0, 820.0, "Menus and tooltips", "");
     let mut pane = frame.scrolling(rect(0.0, 30.0, 820.0, 237.0), 820.0, Surface::Pane).with_offset(0.0, -30.0);
     pane.fixed_rows();

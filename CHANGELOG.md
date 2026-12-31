@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.318.1-beta] - 2026-12-31
+
+- Share ordinary desktop command-menu text triggers with the stock selector body, caption, divided disclosure compartment and reversible fine chevron.
+- Keep fitting dropdown popup panels and rows at the retained three-pixel origin, using only spare room on each host's established side.
+- Keep detached desktop menu shadows off their triggers and use the same menu edge and logical outline for retained and popup panels.
+
 ## [0.318.0-beta] - 2026-12-31
 
 - Add an application-projected AggregateCheckbox sharing ordinary Checkbox presentation and input, with validated group counts, select-all/clear-all requests and mount-qualified summary publication through the existing availability cutoff.

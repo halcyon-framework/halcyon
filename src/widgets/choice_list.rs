@@ -157,7 +157,8 @@ impl Widget for ChoiceList {
         cx.scene.begin_clip(rect, None);
         cx.scene.push_rect(rect, cx.theme.menu_surface(), 1, None);
         self.rows.paint(cx, rect, self.current, self.candidate());
-        cx.scene.push_border_rect(rect, cx.theme.menu_edge(), 1.0, 6, None);
+        cx.scene
+            .push_border_rect(rect, cx.theme.menu_edge(), super::menu_surface::DESKTOP_MENU_OUTLINE_WIDTH, 6, None);
         cx.scene.end_clip();
         if self.focused {
             cx.paint_control_focus(rect, 0.0, rect.height * 0.5, false, 7);

@@ -29,6 +29,22 @@ use crate::{
 mod presentation;
 mod retained_input;
 
+pub(super) const DESKTOP_MENU_EDGE_GAP: f32 = 3.0;
+pub(super) const DESKTOP_MENU_OUTLINE_WIDTH: f32 = 1.0;
+
+/// Use only spare room on the host's already chosen side.
+pub(super) fn dropdown_edge_clearance(available: f32, full_height: f32) -> f32 {
+    DESKTOP_MENU_EDGE_GAP.min((available - full_height).max(0.0))
+}
+
+/// Keep a detached root's shadow on its side of the trigger. A no-fit
+/// overlapping root retains the host's existing viewport-only shadow clip.
+pub(super) fn dropdown_shadow_clip(viewport: RectF, trigger: RectF, popup: RectF) -> RectF {
+    let top = if popup.y >= trigger.bottom() { trigger.bottom().max(viewport.y) } else { viewport.y };
+    let bottom = if popup.bottom() <= trigger.y { trigger.y.min(viewport.bottom()) } else { viewport.bottom() };
+    RectF::new(viewport.x, top, viewport.width, (bottom - top).max(0.0))
+}
+
 const SEPARATOR_HEIGHT: f32 = 7.0;
 const MENU_ROW_HEIGHT_MIN: f32 = 24.0;
 const MENU_PADDING_X_MIN: f32 = 8.0;
@@ -390,13 +406,9 @@ impl MenuSurfaceOverlay {
 
                 let below = viewport.bottom() - owner.bottom();
                 let above = owner.y - viewport.y;
-                y = if height <= below {
-                    owner.bottom()
-                } else if height <= above || above > below {
-                    owner.y - height
-                } else {
-                    owner.bottom()
-                };
+                let down = height <= below || !(height <= above || above > below);
+                let gap = dropdown_edge_clearance(if down { below } else { above }, height);
+                y = if down { owner.bottom() + gap } else { owner.y - height - gap };
             }
 
             // Preserve natural content size; the window clip truthfully handles no-fit geometry.
@@ -495,6 +507,10 @@ impl MenuSurfaceOverlay {
             let z = geometry.z;
             let shadows = &cx.theme.shadows;
             if shadows.popup_alpha > 0.0 {
+                let clip_trigger = level == 0 && p.key.dropdown_root && cx.theme.desktop_menu();
+                if clip_trigger {
+                    cx.scene.begin_clip(dropdown_shadow_clip(p.key.viewport, p.key.owner, geometry.rect), None);
+                }
                 cx.scene.push_shadow(
                     geometry.rect,
                     0.0,
@@ -506,6 +522,9 @@ impl MenuSurfaceOverlay {
                     z,
                     None,
                 );
+                if clip_trigger {
+                    cx.scene.end_clip();
+                }
             }
 
             self.paint_level(cx, surface, &p.key, level, geometry, (0.0, 0.0));
@@ -902,6 +921,27 @@ mod directional_tests {
     use std::rc::Rc;
 
     #[test]
+    fn menu_surface_dropdown_shadow_clip_preserves_side_offset_and_overlap() {
+        let viewport = RectF::new(-17.5, 31.25, 201.0, 300.0);
+        let trigger = RectF::new(24.75, 121.5, 64.0, 26.0);
+        for gap in [0.0, 0.75, 3.0] {
+            let below = RectF::new(17.25, trigger.bottom() + gap, 120.0, 67.0);
+            let above = RectF::new(17.25, trigger.y - gap - 67.0, 120.0, 67.0);
+            let down_clip = RectF::new(viewport.x, trigger.bottom(), viewport.width, viewport.bottom() - trigger.bottom());
+            let up_clip = RectF::new(viewport.x, viewport.y, viewport.width, trigger.y - viewport.y);
+            for (popup, expected) in [(below, down_clip), (above, up_clip)] {
+                assert_eq!(dropdown_shadow_clip(viewport, trigger, popup), expected);
+                assert_eq!(
+                    dropdown_shadow_clip(viewport.translate(23.25, 7.5), trigger.translate(23.25, 7.5), popup.translate(23.25, 7.5)),
+                    expected.translate(23.25, 7.5)
+                );
+            }
+        }
+        // A no-fit root may overlap its trigger; keep that existing policy.
+        assert_eq!(dropdown_shadow_clip(viewport, trigger, RectF::new(12.5, 100.0, 120.0, 100.0)), viewport);
+    }
+
+    #[test]
     fn menu_surface_level_icon_column_measures_unchecked_labels_and_prospective_children() {
         let mut text = FontManagerTextEngine::new_with_system_ui();
         let theme = Theme::light();
@@ -991,9 +1031,9 @@ mod directional_tests {
                     assert_eq!(root.rect.x, owner.x);
                 }
                 if above {
-                    assert_eq!(root.rect.bottom(), owner.y);
+                    assert_eq!(root.rect.bottom(), owner.y - 3.0_f32.min((owner.y - viewport.y - root.rect.height).max(0.0)));
                 } else {
-                    assert_eq!(root.rect.y, owner.bottom());
+                    assert_eq!(root.rect.y, owner.bottom() + 3.0_f32.min((viewport.bottom() - owner.bottom() - root.rect.height).max(0.0)));
                 }
                 (root.rect, expected)
             };
@@ -1067,6 +1107,68 @@ mod directional_tests {
             let opened = &projection.as_ref().unwrap().levels[1];
             assert_eq!(opened.rect, child.rect);
             assert_eq!(opened.rows[0].y, invoking.y);
+        }
+    }
+
+    #[test]
+    fn menu_surface_dropdown_clearance_uses_spare_room_before_rows_and_stale_press() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let output = Rc::new(Cell::new(None));
+            let mut surface = MenuSurface::new(output.clone());
+            let overlay = MenuSurfaceOverlay::new();
+            surface.show(vec![branch()]);
+            let (_, height, _, _) = MenuSurfaceOverlay::measure_items(&mut text, &theme, surface.items(), 120.0, |_| ActionMark::None);
+            for above in [false, true] {
+                for spare in [0.0, 0.75, 2.5, 3.0, 19.25] {
+                    let viewport = RectF::new(73.25, 115.5, 350.0, height + spare + 26.0);
+                    let owner = RectF::new(91.5, if above { viewport.bottom() - 26.0 } else { viewport.y }, 150.25, 26.0);
+                    assert!(overlay.prepare_dropdown(&mut text, &theme, &surface, 120.0, owner, viewport));
+                    let panel = overlay.projection.borrow().as_ref().unwrap().levels[0].rect;
+                    let expected = spare.min(3.0);
+                    assert_eq!(panel.height, height);
+                    assert_eq!(if above { owner.y - panel.bottom() } else { panel.y - owner.bottom() }, expected);
+                    assert_eq!(panel.x, owner.x);
+                    assert!(!overlay.prepare_dropdown(&mut text, &theme, &surface, 120.0, owner, viewport));
+                    if expected > 0.0 {
+                        let point = Point::new(owner.center().x, if above { owner.y - expected * 0.5 } else { owner.bottom() + expected * 0.5 });
+                        assert_eq!(overlay.hit(&surface, point), None, "clearance is no item");
+                    }
+                }
+            }
+            let viewport = RectF::new(73.25, 115.5, 350.0, height - 1.0);
+            let owner = RectF::new(91.5, viewport.y, 150.25, 26.0);
+            overlay.prepare_dropdown(&mut text, &theme, &surface, 120.0, owner, viewport);
+            let panel = overlay.projection.borrow().as_ref().unwrap().levels[0].rect;
+            assert_eq!(panel.y, viewport.y);
+            assert_eq!(panel.height, height, "no-fit preserves full natural content");
+            assert_eq!(dropdown_edge_clearance(height - 1.0, height), 0.0);
+            assert_eq!(output.get(), None);
+
+            let leaf = || MenuItem::ActionRow {
+                id:       803,
+                label:    "Dispatch note".into(),
+                icon:     None,
+                shortcut: Some("Enter".into()),
+                disabled: false,
+                submenu:  None,
+            };
+            surface.show(vec![leaf()]);
+            let viewport = RectF::new(73.25, 115.5, 350.0, 250.0);
+            let owner = RectF::new(91.5, 126.0, 150.25, 26.0);
+            overlay.prepare_dropdown(&mut text, &theme, &surface, 120.0, owner, viewport);
+            let point = overlay.projection.borrow().as_ref().unwrap().levels[0].rows[0].center();
+            overlay.down(&mut surface, point, true, PointerId::MOUSE);
+            assert!(overlay.active_press.get().is_some());
+            let moved = owner.translate(0.0, 0.75);
+            overlay.prepare_dropdown(&mut text, &theme, &surface, 120.0, moved, viewport);
+            assert!(overlay.active_press.get().is_none());
+            let next = overlay.projection.borrow().as_ref().unwrap().levels[0].rows[0].center();
+            overlay.up(&mut surface, next, true, PointerId::MOUSE);
+            assert_eq!(output.get(), None);
+            overlay.down(&mut surface, next, true, PointerId::MOUSE);
+            overlay.up(&mut surface, next, true, PointerId::MOUSE);
+            assert_eq!(output.get(), Some(803));
         }
     }
 }

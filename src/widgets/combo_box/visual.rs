@@ -2,6 +2,53 @@
 
 use super::*;
 
+/// Adapt an admitted command trigger's facts to the common selector painter.
+/// ComboBox constructs its visual directly from its measured editor state.
+pub(in crate::widgets) fn paint_command_trigger(
+    theme: &Theme,
+    cx: &mut PaintContext,
+    rect: RectF,
+    label: &str,
+    enabled: bool,
+    hovered: bool,
+    open: bool,
+    layer: ZIndex,
+) {
+    let facts = cx.appearance_facts();
+    let visual = SelectorVisual {
+        affordance_width: theme.geometry.combo_box.affordance_width,
+        integrated: false,
+        selected: None,
+        frosted: false,
+        enabled,
+        text_input_enabled: false,
+        cell_hovered: hovered,
+        row_hovered: false,
+        pointer_captured: facts.is_some_and(|facts| facts.pointer_captured()),
+        captured: cx.has_capture(),
+        focus_cue: cx.has_focus_cue(),
+        focused: cx.is_focused(),
+        unadorned_focus: facts.is_some_and(|facts| facts.focused() && !facts.keyboard_captured() && !facts.pointer_captured()),
+        input_background: if open && !label.is_empty() { InputBgState::Browsing } else { InputBgState::Default },
+        popup_open: open,
+        popup_reveal: false,
+        joined: None,
+        desktop_menu_layout: true,
+        hover_surface_on_closed_focus: false,
+        leading_width: 0.0,
+        control_text_padding: theme.geometry.text_field.padding_x,
+        leading_icon: None,
+        leading_icon_size: None,
+        leading_inset_y: 0.0,
+        leading_icon_y_offset: 0.0,
+        text: label,
+        marks: None,
+        ghost_completion: None,
+        chevron_half_extents: None,
+    };
+    visual.paint(theme, cx, rect, layer);
+}
+
 /// A closed selector offer using ordinary stable OptionIds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectorPreview {
@@ -528,6 +575,9 @@ impl SelectorVisual<'_> {
         }
 
         // 3. Subtle separator between text area and affordance
+        if self.desktop_menu_layout {
+            cx.scene.begin_clip(rect, None);
+        }
         // SPEC-HAL-093 v3: 1-physical-pixel thickness, snapped to physical pixel grid.
         //
         // Details remain above the face and its compartment across pipelines.
@@ -601,6 +651,10 @@ impl SelectorVisual<'_> {
         arrow.line_to(center_x, center_y + tip);
         arrow.line_to(center_x + extents.width, center_y - tip);
         cx.scene.push_stroked_path(arrow, stroke, chrome.content_color, affordance_layer, None);
+
+        if self.desktop_menu_layout {
+            cx.scene.end_clip();
+        }
 
         // The selected perimeter or caret above is the complete owner cue.
     }
