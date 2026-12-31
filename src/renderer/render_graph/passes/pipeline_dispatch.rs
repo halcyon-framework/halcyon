@@ -338,10 +338,12 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
                     let range_start = *path_index;
                     let mut range_end = path_index + 1;
                     command_index += 1;
+
                     while let Some(SurfaceDrawCommand::Path { path_index, .. }) = draw_data.draw_commands.get(command_index).filter(|_| command_index < end) {
                         if *path_index != range_end {
                             break;
                         }
+
                         range_end += 1;
                         command_index += 1;
                     }
@@ -368,12 +370,14 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
                     let range_start = *quad_start;
                     let mut range_end = quad_start + quad_count;
                     command_index += 1;
+
                     while let Some(SurfaceDrawCommand::Text { quad_start, quad_count, .. }) =
                         draw_data.draw_commands.get(command_index).filter(|_| command_index < end)
                     {
                         if *quad_start != range_end {
                             break;
                         }
+
                         range_end += quad_count;
                         command_index += 1;
                     }
@@ -394,15 +398,18 @@ fn encode_text_range<'a>(
     buffers: PipelineBuffers<'a>,
     quad_range: Range<u32>,
 ) {
+    // An empty scheduled interval needs no text resources or draw commands.
     if quad_range.is_empty() {
         return;
     }
 
+    // Validate the scheduled quad slice before binding text resources.
     let Some(quads) = draw_data.text_quads.get(quad_range.start as usize..quad_range.end as usize) else {
         debug_assert!(false, "SPEC-HAL-359: scheduled text range is out of bounds");
         return;
     };
 
+    // Encoding requires the prepared vertex and index buffers together.
     let (Some(vertex_buffer), Some(index_buffer)) = (buffers.text_vertex_buffer, buffers.text_index_buffer) else {
         return;
     };
@@ -415,6 +422,7 @@ fn encode_text_range<'a>(
     pass.set_bind_group(1, render_resources.text_bind_group, &[]);
 
     let text_index_start = (draw_data.text_quad_offset + quad_range.start) * 6;
+
     // Outer None means no group has started. An inner None uses the full target.
     let mut current_clip: Option<Option<RectF>> = None;
     let mut batch_start = text_index_start;
@@ -422,6 +430,7 @@ fn encode_text_range<'a>(
 
     for (quad_index, quad) in quads.iter().enumerate() {
         let quad_clip = quad.clip_rect;
+
         if current_clip.is_none() || current_clip != Some(quad_clip) {
             // Flush the current group under its own scissor before replacing it.
             if current_clip.is_some() {

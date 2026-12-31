@@ -183,6 +183,7 @@ impl RenderGraphBuilder {
     pub fn build<P: crate::compositor::Contract>(self, _draw_plan: &super::super::draw_plan::DrawPlan<P>) -> Result<RenderGraphTopology, GraphError> {
         // Check the stored passes for duplicate names.
         let mut seen_names = HashSet::new();
+
         for pass in &self.passes {
             if !seen_names.insert(pass.name) {
                 return Err(GraphError::DuplicatePassName { name: pass.name });
@@ -192,6 +193,7 @@ impl RenderGraphBuilder {
         // Bound each resource index by the number of declarations of its kind.
         let attachment_count = self.next_attachment_id;
         let buffer_count = self.next_buffer_id;
+
         for pass in &self.passes {
             for res in pass.reads.iter().chain(pass.writes.iter()) {
                 match res {
@@ -214,6 +216,7 @@ impl RenderGraphBuilder {
 
         // Check explicit dependencies against the registered pass count.
         let pass_count = self.passes.len() as u32;
+
         for pass in &self.passes {
             for dep in &pass.explicit_deps {
                 if dep.0 >= pass_count {
@@ -243,14 +246,15 @@ impl RenderGraphBuilder {
         let mut adjacency: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut in_degree: HashMap<u32, usize> = HashMap::new();
 
-        // Initialize
+        // Register every pass before deriving dependency edges.
         for pass in &self.passes {
             adjacency.entry(pass.id.0).or_default();
             in_degree.entry(pass.id.0).or_insert(0);
         }
 
-        // Build resource -> writer map
+        // Retain each resource's last registered writer for the existing dependency rule.
         let mut resource_writers: HashMap<ResourceRef, u32> = HashMap::new();
+
         for pass in &self.passes {
             for res in &pass.writes {
                 resource_writers.insert(*res, pass.id.0);
@@ -277,9 +281,10 @@ impl RenderGraphBuilder {
             }
         }
 
-        // Kahn's algorithm for topological sort
+        // Seed Kahn's algorithm with the passes that have no remaining predecessors.
         let mut queue: Vec<u32> = in_degree.iter().filter(|(_, deg)| **deg == 0).map(|(id, _)| *id).collect();
-        // Sort for determinism
+
+        // Sorted pop order chooses the greatest ready pass ID deterministically.
         queue.sort();
 
         let mut result = Vec::new();
@@ -301,15 +306,16 @@ impl RenderGraphBuilder {
             }
         }
 
-        // Check for cycle
+        // Refuse incomplete ordering instead of publishing a partial topology.
         if result.len() != self.passes.len() {
-            // Find cycle path for error message
+            // Report every still-blocked pass, including downstream passes.
             let in_cycle: Vec<&'static str> = self
                 .passes
                 .iter()
                 .filter(|p| remaining.get(&p.id.0).copied().unwrap_or(0) > 0)
                 .map(|p| p.name)
                 .collect();
+
             return Err(GraphError::CycleDetected { path: in_cycle });
         }
 
