@@ -42,10 +42,20 @@ pub mod wgpu_renderer;
 mod cadence_audit {
     use std::cell::Cell;
 
+    /// Counts of renderer activity recorded on the calling thread.
+    ///
+    /// Available with the `render-audit` feature. Each thread starts at zero;
+    /// snapshot reads leave its accumulated counters unchanged. These CPU-side
+    /// counts establish neither GPU completion nor display timing.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     pub struct RenderCadenceSnapshot {
-        pub surface_submissions:     u64,
-        pub surface_presentations:   u64,
+        /// Recorded surface command-submission events.
+        pub surface_submissions: u64,
+
+        /// Recorded surface presentation calls, without proof of display scanout.
+        pub surface_presentations: u64,
+
+        /// Recorded renderer frame-advance events.
         pub renderer_frame_advances: u64,
     }
 
@@ -67,6 +77,10 @@ mod cadence_audit {
         });
     }
 
+    /// Copies the render-cadence counters for the calling thread.
+    ///
+    /// Reading leaves the counters unchanged. A call on another thread observes
+    /// that thread's own counters.
     pub fn snapshot() -> RenderCadenceSnapshot {
         SNAPSHOT.get()
     }
