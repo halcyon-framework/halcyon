@@ -7,18 +7,24 @@ use super::{
     context::ModelStateLease3D,
 };
 
+/// Explicit structural revision value within its producer-owned lineage.
+///
+/// Constructing a number does not establish immutable identity or publish a successor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StructuralRevision(u64);
 
 impl StructuralRevision {
+    /// Stores the supplied revision number without comparing lineage or advancing publication.
     pub const fn new(value: u64) -> Self {
         Self(value)
     }
 
+    /// Returns the retained revision number.
     pub const fn value(self) -> u64 {
         self.0
     }
 
+    /// Returns the next revision, refusing exhaustion instead of wrapping.
     pub fn checked_next(self) -> Result<Self, RenderSnapshot3DError> {
         self.0
             .checked_add(1)
@@ -33,18 +39,24 @@ impl fmt::Display for StructuralRevision {
     }
 }
 
+/// Explicit model-state revision value within its producer-owned lineage.
+///
+/// Constructing a number does not establish immutable identity or publish a successor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModelRevision(u64);
 
 impl ModelRevision {
+    /// Stores the supplied revision number without comparing lineage or advancing publication.
     pub const fn new(value: u64) -> Self {
         Self(value)
     }
 
+    /// Returns the retained revision number.
     pub const fn value(self) -> u64 {
         self.0
     }
 
+    /// Returns the next revision, refusing exhaustion instead of wrapping.
     pub fn checked_next(self) -> Result<Self, ModelStateError> {
         self.0.checked_add(1).map(Self).ok_or(ModelStateError::RevisionExhausted { revision: self })
     }
@@ -56,19 +68,28 @@ impl fmt::Display for ModelRevision {
     }
 }
 
+/// Back-face culling policy for one flat draw packet; defaults to single-sided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum RasterMode {
+    /// Cull back faces under the substrate's fixed counter-clockwise front-face convention.
     #[default]
     SingleSided,
+
+    /// Draw both triangle sides without back-face culling.
     DoubleSided,
 }
 
 impl RasterMode {
+    /// Returns whether this packet uses back-face culling.
     pub const fn culls_back_faces(self) -> bool {
         matches!(self, Self::SingleSided)
     }
 }
 
+/// Immutable geometry/appearance handles, raster class, and producer-authored stable ordinal.
+///
+/// A packet has no model placement or semantic object identity. Constructing it
+/// does not validate context, resource generations, or required geometry semantics.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrawPacketDescriptor {
     geometry:       GeometryHandle,
@@ -260,6 +281,7 @@ impl Context3D {
 }
 
 impl DrawPacketDescriptor {
+    /// Retains the packet values for later checked snapshot admission.
     pub fn new(geometry: GeometryHandle, appearance: AppearanceHandle, raster_mode: RasterMode, stable_ordinal: u64) -> Self {
         Self {
             geometry,
@@ -269,23 +291,31 @@ impl DrawPacketDescriptor {
         }
     }
 
+    /// Borrows the geometry handle.
     pub const fn geometry(&self) -> &GeometryHandle {
         &self.geometry
     }
 
+    /// Borrows the appearance handle.
     pub const fn appearance(&self) -> &AppearanceHandle {
         &self.appearance
     }
 
+    /// Returns the packet's culling policy.
     pub const fn raster_mode(&self) -> RasterMode {
         self.raster_mode
     }
 
+    /// Returns the producer-authored ordering ordinal; it is not semantic object identity.
     pub const fn stable_ordinal(&self) -> u64 {
         self.stable_ordinal
     }
 }
 
+/// Immutable candidate flat packet list and structural revision, before context admission.
+///
+/// Its ordered packets carry no placement state. Resource leases and semantic
+/// requirements are checked when the context admits this descriptor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderSnapshotDescriptor {
     structural_revision: StructuralRevision,
@@ -293,10 +323,12 @@ pub struct RenderSnapshotDescriptor {
 }
 
 impl RenderSnapshotDescriptor {
+    /// Moves the complete packet vector into shared immutable descriptor storage.
     pub fn new(structural_revision: StructuralRevision, draw_packets: Vec<DrawPacketDescriptor>) -> Self {
         Self::from_shared(structural_revision, draw_packets.into())
     }
 
+    /// Retains existing shared packet storage without admitting resources or a successor revision.
     pub fn from_shared(structural_revision: StructuralRevision, draw_packets: Arc<[DrawPacketDescriptor]>) -> Self {
         Self {
             structural_revision,
@@ -304,34 +336,69 @@ impl RenderSnapshotDescriptor {
         }
     }
 
+    /// Returns the proposed structural revision.
     pub const fn structural_revision(&self) -> StructuralRevision {
         self.structural_revision
     }
 
+    /// Borrows the complete packet array in descriptor order.
     pub fn draw_packets(&self) -> &[DrawPacketDescriptor] {
         &self.draw_packets
     }
 }
 
+/// Rejection from structural snapshot admission, resource capture, or successor validation.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum RenderSnapshot3DError {
+    /// The context rejected the snapshot or its admission budget.
     #[error(transparent)]
     Context(#[from] Context3DError),
+
+    /// A packet's geometry, appearance, or required-semantic validation failed.
     #[error("draw packet {packet_index} resource validation failed: {source}")]
-    PacketResource { packet_index: u32, source: Context3DError },
+    PacketResource {
+        /// Zero-based packet whose resource capture failed.
+        packet_index: u32,
+
+        /// Exact context or resource rejection for that packet.
+        source: Context3DError,
+    },
+
+    /// The structural revision has no representable non-wrapping successor.
     #[error("structural revision {revision} exhausted its non-wrapping space")]
-    StructuralRevisionExhausted { revision: StructuralRevision },
+    StructuralRevisionExhausted {
+        /// Exhausted structural revision.
+        revision: StructuralRevision,
+    },
+
+    /// The requested structural revision is lower than the current revision.
     #[error("structural revision {requested} is stale; current revision is {current}")]
     StaleStructuralRevision {
-        current:   StructuralRevision,
+        /// Structural revision of the current immutable snapshot.
+        current: StructuralRevision,
+
+        /// Lower revision offered as its successor.
         requested: StructuralRevision,
     },
+
+    /// An equal structural revision names another immutable snapshot allocation.
     #[error("structural revision {revision} is already bound to another immutable snapshot identity")]
-    ReusedStructuralRevision { revision: StructuralRevision },
+    ReusedStructuralRevision {
+        /// Revision already associated with the current immutable identity.
+        revision: StructuralRevision,
+    },
+
+    /// CPU storage for the bounded packet-resource leases could not be reserved.
     #[error("unable to reserve CPU lease storage for {packet_count} bounded draw packets")]
-    SnapshotStorageUnavailable { packet_count: u64 },
+    SnapshotStorageUnavailable {
+        /// Number of packets whose lease storage was requested.
+        packet_count: u64,
+    },
 }
 
+/// Immutable candidate complete placement array and its model revision.
+///
+/// The context binds it to an exact admitted snapshot and checks the full packet count.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelStateDescriptor {
     revision:   ModelRevision,
@@ -339,48 +406,90 @@ pub struct ModelStateDescriptor {
 }
 
 impl ModelStateDescriptor {
+    /// Moves the complete placement vector into shared immutable descriptor storage.
     pub fn new(revision: ModelRevision, placements: Vec<ModelPlacement3>) -> Self {
         Self::from_shared(revision, placements.into())
     }
 
+    /// Retains shared placement storage without binding it to a snapshot or admitting a successor.
     pub fn from_shared(revision: ModelRevision, placements: Arc<[ModelPlacement3]>) -> Self {
         Self { revision, placements }
     }
 
+    /// Returns the proposed model revision.
     pub const fn revision(&self) -> ModelRevision {
         self.revision
     }
 
+    /// Borrows placements in the packet order required by their eventual snapshot.
     pub fn placements(&self) -> &[ModelPlacement3] {
         &self.placements
     }
 }
 
+/// Rejection from complete model-state admission, structural association, or successor validation.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ModelStateError {
+    /// The context rejected model-state admission or its retained-state budget.
     #[error(transparent)]
     Context(#[from] Context3DError),
+
+    /// The model revision has no representable non-wrapping successor.
     #[error("model revision {revision} exhausted its non-wrapping space")]
-    RevisionExhausted { revision: ModelRevision },
+    RevisionExhausted {
+        /// Exhausted model revision.
+        revision: ModelRevision,
+    },
+
+    /// The requested model revision is lower than the current revision.
     #[error("model revision {requested} is stale; current revision is {current}")]
-    StaleRevision { current: ModelRevision, requested: ModelRevision },
+    StaleRevision {
+        /// Revision of the current immutable model state.
+        current: ModelRevision,
+
+        /// Lower revision offered as its successor.
+        requested: ModelRevision,
+    },
+
+    /// An equal model revision names another immutable state allocation.
     #[error("model revision {revision} is already bound to another immutable state identity")]
-    ReusedRevision { revision: ModelRevision },
+    ReusedRevision {
+        /// Revision already associated with the current immutable identity.
+        revision: ModelRevision,
+    },
+
+    /// The complete placement count differs from the snapshot's packet count.
     #[error("model state placement count {actual} does not match structural packet count {expected}")]
-    PlacementCountMismatch { expected: u64, actual: u64 },
+    PlacementCountMismatch {
+        /// Required number of placements for the snapshot.
+        expected: u64,
+
+        /// Number of supplied placements.
+        actual: u64,
+    },
+
+    /// The operation requires the model state's exact associated snapshot identity.
     #[error("model state belongs to another immutable render snapshot identity")]
     StructuralIdentityMismatch,
 }
 
+/// Result of the corresponding immutable successor's context/revision/identity validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelStateChange {
+    /// The equal revision retains the same immutable allocation identity.
     Unchanged,
+
+    /// A higher revision is eligible as a successor in the checked context family.
     Advanced,
 }
 
+/// Result of the corresponding immutable successor's context/revision/identity validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderSnapshotChange {
+    /// The equal revision retains the same immutable allocation identity.
     Unchanged,
+
+    /// A higher revision is eligible as a successor in the checked context family.
     Advanced,
 }
 
@@ -413,28 +522,40 @@ struct CommittedRenderSnapshot {
     packets:    Arc<[CommittedDrawPacket]>,
 }
 
+/// CPU-admitted immutable flat snapshot retaining its captured resource generations.
+///
+/// Clones share its exact immutable identity. Admission is not evidence that a
+/// viewport front has been rendered or published.
 #[derive(Clone)]
 pub struct RenderSnapshot {
     committed: Arc<CommittedRenderSnapshot>,
 }
 
 impl RenderSnapshot {
+    /// Borrows the admitted immutable packet descriptor.
     pub fn descriptor(&self) -> &RenderSnapshotDescriptor {
         &self.committed.descriptor
     }
 
+    /// Returns the admitted structural revision.
     pub fn structural_revision(&self) -> StructuralRevision {
         self.committed.descriptor.structural_revision()
     }
 
+    /// Borrows the complete admitted packet array in descriptor order.
     pub fn draw_packets(&self) -> &[DrawPacketDescriptor] {
         self.committed.descriptor.draw_packets()
     }
 
+    /// Tests shared immutable allocation identity, independently of numeric revision or equal contents.
     pub fn same_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.committed, &other.committed)
     }
 
+    /// Checks the context family and structural revision/allocation identity of a proposed successor.
+    ///
+    /// Equal revision requires the same identity; lower revision is stale. A higher
+    /// revision returns `Advanced`. This validates eligibility without publishing either value.
     pub fn validate_successor(&self, requested: &Self) -> Result<RenderSnapshotChange, RenderSnapshot3DError> {
         if !self.committed.context.same_resource_family(&requested.committed.context) {
             return Err(Context3DError::ContextMismatch.into());
@@ -469,36 +590,51 @@ struct CommittedModelState {
     _retention: ModelStateLease3D,
 }
 
+/// CPU-admitted complete placement array bound to one exact admitted render snapshot.
+///
+/// Clones share immutable state identity and retained-state ownership. Admission
+/// does not render a frame or advance viewport publication.
 #[derive(Clone)]
 pub struct ModelState {
     committed: Arc<CommittedModelState>,
 }
 
 impl ModelState {
+    /// Borrows the admitted complete model descriptor.
     pub fn descriptor(&self) -> &ModelStateDescriptor {
         &self.committed.descriptor
     }
 
+    /// Returns the admitted model revision.
     pub fn revision(&self) -> ModelRevision {
         self.committed.descriptor.revision()
     }
 
+    /// Borrows the complete placements in their associated snapshot's packet order.
     pub fn placements(&self) -> &[ModelPlacement3] {
         self.committed.descriptor.placements()
     }
 
+    /// Borrows the exact admitted snapshot associated with these placements.
     pub fn snapshot(&self) -> &RenderSnapshot {
         &self.committed.snapshot
     }
 
+    /// Checks exact snapshot allocation identity, independently of numeric structural revision.
     pub fn matches_snapshot(&self, snapshot: &RenderSnapshot) -> bool {
         self.committed.snapshot.same_identity(snapshot)
     }
 
+    /// Tests shared immutable model-state allocation identity.
     pub fn same_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.committed, &other.committed)
     }
 
+    /// Checks the context family and model revision/allocation identity of a proposed successor.
+    ///
+    /// Equal revision requires the same state identity; lower revision is stale. A higher
+    /// revision returns `Advanced`. This does not publish state or replace the separate
+    /// snapshot-association check available through `matches_snapshot`.
     pub fn validate_successor(&self, requested: &Self) -> Result<ModelStateChange, ModelStateError> {
         if !self.committed.snapshot.context().same_resource_family(requested.committed.snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
@@ -539,11 +675,18 @@ impl fmt::Debug for RenderSnapshot {
 }
 
 impl Context3D {
+    /// Checks packet budget and captures geometry/appearance leases for a complete descriptor.
+    ///
+    /// Every packet must belong to this context with live matching generations and
+    /// supply its appearance's required source semantics. Admission returns immutable
+    /// CPU resource ownership; it performs no rendering or front publication.
     pub fn admit_render_snapshot(&self, descriptor: RenderSnapshotDescriptor) -> Result<RenderSnapshot, RenderSnapshot3DError> {
+        // Enforce the packet budget before reserving resource-lease storage.
         let packet_count = u64::try_from(descriptor.draw_packets().len()).map_err(|_| Context3DError::ArithmeticOverflow {
             operation: "representing a render snapshot draw packet count",
         })?;
         let maximum = u64::from(self.limits().policy.max_draw_packets_per_snapshot);
+
         if packet_count > maximum {
             return Err(Context3DError::PolicyBudgetExceeded {
                 budget: PolicyBudget3D::DrawPacketsPerSnapshot,
@@ -558,6 +701,7 @@ impl Context3D {
             .try_reserve_exact(descriptor.draw_packets().len())
             .map_err(|_| RenderSnapshot3DError::SnapshotStorageUnavailable { packet_count })?;
 
+        // Capture every resource generation and check its required source semantics.
         for (index, packet) in descriptor.draw_packets().iter().enumerate() {
             let packet_index = u32::try_from(index).map_err(|_| Context3DError::ArithmeticOverflow {
                 operation: "representing a render snapshot draw packet index",
@@ -571,6 +715,7 @@ impl Context3D {
 
             let required = appearance.descriptor().required_semantics();
             let available = geometry.descriptor().semantics();
+
             if !available.contains(required) {
                 return Err(RenderSnapshot3DError::PacketResource {
                     packet_index,
@@ -590,19 +735,27 @@ impl Context3D {
         })
     }
 
+    /// Binds complete placements to this exact admitted snapshot and context family.
+    ///
+    /// Checks packet-count equality and reserves the existing retained-state budget.
+    /// Revision succession and viewport request/publication remain separate operations.
     pub fn admit_model_state(&self, snapshot: &RenderSnapshot, descriptor: ModelStateDescriptor) -> Result<ModelState, ModelStateError> {
+        // Complete placements belong to this context family and one exact snapshot.
         if !self.same_resource_family(snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
         }
+
         let expected = u64::try_from(snapshot.draw_packets().len()).map_err(|_| Context3DError::ArithmeticOverflow {
             operation: "representing a render snapshot draw packet count",
         })?;
         let actual = u64::try_from(descriptor.placements().len()).map_err(|_| Context3DError::ArithmeticOverflow {
             operation: "representing a model state placement count",
         })?;
+
         if actual != expected {
             return Err(ModelStateError::PlacementCountMismatch { expected, actual });
         }
+
         let retention = self.reserve_model_state()?;
 
         Ok(ModelState {
