@@ -287,20 +287,26 @@ fn glyph_eviction_sort_key(key: GlyphKey, last_used: u64) -> (u64, u64, u32, u32
 // SkylinePacker - Simple bin packing for atlas allocation
 // ============================================================================
 
-/// A simple skyline-based bin packer for atlas allocation.
+/// CPU skyline allocator returning rectangle origins within an atlas.
 ///
-/// Uses a bottom-left skyline algorithm which is simpler than guillotine
-/// but still efficient for typical glyph sizes.
+/// The skyline records occupied heights. Bitmap storage and uploads remain
+/// outside this type.
 pub struct SkylinePacker {
     /// Width of the atlas in pixels
-    width:   u32,
+    width: u32,
+
     /// Height of the atlas in pixels
-    height:  u32,
+    height: u32,
+
     /// Skyline segments: (x, y, width) - y is the height at position x
     skyline: Vec<(u32, u32, u32)>,
 }
 
 impl SkylinePacker {
+    /// Creates a skyline with the supplied pixel dimensions.
+    ///
+    /// Starts with one full-width segment at height zero. The dimensions are
+    /// stored without validation.
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             width,
@@ -310,7 +316,9 @@ impl SkylinePacker {
         }
     }
 
-    /// Reset the packer for a new atlas size
+    /// Replaces the dimensions and discards all previous placements.
+    ///
+    /// Restores one full-width skyline segment at height zero.
     pub fn reset(&mut self, width: u32, height: u32) {
         self.width = width;
         self.height = height;
@@ -318,8 +326,17 @@ impl SkylinePacker {
         self.skyline.push((0, 0, width));
     }
 
-    /// Attempt to allocate a rectangle of the given size.
-    /// Returns (x, y) position if successful, None if no space.
+    /// Allocates a rectangle, returning its pixel origin or `None` when no candidate fits.
+    ///
+    /// A zero width or height returns `Some((0, 0))` without changing the skyline.
+    /// Nonempty requests add one pixel to each dimension for spacing. Candidates
+    /// follow skyline order; the first fit at the lowest height wins.
+    /// `None` leaves all placements unchanged.
+    ///
+    /// # Panics
+    ///
+    /// Panics on overflowing placement arithmetic when integer overflow checks
+    /// are enabled.
     pub fn alloc(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
         if w == 0 || h == 0 {
             return Some((0, 0));
@@ -391,16 +408,17 @@ impl SkylinePacker {
                 // Segment doesn't overlap - keep it
                 new_skyline.push((seg_x, seg_y, seg_w));
             } else {
-                // Segment overlaps with rect
+                // Preserve the uncovered left fragment independently.
                 if seg_x < x {
-                    // Left part of segment remains
                     new_skyline.push((seg_x, seg_y, x - seg_x));
                 }
+
+                // Preserve the uncovered right fragment independently.
                 if seg_right > rect_right {
-                    // Right part of segment remains
                     new_skyline.push((rect_right, seg_y, seg_right - rect_right));
                 }
             }
+
             i += 1;
         }
 
@@ -412,6 +430,7 @@ impl SkylinePacker {
 
         // Merge adjacent segments with same height
         self.skyline.clear();
+
         for (seg_x, seg_y, seg_w) in new_skyline {
             if let Some(last) = self.skyline.last_mut() {
                 if last.0 + last.2 == seg_x && last.1 == seg_y {
@@ -419,6 +438,7 @@ impl SkylinePacker {
                     continue;
                 }
             }
+
             self.skyline.push((seg_x, seg_y, seg_w));
         }
     }
