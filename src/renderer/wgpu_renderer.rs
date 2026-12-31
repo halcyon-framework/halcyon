@@ -4986,6 +4986,7 @@ impl WgpuRenderer {
                         .and_then(|items| items.iter().find(|entry| self.protected_sdf_texture_ids.contains(&entry.admission.texture_id)))
                         .map(|entry| (entry.admission.texture_id, "queued RGBA8 registration"))
                 });
+
             if let Some((texture_id, operation)) = conflict {
                 // Release guards before panic: retain entries and avoid poisoning
                 // shared queues while an existing sampled front remains alive.
@@ -5013,6 +5014,7 @@ impl WgpuRenderer {
                         .then_some(*id)
                 })
             });
+
             if let Some(id) = invalid {
                 drop(hdr);
                 drop(rgba8_pending);
@@ -5027,12 +5029,16 @@ impl WgpuRenderer {
                 .as_mut()
                 .map(|pending| pending.items.take().unwrap_or_default())
                 .unwrap_or_default();
+
+            // Publish the empty-queue observation after taking its decoded entries.
             if let Some(queue) = rgba8_queue {
                 queue.has_items.store(false, std::sync::atomic::Ordering::Release);
             }
+
             (removals, entries, rgba8_entries)
         };
 
+        // Apply the validated batch in removal-before-registration order.
         for removal in removals {
             let PendingImageUnregistration { texture_id, retained_textures } = removal;
             self.unregister_image(texture_id);
@@ -5059,6 +5065,7 @@ impl WgpuRenderer {
             }
         }
 
+        // Preserve the filtering policy supplied with each existing view.
         for entry in entries {
             if entry.nearest {
                 self.register_image_from_view_nearest(entry.texture_id, entry.view);
@@ -5070,9 +5077,11 @@ impl WgpuRenderer {
         // Take the waiting requests before processing the decoded entries and their admissions.
         let requests = self.image_admission.get().map(|mailbox| mailbox.take()).unwrap_or_default();
         let mut delivered = false;
+
         for entry in rgba8_entries {
             let texture_id = entry.admission.texture_id;
             self.register_image_rgba8_srgb(texture_id, entry.width, entry.height, &entry.rgba);
+
             // Issue this generation before the next entry can replace it.
             let result = self.admit_image(texture_id);
             delivered |= entry.admission.sender.send(result).is_ok();
@@ -5101,9 +5110,11 @@ impl WgpuRenderer {
             } else {
                 self.admit_image(request.texture_id)
             };
+
             delivered |= request.sender.send(result).is_ok();
         }
 
+        // Coalesce the existing admission wake after actual response delivery.
         if delivered {
             self.image_admission.get().expect("requested Image admission mailbox").notify();
         }
@@ -5144,10 +5155,13 @@ impl WgpuRenderer {
     /// byte count overflows or differs from `rgba.len()`.
     pub fn register_image_rgba8_srgb(&mut self, texture_id: u64, w: u32, h: u32, rgba: &[u8]) {
         self.assert_unprotected_image_mutation(texture_id, "RGBA8 registration");
+
+        // Check the byte shape before normalizing or allocating upload storage.
         let expected = image_rgba8_byte_count(w, h).expect("SPEC-HAL-263: RGBA8 byte count overflow");
         assert_eq!(rgba.len(), expected, "SPEC-HAL-263: RGBA8 data length mismatch: expected {}x{}x4={}, got {}", w, h, expected, rgba.len());
 
         let normalized = Self::normalize_straight_srgb_rgba8(rgba);
+
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label:                          Some("Image Texture"),
             size:                           wgpu::Extent3d {
@@ -5194,11 +5208,14 @@ impl WgpuRenderer {
         let mut normalized = Vec::with_capacity(rgba.len());
         for texel in rgba.chunks_exact(4) {
             let alpha_byte = texel[3];
+
+            // Transparent texels store zero RGB regardless of their authored channels.
             if alpha_byte == 0 {
                 normalized.extend_from_slice(&[0, 0, 0, 0]);
                 continue;
             }
 
+            // Opaque texels already match the premultiplied storage representation.
             if alpha_byte == u8::MAX {
                 normalized.extend_from_slice(texel);
                 continue;
@@ -5206,6 +5223,7 @@ impl WgpuRenderer {
 
             // Decode to linear light, premultiply once, and encode the result as sRGB.
             let alpha = f64::from(alpha_byte) / 255.0;
+
             for channel in &texel[..3] {
                 let srgb = f64::from(*channel) / 255.0;
                 let linear = if srgb <= 0.04045 { srgb / 12.92 } else { ((srgb + 0.055) / 1.055).powf(2.4) };
@@ -5217,6 +5235,8 @@ impl WgpuRenderer {
                 };
                 normalized.push((encoded.clamp(0.0, 1.0) * 255.0).round() as u8);
             }
+
+            // Alpha stays linear and keeps its original byte.
             normalized.push(alpha_byte);
         }
 
