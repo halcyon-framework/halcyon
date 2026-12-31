@@ -59,12 +59,15 @@ pub struct GraphRevision(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeGraph {
     /// Caller-supplied graph identifier.
-    pub id:       u64,
+    pub id: u64,
+
     /// Caller-supplied graph name.
-    pub name:     String,
-    nodes:        HashMap<u64, GraphNode>,
-    connections:  HashMap<u64, GraphConnection>,
-    frames:       HashMap<u64, GraphFrame>,
+    pub name: String,
+
+    nodes:       HashMap<u64, GraphNode>,
+    connections: HashMap<u64, GraphConnection>,
+    frames:      HashMap<u64, GraphFrame>,
+
     /// Application-maintained metadata; document edits do not update it automatically.
     pub metadata: GraphMetadata,
 }
@@ -73,15 +76,20 @@ pub struct NodeGraph {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphNode {
     /// Node identifier, expected to agree with its graph map key.
-    pub id:         u64,
+    pub id: u64,
+
     /// Node type identifier resolved against the external catalog.
-    pub type_id:    u64,
+    pub type_id: u64,
+
     /// Raw graph-local `(x, y)` position, without a finite-value check.
-    pub position:   (f64, f64),
+    pub position: (f64, f64),
+
     /// Stored display title.
-    pub title:      String,
+    pub title: String,
+
     /// Stored collapsed state.
-    pub collapsed:  bool,
+    pub collapsed: bool,
+
     /// Application-defined named values, without framework schema validation.
     pub parameters: HashMap<String, ParameterValue>,
 }
@@ -90,15 +98,19 @@ pub struct GraphNode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphConnection {
     /// Connection identifier, expected to agree with its graph map key.
-    pub id:        u64,
+    pub id: u64,
+
     /// Source node identifier.
     pub from_node: u64,
+
     /// Source port identifier within that node's catalog type.
     pub from_port: u32,
+
     /// Target node identifier.
-    pub to_node:   u64,
+    pub to_node: u64,
+
     /// Target port identifier within that node's catalog type.
-    pub to_port:   u32,
+    pub to_port: u32,
 }
 
 /// Typed entity references used by explicit selection duplication requests.
@@ -106,8 +118,10 @@ pub struct GraphConnection {
 pub enum GraphEntityId {
     /// A node identifier.
     Node(u64),
+
     /// A connection identifier; selection alone does not cause a standalone edge copy.
     Connection(u64),
+
     /// A frame identifier, without implicit selection of contained nodes.
     Frame(u64),
 }
@@ -118,19 +132,25 @@ pub enum GraphEntityId {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphFrame {
     /// Frame identifier, expected to agree with its graph map key.
-    pub id:          u64,
+    pub id: u64,
+
     /// Stored frame title.
-    pub title:       String,
+    pub title: String,
+
     /// Optional application-maintained description.
     pub description: Option<String>,
+
     /// Stored RGB byte components.
-    pub color:       (u8, u8, u8),
+    pub color: (u8, u8, u8),
+
     /// Raw graph-local `(x, y)` position.
-    pub position:    (f64, f64),
+    pub position: (f64, f64),
+
     /// Raw `(width, height)`; transaction and deserialization shape checks require both components greater than zero.
-    pub size:        (f64, f64),
+    pub size: (f64, f64),
+
     /// Stored collapsed state.
-    pub collapsed:   bool,
+    pub collapsed: bool,
 }
 
 /// Application-maintained serializable graph metadata.
@@ -139,13 +159,16 @@ pub struct GraphFrame {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphMetadata {
     /// Optional opaque creation timestamp string.
-    pub created_at:  Option<String>,
+    pub created_at: Option<String>,
+
     /// Optional opaque modification timestamp string.
     pub modified_at: Option<String>,
+
     /// Application-maintained version number; default is `1`.
-    pub version:     u32,
+    pub version: u32,
+
     /// Application-defined string metadata.
-    pub custom:      HashMap<String, String>,
+    pub custom: HashMap<String, String>,
 }
 
 /// Opaque application parameter payloads; the framework supplies no evaluator, schema or coercion.
@@ -153,20 +176,28 @@ pub struct GraphMetadata {
 pub enum ParameterValue {
     /// A Boolean value.
     Bool(bool),
+
     /// A signed 64-bit integer.
     Int(i64),
+
     /// A raw 64-bit floating-point value.
     Float(f64),
+
     /// An owned string.
     String(String),
+
     /// Four color byte components in `(r, g, b, a)` order.
     Color(u8, u8, u8, u8),
+
     /// Two raw floating-point components.
     Vec2(f64, f64),
+
     /// Three raw floating-point components.
     Vec3(f64, f64, f64),
+
     /// An application-defined enumeration index.
     Enum(u32),
+
     /// Opaque application bytes.
     Custom(Vec<u8>),
 }
@@ -188,23 +219,31 @@ pub struct NodeTypeCatalog {
 #[derive(Debug, Clone)]
 pub struct NodeType {
     /// Catalog key used to resolve this node type.
-    pub type_id:       u64,
+    pub type_id: u64,
+
     /// Type display name.
-    pub name:          String,
+    pub name: String,
+
     /// Application-defined catalog category.
-    pub category:      String,
+    pub category: String,
+
     /// Title copied by `AddNode` when its requested title is `None`.
     pub default_title: String,
+
     /// Presentation color supplied to consumers.
     pub default_color: Color,
+
     /// Ordered input-port definitions; callers must supply appropriate directions and unique per-node IDs.
-    pub input_ports:   Vec<PortDefinition>,
+    pub input_ports: Vec<PortDefinition>,
+
     /// Ordered output-port definitions sharing the node's port-ID namespace.
-    pub output_ports:  Vec<PortDefinition>,
+    pub output_ports: Vec<PortDefinition>,
+
     /// Presentation capability supplied to consumers.
-    pub resizable:     bool,
+    pub resizable: bool,
+
     /// Presentation capability supplied to consumers.
-    pub collapsible:   bool,
+    pub collapsible: bool,
 }
 
 /// Raw catalog registration revision; derived `Default` is zero.
@@ -223,13 +262,17 @@ pub struct CatalogRevision(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortDefinition {
     /// Stable identifier unique across this node type's input and output ports.
-    pub port_id:         u32,
+    pub port_id: u32,
+
     /// Port display label.
-    pub label:           String,
+    pub label: String,
+
     /// Declared endpoint direction.
-    pub direction:       PortDirection,
+    pub direction: PortDirection,
+
     /// Raw registry type identifier.
-    pub type_id:         PortTypeId,
+    pub type_id: PortTypeId,
+
     /// Incident-connection limit used by document validation.
     pub max_connections: PortCardinality,
 }
@@ -239,6 +282,7 @@ pub struct PortDefinition {
 pub enum PortDirection {
     /// Accepts incoming connections.
     Input,
+
     /// Supplies outgoing connections.
     Output,
 }
@@ -248,6 +292,7 @@ pub enum PortDirection {
 pub enum PortCardinality {
     /// Allows at most one incident connection at this node/port ID.
     Single,
+
     /// Applies no cardinality cap in the current validator.
     Multiple,
 }
@@ -268,11 +313,14 @@ impl PortTypeId {
 #[derive(Debug, Clone)]
 pub struct PortTypeInfo {
     /// Registry key replaced by registration.
-    pub type_id:         PortTypeId,
+    pub type_id: PortTypeId,
+
     /// Port-type display name.
-    pub name:            String,
+    pub name: String,
+
     /// Color returned to presentation consumers.
-    pub color:           Color,
+    pub color: Color,
+
     /// Input type IDs accepted when this record is the output type; equality is not added implicitly.
     pub compatible_with: Vec<PortTypeId>,
 }
@@ -295,17 +343,21 @@ pub enum GraphTransaction {
     /// Adds a catalog-typed node with raw position, empty parameters and `collapsed = false`.
     AddNode {
         /// Required catalog type ID.
-        type_id:  u64,
+        type_id: u64,
+
         /// Raw absolute graph-local position.
         position: (f64, f64),
+
         /// Explicit title, or `None` to copy the catalog's default title.
-        title:    Option<String>,
+        title: Option<String>,
     },
+
     /// Removes one node and every connection incident to it.
     RemoveNode {
         /// Existing node ID.
         node_id: u64,
     },
+
     /// Removes nodes in first-occurrence order after stable ID deduplication.
     ///
     /// Missing IDs fail the request; an empty list yields an empty compound delta.
@@ -313,6 +365,7 @@ pub enum GraphTransaction {
         /// Node IDs to remove.
         node_ids: Vec<u64>,
     },
+
     /// Assigns absolute node positions, keeping first ID order and the last position for duplicates.
     ///
     /// All referenced nodes are checked before mutation. Positions are not normalized.
@@ -320,47 +373,60 @@ pub enum GraphTransaction {
         /// Pairs of existing node IDs and requested absolute positions.
         moves: Vec<(u64, (f64, f64))>,
     },
+
     /// Replaces an existing node's title without equality filtering.
     SetNodeTitle {
         /// Existing node ID.
         node_id: u64,
+
         /// Replacement title.
-        title:   String,
+        title: String,
     },
+
     /// Replaces an existing node's collapsed state.
     SetNodeCollapsed {
         /// Existing node ID.
-        node_id:   u64,
+        node_id: u64,
+
         /// Replacement collapsed state.
         collapsed: bool,
     },
+
     /// Inserts or replaces one node parameter without catalog schema validation.
     SetParameter {
         /// Existing node ID.
         node_id: u64,
+
         /// Parameter map key.
-        key:     String,
+        key: String,
+
         /// Replacement opaque application value.
-        value:   ParameterValue,
+        value: ParameterValue,
     },
+
     /// Allocates and validates a directed connection before inserting it in the candidate.
     ///
     /// Connection checks do not reject cycles.
     AddConnection {
         /// Existing source node ID.
         from_node: u64,
+
         /// Source port ID, required to resolve as `Output`.
         from_port: u32,
+
         /// Existing target node ID.
-        to_node:   u64,
+        to_node: u64,
+
         /// Target port ID, required to resolve as `Input`.
-        to_port:   u32,
+        to_port: u32,
     },
+
     /// Removes one existing connection.
     RemoveConnection {
         /// Existing connection ID.
         connection_id: u64,
     },
+
     /// Removes the old edge before validating its replacement in the same candidate.
     ///
     /// The resulting compound delta records removal then addition; the removed edge
@@ -368,73 +434,94 @@ pub enum GraphTransaction {
     ReplaceConnection {
         /// Existing edge to remove.
         old_connection_id: u64,
+
         /// Replacement source node ID.
-        from_node:         u64,
+        from_node: u64,
+
         /// Replacement source port ID.
-        from_port:         u32,
+        from_port: u32,
+
         /// Replacement target node ID.
-        to_node:           u64,
+        to_node: u64,
+
         /// Replacement target port ID.
-        to_port:           u32,
+        to_port: u32,
     },
+
     /// Adds a frame with no description and `collapsed = false`.
     ///
     /// Both size components must be greater than zero; no finite-value check is added.
     AddFrame {
         /// Initial title.
-        title:    String,
+        title: String,
+
         /// Raw absolute graph-local position.
         position: (f64, f64),
+
         /// Requested `(width, height)`.
-        size:     (f64, f64),
+        size: (f64, f64),
+
         /// Stored RGB byte components.
-        color:    (u8, u8, u8),
+        color: (u8, u8, u8),
     },
+
     /// Removes only the frame; no contained-node membership is inferred.
     RemoveFrame {
         /// Existing frame ID.
         frame_id: u64,
     },
+
     /// Replaces an existing frame's title.
     SetFrameTitle {
         /// Existing frame ID.
         frame_id: u64,
+
         /// Replacement title.
-        title:    String,
+        title: String,
     },
+
     /// Assigns a frame position without moving nodes.
     MoveFrame {
         /// Existing frame ID.
         frame_id: u64,
+
         /// Raw absolute graph-local frame position.
-        new_pos:  (f64, f64),
+        new_pos: (f64, f64),
     },
+
     /// Moves a frame and explicitly supplied nodes to absolute positions.
     ///
     /// Node moves use first ID order and latest position. All node IDs are checked
     /// before frame lookup; containment and relative translation are not inferred.
     MoveFrameWithNodes {
         /// Existing frame ID.
-        frame_id:   u64,
+        frame_id: u64,
+
         /// Raw absolute frame position.
-        new_pos:    (f64, f64),
+        new_pos: (f64, f64),
+
         /// Existing node IDs with their requested absolute positions.
         node_moves: Vec<(u64, (f64, f64))>,
     },
+
     /// Assigns frame size after checking both components are greater than zero.
     ResizeFrame {
         /// Existing frame ID.
         frame_id: u64,
+
         /// Requested `(width, height)`, without a finite-value check.
         new_size: (f64, f64),
     },
+
     /// Replaces an existing frame's collapsed state.
     SetFrameCollapsed {
         /// Existing frame ID.
-        frame_id:  u64,
+        frame_id: u64,
+
         /// Replacement collapsed state.
         collapsed: bool,
     },
+
     /// Copies explicitly selected nodes and frames with new IDs and a raw position offset.
     ///
     /// Selected connection IDs must exist. Edges are copied only when both endpoint
@@ -444,9 +531,11 @@ pub enum GraphTransaction {
     DuplicateSelection {
         /// Typed explicit entity IDs; node/frame duplicates keep their first occurrence.
         entities: Vec<GraphEntityId>,
+
         /// Raw `(x, y)` offset added to copied node and frame positions.
-        offset:   (f64, f64),
+        offset: (f64, f64),
     },
+
     /// An ordered batch of requests producing one nested compound delta and outer commit.
     ///
     /// Every compound must be nonempty; children do not invoke the application validator separately.
@@ -461,11 +550,13 @@ pub enum GraphTransaction {
 #[derive(Clone, Copy)]
 pub struct GraphTransactionContext<'a> {
     /// Catalog used to resolve node types and endpoint port definitions.
-    pub catalog:       &'a NodeTypeCatalog,
+    pub catalog: &'a NodeTypeCatalog,
+
     /// Registry used for directional endpoint type compatibility.
     pub port_registry: &'a PortTypeRegistry,
+
     /// Optional outer-request veto, invoked before built-in execution.
-    pub validator:     Option<&'a dyn GraphValidator>,
+    pub validator: Option<&'a dyn GraphValidator>,
 }
 
 /// Application veto consulted by [`NodeGraphDocument::apply`] before built-in execution.
@@ -495,8 +586,9 @@ pub trait GraphValidator {
 pub struct GraphCommit {
     /// Document revision after this successful request.
     pub revision: GraphRevision,
+
     /// Forward/inverse data stored for this request's history entry.
-    pub delta:    GraphDelta,
+    pub delta: GraphDelta,
 }
 
 /// Owned forward and inverse history data for document mutations.
@@ -511,123 +603,160 @@ pub enum GraphDelta {
         /// Complete added node value.
         node: GraphNode,
     },
+
     /// A removed node and its incident edges, restored together by inverse replay.
     RemoveNode {
         /// Complete removed node value.
-        node:        GraphNode,
+        node: GraphNode,
+
         /// Removed incident edges sorted by connection ID.
         connections: Vec<GraphConnection>,
     },
+
     /// Old and new positions for a normalized single-node move.
     MoveNode {
         /// Moved node ID.
-        id:      u64,
+        id: u64,
+
         /// Position before the request.
         old_pos: (f64, f64),
+
         /// Position after the request.
         new_pos: (f64, f64),
     },
+
     /// Normalized multi-node moves, also used for an empty move list.
     MoveNodes {
         /// Tuples of `(node_id, old_position, new_position)` in first-occurrence ID order.
         moves: Vec<(u64, (f64, f64), (f64, f64))>,
     },
+
     /// Previous and replacement node titles.
     SetNodeTitle {
         /// Changed node ID.
-        id:        u64,
+        id: u64,
+
         /// Title before the request.
         old_title: String,
+
         /// Title after the request.
         new_title: String,
     },
+
     /// Previous and replacement node collapsed flags.
     SetNodeCollapsed {
         /// Changed node ID.
-        id:  u64,
+        id: u64,
+
         /// Collapsed flag before the request.
         old: bool,
+
         /// Collapsed flag after the request.
         new: bool,
     },
+
     /// A node parameter assignment with presence-aware inverse data.
     SetParameter {
         /// Changed node ID.
         node_id: u64,
+
         /// Assigned parameter map key.
-        key:     String,
+        key: String,
+
         /// Previous payload, or `None` if the key was absent.
-        old:     Option<ParameterValue>,
+        old: Option<ParameterValue>,
+
         /// Assigned payload.
-        new:     ParameterValue,
+        new: ParameterValue,
     },
+
     /// A newly added edge, removed by inverse replay.
     AddConnection {
         /// Complete added connection value.
         connection: GraphConnection,
     },
+
     /// A removed edge, restored by inverse replay.
     RemoveConnection {
         /// Complete removed connection value.
         connection: GraphConnection,
     },
+
     /// A newly added frame, removed by inverse replay.
     AddFrame {
         /// Complete added frame value.
         frame: GraphFrame,
     },
+
     /// A removed frame, restored without inferred node membership.
     RemoveFrame {
         /// Complete removed frame value.
         frame: GraphFrame,
     },
+
     /// Previous and replacement frame titles.
     SetFrameTitle {
         /// Changed frame ID.
-        id:        u64,
+        id: u64,
+
         /// Title before the request.
         old_title: String,
+
         /// Title after the request.
         new_title: String,
     },
+
     /// Previous and replacement frame positions.
     MoveFrame {
         /// Moved frame ID.
-        id:      u64,
+        id: u64,
+
         /// Frame position before the request.
         old_pos: (f64, f64),
+
         /// Frame position after the request.
         new_pos: (f64, f64),
     },
+
     /// A frame move and explicit absolute node moves recorded together.
     MoveFrameWithNodes {
         /// Moved frame ID.
-        frame_id:      u64,
+        frame_id: u64,
+
         /// Frame position before the request.
         frame_old_pos: (f64, f64),
+
         /// Frame position after the request.
         frame_new_pos: (f64, f64),
+
         /// Tuples of `(node_id, old_position, new_position)` in normalized first-occurrence order.
-        node_moves:    Vec<(u64, (f64, f64), (f64, f64))>,
+        node_moves: Vec<(u64, (f64, f64), (f64, f64))>,
     },
+
     /// Previous and replacement frame sizes.
     ResizeFrame {
         /// Resized frame ID.
-        id:       u64,
+        id: u64,
+
         /// Size before the request.
         old_size: (f64, f64),
+
         /// Size after the request.
         new_size: (f64, f64),
     },
+
     /// Previous and replacement frame collapsed flags.
     SetFrameCollapsed {
         /// Changed frame ID.
-        id:  u64,
+        id: u64,
+
         /// Collapsed flag before the request.
         old: bool,
+
         /// Collapsed flag after the request.
         new: bool,
     },
+
     /// Nested history entries replayed forward in stored order and inversely in reverse order.
     Compound(Vec<GraphDelta>),
 }
@@ -641,87 +770,110 @@ pub enum GraphError {
     DanglingConnection {
         /// Edge being checked.
         connection_id: u64,
+
         /// Missing endpoint node ID.
-        missing_node:  u64,
+        missing_node: u64,
     },
+
     /// An endpoint port ID cannot be found in its node type.
     UnknownPort {
         /// Endpoint node ID.
         node_id: u64,
+
         /// Unresolved port ID.
         port_id: u32,
     },
+
     /// An edge does not resolve from `Output` to `Input`.
     DirectionMismatch {
         /// Edge with incompatible endpoint directions.
         connection_id: u64,
     },
+
     /// Directional registry compatibility rejects an endpoint pair.
     TypeMismatch {
         /// Edge being checked.
         connection_id: u64,
+
         /// Resolved source port type.
-        output_type:   PortTypeId,
+        output_type: PortTypeId,
+
         /// Resolved target port type.
-        input_type:    PortTypeId,
+        input_type: PortTypeId,
     },
+
     /// Kahn sorting leaves positive-indegree nodes, potentially including downstream blocked nodes.
     CycleDetected {
         /// Sorted residual node IDs; not a minimal cycle or strongly connected component.
         involved_nodes: Vec<u64>,
     },
+
     /// Another edge uses the same directed endpoint tuple.
     DuplicateConnection {
         /// Source `(node_id, port_id)` pair.
         from: (u64, u32),
+
         /// Target `(node_id, port_id)` pair.
-        to:   (u64, u32),
+        to: (u64, u32),
     },
+
     /// A node type cannot be resolved in the supplied catalog.
     UnknownNodeType {
         /// Affected node ID, or `0` when `AddNode` fails before ID allocation.
         node_id: u64,
+
         /// Unresolved catalog type ID.
         type_id: u64,
     },
+
     /// Adding the checked edge would exceed an endpoint's incident-connection limit.
     CardinalityViolation {
         /// Endpoint node ID.
         node_id: u64,
+
         /// Endpoint port ID.
         port_id: u32,
+
         /// Allowed incident count, currently `1` for `Single`.
-        max:     u32,
+        max: u32,
+
         /// Computed incident count including the checked edge.
-        actual:  u32,
+        actual: u32,
     },
+
     /// A requested node ID does not exist.
     UnknownNode {
         /// Missing node ID.
         node_id: u64,
     },
+
     /// A requested connection ID does not exist.
     UnknownConnection {
         /// Missing connection ID.
         connection_id: u64,
     },
+
     /// A requested frame ID does not exist.
     UnknownFrame {
         /// Missing frame ID.
         frame_id: u64,
     },
+
     /// An edge connects a node to itself.
     SelfConnection {
         /// Shared endpoint node ID.
         node_id: u64,
     },
+
     /// At least one size component fails the greater-than-zero check.
     InvalidFrameSize {
         /// Rejected `(width, height)`.
         size: (f64, f64),
     },
+
     /// A compound request has no children.
     EmptyCompound,
+
     /// An entity map key disagrees with its stored record ID.
     InvalidSerializedGraph {
         /// Description of the first observed key/ID mismatch.

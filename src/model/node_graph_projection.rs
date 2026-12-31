@@ -618,12 +618,16 @@ fn node_graph_wire_route_plan(wire: &WireProjection) -> Option<SpatialRoutePlan>
 impl SpatialAdapter for NodeGraphSpatialAdapter {
     /// Disposable read-only node-graph projection.
     type DomainSnapshot = NodeGraphProjection;
+
     /// Stateless marker ignored during projection.
     type SessionSnapshot = NodeGraphProjectionSession;
+
     /// Caller-supplied spatial visual policy.
     type PolicyInput = SpatialVisualPolicy;
+
     /// Canvas/spatial identity and viewport bridge used for intent translation.
     type Context = CanvasSpatialBridge;
+
     /// Canvas intent value for the external owner to interpret.
     type DomainIntent = CanvasIntent;
 
