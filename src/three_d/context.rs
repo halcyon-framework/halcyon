@@ -1421,26 +1421,49 @@ impl fmt::Debug for AppearanceLease {
     }
 }
 
+/// Resource-accounting values reported by [`Context3D::resource_usage`].
+///
+/// Retained CPU source charges and actual resident GPU allocations are separate counters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ResourceUsage3D {
-    pub live_resource_slots:               u32,
-    pub retained_generations:              u32,
+    /// Occupied resource slots, including retiring slots whose source remains retained.
+    pub live_resource_slots: u32,
+
+    /// Current generations and older generations that remain retained.
+    pub retained_generations: u32,
+
     /// Actual vertex/index buffer allocation bytes currently owned by GPU cache entries.
-    pub resident_geometry_bytes:           u64,
-    pub retained_appearance_source_bytes:  u64,
-    pub retained_texture_source_bytes:     u64,
+    pub resident_geometry_bytes: u64,
+
+    /// WGSL source-byte charges across retained appearance generations.
+    pub retained_appearance_source_bytes: u64,
+
+    /// Texture-source byte charges across retained texture generations.
+    pub retained_texture_source_bytes: u64,
+
+    /// Sampler-descriptor byte charges across retained sampler generations.
     pub retained_sampler_descriptor_bytes: u64,
-    pub registered_appearances:            u32,
+
+    /// Current [`AppearanceSourceDescriptor`] registrations, excluding retired generations.
+    pub registered_appearances: u32,
+
     /// Canonical vertex plus admitted fragment modules retained by this context.
-    pub admitted_shader_modules:           u32,
+    pub admitted_shader_modules: u32,
+
     /// Context-owned fallback and appearance textures currently resident on the GPU.
-    pub resident_texture_bytes:            u64,
+    pub resident_texture_bytes: u64,
+
     /// Render pipelines currently retained by the finite context cache.
-    pub resident_pipeline_variants:        u32,
-    pub pending_requests:                  u32,
-    pub pending_publications:              u32,
-    /// Retained CPU geometry and appearance source bytes across all live generations.
-    pub retained_cpu_descriptor_bytes:     u64,
+    pub resident_pipeline_variants: u32,
+
+    /// Outstanding pending-request reservations in this context.
+    pub pending_requests: u32,
+
+    /// Outstanding pending-publication reservations in this context.
+    pub pending_publications: u32,
+
+    /// Retained CPU descriptor/source byte charges across all charged registry generations.
+    pub retained_cpu_descriptor_bytes: u64,
 }
 
 #[derive(Clone)]
@@ -1928,6 +1951,7 @@ impl Context3D {
         Ok(context)
     }
 
+    /// Borrow this context's selected profile, captured device constraints and admitted policy budgets.
     pub fn limits(&self) -> &EffectiveLimits3D {
         &self.core.limits
     }
@@ -1998,14 +2022,20 @@ impl Context3D {
         })
     }
 
+    /// Return this context's uniform payload sizes and device-aligned dynamic strides.
     pub fn abi_layout(&self) -> AbiLayout3D {
         self.core.abi_layout
     }
 
+    /// Return the surface format captured with this context's GPU binding.
     pub fn surface_format(&self) -> wgpu::TextureFormat {
         self.core.binding.format()
     }
 
+    /// Check whether both contexts share the same resource-identity family.
+    ///
+    /// Clones share a family. Separately constructed contexts have distinct keys even
+    /// when their device, queue and format match.
     pub fn same_resource_family(&self, other: &Self) -> bool {
         self.core.id.same_as(&other.core.id)
     }
@@ -2050,10 +2080,14 @@ impl Context3D {
         retired.collect();
     }
 
+    /// Check captured device and queue identity together with surface-format equality.
+    ///
+    /// Sharing GPU resources does not make two contexts share resource keys.
     pub fn matches_gpu_resources(&self, gpu: &GpuResources) -> bool {
         self.core.binding.matches(gpu)
     }
 
+    /// Return the failure currently recorded for this context's captured device, if any.
     pub fn device_failure(&self) -> Option<GpuDeviceFailure> {
         self.core.binding.device_failure()
     }
@@ -2603,12 +2637,20 @@ impl Context3D {
         self.registry()?.retire(&handle.key, ResourceKind3D::Appearance)
     }
 
+    /// Collect eligible retirements and report registry, GPU-cache and pending-work usage.
+    ///
+    /// Current source charges, GPU allocation bytes and reservation counts are read
+    /// from their existing accounting owners in sequence.
     pub fn resource_usage(&self) -> Result<ResourceUsage3D, Context3DError> {
         self.collect_normal_cpu_charges();
         let mut usage = self.registry()?.usage()?;
+
+        // GPU residency is read from cache owners separately from CPU registry charges.
         usage.resident_geometry_bytes = self.core.geometry_gpu_accounting.resident_bytes();
         usage.admitted_shader_modules = self.core.appearance_module_accounting.resident_modules();
         usage.resident_texture_bytes = self.core.texture_gpu_accounting.resident_bytes();
+
+        // The raster owner contributes its own texture bytes and pipeline count.
         if let Some(raster_gpu) = self.core.raster_gpu.lock().map_err(|_| Context3DError::RasterCacheUnavailable)?.as_ref() {
             usage.resident_texture_bytes =
                 usage
@@ -2619,6 +2661,8 @@ impl Context3D {
                     })?;
             usage.resident_pipeline_variants = raster_gpu.pipeline_count()?;
         }
+
+        // Pending reservations belong to their own accounting owner.
         let pending = self
             .core
             .pending_work_accounting
@@ -2627,6 +2671,7 @@ impl Context3D {
             .map_err(|_| Context3DError::PendingWorkAccountingUnavailable)?;
         usage.pending_requests = pending.requests;
         usage.pending_publications = pending.publications;
+
         Ok(usage)
     }
 
