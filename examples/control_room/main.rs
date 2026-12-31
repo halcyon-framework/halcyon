@@ -274,6 +274,7 @@ impl Workspace {
                 Ok(_) => return,
                 Err(error) => Err(error),
             },
+            Command::EquipmentInclusion(id, included) => model.set_equipment_included(id, included).map(|_| ()),
             Command::Step(key, delta) => match model.fields.get(&key).map(|field| field.value.clone()) {
                 Some(model::Value::Number(current)) => model.set_value(key, model::Value::Number(current + delta)).map(|_| ()),
                 _ => Err("This numeric field is no longer available".into()),

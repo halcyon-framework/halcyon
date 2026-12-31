@@ -35,6 +35,7 @@ pub(super) enum Command {
     Step(FieldKey, f64),
     Toggle(FieldKey),
     EquipmentGroup(bool),
+    EquipmentInclusion(u64, bool),
     Template(Group),
     Apply(Group),
     Revert(Group),

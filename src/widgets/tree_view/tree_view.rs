@@ -257,6 +257,7 @@ impl TreeView {
         Self {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(TreeViewCore {
+                node_checks: Default::default(),
                 activation_callback: None,
                 activation_press: None,
                 cms,
@@ -360,6 +361,86 @@ impl TreeView {
         drop(previous);
     }
 
+    /// Whether hierarchy rows reserve real node checkboxes (true by default).
+    pub fn node_checks_visible(&self) -> bool {
+        self.core.borrow().node_checks.visible
+    }
+
+    /// Show or hide node check controls without changing their checked IDs.
+    ///
+    /// Equal projection is inert. As with other TreeView configuration, the
+    /// caller schedules retained layout; normal Update also carries this change
+    /// to the current body. No focus, selection or application action is emitted.
+    pub fn set_node_checks_visible(&mut self, visible: bool) {
+        let mut core = self.core.borrow_mut();
+        if core.node_checks.visible == visible {
+            return;
+        }
+        core.node_checks.visible = visible;
+        core.node_checks.dirty = true;
+        core.node_checks.geometry_dirty = true;
+        core.layout_configuration = core.layout_configuration.saturating_add(1);
+    }
+
+    /// Read one stable node mark, independently of selection or visibility.
+    /// An ID absent from the current topology is never checked.
+    pub fn is_node_checked(&self, node_id: u64) -> bool {
+        let core = self.core.borrow();
+        core.node_checks.checked.contains(&node_id) && core.cms.hts().topology().index_for_id(node_id).is_some()
+    }
+
+    /// Copy the current checked stable IDs in ascending order, including collapsed nodes.
+    pub fn checked_node_ids(&self) -> Vec<u64> {
+        let core = self.core.borrow();
+        let hts = core.cms.hts();
+        core.node_checks
+            .checked
+            .iter()
+            .copied()
+            .filter(|id| hts.topology().index_for_id(*id).is_some())
+            .collect()
+    }
+
+    /// Silently project one existing node mark; return whether membership changed.
+    ///
+    /// Missing IDs and equal values return false. The caller schedules retained
+    /// body work; the normal body Update/Layout path synchronizes real controls.
+    pub fn set_node_checked(&mut self, node_id: u64, checked: bool) -> bool {
+        let mut core = self.core.borrow_mut();
+        core.reconcile_node_checks();
+        if core.cms.hts().topology().index_for_id(node_id).is_none() {
+            return false;
+        }
+        let changed = if checked {
+            core.node_checks.checked.insert(node_id)
+        } else {
+            core.node_checks.checked.remove(&node_id)
+        };
+        core.node_checks.dirty |= changed;
+        changed
+    }
+
+    /// Silently clear all current node marks, returning whether any mark changed.
+    /// Uses the same caller-scheduled body reconciliation as set_node_checked.
+    pub fn clear_node_checks(&mut self) -> bool {
+        let mut core = self.core.borrow_mut();
+        core.reconcile_node_checks();
+        let changed = !core.node_checks.checked.is_empty();
+        core.node_checks.checked.clear();
+        core.node_checks.dirty |= changed;
+        changed
+    }
+
+    /// Replace the single user-check callback without invoking it.
+    ///
+    /// A qualified Checkbox change publishes its original stable ID and resulting
+    /// state once, after shared borrows end. Programmatic projection is silent.
+    /// Enqueue domain work for the application's ordinary command boundary.
+    pub fn set_node_check_callback<F: FnMut(u64, bool) + 'static>(&mut self, callback: F) {
+        let previous = self.core.borrow_mut().node_checks.callback.replace(Box::new(callback));
+        drop(previous);
+    }
+
     /// Creates the single footer part sharing this core, without mounting it.
     ///
     /// Ordinary closed composition obtains this part automatically as the facade's
@@ -399,7 +480,9 @@ impl TreeView {
     /// In debug builds, existing topology checks panic on duplicate IDs or an
     /// invalid preorder.
     pub fn set_tree_data(&mut self, nodes: Vec<NodeMeta>) {
-        self.core.borrow_mut().cms.hts_mut().set_tree_data(nodes);
+        let mut core = self.core.borrow_mut();
+        core.cms.hts_mut().set_tree_data(nodes);
+        core.reconcile_node_checks();
     }
 
     /// Replaces the shared HTS column model with `model`.
@@ -407,7 +490,9 @@ impl TreeView {
     /// The substrate invalidates its column geometry and advances its broad
     /// revision. This facade requests no WidgetTree invalidation.
     pub fn set_columns(&mut self, model: ColumnModel) {
-        self.core.borrow_mut().cms.hts_mut().set_columns(model);
+        let mut core = self.core.borrow_mut();
+        core.cms.hts_mut().set_columns(model);
+        core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
     /// Stores `column_id` as the tree column and advances layout configuration.
@@ -758,7 +843,8 @@ impl TreeView {
         let core = self.core.borrow();
 
         let is_tree_col = core.tree_column_id == Some(column_id);
-        let padding = if is_tree_col { self.tree_title_padding } else { self.data_title_padding };
+        let tree_padding = tree_label_inset(core.cms.hts().row_height(), core.indent_step) + core.node_check_inset(f32::INFINITY);
+        let padding = if is_tree_col { tree_padding } else { self.data_title_padding };
         // Header and body values already include their own leading lane.
         let mut max_width: f32 = 0.0;
 
@@ -779,7 +865,7 @@ impl TreeView {
                 }
 
                 let indent = vr.depth as f32 * indent_step;
-                let prefix = indent + self.tree_title_padding;
+                let prefix = indent + tree_padding;
                 let run = self.body_font.shape(text_engine, &vr.label);
                 max_width = max_width.max(prefix + run.width);
             }
@@ -1151,7 +1237,8 @@ mod tests {
                     captions(&frame.scene_root, &mut ink);
                     let title = ink.iter().find(|(s, _)| s == "Tree").unwrap().1;
                     let (step, padding) = (theme.tree_indent_step(20.0), theme.data_view_text_padding());
-                    assert_eq!(title, tree_label_inset(row_height, step));
+                    let checks = if row_height >= theme.geometry.checkbox.size { theme.geometry.checkbox.size + 12.0 } else { 0.0 };
+                    assert_eq!(title, checks + tree_label_inset(row_height, step));
                     assert_eq!(ink.iter().find(|(s, _)| s == "Value").unwrap().1, 170.0 + padding);
                     if offset == 0.0 {
                         assert_eq!(ink.iter().find(|(s, _)| s == "Root").unwrap().1, title);
@@ -1247,6 +1334,10 @@ impl Widget for TreeView {
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
         // Take and apply one queued batch; no queue means no topology work here.
         let mut core = self.core.borrow_mut();
+        core.reconcile_node_checks();
+        if core.node_checks.geometry_dirty {
+            _cx.invalidate_layout();
+        }
 
         if core.topology_intents.is_empty() {
             return;
@@ -1316,9 +1407,22 @@ impl Widget for TreeView {
                     .hts_mut()
                     .resolve_inherited_row_height(cx.theme.data_view_row_height(DEFAULT_ROW_HEIGHT));
             }
-            self.tree_title_padding = tree_label_inset(core.cms.hts().row_height(), core.indent_step);
             let sf = core.scale_factor;
             core.cms.hts_mut().resolve_geometry(w, sf);
+            core.node_checks.size = cx.theme.geometry.checkbox.size;
+            let inset = {
+                let hts = core.cms.hts();
+                core.tree_column_id
+                    .and_then(|id| {
+                        hts.column_layout()
+                            .body_slots()
+                            .find(|slot| slot.column_id == id)
+                            .map(|slot| core.node_check_inset(slot.width))
+                    })
+                    .unwrap_or(0.0)
+            };
+            self.tree_title_padding = tree_label_inset(core.cms.hts().row_height(), core.indent_step) + inset;
+            core.node_checks.geometry_dirty = false;
         }
 
         // The ordinary first child is ScrollArea, below the stored header band.

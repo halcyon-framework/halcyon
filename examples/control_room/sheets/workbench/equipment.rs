@@ -1,4 +1,4 @@
-//! A real TreeView cell source: stable equipment identities, inclusion and readouts.
+//! Built-in TreeView node checks and a read-only equipment cell source.
 
 use super::*;
 use halcyon::{
@@ -18,7 +18,6 @@ use super::super::super::model::equipment::{ENTRIES, EquipmentSnapshot};
 
 struct EquipmentCells {
     shared:   Shared,
-    check:    ColumnId,
     name:     ColumnId,
     reading:  ColumnId,
     snapshot: EquipmentSnapshot,
@@ -26,11 +25,10 @@ struct EquipmentCells {
 }
 
 impl EquipmentCells {
-    fn new(shared: Shared, check: ColumnId, name: ColumnId, reading: ColumnId) -> Self {
+    fn new(shared: Shared, name: ColumnId, reading: ColumnId) -> Self {
         let snapshot = shared.lock().expect("equipment preparation").equipment_snapshot();
         Self {
             shared,
-            check,
             name,
             reading,
             snapshot,
@@ -53,9 +51,7 @@ impl CellSource for EquipmentCells {
         let index = usize::try_from(row.checked_sub(1)?).ok()?;
         let &(_, _, name, asset) = ENTRIES.get(index)?;
         let model = self.shared.lock().expect("equipment cell model");
-        Some(if column == self.check {
-            Cell::new(PropertyValue::Bool(model.equipment_included(row)?), true)
-        } else if column == self.name {
+        Some(if column == self.name {
             Cell::read_only(PropertyValue::String(name.into()))
         } else if column == self.reading {
             let value = if let Some(asset) = asset {
@@ -73,22 +69,8 @@ impl CellSource for EquipmentCells {
         })
     }
 
-    fn commit_cell(&mut self, row: u64, column: ColumnId, value: PropertyValue) -> bool {
-        if column != self.check || row == 0 || row > ENTRIES.len() as u64 {
-            return false;
-        }
-
-        let PropertyValue::Bool(value) = value else {
-            return false;
-        };
-        let mut model = self.shared.lock().expect("equipment inclusion");
-        let result = model.set_equipment_included(row, value);
-        let snapshot = result.as_ref().is_ok_and(|changed| *changed).then(|| model.equipment_snapshot());
-        drop(model);
-        if let Some(snapshot) = snapshot {
-            self.publish(snapshot);
-        }
-        result.is_ok()
+    fn commit_cell(&mut self, _: u64, _: ColumnId, _: PropertyValue) -> bool {
+        false
     }
 
     fn revision(&self) -> u64 {
@@ -139,13 +121,12 @@ pub(super) fn mount(
 ) {
     let mut tree = TreeView::new();
     let mut columns = ColumnModel::new();
-    let check = Column::new(26.0);
-    let name = Column::new(220.0);
+    let name = Column::new(246.0);
     let reading = Column::new(94.0);
     tree.set_tree_column(name.id);
-    let cells = Rc::new(RefCell::new(EquipmentCells::new(shared.clone(), check.id, name.id, reading.id)));
+    let cells = Rc::new(RefCell::new(EquipmentCells::new(shared.clone(), name.id, reading.id)));
     tree.set_cell_source(Some(cells.clone()));
-    for column in [check, name, reading] {
+    for column in [name, reading] {
         columns.push(column);
     }
 
@@ -153,6 +134,16 @@ pub(super) fn mount(
     tree.set_header_visible(false);
     tree.set_footer_height(0.0);
     tree.set_tree_data(nodes(""));
+    {
+        let model = shared.lock().expect("initial equipment checks");
+        for id in 1..=ENTRIES.len() as u64 {
+            if let Some(checked) = model.equipment_included(id) {
+                tree.set_node_checked(id, checked);
+            }
+        }
+    }
+    let sender = actions.clone();
+    tree.set_node_check_callback(move |id, checked| sender(Command::EquipmentInclusion(id, checked)));
     for index in [0, 1, 11] {
         tree.expand(index);
     }
@@ -211,6 +202,11 @@ pub(super) fn mount(
             if changed_cells {
                 view.refresh_visible_cells();
             }
+            for id in 1..=ENTRIES.len() as u64 {
+                if let Some(checked) = model.equipment_included(id) {
+                    view.set_node_checked(id, checked);
+                }
+            }
             effects.invalidate_paint();
         })
         .expect("live equipment cell projection");
@@ -230,13 +226,13 @@ mod tests {
     #[test]
     fn equipment_variant_source_revision_tracks_only_published_semantic_changes() {
         let shared = super::super::super::super::model::Model::shared(super::super::super::super::model::Page::Anatomy);
-        let mut source = EquipmentCells::new(shared.clone(), ColumnId::new(), ColumnId::new(), ColumnId::new());
+        let mut source = EquipmentCells::new(shared.clone(), ColumnId::new(), ColumnId::new());
         let initial = source.revision();
         let original = shared.lock().unwrap().equipment_snapshot();
         assert!(!source.publish(original));
         for _ in 0..100 {
             assert_eq!(source.revision(), initial);
-            assert!(matches!(source.cell(4, source.check).unwrap().value, PropertyValue::Bool(true)));
+            assert_eq!(shared.lock().unwrap().equipment_included(4), Some(true));
         }
         {
             let mut model = shared.lock().unwrap();
@@ -250,17 +246,19 @@ mod tests {
         assert!(source.publish(shared.lock().unwrap().equipment_snapshot()));
         assert_eq!(source.revision(), initial + 1);
         for row in super::super::super::super::model::equipment::TRAIN_MEMBERS {
-            assert!(matches!(source.cell(row, source.check).unwrap().value, PropertyValue::Bool(true)));
+            assert_eq!(shared.lock().unwrap().equipment_included(row), Some(true));
         }
-        assert!(source.commit_cell(8, source.check, PropertyValue::Bool(false)));
+        assert!(shared.lock().unwrap().set_equipment_included(8, false).unwrap());
+        assert!(source.publish(shared.lock().unwrap().equipment_snapshot()));
         assert_eq!(source.revision(), initial + 2);
         assert_eq!(shared.lock().unwrap().equipment_summary(), (9, 10));
-        assert!(!source.commit_cell(0, source.check, PropertyValue::Bool(true)));
-        assert!(!source.commit_cell(23, source.check, PropertyValue::Bool(true)));
+        assert!(shared.lock().unwrap().set_equipment_included(0, true).is_err());
+        assert!(shared.lock().unwrap().set_equipment_included(23, true).is_err());
         assert!(!source.commit_cell(8, source.name, PropertyValue::Bool(true)));
-        assert!(!source.commit_cell(8, source.check, PropertyValue::Integer(1)));
+        assert!(!source.commit_cell(8, source.reading, PropertyValue::Integer(1)));
         let revision = source.revision();
-        assert!(source.commit_cell(8, source.check, PropertyValue::Bool(false)));
+        assert!(!shared.lock().unwrap().set_equipment_included(8, false).unwrap());
+        assert!(!source.publish(shared.lock().unwrap().equipment_snapshot()));
         assert_eq!(source.revision(), revision);
         shared.lock().unwrap().undo_draft().unwrap();
         assert!(source.publish(shared.lock().unwrap().equipment_snapshot()));
@@ -349,13 +347,13 @@ mod tests {
     #[test]
     fn control_room_signal_tree_uses_stable_checks_counts_and_filtered_ancestors() {
         let shared = super::super::super::super::model::Model::shared(super::super::super::super::model::Page::Anatomy);
-        let mut source = EquipmentCells::new(shared, ColumnId::new(), ColumnId::new(), ColumnId::new());
-        assert!(matches!(source.cell(4, source.check).unwrap().value, PropertyValue::Bool(true)));
-        assert!(matches!(source.cell(3, source.check).unwrap().value, PropertyValue::Bool(true)));
-        assert!(matches!(source.cell(1, source.check).unwrap().value, PropertyValue::Bool(false)));
-        assert!(matches!(source.cell(5, source.check).unwrap().value, PropertyValue::Bool(false)));
-        assert!(source.commit_cell(4, source.check, PropertyValue::Bool(false)));
-        assert!(matches!(source.cell(4, source.check).unwrap().value, PropertyValue::Bool(false)));
+        let source = EquipmentCells::new(shared.clone(), ColumnId::new(), ColumnId::new());
+        assert_eq!(shared.lock().unwrap().equipment_included(4), Some(true));
+        assert_eq!(shared.lock().unwrap().equipment_included(3), Some(true));
+        assert_eq!(shared.lock().unwrap().equipment_included(1), Some(false));
+        assert_eq!(shared.lock().unwrap().equipment_included(5), Some(false));
+        assert!(shared.lock().unwrap().set_equipment_included(4, false).unwrap());
+        assert_eq!(shared.lock().unwrap().equipment_included(4), Some(false));
         assert!(matches!(source.cell(2, source.reading).unwrap().value, PropertyValue::Integer(3)));
         let filtered = nodes("K-2102");
         assert_eq!(filtered.iter().map(|node| node.node_id).collect::<Vec<_>>(), [1, 2, 4]);

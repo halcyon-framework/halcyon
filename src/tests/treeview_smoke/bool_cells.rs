@@ -121,7 +121,11 @@ fn check(f: &TreeActivationFixture, row: u64) -> NodeId {
     f.tree
         .children(f.body)
         .into_iter()
-        .find(|&node| f.tree.node(node).unwrap().widget.as_any().is::<Checkbox>() && f.tree.get_rect(node).unwrap().y == y)
+        .find(|&node| {
+            f.tree.node(node).unwrap().widget.as_any().is::<Checkbox>()
+                && f.tree.node(node).unwrap().cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated
+                && f.tree.get_rect(node).unwrap().y == y
+        })
         .expect("actual factory Checkbox at this row's viewport allocation")
 }
 
@@ -159,7 +163,8 @@ fn hal391_tree_bool_primary_toggles_once_without_leaf_or_disclosure_and_keeps_cu
         f.tree
             .children(f.body)
             .iter()
-            .filter(|&&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>())
+            .filter(|&&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>()
+                && f.tree.node(id).unwrap().cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated)
             .count(),
         3,
         "no resident over the tree or read-only Bool columns"
@@ -294,7 +299,8 @@ fn hal391_tree_bool_retains_visible_mounts_at_fractional_scroll_and_palette_and_
         !f.tree
             .children(f.body)
             .iter()
-            .any(|&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>())
+            .any(|&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>()
+                && f.tree.node(id).unwrap().cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated)
     );
     authored_width(&mut f, column, 34.0);
     f.frame();
@@ -306,7 +312,8 @@ fn hal391_tree_bool_retains_visible_mounts_at_fractional_scroll_and_palette_and_
         !f.tree
             .children(f.body)
             .iter()
-            .any(|&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>())
+            .any(|&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>()
+                && f.tree.node(id).unwrap().cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated)
     );
 }
 
@@ -322,7 +329,8 @@ fn hal391_tree_bool_current_role_and_membership_qualify_pending_delivery() {
         !f.tree
             .children(f.body)
             .iter()
-            .any(|&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>())
+            .any(|&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>()
+                && f.tree.node(id).unwrap().cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated)
     );
     values.borrow_mut().read_only = false;
     f.view_mut().refresh_visible_cells();
@@ -345,6 +353,7 @@ fn hal391_tree_bool_current_role_and_membership_qualify_pending_delivery() {
         !f.tree
             .children(f.body)
             .iter()
-            .any(|&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>())
+            .any(|&id| f.tree.node(id).unwrap().widget.as_any().is::<Checkbox>()
+                && f.tree.node(id).unwrap().cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated)
     );
 }

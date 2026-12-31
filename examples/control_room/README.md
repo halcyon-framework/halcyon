@@ -115,6 +115,15 @@ Status marks, explicit priorities and large value/unit readings are public passi
 `StatusMarker`, `PriorityBadge` and `ValueReadout` components. They do not intercept
 commands or establish alarm state from their captions.
 
+TreeView hierarchy columns now show persistent node checkboxes by default, using
+real Checkbox children only in the visible window. These marks belong to stable
+node IDs independently of row selection, focus, collapse and CMS Boolean data.
+Checking a parent does not implicitly check descendants. Equipment uses this
+built-in lane instead of a separate data checkbox column; its check callback
+enqueues the ordinary inclusion command. All trains and Undo still operate on
+the application membership, which projects silently back into the tree after
+changes or filtering. Hidden members keep their domain inclusion.
+
 The 01 cell sample, five alarm rows, worksheet goals and both point tables use
 ordinary `ListView` with the shared adapter and resident CMS controls. Checked
 subject, row focus and editor focus remain independent. `set_subject_row` supplies

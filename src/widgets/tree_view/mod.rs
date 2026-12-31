@@ -10,9 +10,12 @@
 //! interaction, framework focus/Capture and deferred application actions retain
 //! their existing owners. Stable node IDs and physical source indices are
 //! distinct API inputs.
+//! Persistent node checks are independent of selection and CMS data, using real
+//! Checkbox children only in the current hierarchy window.
 
 mod body;
 mod footer;
+mod node_checks;
 mod tree_view;
 
 pub use body::TreeViewBody;

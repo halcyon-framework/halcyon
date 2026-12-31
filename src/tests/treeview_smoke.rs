@@ -1054,7 +1054,8 @@ fn desktop_data_treeview_resolves_visible_band_and_inherited_pitch_without_remou
                 .unwrap();
             let entries = body.test_indentation_geometry_probe_entries();
             assert_eq!(entries.iter().map(|row| row.indent_x).collect::<Vec<_>>(), [0.0, step, 2.0 * step]);
-            assert_eq!(entries[1].control_rect.unwrap().x, step + (step - 16.0) * 0.5);
+            let checks = if pitch >= next.geometry.checkbox.size { next.geometry.checkbox.size + 12.0 } else { 0.0 };
+            assert_eq!(entries[1].control_rect.unwrap().x, checks + step + (step - 16.0) * 0.5);
             previous = next;
         }
     }

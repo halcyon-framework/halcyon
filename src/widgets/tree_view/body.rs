@@ -140,6 +140,7 @@ pub(super) struct BoolProposal {
 }
 
 pub(crate) struct TreeViewCore {
+    pub(super) node_checks:         super::node_checks::NodeChecks,
     pub(super) activation_callback: Option<Box<dyn FnMut(u64)>>,
     pub(super) activation_press:    Option<ActivationPress>,
     pub(crate) cms:                 CellMechanicsSubstrate,
@@ -315,6 +316,8 @@ pub struct TreeViewBody {
 
     // INV-UI-IDENTITY-STABLE: retain actual disclosure nodes and their current child clip.
     disclosure_nodes:  HashMap<u64, crate::core::widget_tree::NodeId>,
+    node_check_nodes:  HashMap<u64, super::node_checks::NodeCheckMount>,
+    node_check_inset:  f32,
     tree_col_clip:     Option<RectF>,
     // Debug-only bounded metadata counter (INV-TV-3).
     #[cfg(debug_assertions)]
@@ -334,6 +337,8 @@ impl TreeViewBody {
             viewport_height: 0.0,
             content_height: 0.0,
             disclosure_nodes: HashMap::new(),
+            node_check_nodes: HashMap::new(),
+            node_check_inset: 0.0,
             tree_col_clip: None,
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
@@ -600,7 +605,7 @@ impl TreeViewBody {
             .enumerate()
             .map(|(visual_index, row)| {
                 let indent = row.depth as f32 * indent_step;
-                let bx = tree_slot.x + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
+                let bx = tree_slot.x + self.node_check_inset + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
                 let by = ((self.first_sorted + visual_index) as f64 * row_height as f64 - scroll_y) as f32;
                 let control_rect =
                     (row.has_children && bx + TREE_CONTROL_WIDTH <= effective_right).then_some(RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
@@ -612,7 +617,7 @@ impl TreeViewBody {
 
 impl Widget for TreeViewBody {
     fn update(&mut self, _dt: f32, cx: &mut crate::core::widget::UpdateContext) {
-        if self.core.borrow().bool_refresh_requested {
+        if self.core.borrow().bool_refresh_requested || self.core.borrow().node_checks.dirty {
             cx.invalidate_layout();
         }
     }
@@ -635,16 +640,17 @@ impl Widget for TreeViewBody {
     /// configuration/stamp qualifications; it is not unconditional paint-only scrolling.
     ///
     /// # Panics
-    /// Panics if Layout has no current body node, or a configured tree column is
-    /// missing from the resolved body slots. Ordinary composition supplies the body
-    /// node; the caller must configure an existing tree-column ID.
+    /// Panics if Layout has no current body node. Ordinary composition supplies it.
+    /// An absent resolved hierarchy slot admits no disclosure or node-check controls.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
         // A fresh Layout discards the prior scroll-reuse candidate.
         self.fixed_window = None;
 
-        let core = self.core.borrow_mut();
+        let mut core = self.core.borrow_mut();
+        core.reconcile_node_checks();
+        core.node_checks.size = cx.theme.geometry.checkbox.size;
         core.cms.hts_mut().set_viewport_height(available_height);
 
         // PM017/PM009: one HTS call supplies rows, count and the first sorted index;
@@ -764,22 +770,20 @@ impl Widget for TreeViewBody {
         }
 
         // Resolve current tree-column allocation before reconciling disclosure children.
-        let has_tree_col = self.core.borrow().tree_column_id.is_some();
+        let tree_slot = {
+            let core = self.core.borrow();
+            let hts = core.cms.hts();
+            core.tree_column_id.and_then(|id| {
+                hts.column_layout()
+                    .body_slots()
+                    .find(|slot| slot.column_id == id)
+                    .map(|slot| (slot.x, slot.width))
+            })
+        };
 
-        if has_tree_col {
-            // Tree column geometry for disclosure positioning and overflow check.
-            // Uses body_slots() — same resolved layout data path as paint + separator bands.
-            let (tree_slot_x, tree_slot_width) = {
-                let core = self.core.borrow();
-                let tree_col_id = core.tree_column_id.unwrap();
-                let hts = core.cms.hts();
-                let layout = hts.column_layout();
-                let slots: Vec<_> = layout.body_slots().collect();
-                let tree_slot = slots.iter().find(|s| s.column_id == tree_col_id).expect("tree column must exist in body_slots");
-                (tree_slot.x, tree_slot.width)
-            };
-
+        if let Some((tree_slot_x, tree_slot_width)) = tree_slot {
             let effective_right = tree_slot_x + tree_slot_width - 1.0;
+            self.node_check_inset = if admitted_bool_window { self.core.borrow().node_check_inset(tree_slot_width) } else { 0.0 };
 
             // Child clipping uses content-space X and viewport-space Y here.
             // Vertical producer translation is already applied; the ordinary scene
@@ -795,7 +799,7 @@ impl Widget for TreeViewBody {
                 .filter(|vr| vr.has_children)
                 .filter(|vr| {
                     let indent = vr.depth as f32 * indent_step;
-                    let bx = tree_slot_x + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
+                    let bx = tree_slot_x + self.node_check_inset + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
                     bx + TREE_CONTROL_WIDTH <= effective_right
                 })
                 .map(|vr| vr.node_id)
@@ -849,7 +853,7 @@ impl Widget for TreeViewBody {
                 // PM017: one f64 product/subtraction produces viewport-relative Y
                 // for this actual child allocation and its ordinary hit geometry.
                 let indent = vr.depth as f32 * indent_step;
-                let bx = tree_slot_x + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
+                let bx = tree_slot_x + self.node_check_inset + indent + (indent_step - TREE_CONTROL_WIDTH) * 0.5;
                 let by = ((self.first_sorted + i) as f64 * row_height as f64 - scroll_y) as f32;
                 cx.set_child_rect(child_node, RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
             }
@@ -859,7 +863,10 @@ impl Widget for TreeViewBody {
                 cx.tree.remove_node(child_node);
             }
             self.tree_col_clip = None;
+            self.node_check_inset = 0.0;
         }
+
+        super::node_checks::reconcile_children(&self.core, &mut self.node_check_nodes, cx, &self.visible_rows, self.first_sorted, admitted_bool_window);
 
         // HAL391: CMS publishes the actual editor allocation. This body owns
         // viewport-relative Y (PM-017 R1b), just as for its disclosure children.
@@ -1066,7 +1073,7 @@ impl Widget for TreeViewBody {
             let guide_rects: Vec<RectF> = tree_paint::build_tree_guide_rects(
                 &row_projections,
                 &self.visible_rows,
-                tree_col_x,
+                tree_col_x + self.node_check_inset,
                 indent_step,
                 GUIDE_LINE_WIDTH,
                 rect.y,
@@ -1116,7 +1123,7 @@ impl Widget for TreeViewBody {
                     }
                     // Tree-column icon and label stay inside this cell's existing clip.
                     let icon_size = tree_icon_size(row_height);
-                    let icon_x = cell_x + indent + indent_step;
+                    let icon_x = cell_x + self.node_check_inset + indent + indent_step;
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
 
                     let icon_color = if vr.has_children { cx.theme.colors.icons.folder } else { cx.theme.colors.icons.file };
@@ -1132,7 +1139,7 @@ impl Widget for TreeViewBody {
                         }
                     }
 
-                    let label_inset = tree_label_inset(row_height, indent_step);
+                    let label_inset = self.node_check_inset + tree_label_inset(row_height, indent_step);
                     let text_x = cell_x + indent + label_inset;
                     let max_w = cell_clip_w - indent - label_inset;
 
