@@ -7315,6 +7315,7 @@ impl WgpuRenderer {
         demand: &SurfaceTextDemand,
         scale_factor: f32,
     ) -> Result<(Vec<TextQuad>, Vec<SurfaceDrawCommand>), TextRealizationFailure> {
+        // A refused demand cannot expose partial quad output.
         if let Some(failure) = demand.failure {
             return Err(failure);
         }
@@ -7324,6 +7325,7 @@ impl WgpuRenderer {
 
         for run in &demand.runs {
             let prim = &primitives[run.primitive_index];
+
             let PrimitiveData::Text {
                 position, color, backgrounds, ..
             } = &prim.data
@@ -7333,6 +7335,7 @@ impl WgpuRenderer {
 
             let quad_start = text_quads.len() as u32;
             let current_clip = (!prim.clip_state.is_none()).then_some(prim.clip_state.rect);
+
             for bg in backgrounds {
                 text_quads.push(text_background_quad(
                     RectF::new(position.x + bg.x_offset, position.y + bg.y_offset, bg.width, bg.height),
@@ -7350,6 +7353,7 @@ impl WgpuRenderer {
                         reason:          TextRealizationFailureReason::InvalidTypographyInput(crate::core::text_engine::TextInputError::PositionOverflow),
                     },
                 )?;
+
                 for rect in rects {
                     if rect.width > 0.0 && rect.height > 0.0 {
                         text_quads.push(text_background_quad(rect, *color, current_clip));
@@ -7368,6 +7372,8 @@ impl WgpuRenderer {
 
             for (glyph_index, (glyph, key)) in run.glyph_run.glyphs.iter().zip(&run.keys).enumerate() {
                 let ink = run.ink.get(glyph_index).copied().flatten();
+
+                // Honor the frozen suppression mask before looking up atlas residency.
                 if run.suppressed.get(glyph_index) == Some(&true) {
                     continue;
                 }
@@ -7389,11 +7395,13 @@ impl WgpuRenderer {
                     glyph_index:     Some(glyph_index),
                     reason:          TextRealizationFailureReason::AtlasResidency,
                 };
+
                 let entry = self.glyph_atlas.get(key).ok_or(failure)?;
                 let quad = build_quad_from_glyph(glyph, &entry, &quad_params).ok_or(failure)?;
 
                 let mut rect = RectF::new(quad.x, quad.y, quad.width, quad.height);
                 let mut foreground = *color;
+
                 if let Some(ink) = ink {
                     // Convert the same run origin back to logical space for ink placement.
                     let origin = crate::core::math::Point::new(quad_params.origin_phys_x / scale_factor, quad_params.origin_phys_y / scale_factor);
@@ -7415,6 +7423,8 @@ impl WgpuRenderer {
             }
 
             let quad_count = text_quads.len() as u32 - quad_start;
+
+            // Keep each nonempty run's backgrounds, markers and glyphs in one command.
             if quad_count > 0 {
                 draw_commands.push(SurfaceDrawCommand::Text {
                     order: prim.key.effective_order(),
