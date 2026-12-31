@@ -4,8 +4,10 @@
 //! admitted preparation/input owner supplies geometry and qualified hits; this
 //! model does not measure, hit-test or execute application commands.
 //!
-//! Accepted leaves dismiss the complete chain before publishing one legacy ID
-//! or opaque managed token. Show and explicit dismissal clear previous results.
+//! Transient leaves dismiss the chain before publishing a legacy ID or opaque
+//! managed token. Retained hosts keep their declarations mounted and publish a
+//! legacy ID without transient dismissal. Show and explicit dismissal clear
+//! previous results.
 
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
@@ -14,17 +16,20 @@ use crate::{
     runtime::actions::{ActionActivationToken, ActionAvailability, ActionExposure, ActionMark, ActionProjection, ActionRefusal},
 };
 
-/// One root menu session with a single active submenu path.
+/// Shared menu state for an explicitly transient or retained host.
 ///
 /// The caller supplies declarations and a single-slot legacy result mailbox.
+/// A transient root owns one active submenu path; an ordinary retained host uses
+/// the admitted flat menu mechanics without opening a popup session.
 /// Branches navigate without emitting their own ID; only enabled leaves select.
 /// Managed provider facts are projected by their existing owner, not inferred here.
-/// The overlay resolves coordinates against prepared geometry before using indices.
+/// The hosting owner resolves qualified coordinates before using row indices.
 pub struct MenuSurface {
     /// Ordinary retained hosting has no transient opening or dismissal rights.
     retained: bool,
-    /// Whether the root session currently accepts menu interaction.
-    open:     bool,
+
+    /// Transient-session open flag; retained hosting is active independently.
+    open: bool,
 
     /// Current effective root declarations, including projected action facts.
     items: Vec<MenuItem>,
@@ -118,9 +123,10 @@ impl MenuSurface {
         self.bump_revision();
     }
 
-    /// Dismisses the root and all descendants, clearing declarations and pending results.
+    /// Clears root rows, descendants and pending results, closing a transient session.
     ///
-    /// Projection counters advance even if already closed; checked exhaustion panics.
+    /// This does not retire or unmount an ordinary retained host. Projection
+    /// counters advance even if already closed; checked exhaustion panics.
     pub fn dismiss(&mut self) {
         self.open = false;
         self.items.clear();
@@ -133,9 +139,11 @@ impl MenuSurface {
 
     /// Selects an enabled leaf ID present in a currently active level.
     ///
-    /// Closed sessions, unknown IDs, branches and unavailable managed projections do
-    /// nothing. Accepted selection dismisses the full chain first, then publishes its
-    /// legacy ID or opaque managed activation token. It does not execute the command.
+    /// Inactive hosts, unknown IDs and branches do nothing. Transient managed
+    /// slots also require a published projection. A transient leaf dismisses the
+    /// chain before publishing its legacy ID or opaque managed activation token.
+    /// A retained leaf replaces the legacy mailbox value without dismissing or
+    /// clearing the current declarations. This method never executes the command.
     pub fn select_id(&mut self, id: MenuItemId) {
         if !self.is_active()
             || !(0..self.level_count()).any(|level| {
@@ -320,8 +328,9 @@ impl MenuSurface {
 
     /// Activates a root-level index after the caller has resolved its qualified hit.
     ///
-    /// Out-of-range, disabled or closed-session rows do nothing. Nonempty branches
-    /// navigate; enabled leaves dismiss and publish through [`Self::select_id`].
+    /// Out-of-range or disabled rows and inactive transient sessions do nothing.
+    /// Nonempty branches navigate; enabled leaves follow the current hosting
+    /// policy through [`Self::select_id`], including retained publication.
     pub fn activate_index(&mut self, index: usize) {
         self.activate_at_level(0, index);
     }
@@ -334,7 +343,8 @@ impl MenuSurface {
         self.set_level_highlight(0, index);
     }
 
-    /// Reports whether the root session is open.
+    /// Returns the transient-session open flag.
+    /// A retained host can accept interaction while this flag is `false`.
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -357,6 +367,7 @@ impl MenuSurface {
     pub(crate) fn is_retained(&self) -> bool {
         self.retained
     }
+
     pub(crate) fn is_active(&self) -> bool {
         self.open || self.retained
     }
@@ -373,8 +384,9 @@ impl MenuSurface {
 
     /// Moves the deepest active highlight forward or backward with wraparound.
     ///
-    /// Skips separators, disabled rows and empty branches. An empty level is unchanged;
-    /// if no eligible row exists, the previous highlight is retained.
+    /// Skips separators, disabled rows and empty branches. An empty level is unchanged.
+    /// With no eligible row, transient hosting preserves the previous highlight;
+    /// retained hosting clears it.
     pub fn navigate_highlight(&mut self, forward: bool) {
         self.navigate_highlight_where(forward, |_| true);
     }
@@ -475,7 +487,7 @@ impl MenuSurface {
         self.set_level_highlight(self.chain.len(), None);
     }
 
-    /// Returns active root-plus-child depth, or zero when closed.
+    /// Returns root-plus-child depth for an active transient or retained host.
     pub(crate) fn level_count(&self) -> usize {
         if self.is_active() { self.chain.len() + 1 } else { 0 }
     }
