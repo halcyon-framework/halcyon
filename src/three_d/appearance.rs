@@ -1338,6 +1338,8 @@ impl VertexSyntheticHandles {
 
 fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) -> Result<FragmentSyntheticHandles, Appearance3DAdmissionError> {
     let mut synthetic_types = Vec::new();
+
+    // Append the adapter-owned scalar, vector and matrix types.
     let f32_ty = insert_synthetic_type(module, "__halcyon355_fragment_f32", TypeInner::Scalar(F32), &mut synthetic_types);
     let bool_ty = insert_synthetic_type(module, "__halcyon355_fragment_bool", TypeInner::Scalar(BOOL), &mut synthetic_types);
     let vec2_ty = insert_synthetic_type(
@@ -1377,6 +1379,8 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
         },
         &mut synthetic_types,
     );
+
+    // Keep the fixed view and appearance uniform layouts together.
     let view_block = insert_synthetic_type(
         module,
         "__halcyon355_fragment_view_block",
@@ -1419,6 +1423,8 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
         },
         &mut synthetic_types,
     );
+
+    // Describe the sampled-texture and filtering-sampler interface types.
     let texture_ty = insert_synthetic_type(
         module,
         "__halcyon355_fragment_texture_2d_f32",
@@ -1434,6 +1440,7 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
     );
     let sampler_ty = insert_synthetic_type(module, "__halcyon355_fragment_filtering_sampler", TypeInner::Sampler { comparison: false }, &mut synthetic_types);
 
+    // Install the fixed uniform and sampled-resource binding ABI.
     let view_global = module.global_variables.append(
         GlobalVariable {
             name:               Some("__halcyon355_view".into()),
@@ -1479,6 +1486,7 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
         Span::UNDEFINED,
     );
 
+    // Form the controlled fragment entry-point interface.
     let mut function = Function {
         name: Some(FRAGMENT_ENTRY_POINT_NAME.into()),
         arguments: vec![
@@ -1501,6 +1509,7 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
         ..Function::default()
     };
 
+    // Capture stage-interface arguments and resource handles.
     let position = append_expression(&mut function, Expression::FunctionArgument(0));
     let normal = append_expression(&mut function, Expression::FunctionArgument(1));
     let uv = append_expression(&mut function, Expression::FunctionArgument(2));
@@ -1511,6 +1520,7 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
     let texture = append_expression(&mut function, Expression::GlobalVariable(texture_global));
     let sampler = append_expression(&mut function, Expression::GlobalVariable(sampler_global));
 
+    // Emit view-direction and uniform arguments before the application call.
     let mut emitter = naga::proc::Emitter::default();
     emitter.start(&function.expressions);
     let camera_pointer = append_expression(&mut function, Expression::AccessIndex { base: view, index: 1 });
@@ -1533,6 +1543,8 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
             arg3: None,
         },
     );
+
+    // Load the appearance's color factor from its fixed uniform block.
     let color_factor_pointer = append_expression(
         &mut function,
         Expression::AccessIndex {
@@ -1541,8 +1553,10 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
         },
     );
     let color_factor = append_expression(&mut function, Expression::Load { pointer: color_factor_pointer });
+
     function.body.extend(emitter.finish(&function.expressions));
 
+    // Invoke the admitted application appearance with the fixed argument order.
     let call_result = append_expression(&mut function, Expression::CallResult(appearance));
     function.body.push(
         Statement::Call {
@@ -1553,9 +1567,11 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
         Span::UNDEFINED,
     );
 
+    // Produce finite unit-range RGB and the fixed alpha-one stage output.
     let zero = append_expression(&mut function, Expression::ZeroValue(vec3_ty));
     let one = append_expression(&mut function, Expression::Literal(naga::Literal::F32(1.0)));
     let largest_finite_bits = append_expression(&mut function, Expression::Literal(naga::Literal::U32(f32::MAX.to_bits())));
+
     emitter.start(&function.expressions);
     // Preserve the exact finite bound without decimal rounding in WGSL backends.
     let largest_finite = append_expression(
@@ -1622,9 +1638,11 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
             components: vec![clamped, one],
         },
     );
+
     function.body.extend(emitter.finish(&function.expressions));
     function.body.push(Statement::Return { value: Some(output) }, Span::UNDEFINED);
 
+    // Install the completed fragment entry point in the existing module.
     module.entry_points.push(EntryPoint {
         name: FRAGMENT_ENTRY_POINT_NAME.into(),
         stage: ShaderStage::Fragment,
@@ -1648,6 +1666,8 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
 fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3DAdmissionError> {
     let mut module = Module::default();
     let mut synthetic_types = Vec::new();
+
+    // Build the primitive types shared by uniform blocks and stage interfaces.
     let f32_ty = insert_synthetic_type(&mut module, "__halcyon355_vertex_f32", TypeInner::Scalar(F32), &mut synthetic_types);
     let vec2_ty = insert_synthetic_type(
         &mut module,
@@ -1696,6 +1716,8 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         },
         &mut synthetic_types,
     );
+
+    // Keep the fixed view and object uniform layouts together.
     let view_block = insert_synthetic_type(
         &mut module,
         "__halcyon355_vertex_view_block",
@@ -1746,6 +1768,8 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         },
         &mut synthetic_types,
     );
+
+    // Describe the vertex-to-fragment payload with its fixed locations and offsets.
     let output_ty = insert_synthetic_type(
         &mut module,
         "__halcyon355_vertex_output",
@@ -1787,6 +1811,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         &mut synthetic_types,
     );
 
+    // Install the stage's fixed uniform-resource bindings.
     let view_global = module.global_variables.append(
         GlobalVariable {
             name:               Some("__halcyon355_view".into()),
@@ -1810,6 +1835,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         Span::UNDEFINED,
     );
 
+    // Form the canonical vertex entry-point interface.
     let mut function = Function {
         name: Some(VERTEX_ENTRY_POINT_NAME.into()),
         arguments: vec![
@@ -1824,6 +1850,8 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         }),
         ..Function::default()
     };
+
+    // Capture stage inputs and uniform handles before emitting operations.
     let local_position = append_expression(&mut function, Expression::FunctionArgument(0));
     let local_normal = append_expression(&mut function, Expression::FunctionArgument(1));
     let uv = append_expression(&mut function, Expression::FunctionArgument(2));
@@ -1832,6 +1860,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
     let object = append_expression(&mut function, Expression::GlobalVariable(object_global));
     let one = append_expression(&mut function, Expression::Literal(naga::Literal::F32(1.0)));
 
+    // Emit uniform loads and coordinate transforms in one expression range.
     let mut emitter = naga::proc::Emitter::default();
     emitter.start(&function.expressions);
     let view_projection_pointer = append_expression(&mut function, Expression::AccessIndex { base: view, index: 0 });
@@ -1850,6 +1879,8 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
             pointer: normal_matrix_pointer,
         },
     );
+
+    // Transform local position into render-relative and clip-space coordinates.
     let local_position4 = append_expression(
         &mut function,
         Expression::Compose {
@@ -1881,6 +1912,8 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
             right: position4,
         },
     );
+
+    // Carry the transformed world normal into the interpolated stage payload.
     let world_normal = append_expression(
         &mut function,
         Expression::Binary {
@@ -1889,6 +1922,8 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
             right: local_normal,
         },
     );
+
+    // Pack varyings in the declared interface order.
     let output = append_expression(
         &mut function,
         Expression::Compose {
@@ -1896,9 +1931,11 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
             components: vec![clip_position, position3, world_normal, uv, color],
         },
     );
+
     function.body.extend(emitter.finish(&function.expressions));
     function.body.push(Statement::Return { value: Some(output) }, Span::UNDEFINED);
 
+    // Install the completed vertex entry point in the synthetic module.
     module.entry_points.push(EntryPoint {
         name: VERTEX_ENTRY_POINT_NAME.into(),
         stage: ShaderStage::Vertex,
@@ -1973,24 +2010,30 @@ fn vertex_argument(name: &'static str, ty: Handle<Type>, location: u32) -> Funct
 fn validate_fragment_layout(module: &Module, view_block: Handle<Type>, appearance_block: Handle<Type>) -> Result<(), Appearance3DAdmissionError> {
     let mut layouter = Layouter::default();
     layouter.update(module.to_ctx()).map_err(|error| internal_error("fragment layout", error))?;
+
+    // Both uniform blocks must match the fixed fragment binding ABI.
     if u64::from(layouter[view_block].size) != VIEW_BLOCK_SIZE || u64::from(layouter[appearance_block].size) != APPEARANCE_BLOCK_SIZE {
         return Err(Appearance3DAdmissionError::InternalCompilerAdapter {
             stage:  "fragment layout",
             detail: Arc::from("Naga layout does not match the 80/16-byte binding ABI"),
         });
     }
+
     Ok(())
 }
 
 fn validate_vertex_layout(module: &Module, view_block: Handle<Type>, object_block: Handle<Type>) -> Result<(), Appearance3DAdmissionError> {
     let mut layouter = Layouter::default();
     layouter.update(module.to_ctx()).map_err(|error| internal_error("vertex layout", error))?;
+
+    // Both uniform blocks must match the fixed vertex binding ABI.
     if u64::from(layouter[view_block].size) != VIEW_BLOCK_SIZE || u64::from(layouter[object_block].size) != OBJECT_BLOCK_SIZE {
         return Err(Appearance3DAdmissionError::InternalCompilerAdapter {
             stage:  "vertex layout",
             detail: Arc::from("Naga layout does not match the 80/112-byte binding ABI"),
         });
     }
+
     Ok(())
 }
 
