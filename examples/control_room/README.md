@@ -54,6 +54,17 @@ and focus. The four `TabBar` strips deliver selection at normal command intake,
 including the first action on a quiet sheet. Arrow navigation alone does not
 switch content. Search and filter fields use the stock leading search adornment.
 
+On 01, All trains is a public `AggregateCheckbox` projected from Train A/B/C and
+their authored equipment members, including collapsed or filtered members. It
+requests one bulk edit; accepted inclusion fields supply the next summary and one
+ordinary draft Undo. The typed tree summary request publishes together with the
+explicit enabled policy at the normal availability cutoff, retiring input when
+membership becomes empty. Other units and Bypass remain independent. The equipment
+TreeView refreshes only when its inclusion/readout inputs or query change. The
+split action has a primary Acknowledge all Button and a separate named icon menu
+trigger. Hold follows the pause state; Trend and Alarm follow the actual workbench
+tab without sharing the Hold selection.
+
 The equipment master and the single Feed line B choice use the ordinary virtualized
 `List` with prepared `ListItem` data. Stable row identities survive search and live
 content updates; a filtered-out subject keeps its detail until another real choice.

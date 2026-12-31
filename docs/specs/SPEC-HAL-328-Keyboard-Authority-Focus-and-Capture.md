@@ -1749,3 +1749,7 @@ Only the existing structural Escape branch of the keyboard authority transition 
 ## Illustrating focus in read-only content
 
 **INV-328-ILLUSTRATION.** HAL-012 read-only control previews may depict the component's focus cue as explicitly identified explanatory content, using the same cue geometry and material as the live presentation. This is confined to the inert illustration and confers no focus, routing, Capture, input, caret timing, popup, semantic selection or accessibility action. It cannot change or suppress the indication of an actual owner. All ordinary keyboard facts and input routing remain unchanged.
+
+## Aggregate selection activation
+
+**Binding extension, 2026-12-31.** The HAL-111 §17 AggregateCheckbox is a Category A control under §11.1. It follows existing ordinary Checkbox keyboard routing and indicator-local cue eligibility. No keyboard Capture, internal traversal, new action binding, scope or semantic value acquisition. Empty or explicitly unavailable membership cannot focus or activate. The summary and the target of an accepted request are independent of navigation focus.

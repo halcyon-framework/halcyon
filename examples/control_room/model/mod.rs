@@ -1,4 +1,5 @@
 mod editing;
+pub(super) mod equipment;
 mod goals;
 mod inspector;
 mod offsets;
@@ -182,7 +183,6 @@ pub(super) struct Model {
     pub assets:            Vec<Asset>,
     pub selected_asset:    usize,
     pub asset_search:      String,
-    pub equipment_checks:  BTreeMap<u64, bool>,
     pub date_window:       halcyon::model::date_time::DateTimeSelection,
     pub dwell:             halcyon::model::time_value::TimeValue,
     pub gateway_check:     Option<(String, bool)>,
@@ -248,7 +248,6 @@ impl Model {
             inspector: InspectorState::default(),
             compressor_target: 62.0,
             asset_search: String::new(),
-            equipment_checks: BTreeMap::new(),
             date_window,
             dwell: TimeValue::new(1, 30, Some(0)),
             gateway_check: None,
@@ -264,6 +263,7 @@ impl Model {
             next_event: 16,
             undo: VecDeque::new(),
         };
+        model.register_equipment();
         for (index, (source, message)) in [
             ("K-2101", "Setpoint changed 1400 → 1420 rpm"),
             ("K-2102", "Bearing temperature high"),

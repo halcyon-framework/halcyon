@@ -116,6 +116,7 @@ pub(super) struct Ui {
     next_radio_group:        u32,
     pub menus:               Vec<(halcyon::model::dropdown_menu::SelectionSink, Vec<Command>)>,
     pub point_table:         Option<std::rc::Rc<halcyon::core::composition::ListViewMount<super::data::PointSource>>>,
+    pub equipment_tree:      Option<std::rc::Rc<halcyon::core::composition::TreeViewMount>>,
     pub point_presentations: Option<std::rc::Rc<std::cell::RefCell<super::data::paint::Prepared>>>,
     pub column_menu:         Option<WidgetHandle<halcyon::widgets::dropdown_menu::DropdownMenu>>,
     pub columns:             Vec<(halcyon::widgets::tabular_view::column::ColumnId, String)>,

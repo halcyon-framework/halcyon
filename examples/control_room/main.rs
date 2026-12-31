@@ -32,6 +32,10 @@ pub(crate) use tests::assert_square_command_symbol;
 #[allow(unused_imports)]
 pub(crate) use specimens::tests::assert_preview_consumer_inputs;
 
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use tests::assert_variant_aggregate_requests;
+
 use commands::{Actions, Command};
 use halcyon::{
     core::{
@@ -316,6 +320,10 @@ impl Workspace {
                 })
             }
 
+            Command::EquipmentGroup(included) => match model.set_equipment_group(included) {
+                Ok(_) => return,
+                Err(error) => Err(error),
+            },
             Command::Step(key, delta) => match model.fields.get(&key).map(|field| field.value.clone()) {
                 Some(model::Value::Number(current)) => model.set_value(key, model::Value::Number(current + delta)).map(|_| ()),
                 _ => Err("This numeric field is no longer available".into()),

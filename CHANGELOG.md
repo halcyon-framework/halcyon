@@ -12,6 +12,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.318.0-beta] - 2026-12-31
+
+- Add an application-projected AggregateCheckbox sharing ordinary Checkbox presentation and input, with validated group counts, select-all/clear-all requests and mount-qualified summary publication through the existing availability cutoff.
+- Bind Control Room grouped equipment inclusions to one staged model and bulk undo, compose independent split-action targets, project toolbar selections and refresh equipment only for its actual inputs.
+
 ## [0.317.1-beta] - 2026-12-31
 
 - Keep an aligned TextField's terminal caret visible through its value clip, including its stock read-only illustration, while preserving text anchors, passive units, input and history.

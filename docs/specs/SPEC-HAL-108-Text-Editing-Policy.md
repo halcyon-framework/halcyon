@@ -588,3 +588,13 @@ desktop and constrained inspector sizes. Preserve focused selection, text
 centering, row edges, New Task initial Capture and ordinary enabled editor
 behavior. Reuse existing owner tests and ordinary native/WASM paths; no broad
 requalification or new timer/polling workaround.
+
+### 13.7 Aggregate membership and availability (2026-12-31)
+
+**Binding extension to §13.5.** The HAL-111 §17 AggregateCheckbox is a special enabled-only built-in with two independent inputs. The control owns one explicit enabled policy, initially true unless configured otherwise, and the published validated AggregateSummary. It is effectively enabled exactly when the explicit policy is true and published membership is nonempty. Derive this fact. Do not store a third gate. There is no read-only support, HAL-425A opt-in, semantic action binding or change to ordinary Checkbox.
+
+Use the existing WidgetTree enabled operations for explicit policy. Provide WidgetTree::request_aggregate_summary taking the concrete WidgetHandle for AggregateCheckbox and a validated AggregateSummary, returning Result<(), WidgetAvailabilityRequestError>. Apply §13.5 typed mutation access and error order. Construction supplies initial inputs. No immediate setter may alter mounted policy or summary. Getters expose published facts only.
+
+Use one §13.5 mount-qualified record, frozen batch and cutoff. Coalesce each supplied input independently, last value per field wins in either order. Never reinterpret an effective false caused by empty membership as an explicit disable. A summary request equal to published data with no pending summary is inert. A later return to published counts must supersede a prior queued change. Equal final inputs are inert. Legitimate inputs changed under a closed gate still publish silently, with no retirement for an unchanged effective gate. A changed summary invalidates local paint only. No layout or application request. Keep changes to explicit policy while empty for future membership.
+
+Compute old and final effective availability from their respective complete inputs. On a falling edge retire the owner's old roles and recover focus exactly as in §13.5. Preserve old published inputs through cancellation and revalidate the concrete mount before publishing both inputs together. Restore eligibility without replay, capture or focus theft. Preserve existing deferred lifecycle writes, root isolation, original-event order, touch qualification, removal and replacement behavior. No secondary queue, scan, forced focus rebuild, widget-local focus repair or new frame phase. Verify both input orders, coalescing, late releases, stale handles and replacement, real capture, focus and re-enable, and ordinary enabled-only compatibility.

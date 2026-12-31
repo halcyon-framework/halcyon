@@ -13,9 +13,21 @@ use super::{
     pane,
 };
 use halcyon::{
-    core::appearance::ButtonTone,
+    core::{
+        appearance::{ButtonTone, ProductAppearanceOwner, ProductSelectionFact, ToolbarButtonTone},
+        composition::{mount as install, widget},
+        icon::IconId,
+        layout::FlexParams,
+    },
     model::{dropdown_menu::dropdown_menu_handle, menu_item::MenuItem},
-    widgets::{button::Button, control_preview::PreviewState, dropdown_menu::DropdownMenu, progress_bar::ProgressBar},
+    widgets::{
+        button::Button,
+        checkbox::{AggregateCheckbox, AggregateSummary},
+        control_preview::PreviewState,
+        dropdown_menu::DropdownMenu,
+        flex::Flex,
+        progress_bar::ProgressBar,
+    },
 };
 
 pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
@@ -230,28 +242,51 @@ fn variants(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
         let y = 37.0 + index as f32 * 38.0;
         ui::caption(&mut variants, rect(12.0, y, 114.0, 26.0), caption);
         for (column, text) in labels.iter().enumerate() {
-            variants.add(
-                rect(132.0 + column as f32 * 98.0, y, 92.0, 26.0),
-                Fit::Control,
-                Button::with_text(*text).with_inline_chrome().on_click(click(
-                    actions,
-                    match (index, column) {
-                        (0, 0) => Command::Revert(Group::Anatomy),
-                        (0, 1) => Command::Dialog(DialogKind::Setpoint),
-                        (0, _) => Command::UndoDraft,
-                        (1, 0) => Command::Pause,
-                        (1, 1) => Command::Value(FieldKey("workbench.tab"), Value::Choice(2)),
-                        (1, _) => Command::Value(FieldKey("workbench.tab"), Value::Choice(1)),
-                        _ => Command::AcknowledgeAll,
-                    },
-                )),
-            );
+            let mut button = Button::with_text(*text).on_click(click(
+                actions,
+                match (index, column) {
+                    (0, 0) => Command::Revert(Group::Anatomy),
+                    (0, 1) => Command::Dialog(DialogKind::Setpoint),
+                    (0, _) => Command::UndoDraft,
+                    (1, 0) => Command::Pause,
+                    (1, 1) => Command::Value(FieldKey("workbench.tab"), Value::Choice(2)),
+                    (1, _) => Command::Value(FieldKey("workbench.tab"), Value::Choice(1)),
+                    _ => unreachable!("declared variant rows"),
+                },
+            ));
+            if index == 0 {
+                button = button.with_inline_chrome();
+            } else {
+                button = button.with_toolbar_chrome(ToolbarButtonTone::Neutral);
+            }
+            let handle = variants.add(rect(132.0 + column as f32 * 98.0, y, 92.0, 26.0), Fit::Control, button);
+            if index == 1 {
+                ui.projections.push(Box::new(move |tree, model| {
+                    let selected = match column {
+                        0 => model.telemetry.paused,
+                        1 => model.fields[&FieldKey("workbench.tab")].value == Value::Choice(2),
+                        _ => model.fields[&FieldKey("workbench.tab")].value == Value::Choice(1),
+                    };
+                    tree.update_widget(&handle, |button, effects| {
+                        if button.set_toolbar_chrome(
+                            ToolbarButtonTone::Neutral,
+                            Some(ProductSelectionFact {
+                                owner: ProductAppearanceOwner(0x435256),
+                                selected,
+                            }),
+                        ) {
+                            effects.invalidate_paint();
+                        }
+                    })
+                    .expect("state-backed variant toolbar");
+                }));
+            }
         }
     }
 
     ui::caption(&mut variants, rect(12.0, 113.0, 114.0, 26.0), "Split button");
     let (handle, sink) = dropdown_menu_handle();
-    let mut acknowledge = DropdownMenu::new(handle, "Acknowledge all");
+    let mut acknowledge = DropdownMenu::new(handle, "Acknowledge actions").with_icon_trigger(IconId::CHEVRON_DOWN, IconId::CHEVRON_DOWN);
     acknowledge.set_actions(
         ["Acknowledge all", "Shelve for 1 h"]
             .into_iter()
@@ -266,7 +301,15 @@ fn variants(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
             })
             .collect(),
     );
-    variants.add(rect(132.0, 113.0, 296.0, 26.0), Fit::Control, acknowledge);
+    let row = variants.add(rect(132.0, 113.0, 296.0, 26.0), Fit::Fill, Flex::row().with_spacing(0.0));
+    let row = variants.tree.resolve_widget(&row).expect("ordinary split-action row");
+    install(
+        variants.tree,
+        row,
+        widget(Button::with_text("Acknowledge all").on_click(click(actions, Command::AcknowledgeAll))).with_flex(FlexParams::flexible(1.0)),
+    )
+    .expect("split primary action");
+    install(variants.tree, row, widget(acknowledge).with_flex(FlexParams::fixed(26.0))).expect("split menu trigger");
     ui.menus.push((sink, vec![Command::AcknowledgeAll, Command::Shelve]));
 
     let mut fields = Fields {
@@ -276,7 +319,20 @@ fn variants(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
         group: Group::Anatomy,
     };
     ui::caption(&mut variants, rect(12.0, 151.0, 114.0, 26.0), "Mixed check");
-    fields.check(&mut variants, rect(132.0, 151.0, 150.0, 26.0), "variant.trains", "All trains", true);
+    let (selected, total) = shared.lock().expect("equipment membership").equipment_summary();
+    let sender = actions.clone();
+    let aggregate = variants.add(
+        rect(132.0, 151.0, 150.0, 26.0),
+        Fit::Control,
+        AggregateCheckbox::new(AggregateSummary::new(selected, total).expect("actual membership counts"))
+            .with_label("All trains")
+            .on_request(move |target| sender(Command::EquipmentGroup(target))),
+    );
+    fields.ui.projections.push(Box::new(move |tree, model| {
+        let (selected, total) = model.equipment_summary();
+        tree.request_aggregate_summary(&aggregate, AggregateSummary::new(selected, total).expect("actual membership counts"))
+            .expect("projected equipment aggregate");
+    }));
     fields.check(&mut variants, rect(290.0, 151.0, 138.0, 26.0), "variant.bypass", "Bypass", false);
     ui::caption(&mut variants, rect(12.0, 189.0, 114.0, 26.0), "Solid danger");
     ui::tone(&mut variants, rect(132.0, 189.0, 160.0, 26.0), "Confirm trip", ButtonTone::Danger, actions, Command::Dialog(DialogKind::Trip));

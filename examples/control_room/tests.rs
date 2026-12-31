@@ -3,7 +3,11 @@ use halcyon::core::widget_tree::WidgetTree;
 
 mod form_columns;
 mod groups;
+mod variants;
 mod window_fit;
+
+#[allow(unused_imports)]
+pub(crate) use variants::assert_variant_aggregate_requests;
 
 #[test]
 fn control_room_retained_lists_are_real_leaf_controls_from_the_shared_offers() {

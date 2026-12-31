@@ -6,7 +6,11 @@
 
 use std::cell::Cell;
 
+mod aggregate;
+mod binary;
+mod control;
 pub(super) mod visual;
+pub use aggregate::{AggregateCheckbox, AggregateSummary, AggregateSummaryError};
 
 #[cfg(test)]
 use crate::core::paint::LAYER_FOCUS;
@@ -119,35 +123,11 @@ pub enum CheckboxEvent {
 /// or normalization occurs. This core performs no raw input mapping, callback,
 /// binding write, painting or scheduling.
 pub fn reduce_checkbox(state: &mut CheckboxState, event: CheckboxEvent) -> Option<bool> {
-    // INV-D1: Disabled means inert — all events are no-ops
-    if state.disabled {
-        return None;
-    }
-
-    match event {
-        CheckboxEvent::Activate => {
-            // Stage 7: Activate toggles checked, clears active
-            state.checked = !state.checked;
-            state.active = false;
-            // Stage 8: Emit ToggleChanged only when checked changes (it always does here)
-            Some(state.checked)
-        }
-        CheckboxEvent::Cancel => {
-            // Stage 7: Cancel clears active, never toggles
-            state.active = false;
-            None
-        }
-        CheckboxEvent::FocusGain => {
-            // Stage 7: FocusGain sets focused = true
-            state.focused = true;
-            None
-        }
-        CheckboxEvent::FocusLoss => {
-            // Stage 7: FocusLoss sets focused = false, clears active
-            state.focused = false;
-            state.active = false;
-            None
-        }
+    if control::reduce_interaction(state.disabled, &mut state.focused, &mut state.active, event) {
+        state.checked = !state.checked;
+        Some(state.checked)
+    } else {
+        None
     }
 }
 
@@ -178,81 +158,21 @@ impl Default for CheckboxState {
 /// framework domain focus/capture. Ordinary [`Widget`] routing supplies qualified
 /// input and animation access; [`Self::handle_event`] is a separate direct adapter.
 pub struct Checkbox {
-    /// Fresh per-widget identity, retained independently of the checked value.
-    id: WidgetInternalId,
-
-    /// Persistent checked value and local interaction mirrors.
-    state: CheckboxState,
-
-    /// Owned label under SPEC-HAL-208 INV-A1; `None` is indicator-only.
-    label: Option<String>,
-
-    /// Set only by the closed, qualified ListView Bool embedding adapter.
-    listview_full_cell_surface: bool,
-
-    /// Synchronous semantic toggle callback, invoked before optional binding output.
-    on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
-
-    /// Interned binding key and existing writer for checked-value deltas.
-    binding: Option<(BindingKey, ChangeWriter)>,
-
-    /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
-    /// NOT authoritative geometry - WidgetNode owns that.
-    /// Written: layout phase only. Read: event handlers.
-    layout_bounds: Size,
-
-    /// Cached content width (indicator + gap + label).
-    /// Used for x hit-testing — clicks beyond this width are ignored.
-    cached_content_width: f32,
-
-    /// Enabled-state presentation change awaiting ordinary Update paint invalidation.
-    paint_dirty: bool,
-
-    /// Published hover interpolation consumed by the painter.
-    hover_t: f32,
-
-    /// Requested endpoint of the hover presentation.
-    hover_target: f32,
-
-    /// Current Timeline-owned hover playback.
-    hover_anim: Option<TransitionHandle>,
-
-    /// Displaced hover playback retained until cancellation becomes available.
-    hover_retiring: Option<TransitionHandle>,
-
-    /// Transient press presentation, including the existing release overshoot.
-    press_t: Cell<f32>,
-
-    /// Existing paint-sampled press playback handle.
-    press_anim: Cell<Option<TransitionHandle>>,
-
-    /// Displaced press playback retained until cancellation becomes available.
-    press_retiring: Option<TransitionHandle>,
-
-    /// Published check interpolation driving fill and checkmark appearance.
-    check_t: f32,
-
-    /// Requested check endpoint, preserved during an active pointer press.
-    check_target: f32,
-
-    /// Current Timeline-owned check playback, published through Update.
-    check_anim: Option<TransitionHandle>,
-
-    /// Displaced check playback retained until cancellation becomes available.
-    check_retiring: Option<TransitionHandle>,
+    control: control::Control<binary::BinaryPolicy>,
 }
+control::forward_check_widget!(Checkbox);
 
 impl Checkbox {
     pub(crate) fn set_listview_full_cell_surface(&mut self, full_cell: bool) -> bool {
-        let changed = self.listview_full_cell_surface != full_cell;
-        self.listview_full_cell_surface = full_cell;
+        let changed = self.control.value.listview_full_cell_surface != full_cell;
+        self.control.value.listview_full_cell_surface = full_cell;
         changed
     }
 
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
-            disabled: self.state.disabled,
-            hovered:  self.hover_target != 0.0,
+            disabled: self.control.value.state.disabled,
+            hovered:  self.control.hover_target != 0.0,
         }
     }
 
@@ -261,26 +181,7 @@ impl Checkbox {
     /// Uses [`CheckboxState::default`] with no label, callback, binding or playback.
     pub fn new() -> Self {
         Self {
-            id:                         WidgetInternalId::new(),
-            state:                      CheckboxState::default(),
-            label:                      None,
-            listview_full_cell_surface: false,
-            on_toggle_changed:          None,
-            binding:                    None,
-            layout_bounds:              Size::zero(),
-            cached_content_width:       0.0,
-            paint_dirty:                false,
-            hover_t:                    0.0,
-            hover_target:               0.0,
-            hover_anim:                 None,
-            hover_retiring:             None,
-            press_t:                    Cell::new(0.0),
-            press_anim:                 Cell::new(None),
-            press_retiring:             None,
-            check_t:                    0.0,
-            check_target:               0.0,
-            check_anim:                 None,
-            check_retiring:             None,
+            control: control::Control::new(binary::BinaryPolicy::new(false)),
         }
     }
 
@@ -291,26 +192,7 @@ impl Checkbox {
     /// without emitting a callback or binding value.
     pub fn checked(checked: bool) -> Self {
         Self {
-            id:                         WidgetInternalId::new(),
-            state:                      CheckboxState { checked, ..Default::default() },
-            label:                      None,
-            listview_full_cell_surface: false,
-            on_toggle_changed:          None,
-            binding:                    None,
-            layout_bounds:              Size::zero(),
-            cached_content_width:       0.0,
-            paint_dirty:                false,
-            hover_t:                    0.0,
-            hover_target:               0.0,
-            hover_anim:                 None,
-            hover_retiring:             None,
-            press_t:                    Cell::new(0.0),
-            press_anim:                 Cell::new(None),
-            press_retiring:             None,
-            check_t:                    if checked { 1.0 } else { 0.0 },
-            check_target:               if checked { 1.0 } else { 0.0 },
-            check_anim:                 None,
-            check_retiring:             None,
+            control: control::Control::new(binary::BinaryPolicy::new(checked)),
         }
     }
 
@@ -319,7 +201,7 @@ impl Checkbox {
     /// Present empty text is distinct from an absent label. The existing managed
     /// hit region includes the measured indicator, gap and label as one control.
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
-        self.label = Some(text.into());
+        self.control.label = Some(text.into());
         self
     }
 
@@ -327,7 +209,7 @@ impl Checkbox {
     ///
     /// Stores text only; does not itself request layout or schedule a frame.
     pub fn set_label(&mut self, text: impl Into<String>) {
-        self.label = Some(text.into());
+        self.control.label = Some(text.into());
     }
 
     /// Synchronize the checked value silently from an external value owner.
@@ -337,16 +219,16 @@ impl Checkbox {
     /// target is settled through ordinary Update, retaining displaced playback
     /// until cancellation is available. User toggles retain [`Self::on_semantic_event`].
     pub fn set_checked(&mut self, checked: bool) {
-        if self.state.checked == checked {
+        if self.control.value.state.checked == checked {
             return;
         }
 
-        self.state.checked = checked;
+        self.control.value.state.checked = checked;
 
-        if !self.state.active {
-            self.check_target = if checked { 1.0 } else { 0.0 };
-            if let Some(handle) = self.check_anim.take() {
-                self.check_retiring = Some(handle);
+        if !self.control.value.state.active {
+            self.control.check_target = if checked { 1.0 } else { 0.0 };
+            if let Some(handle) = self.control.check_anim.take() {
+                self.control.check_retiring = Some(handle);
             }
         }
     }
@@ -358,52 +240,52 @@ impl Checkbox {
     /// change queues ordinary Update paint invalidation; an equal request is a no-op.
     /// Framework focus/capture and existing animation custody remain unchanged.
     pub fn set_disabled(&mut self, disabled: bool) {
-        if self.state.disabled == disabled {
+        if self.control.value.state.disabled == disabled {
             return;
         }
 
-        self.state.disabled = disabled;
+        self.control.value.state.disabled = disabled;
 
         if disabled {
-            self.state.focused = false;
-            self.state.active = false;
+            self.control.value.state.focused = false;
+            self.control.value.state.active = false;
         }
 
-        self.paint_dirty = true;
+        self.control.paint_dirty = true;
     }
 
     /// Return the current persistent checked value.
     pub fn is_checked(&self) -> bool {
-        self.state.checked
+        self.control.value.state.checked
     }
 
     pub(crate) fn list_view_full_surface(&self) -> bool {
-        self.listview_full_cell_surface && self.label.is_none()
+        self.control.value.listview_full_cell_surface && self.control.label.is_none()
     }
 
     #[cfg(test)]
     pub(crate) fn check_visual_progress_for_test(&self) -> f32 {
-        self.check_t
+        self.control.check_t
     }
 
     #[cfg(test)]
     pub(crate) fn hover_visual_progress_for_test(&self) -> f32 {
-        self.hover_t
+        self.control.hover_t
     }
 
     #[cfg(test)]
     pub(crate) fn press_visual_progress_for_test(&self) -> f32 {
-        self.press_t.get()
+        self.control.press_t.get()
     }
 
     /// Return the current local disabled flag.
     pub fn is_disabled(&self) -> bool {
-        self.state.disabled
+        self.control.value.state.disabled
     }
 
     /// Return the local focus mirror, not framework FocusManager authority.
     pub fn is_focused(&self) -> bool {
-        self.state.focused
+        self.control.value.state.focused
     }
 
     /// Replace the synchronous toggle callback and return this control.
@@ -414,7 +296,7 @@ impl Checkbox {
     where
         F: FnMut(bool) + 'static,
     {
-        self.on_toggle_changed = Some(Box::new(callback));
+        self.control.value.on_toggle_changed = Some(Box::new(callback));
         self
     }
 
@@ -425,7 +307,7 @@ impl Checkbox {
     where
         F: FnMut(bool) + 'static,
     {
-        self.on_toggle_changed = Some(Box::new(callback));
+        self.control.value.on_toggle_changed = Some(Box::new(callback));
     }
 
     /// Replace the optional checked-value binding using the existing change writer.
@@ -434,7 +316,7 @@ impl Checkbox {
     /// callback. Installing the binding does not emit the currently checked value.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
-        self.binding = Some((binding_key, writer));
+        self.control.value.binding = Some((binding_key, writer));
     }
 
     /// Reduce one semantic event, then publish an actual checked-value delta.
@@ -444,132 +326,7 @@ impl Checkbox {
     /// transient state changes; disabled events are ignored. This method does
     /// not itself start an animation or invalidate retained paint.
     pub fn on_semantic_event(&mut self, event: CheckboxEvent) -> Option<bool> {
-        let result = reduce_checkbox(&mut self.state, event);
-
-        // Emit action only when checked actually changed
-        if let Some(new_checked) = result {
-            if let Some(callback) = &mut self.on_toggle_changed {
-                callback(new_checked);
-            }
-
-            // SPEC-HAL-207: Emit into change store
-            if let Some((key, writer)) = &self.binding {
-                writer.set_bool(*key, new_checked);
-            }
-        }
-
-        result
-    }
-
-    /// Borrow the current semantic values, including the control's local focus mirror.
-    pub fn state(&self) -> &CheckboxState {
-        &self.state
-    }
-
-    fn retire_press(&mut self, cx: &mut EventContext) {
-        if cx.has_animation() {
-            for handle in [self.press_retiring.take(), self.press_anim.take()].into_iter().flatten() {
-                cx.cancel_animation(handle);
-            }
-        } else if let Some(handle) = self.press_anim.take() {
-            self.press_retiring = Some(handle);
-        }
-    }
-
-    fn settle_active_press(&mut self, cx: &mut EventContext) {
-        if !self.state.active {
-            return;
-        }
-
-        self.on_semantic_event(CheckboxEvent::Cancel);
-        // Disabled input cannot activate, but cancellation still retires its transient press.
-        self.state.active = false;
-        self.retire_press(cx);
-        self.press_t.set(0.0);
-        self.snap_check_to(cx, if self.state.checked { 1.0 } else { 0.0 });
-        cx.invalidate_paint();
-    }
-
-    fn animate_check_to(&mut self, cx: &mut EventContext, target: f32, duration: f32, easing: Easing) {
-        self.check_target = target;
-
-        if cx.has_animation() {
-            for handle in [self.check_retiring.take(), self.check_anim.take()].into_iter().flatten() {
-                cx.cancel_animation(handle);
-            }
-
-            self.check_anim = cx.start_animation(Animation {
-                from: self.check_t,
-                to: target,
-                duration,
-                easing,
-            });
-        } else if let Some(handle) = self.check_anim.take() {
-            self.check_retiring = Some(handle);
-        }
-
-        if self.check_anim.is_none() && self.check_t != target {
-            self.check_t = target;
-            cx.invalidate_paint();
-        }
-    }
-
-    fn snap_check_to(&mut self, cx: &mut EventContext, target: f32) {
-        self.check_target = target;
-
-        if cx.has_animation() {
-            for handle in [self.check_retiring.take(), self.check_anim.take()].into_iter().flatten() {
-                cx.cancel_animation(handle);
-            }
-        } else if let Some(handle) = self.check_anim.take() {
-            self.check_retiring = Some(handle);
-        }
-
-        if self.check_t != target {
-            self.check_t = target;
-            cx.invalidate_paint();
-        }
-    }
-
-    fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
-        self.hover_target = target;
-
-        if cx.has_animation() {
-            for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
-                cx.cancel_animation(handle);
-            }
-
-            self.hover_anim = cx.start_animation(Animation {
-                from: self.hover_t,
-                to: target,
-                duration: 0.08,
-                easing,
-            });
-        } else if let Some(handle) = self.hover_anim.take() {
-            self.hover_retiring = Some(handle);
-        }
-
-        if self.hover_anim.is_none() && self.hover_t != target {
-            self.hover_t = target;
-            cx.invalidate_paint();
-        }
-    }
-
-    fn pin_hover_visual(&mut self, cx: &mut EventContext) {
-        self.hover_target = 1.0;
-
-        if cx.has_animation() {
-            for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
-                cx.cancel_animation(handle);
-            }
-        } else if let Some(handle) = self.hover_anim.take() {
-            self.hover_retiring = Some(handle);
-        }
-
-        if self.hover_t != 1.0 {
-            self.hover_t = 1.0;
-            cx.invalidate_paint();
-        }
+        self.control.reduce_event(event)
     }
 
     // ========================================================================
@@ -587,7 +344,7 @@ impl Checkbox {
     /// capture, touch qualification, framework keyboard activation or animation
     /// access. Those remain with the ordinary [`Widget`] routing implementation.
     pub fn handle_event(&mut self, event: &Event, rect: RectF) -> bool {
-        if self.state.disabled {
+        if self.control.value.state.disabled {
             return false;
         }
 
@@ -611,22 +368,22 @@ impl Checkbox {
 
         match event.kind {
             PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
-                if self.state.active {
+                if self.control.value.state.active {
                     return true;
                 }
 
                 if in_bounds {
-                    self.on_semantic_event(CheckboxEvent::FocusGain);
-                    self.on_semantic_event(CheckboxEvent::Activate);
-                    self.state.active = true; // Set active for visual feedback
+                    self.control.reduce_event(CheckboxEvent::FocusGain);
+                    self.control.reduce_event(CheckboxEvent::Activate);
+                    self.control.value.state.active = true; // Set active for visual feedback
                     true
                 } else {
                     false
                 }
             }
             PointerEventKind::Up => {
-                if self.state.active {
-                    self.on_semantic_event(CheckboxEvent::Cancel);
+                if self.control.value.state.active {
+                    self.control.reduce_event(CheckboxEvent::Cancel);
                     true
                 } else {
                     false
@@ -644,16 +401,16 @@ impl Checkbox {
 
         match event.key_code {
             KeyCode::Space | KeyCode::Enter => {
-                if self.state.focused {
-                    self.on_semantic_event(CheckboxEvent::Activate);
+                if self.control.value.state.focused {
+                    self.control.reduce_event(CheckboxEvent::Activate);
                     true
                 } else {
                     false
                 }
             }
             KeyCode::Escape => {
-                if self.state.active {
-                    self.on_semantic_event(CheckboxEvent::Cancel);
+                if self.control.value.state.active {
+                    self.control.reduce_event(CheckboxEvent::Cancel);
                     true
                 } else {
                     false
@@ -662,436 +419,16 @@ impl Checkbox {
             _ => false,
         }
     }
+
+    /// Borrow the current semantic values, including the control's local focus mirror.
+    pub fn state(&self) -> &CheckboxState {
+        &self.control.value.state
+    }
 }
 
 impl Default for Checkbox {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl WidgetDowncast for Checkbox {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for Checkbox {
-    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
-        !previous.same_control_metrics(next)
-    }
-
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        let (size, width) = visual::measure(cx.theme, cx.text_engine, self.label.as_deref(), constraints);
-        self.cached_content_width = width;
-        self.layout_bounds = size;
-
-        LayoutResult::fit(size)
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Consume the legacy press animation; check and hover publish in Update.
-        {
-            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            if let Some(handle) = self.press_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.press_t.set(value);
-                } else {
-                    self.press_anim.set(None);
-                    self.press_t.set(0.0);
-                }
-            }
-        }
-
-        visual::CheckboxVisual {
-            label:        self.label.as_deref(),
-            checked:      self.state.checked,
-            disabled:     self.state.disabled,
-            check_t:      self.check_t,
-            hover_t:      self.hover_t,
-            press:        self.press_t.get(),
-            focus_cue:    cx.has_focus_cue(),
-            captured:     cx.has_capture(),
-            integrated:   self.label.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated,
-            full_surface: self.listview_full_cell_surface,
-        }
-        .paint(cx.theme, cx, rect);
-    }
-
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        // Checkbox is hit-testable for input mapping
-        true
-    }
-
-    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // Only handle events in Target phase
-        if phase != EventPhase::Target {
-            return false;
-        }
-
-        if self.state.disabled {
-            return false;
-        }
-
-        match event {
-            Event::Pointer(pe) => {
-                if !matches!(pe.pointer_type, PointerType::Mouse | PointerType::Pen) {
-                    return false;
-                }
-
-                // SPEC-HAL-208 INV-D1: Hit test uses content width (indicator + gap + label)
-                let (local_x, local_y) = pe.local_pos;
-                let integrated = self.label.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
-                let hit_width = if integrated { self.layout_bounds.width } else { self.cached_content_width };
-                let inside = local_x >= 0.0
-                    && local_y >= 0.0
-                    && if integrated {
-                        local_x < hit_width && local_y < self.layout_bounds.height
-                    } else {
-                        local_x <= hit_width && local_y <= self.layout_bounds.height
-                    };
-
-                match pe.kind {
-                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
-                        if pe.button != Some(PointerButton::Primary) {
-                            return false;
-                        }
-
-                        if self.state.active || cx.has_pointer_capture() {
-                            return true;
-                        }
-
-                        if inside {
-                            self.on_semantic_event(CheckboxEvent::FocusGain);
-                            self.on_semantic_event(CheckboxEvent::Activate);
-                            self.state.active = true;
-                            cx.capture_pointer(PointerButton::Primary);
-                            self.pin_hover_visual(cx);
-
-                            // Press animation: depress visual
-                            self.retire_press(cx);
-                            let anim = Animation {
-                                from:     self.press_t.get(),
-                                to:       1.0,
-                                duration: 0.035,
-                                easing:   Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.press_anim.set(Some(handle));
-                            } else {
-                                self.press_t.set(1.0);
-                                self.press_anim.set(None);
-                            }
-
-                            self.snap_check_to(cx, if self.state.checked { 1.0 } else { 0.0 });
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    PointerEventKind::Up => {
-                        if pe.button != Some(PointerButton::Primary) {
-                            return false;
-                        }
-
-                        let pressed = self.state.active || cx.has_pointer_capture();
-                        if pressed && inside {
-                            self.on_semantic_event(CheckboxEvent::Cancel);
-                            self.animate_check_to(cx, if self.state.checked { 1.0 } else { 0.0 }, 0.12, Easing::EaseOut);
-
-                            // Release press with overshoot (back-easing) for "click landed" flash.
-                            self.retire_press(cx);
-                            let press_anim = Animation {
-                                from:     -0.35,
-                                to:       0.0,
-                                duration: 0.15,
-                                easing:   Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(press_anim) {
-                                self.press_anim.set(Some(handle));
-                            } else {
-                                self.press_t.set(0.0);
-                                self.press_anim.set(None);
-                            }
-                            true
-                        } else if pressed {
-                            self.on_semantic_event(CheckboxEvent::Cancel);
-                            self.animate_check_to(cx, if self.state.checked { 1.0 } else { 0.0 }, 0.06, Easing::EaseIn);
-
-                            // Release press
-                            self.retire_press(cx);
-                            let press_anim = Animation {
-                                from:     self.press_t.get(),
-                                to:       0.0,
-                                duration: 0.04,
-                                easing:   Easing::EaseIn,
-                            };
-                            if let Some(handle) = cx.start_animation(press_anim) {
-                                self.press_anim.set(Some(handle));
-                            } else {
-                                self.press_t.set(0.0);
-                                self.press_anim.set(None);
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    _ => false,
-                }
-            }
-            Event::Key(ke) if !ke.is_down => {
-                use crate::core::event::KeyCode;
-
-                if matches!(ke.key_code, KeyCode::Enter | KeyCode::Space) {
-                    if self.press_t.get() > 0.001 {
-                        self.retire_press(cx);
-                        self.press_t.set(0.0);
-                        self.press_anim.set(None);
-                        return true;
-                    }
-                }
-
-                false
-            }
-            _ => false,
-        }
-    }
-
-    fn focusable(&self) -> bool {
-        !self.state.disabled
-    }
-
-    fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
-        (!self.state.disabled && RectF::new(0.0, 0.0, self.cached_content_width, self.layout_bounds.height).contains(hit.local_position))
-            .then_some(crate::core::event::TouchTarget::Control)
-    }
-
-    fn on_touch_tap(&mut self, cx: &mut EventContext, _tap: crate::core::event::TouchTap) -> bool {
-        let changed = self.on_semantic_event(CheckboxEvent::Activate).is_some();
-        self.animate_check_to(cx, if self.state.checked { 1.0 } else { 0.0 }, 0.12, Easing::EaseOut);
-
-        if changed {
-            cx.invalidate_paint();
-        }
-
-        true
-    }
-
-    fn needs_animation(&self) -> bool {
-        self.press_anim.get().is_some()
-    }
-
-    fn needs_update(&self) -> bool {
-        self.paint_dirty
-            || self.hover_anim.is_some()
-            || self.hover_retiring.is_some()
-            || self.check_anim.is_some()
-            || self.check_retiring.is_some()
-            || self.press_retiring.is_some()
-            || (!self.state.active && self.check_t != if self.state.checked { 1.0 } else { 0.0 })
-    }
-
-    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
-        if std::mem::take(&mut self.paint_dirty) {
-            cx.invalidate_paint();
-        }
-
-        if let Some(handle) = self.press_retiring {
-            match cx.sample_animation::<f32>(handle) {
-                Some(AnimationSample::TypeMismatch) => {
-                    panic!("Checkbox press handle must contain f32");
-                }
-                Some(_) => {
-                    cx.cancel_animation(handle);
-                    self.press_retiring = None;
-                }
-                None => {}
-            }
-        }
-
-        if let Some(handle) = self.hover_retiring {
-            match cx.sample_animation::<f32>(handle) {
-                Some(AnimationSample::TypeMismatch) => {
-                    panic!("Checkbox hover handle must contain f32");
-                }
-                Some(_) => {
-                    cx.cancel_animation(handle);
-                    self.hover_retiring = None;
-                }
-                None => {}
-            }
-        }
-
-        let previous = self.hover_t;
-
-        if let Some(handle) = self.hover_anim {
-            self.hover_t = match cx.sample_animation::<f32>(handle) {
-                Some(AnimationSample::Active(value)) => value,
-                Some(AnimationSample::Completed(value)) => {
-                    self.hover_anim = None;
-                    value
-                }
-                Some(AnimationSample::Cancelled) => {
-                    self.hover_anim = None;
-                    self.hover_t
-                }
-                Some(AnimationSample::Missing) => {
-                    self.hover_anim = None;
-                    self.hover_target
-                }
-                None => {
-                    self.hover_anim = None;
-                    self.hover_retiring = Some(handle);
-                    self.hover_target
-                }
-                Some(AnimationSample::TypeMismatch) => {
-                    panic!("Checkbox hover handle must contain f32");
-                }
-            };
-        }
-
-        if self.hover_t != previous {
-            cx.invalidate_paint();
-        }
-
-        if let Some(handle) = self.check_retiring {
-            match cx.sample_animation::<f32>(handle) {
-                Some(AnimationSample::TypeMismatch) => {
-                    panic!("Checkbox check handle must contain f32");
-                }
-                Some(_) => {
-                    cx.cancel_animation(handle);
-                    self.check_retiring = None;
-                }
-                None => {}
-            }
-        }
-
-        let endpoint = if self.state.active {
-            self.check_target
-        } else if self.state.checked {
-            1.0
-        } else {
-            0.0
-        };
-
-        let previous = self.check_t;
-
-        if let Some(handle) = self.check_anim {
-            self.check_t = match cx.sample_animation::<f32>(handle) {
-                Some(AnimationSample::Active(value)) => value,
-                Some(AnimationSample::Completed(value)) => {
-                    self.check_anim = None;
-                    value
-                }
-                Some(AnimationSample::Cancelled) => {
-                    self.check_anim = None;
-                    endpoint
-                }
-                Some(AnimationSample::Missing) => {
-                    self.check_anim = None;
-                    endpoint
-                }
-                None => {
-                    self.check_anim = None;
-                    self.check_retiring = Some(handle);
-                    endpoint
-                }
-                Some(AnimationSample::TypeMismatch) => {
-                    panic!("Checkbox check handle must contain f32");
-                }
-            };
-        }
-
-        if self.check_anim.is_none() && !self.state.active {
-            self.check_target = endpoint;
-            self.check_t = endpoint;
-        }
-
-        if self.check_t != previous {
-            cx.invalidate_paint();
-        }
-    }
-
-    fn on_focus(&mut self, _cx: &mut EventContext) {
-        self.on_semantic_event(CheckboxEvent::FocusGain);
-    }
-
-    fn on_blur(&mut self, cx: &mut EventContext) {
-        self.settle_active_press(cx);
-        self.on_semantic_event(CheckboxEvent::FocusLoss);
-    }
-
-    fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, _pointer: crate::core::event::PointerId, _reason: crate::core::event::CancellationReason) {
-        self.settle_active_press(cx);
-    }
-
-    fn accepts_keyboard_activation(&self) -> bool {
-        !self.state.disabled
-    }
-
-    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-        // Action system routes ACTIVATE here on KeyDown.
-        // Keyboard activation keeps immediate visuals; capability controls cancellation.
-        let result = self.on_semantic_event(CheckboxEvent::Activate);
-
-        // Snap press visual (KeyUp handler will clear it)
-        self.retire_press(cx);
-        self.press_t.set(1.0);
-        self.press_anim.set(None);
-
-        // Snap check visual to match new state
-        let target = if self.state.checked { 1.0 } else { 0.0 };
-        self.snap_check_to(cx, target);
-
-        if result.is_some() {
-            cx.invalidate_paint();
-        }
-    }
-
-    fn on_hover_enter(&mut self, cx: &mut EventContext) {
-        if self.state.disabled {
-            return;
-        }
-
-        self.animate_hover(cx, 1.0, Easing::EaseOut);
-    }
-
-    fn on_hover_leave(&mut self, cx: &mut EventContext) {
-        if self.state.active {
-            self.pin_hover_visual(cx);
-            return;
-        }
-
-        self.animate_hover(cx, 0.0, Easing::EaseIn);
-    }
-
-    fn on_mount(&mut self) {
-        self.paint_dirty = false;
-        self.hover_t = 0.0;
-        self.hover_target = 0.0;
-        self.hover_anim = None;
-        self.hover_retiring = None;
-        self.press_t.set(0.0);
-        self.press_anim.set(None);
-        self.press_retiring = None;
-        self.check_t = if self.state.checked { 1.0 } else { 0.0 };
-        self.check_target = self.check_t;
-        self.check_anim = None;
-        self.check_retiring = None;
-    }
-
-    fn debug_type_name(&self) -> &'static str {
-        "Checkbox"
     }
 }
 
@@ -1290,45 +627,45 @@ mod tests {
         frame!();
         harness.advance_transition_time(0.02);
         frame!();
-        let progress = checkbox(&tree, node).press_t.get();
+        let progress = checkbox(&tree, node).control.press_t.get();
         assert!(progress > 0.0 && progress < 1.0);
         pointer!(false, outside, true);
         assert!(checkbox(&tree, node).is_checked());
         assert_eq!(calls.get(), 1);
         assert_eq!(take_binding(&mut binder), Some(true));
-        let displaced = checkbox(&tree, node).press_anim.get().unwrap();
+        let displaced = checkbox(&tree, node).control.press_anim.get().unwrap();
         assert_eq!(harness.animation_context().sample::<f32>(displaced), AnimationSample::Active(progress));
         assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), Some(harness.animation_context())));
         assert!(!checkbox(&tree, node).is_checked());
         assert_eq!(calls.get(), 2);
         assert_eq!(take_binding(&mut binder), Some(false));
         let old_sample = harness.animation_context().sample::<f32>(displaced);
-        eprintln!("press after capable keyboard snap: old_sample={old_sample:?} current={:?}", checkbox(&tree, node).press_anim.get());
+        eprintln!("press after capable keyboard snap: old_sample={old_sample:?} current={:?}", checkbox(&tree, node).control.press_anim.get());
         assert_eq!(old_sample, AnimationSample::Cancelled, "capable keyboard activation must cancel displaced admitted press playback before clearing its ID");
-        assert_eq!(checkbox(&tree, node).press_t.get(), 1.0);
-        assert!(checkbox(&tree, node).press_anim.get().is_none());
+        assert_eq!(checkbox(&tree, node).control.press_t.get(), 1.0);
+        assert!(checkbox(&tree, node).control.press_anim.get().is_none());
         frame!();
         stable(&tree, &harness);
 
         pointer!(true, inside, true);
-        let pending = checkbox(&tree, node).press_anim.get().unwrap();
+        let pending = checkbox(&tree, node).control.press_anim.get().unwrap();
         pointer!(false, inside, false);
         assert!(checkbox(&tree, node).is_checked());
         assert_eq!(calls.get(), 3);
         assert_eq!(take_binding(&mut binder), Some(true));
-        assert_eq!(checkbox(&tree, node).press_t.get(), 0.0);
-        assert!(checkbox(&tree, node).press_anim.get().is_none());
+        assert_eq!(checkbox(&tree, node).control.press_t.get(), 0.0);
+        assert!(checkbox(&tree, node).control.press_anim.get().is_none());
         assert!(matches!(harness.animation_context().sample::<f32>(pending), AnimationSample::Active(_)));
         assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), None));
         assert_eq!(calls.get(), 4);
         assert_eq!(take_binding(&mut binder), Some(false));
         key_up!(false);
-        assert_eq!(checkbox(&tree, node).press_t.get(), 0.0);
+        assert_eq!(checkbox(&tree, node).control.press_t.get(), 0.0);
         key_up!(false);
         let value = checkbox(&tree, node);
-        assert!(value.hover_anim.is_none() && value.hover_retiring.is_none());
-        assert!(value.check_anim.is_none() && value.check_retiring.is_none());
-        assert_eq!(value.check_t, 0.0);
+        assert!(value.control.hover_anim.is_none() && value.control.hover_retiring.is_none());
+        assert!(value.control.check_anim.is_none() && value.control.check_retiring.is_none());
+        assert_eq!(value.control.check_t, 0.0);
         assert!(value.needs_update());
         assert!(!value.needs_animation());
         assert!(!publish(&mut tree, node, None));
@@ -1348,7 +685,7 @@ mod tests {
         assert!(Arc::ptr_eq(&settled, &harness.local_fragment(owner).unwrap()));
 
         pointer!(true, inside, true);
-        let event_retiring = checkbox(&tree, node).press_anim.get().unwrap();
+        let event_retiring = checkbox(&tree, node).control.press_anim.get().unwrap();
         pointer!(false, outside, false);
         assert!(router.activate_focused_widget(&mut tree, domains.primary_state_mut(), None));
         assert_eq!(calls.get(), 6);
@@ -1356,18 +693,18 @@ mod tests {
         assert!(matches!(harness.animation_context().sample::<f32>(event_retiring), AnimationSample::Active(_)));
         pointer!(true, inside, true);
         assert_eq!(harness.animation_context().sample::<f32>(event_retiring), AnimationSample::Cancelled);
-        let replacement = checkbox(&tree, node).press_anim.get().unwrap();
+        let replacement = checkbox(&tree, node).control.press_anim.get().unwrap();
         assert_ne!(replacement, event_retiring);
         assert_eq!(harness.animation_context().sample::<f32>(replacement), AnimationSample::Active(1.0));
         pointer!(false, outside, true);
         assert_eq!(harness.animation_context().sample::<f32>(replacement), AnimationSample::Cancelled);
-        let released = checkbox(&tree, node).press_anim.get().unwrap();
+        let released = checkbox(&tree, node).control.press_anim.get().unwrap();
         assert_ne!(released, replacement);
         assert_eq!(harness.animation_context().sample::<f32>(released), AnimationSample::Active(1.0));
         key_up!(true);
         assert_eq!(harness.animation_context().sample::<f32>(released), AnimationSample::Cancelled);
-        assert_eq!(checkbox(&tree, node).press_t.get(), 0.0);
-        assert!(checkbox(&tree, node).press_anim.get().is_none());
+        assert_eq!(checkbox(&tree, node).control.press_t.get(), 0.0);
+        assert!(checkbox(&tree, node).control.press_anim.get().is_none());
         key_up!(true);
         assert_eq!(calls.get(), 7);
         assert_eq!(take_binding(&mut binder), Some(true));
@@ -1377,7 +714,7 @@ mod tests {
         frame!();
         stable(&tree, &harness);
         assert!(checkbox(&tree, node).is_checked());
-        assert!(!checkbox(&tree, node).state.active);
+        assert!(!checkbox(&tree, node).control.value.state.active);
         assert!(!checkbox(&tree, node).needs_update() && !checkbox(&tree, node).needs_animation());
         let settled = harness.local_fragment(owner).unwrap();
         let idle = frame!();
@@ -1410,7 +747,7 @@ mod tests {
         }
         fn published(tree: &WidgetTree, node: NodeId) -> (f32, Option<TransitionHandle>) {
             let value = checkbox(tree, node);
-            (value.check_visual_progress_for_test(), value.check_anim)
+            (value.check_visual_progress_for_test(), value.control.check_anim)
         }
         fn publish(tree: &mut WidgetTree, node: NodeId, animation: Option<AnimationContext<'_>>) -> bool {
             let _update = UpdateAuthorityGuard::enter();
@@ -1555,10 +892,11 @@ mod tests {
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let check_scene = |nodes: &[SceneNode], progress: f32, hover: f32| {
+            assert_eq!(theme.geometry.checkbox.radius, 1.0, "stock desktop checkbox geometry");
             let recipe = theme.checkbox_recipe(progress, hover, 0.0, false);
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::RoundedRect(edge)
                 if edge.z_index == LAYER_CONTENT + 1
-                    && edge.color == recipe.edge.into() && edge.radius == 2.0)));
+                    && edge.color == recipe.edge.into() && edge.radius == theme.geometry.checkbox.radius)));
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::GradientRect(body)
                 if body.z_index == LAYER_CONTENT + 3 && body.gradient.stops.len() == 2)));
             let marks = nodes
@@ -1579,7 +917,8 @@ mod tests {
                 let middle = Point::new(x + (right - x) * geom.checkmark_leg_ratio, bottom);
                 assert_eq!(mark.points().as_ref(), &[Point::new(x, top + (bottom - top) * 0.4), middle, Point::new(right, top)]);
                 assert_eq!(mark.core_width(), geom.checkmark_thickness);
-                assert_eq!(mark.color(), Color::from_srgb(1.0, 1.0, 1.0, progress).into());
+                assert_eq!(theme.desktop_selector_mark(), Color::from_hex(0x151617));
+                assert_eq!(mark.color(), theme.desktop_selector_mark().with_alpha(progress).into());
                 assert_eq!(mark.z_index(), LAYER_CONTENT + 5);
                 assert_eq!(mark.appearance().halo_intensity(), 0.0);
                 assert_eq!(mark.fronts().len(), 0);
@@ -1596,7 +935,7 @@ mod tests {
 
         pointer!(true, inside, true);
         assert!(!checkbox(&tree, node).is_checked());
-        assert!(checkbox(&tree, node).state.active);
+        assert!(checkbox(&tree, node).control.value.state.active);
         assert_eq!(published(&tree, node).0, 1.0);
         assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
         assert_eq!(calls.get(), pointer_changes.get() + 0);
@@ -1605,7 +944,7 @@ mod tests {
         harness.advance_transition_time(0.04);
         frame!();
         pointer!(false, outside, true);
-        assert!(!checkbox(&tree, node).state.active && !checkbox(&tree, node).is_checked());
+        assert!(!checkbox(&tree, node).control.value.state.active && !checkbox(&tree, node).is_checked());
         assert!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE).is_none());
         let cancel_preview = published(&tree, node).1.unwrap();
         assert_eq!(harness.animation_context().sample::<f32>(cancel_preview), AnimationSample::Active(1.0));
@@ -1625,7 +964,7 @@ mod tests {
         frame!();
         let progressed = harness.local_fragment(owner).unwrap();
         assert!(!Arc::ptr_eq(&before_update, &progressed));
-        check_scene(&progressed, sample, checkbox(&tree, node).hover_t);
+        check_scene(&progressed, sample, checkbox(&tree, node).control.hover_t);
         stable(&tree, &harness);
         harness.advance_transition_time(0.09);
         frame!();
@@ -1634,7 +973,7 @@ mod tests {
         };
         assert_eq!(published(&tree, node).0, later);
         assert!(later < sample);
-        check_scene(&harness.local_fragment(owner).unwrap(), later, checkbox(&tree, node).hover_t);
+        check_scene(&harness.local_fragment(owner).unwrap(), later, checkbox(&tree, node).control.hover_t);
         harness.advance_transition_time(0.11);
         assert_eq!(harness.animation_context().sample::<f32>(cancel_preview), AnimationSample::Completed(0.0));
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
@@ -1652,7 +991,7 @@ mod tests {
         harness.advance_transition_time(0.16);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
         frame!();
-        assert!(checkbox(&tree, node).press_anim.get().is_none());
+        assert!(checkbox(&tree, node).control.press_anim.get().is_none());
         let before_paint = published(&tree, node);
         for _ in 0..2 {
             let mut scene = SceneBuilder::new();
@@ -1680,7 +1019,7 @@ mod tests {
                 checkbox(&tree, node).paint(&mut cx, rect, &[]);
             }
             assert_eq!(published(&tree, node), before_paint);
-            check_scene(&scene.build().root, before_paint.0, checkbox(&tree, node).hover_t);
+            check_scene(&scene.build().root, before_paint.0, checkbox(&tree, node).control.hover_t);
         }
         harness.animation_context().cancel(cancelled);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
@@ -1710,7 +1049,7 @@ mod tests {
         checkbox_mut(&mut tree, node).set_checked(false);
         assert!(!publish(&mut tree, node, None));
         assert_eq!(published(&tree, node).0, 1.0);
-        assert!(checkbox(&tree, node).state.active);
+        assert!(checkbox(&tree, node).control.value.state.active);
         pointer!(false, outside, false);
         assert_eq!(published(&tree, node), (0.0, None));
         assert!(checkbox(&tree, node).needs_update());
@@ -1773,7 +1112,7 @@ mod tests {
         harness.advance_transition_time(0.50);
         frame!();
         let settled = harness.local_fragment(owner).unwrap();
-        check_scene(&settled, 0.0, checkbox(&tree, node).hover_t);
+        check_scene(&settled, 0.0, checkbox(&tree, node).control.hover_t);
         stable(&tree, &harness);
         let idle = frame!();
         assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
@@ -1821,6 +1160,7 @@ mod tests {
         // Keep checking the explicitly customized flat palette.
         let mut theme = Theme::dark();
         theme.colors.controls.background = theme.colors.controls.background.lighten(0.1);
+        assert_eq!(theme.disabled_control_ink(), Color::from_hex(0x5c5f62));
         let mut binder = FormBinder::new();
         let calls = Rc::new(Cell::new(0));
         let observed = calls.clone();
@@ -1841,19 +1181,19 @@ mod tests {
         };
         let presentation = |tree: &WidgetTree| {
             let value = checkbox(tree, node);
-            (value.hover_t, value.hover_target, value.hover_anim, value.hover_retiring)
+            (value.control.hover_t, value.control.hover_target, value.control.hover_anim, value.control.hover_retiring)
         };
         let other_state = |tree: &WidgetTree| {
             let value = checkbox(tree, node);
             (
-                value.state.clone(),
-                value.label.clone(),
-                value.layout_bounds,
-                value.cached_content_width,
-                value.press_t.get(),
-                value.press_anim.get(),
-                value.check_t,
-                value.check_anim,
+                value.control.value.state.clone(),
+                value.control.label.clone(),
+                value.control.layout_bounds,
+                value.control.cached_content_width,
+                value.control.press_t.get(),
+                value.control.press_anim.get(),
+                value.control.check_t,
+                value.control.check_anim,
             )
         };
         let mut app = AppContext::new(theme.clone());
@@ -1919,10 +1259,10 @@ mod tests {
         let hit = tree.hit_test(original_bounds[1].2.x + 1.0, original_bounds[1].2.y + 1.0).unwrap();
 
         router.update_hover(&mut tree, Some(owner), Some(harness.animation_context()), domains.primary_state_mut());
-        let entering = checkbox(&tree, node).hover_anim.unwrap();
+        let entering = checkbox(&tree, node).control.hover_anim.unwrap();
         assert_eq!(harness.animation_context().sample::<f32>(entering), AnimationSample::Active(0.0));
         frame(&mut tree, &mut harness, &mut text, &domains);
-        assert_eq!(checkbox(&tree, node).hover_t, 0.0);
+        assert_eq!(checkbox(&tree, node).control.hover_t, 0.0);
         assert!(checkbox(&tree, node).needs_update());
         assert!(!checkbox(&tree, node).needs_animation());
         let starting_fragment = harness.local_fragment(owner).unwrap();
@@ -1972,12 +1312,12 @@ mod tests {
 
         router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
         assert_eq!(harness.animation_context().sample::<f32>(entering), AnimationSample::Cancelled);
-        let leaving = checkbox(&tree, node).hover_anim.unwrap();
+        let leaving = checkbox(&tree, node).control.hover_anim.unwrap();
         assert_eq!(harness.animation_context().sample::<f32>(leaving), AnimationSample::Active(intermediate.0));
         harness.advance_transition_time(0.20);
         assert_eq!(harness.animation_context().sample::<f32>(leaving), AnimationSample::Completed(0.0));
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(checkbox(&tree, node).hover_t, 0.0);
+        assert_eq!(checkbox(&tree, node).control.hover_t, 0.0);
         assert!(!checkbox(&tree, node).needs_update());
         let completed = frame(&mut tree, &mut harness, &mut text, &domains);
         assert!(completed.scene_built && !completed.needs_next_frame);
@@ -1990,46 +1330,46 @@ mod tests {
         router.update_hover(&mut tree, Some(owner), Some(harness.animation_context()), domains.primary_state_mut());
         harness.advance_transition_time(0.24);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
-        let cancelled_value = checkbox(&tree, node).hover_t;
-        let cancelled = checkbox(&tree, node).hover_anim.unwrap();
+        let cancelled_value = checkbox(&tree, node).control.hover_t;
+        let cancelled = checkbox(&tree, node).control.hover_anim.unwrap();
         harness.animation_context().cancel(cancelled);
         assert_eq!(harness.animation_context().sample::<f32>(cancelled), AnimationSample::Cancelled);
         assert!(!publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(checkbox(&tree, node).hover_t, cancelled_value);
+        assert_eq!(checkbox(&tree, node).control.hover_t, cancelled_value);
         assert!(!checkbox(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
         check_colors(&harness.local_fragment(owner).unwrap(), cancelled_value);
 
         router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
-        let missed = checkbox(&tree, node).hover_anim.unwrap();
+        let missed = checkbox(&tree, node).control.hover_anim.unwrap();
         harness.advance_transition_time(0.50);
         harness.advance_transition_time(0.51);
         assert_eq!(harness.animation_context().sample::<f32>(missed), AnimationSample::Missing);
         assert!(publish(&mut tree, node, Some(harness.animation_context())));
-        assert_eq!(checkbox(&tree, node).hover_t, 0.0);
+        assert_eq!(checkbox(&tree, node).control.hover_t, 0.0);
         assert!(!checkbox(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
 
         router.update_hover(&mut tree, Some(owner), None, domains.primary_state_mut());
-        assert_eq!(checkbox(&tree, node).hover_t, 1.0);
+        assert_eq!(checkbox(&tree, node).control.hover_t, 1.0);
         assert!(!checkbox(&tree, node).needs_update());
         frame(&mut tree, &mut harness, &mut text, &domains);
         check_colors(&harness.local_fragment(owner).unwrap(), 1.0);
         router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
-        let retiring = checkbox(&tree, node).hover_anim.unwrap();
+        let retiring = checkbox(&tree, node).control.hover_anim.unwrap();
         router.update_hover(&mut tree, Some(owner), None, domains.primary_state_mut());
         router.update_hover(&mut tree, None, None, domains.primary_state_mut());
         router.update_hover(&mut tree, Some(owner), None, domains.primary_state_mut());
         assert_eq!(presentation(&tree), (1.0, 1.0, None, Some(retiring)));
         assert!(!publish(&mut tree, node, None));
-        assert_eq!(checkbox(&tree, node).hover_retiring, Some(retiring));
+        assert_eq!(checkbox(&tree, node).control.hover_retiring, Some(retiring));
         assert!(matches!(harness.animation_context().sample::<f32>(retiring), AnimationSample::Active(_)));
         assert!(checkbox(&tree, node).needs_update());
         // Event capability cancels retirement before admitting the next effect.
         router.update_hover(&mut tree, None, Some(harness.animation_context()), domains.primary_state_mut());
         assert_eq!(harness.animation_context().sample::<f32>(retiring), AnimationSample::Cancelled);
-        assert!(checkbox(&tree, node).hover_retiring.is_none());
-        let unavailable = checkbox(&tree, node).hover_anim.unwrap();
+        assert!(checkbox(&tree, node).control.hover_retiring.is_none());
+        let unavailable = checkbox(&tree, node).control.hover_anim.unwrap();
         assert!(publish(&mut tree, node, None));
         assert_eq!(presentation(&tree), (0.0, 0.0, None, Some(unavailable)));
         assert!(!publish(&mut tree, node, None));
@@ -2057,7 +1397,7 @@ mod tests {
         assert!(!router.continuous_frames_requested());
 
         // Disable settles local state immediately; Update republishes only retained paint.
-        for (disabled, ink) in [(true, theme.colors.typography.muted), (false, theme.colors.typography.primary)] {
+        for (disabled, ink) in [(true, theme.disabled_control_ink()), (false, theme.colors.typography.secondary)] {
             let before = harness.local_fragment(owner).unwrap();
             tree.node_mut(node)
                 .unwrap()

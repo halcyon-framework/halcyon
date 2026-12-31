@@ -790,6 +790,36 @@ impl WidgetTree {
         self.request_widget_enabled(node, enabled).map_err(WidgetAvailabilityRequestError::Refused)
     }
 
+    /// Queue a validated aggregate membership projection at the HAL-108 §13.7 cutoff.
+    ///
+    /// Published policy and counts remain intact until the ordinary availability owner
+    /// retires old interaction and publishes both inputs together. Equal published counts
+    /// without a pending summary are inert. A later request supersedes a queued summary,
+    /// including a return to the published value. No application request is emitted.
+    ///
+    /// ```
+    /// use halcyon::{core::widget_tree::WidgetTree, widgets::{checkbox::{AggregateCheckbox, AggregateSummary}, flex::Flex}};
+    /// let mut tree = WidgetTree::new();
+    /// let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    /// let initial = AggregateSummary::new(1, 3)?;
+    /// let node = tree.add_child(root, Box::new(AggregateCheckbox::new(initial)), None, 0);
+    /// let handle = tree.widget_handle::<AggregateCheckbox>(node)?;
+    /// tree.request_aggregate_summary(&handle, AggregateSummary::new(3, 3)?)?;
+    /// let published = tree.node(node).unwrap().widget().as_any().downcast_ref::<AggregateCheckbox>().unwrap();
+    /// assert_eq!(published.summary(), initial); // the request has not crossed its cutoff
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn request_aggregate_summary(
+        &mut self,
+        handle: &WidgetHandle<crate::widgets::checkbox::AggregateCheckbox>,
+        summary: crate::widgets::checkbox::AggregateSummary,
+    ) -> Result<(), WidgetAvailabilityRequestError> {
+        let node = self.resolve_widget_for_mutation(handle).map_err(WidgetAvailabilityRequestError::Access)?;
+        let owner = self.node(node).expect("qualified aggregate handle").id;
+        self.request_owner_availability_inputs(owner, None, None, Some(summary))
+            .map_err(WidgetAvailabilityRequestError::Refused)
+    }
+
     pub fn request_widget_read_only(&mut self, node: NodeId, read_only: bool) -> Result<(), WidgetAvailabilityError> {
         self.enqueue_widget_availability(node, None, Some(read_only))
     }
@@ -805,6 +835,16 @@ impl WidgetTree {
         enabled: Option<bool>,
         read_only: Option<bool>,
     ) -> Result<(), WidgetAvailabilityError> {
+        self.request_owner_availability_inputs(owner, enabled, read_only, None)
+    }
+
+    fn request_owner_availability_inputs(
+        &mut self,
+        owner: TreeWidgetId,
+        enabled: Option<bool>,
+        read_only: Option<bool>,
+        aggregate_summary: Option<crate::widgets::checkbox::AggregateSummary>,
+    ) -> Result<(), WidgetAvailabilityError> {
         if !self.id_to_node.contains_key(&owner) {
             return Err(WidgetAvailabilityError::TargetUnavailable);
         }
@@ -813,17 +853,42 @@ impl WidgetTree {
             return Err(WidgetAvailabilityError::ReadOnlyUnsupported);
         }
         let mount = self.concrete_mount(owner).ok_or(WidgetAvailabilityError::ObsoleteMount)?;
-        let pending = self.pending_widget_availability.get_or_insert_with(Vec::new);
-        if let Some(entry) = pending.iter_mut().find(|entry| entry.mount == mount) {
+        if let Some(entry) = self
+            .pending_widget_availability
+            .as_mut()
+            .and_then(|pending| pending.iter_mut().find(|entry| entry.mount == mount))
+        {
             if enabled.is_some() {
                 entry.enabled = enabled;
             }
             if read_only.is_some() {
                 entry.read_only = read_only;
             }
-        } else {
-            pending.push(PendingWidgetAvailability { mount, enabled, read_only });
+            if aggregate_summary.is_some() {
+                entry.aggregate_summary = aggregate_summary;
+            }
+            return Ok(());
         }
+        if let Some(summary) = aggregate_summary {
+            let node = self.find_node_by_widget_id(owner).ok_or(WidgetAvailabilityError::TargetUnavailable)?;
+            let aggregate = self
+                .node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<crate::widgets::checkbox::AggregateCheckbox>()
+                .ok_or(WidgetAvailabilityError::UnsupportedWidget)?;
+            if enabled.is_none() && read_only.is_none() && summary == aggregate.summary() {
+                return Ok(());
+            }
+        }
+        let pending = self.pending_widget_availability.get_or_insert_with(Vec::new);
+        pending.push(PendingWidgetAvailability {
+            mount,
+            enabled,
+            read_only,
+            aggregate_summary,
+        });
         Ok(())
     }
 

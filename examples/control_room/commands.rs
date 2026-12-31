@@ -34,6 +34,7 @@ pub(super) enum Command {
     Value(FieldKey, Value),
     Step(FieldKey, f64),
     Toggle(FieldKey),
+    EquipmentGroup(bool),
     Template(Group),
     Apply(Group),
     Revert(Group),

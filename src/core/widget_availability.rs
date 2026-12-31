@@ -9,6 +9,7 @@ use crate::{
     utils::id::TreeWidgetId,
     widgets::{
         button::Button,
+        checkbox::{AggregateCheckbox, AggregateSummary},
         color_picker_field::ColorPickerField,
         combo_box::ComboBox,
         date_time_picker::DateTimePicker,
@@ -92,9 +93,10 @@ impl std::error::Error for WidgetAvailabilityRequestError {
 
 #[derive(Clone)]
 pub(crate) struct PendingWidgetAvailability {
-    pub mount:     WidgetMountToken,
-    pub enabled:   Option<bool>,
-    pub read_only: Option<bool>,
+    pub mount:             WidgetMountToken,
+    pub enabled:           Option<bool>,
+    pub read_only:         Option<bool>,
+    pub aggregate_summary: Option<AggregateSummary>,
 }
 
 impl PendingWidgetAvailability {
@@ -122,7 +124,33 @@ pub(crate) struct EffectiveWidgetAvailability {
     pub read_only: Option<bool>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AggregateInputs {
+    enabled: bool,
+    summary: AggregateSummary,
+}
+
+impl AggregateInputs {
+    fn published(widget: &dyn Widget) -> Option<Self> {
+        let aggregate = widget.as_any().downcast_ref::<AggregateCheckbox>()?;
+        Some(Self {
+            enabled: aggregate.explicit_enabled(),
+            summary: aggregate.summary(),
+        })
+    }
+
+    fn effective(self) -> EffectiveWidgetAvailability {
+        EffectiveWidgetAvailability {
+            enabled:   AggregateCheckbox::effective_enabled(self.summary, self.enabled),
+            read_only: None,
+        }
+    }
+}
+
 pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailability> {
+    if let Some(inputs) = AggregateInputs::published(widget) {
+        return Some(inputs.effective());
+    }
     let any = widget.as_any();
     if let Some(slider) = any.downcast_ref::<Slider>()
         && slider.display_style() == TrackDisplayStyle::Track
@@ -354,17 +382,26 @@ fn apply_pending_widget_availability_scoped(
             result.rejected.push((request.owner(), WidgetAvailabilityError::ReadOnlyUnsupported));
             continue;
         }
-        let next = EffectiveWidgetAvailability {
+        let published = AggregateInputs::published(tree.node(node).unwrap().widget.as_ref());
+        let aggregate = published.map(|inputs| AggregateInputs {
+            enabled: request.enabled.unwrap_or(inputs.enabled),
+            summary: request.aggregate_summary.unwrap_or(inputs.summary),
+        });
+        if request.aggregate_summary.is_some() && aggregate.is_none() {
+            result.rejected.push((request.owner(), WidgetAvailabilityError::UnsupportedWidget));
+            continue;
+        }
+        let next = aggregate.map(AggregateInputs::effective).unwrap_or_else(|| EffectiveWidgetAvailability {
             enabled:   request.enabled.unwrap_or(old.enabled),
             read_only: request.read_only.or(old.read_only),
-        };
-        if next != old {
-            prepared.push((request, old, next));
+        });
+        if next != old || aggregate != published {
+            prepared.push((request, old, next, aggregate));
         }
     }
     let old_focus = state.focus_manager.focused();
     let mut disabled_focus = None;
-    for (request, old, next) in prepared {
+    for (request, old, next, aggregate) in prepared {
         let owner = request.owner();
         let Some(mut node) = request.resolve_for_settlement(tree, &mut result) else {
             continue;
@@ -385,7 +422,18 @@ fn apply_pending_widget_availability_scoped(
                 node = current;
             }
         }
-        publish(tree.node_mut(node).unwrap().widget.as_mut(), next);
+        let repaint = if let Some(inputs) = aggregate {
+            tree.node_mut(node)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<AggregateCheckbox>()
+                .expect("the same qualified aggregate mount")
+                .publish_inputs(inputs.enabled, inputs.summary)
+        } else {
+            publish(tree.node_mut(node).unwrap().widget.as_mut(), next);
+            true
+        };
         // An editable ComboBox displays its mounted child even without a text session.
         if let Some(combo) = tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>()
             && combo.composite_visible()
@@ -402,7 +450,9 @@ fn apply_pending_widget_availability_scoped(
                 tree.mark_paint_dirty(child);
             }
         }
-        tree.mark_paint_dirty(node);
+        if repaint {
+            tree.mark_paint_dirty(node);
+        }
         result.changed.push(owner);
         if disabling && old_focus == Some(owner) {
             disabled_focus = Some(request.mount);

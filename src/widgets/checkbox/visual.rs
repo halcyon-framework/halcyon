@@ -3,6 +3,14 @@
 use super::*;
 use crate::core::{text_engine::TextEngine, theme::Theme};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum CheckMark {
+    Empty,
+    Checked,
+    Partial,
+}
+
 pub(crate) struct CheckboxVisual<'a> {
     pub(crate) label:        Option<&'a str>,
     pub(crate) checked:      bool,
@@ -34,6 +42,10 @@ pub(crate) fn measure(theme: &Theme, text: &mut dyn TextEngine, label: Option<&s
 
 impl CheckboxVisual<'_> {
     pub(crate) fn paint(&self, theme: &Theme, cx: &mut PaintContext, rect: RectF) {
+        self.paint_mark(theme, cx, rect, CheckMark::Checked);
+    }
+
+    pub(super) fn paint_mark(&self, theme: &Theme, cx: &mut PaintContext, rect: RectF, mark: CheckMark) {
         let geom = &theme.geometry.checkbox;
 
         let integrated = self.integrated;
@@ -167,28 +179,39 @@ impl CheckboxVisual<'_> {
             let top_y = box_rect.y + inset;
             let bottom_y = box_rect.y + box_size - inset;
 
-            let start = Point::new(left_x, top_y + (bottom_y - top_y) * 0.4);
-            let knee = Point::new(left_x + (right_x - left_x) * leg_ratio, bottom_y);
-            let end = Point::new(right_x, top_y);
+            if mark == CheckMark::Partial {
+                cx.scene.push_line(
+                    Point::new(left_x, (top_y + bottom_y) * 0.5),
+                    Point::new(right_x, (top_y + bottom_y) * 0.5),
+                    thickness,
+                    mark_color,
+                    glyph_layer,
+                    None,
+                );
+            } else {
+                let start = Point::new(left_x, top_y + (bottom_y - top_y) * 0.4);
+                let knee = Point::new(left_x + (right_x - left_x) * leg_ratio, bottom_y);
+                let end = Point::new(right_x, top_y);
 
-            // Use the existing analytic contour's smooth core, with all glow disabled.
-            let analytic = mechanical
-                && cx
-                    .scene
-                    .push_luminous_contour(
-                        std::sync::Arc::from([start, knee, end]),
-                        thickness,
-                        mark_color,
-                        LuminousContourAppearance::try_new(0.0, 0.0, 2.0).unwrap(),
-                        LuminousContourFronts::empty(),
-                        glyph_layer,
-                        None,
-                    )
-                    .is_ok();
+                // Use the existing analytic contour's smooth core, with all glow disabled.
+                let analytic = mechanical
+                    && cx
+                        .scene
+                        .push_luminous_contour(
+                            std::sync::Arc::from([start, knee, end]),
+                            thickness,
+                            mark_color,
+                            LuminousContourAppearance::try_new(0.0, 0.0, 2.0).unwrap(),
+                            LuminousContourFronts::empty(),
+                            glyph_layer,
+                            None,
+                        )
+                        .is_ok();
 
-            if !analytic {
-                cx.scene.push_line(start, knee, thickness, mark_color, glyph_layer, None);
-                cx.scene.push_line(knee, end, thickness, mark_color, glyph_layer, None);
+                if !analytic {
+                    cx.scene.push_line(start, knee, thickness, mark_color, glyph_layer, None);
+                    cx.scene.push_line(knee, end, thickness, mark_color, glyph_layer, None);
+                }
             }
         }
 

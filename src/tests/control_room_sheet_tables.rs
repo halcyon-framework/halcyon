@@ -4,6 +4,50 @@
 #[allow(dead_code)]
 mod actual_control_room;
 
+#[test]
+fn control_room_variant_aggregate_requests_actual_members_without_projection_echo() {
+    // The true example supplies its retained inputs. This private owner applies
+    // the real HAL-108 cutoff with the same router, domain and gesture fusion.
+    // cargo test --locked --lib --features test-harness -- control_room_variant_aggregate_requests_actual_members_without_projection_echo
+    use crate::core::{
+        app::{FrameReason, FrameTime},
+        input_fusion::InputFusion,
+    };
+    let mut frames = RetainedSceneTestHarness::new_at_scale(2.0);
+    let mut fusion = InputFusion::new();
+    let icons = builtin_registry();
+    let mut now = web_time::Instant::now();
+    let mut index = 0;
+    actual_control_room::assert_variant_aggregate_requests(|tree, root, theme, router, domains, text, bindings| {
+        let settlement = crate::core::app::settle_test_widget_availability(tree, router, &mut fusion, domains.primary_state_mut(), bindings, text);
+        assert!(settlement.rejected.is_empty());
+        tree.process_composite_choice_work(router, domains.primary_state_mut(), text, index * 16);
+        now += std::time::Duration::from_millis(16);
+        index += 1;
+        let time = FrameTime {
+            now,
+            dt: std::time::Duration::from_millis(16),
+            frame_index: index,
+            reason: FrameReason::Input,
+        };
+        frames.frame_with_gesture_sessions(
+            tree,
+            root,
+            Constraints::tight(Size::new(1920.0, 1016.0)),
+            theme,
+            text,
+            &icons,
+            &time,
+            None,
+            domains,
+            WindowId::PRIMARY,
+            router,
+            &mut fusion,
+        );
+        crate::core::app::post_layout_populate_input_projections(tree);
+    });
+}
+
 use crate::{
     core::{
         app::RetainedSceneTestHarness,
