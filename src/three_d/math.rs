@@ -1,58 +1,107 @@
 use glam::{DQuat, DVec3, Mat3, Mat4, Quat, Vec3, Vec4};
 use thiserror::Error;
 
+/// Rejection from checked 3D values, precision conversion, projections, or mechanical ray queries.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum Math3DError {
+    /// At least one world-point component is non-finite.
     #[error("world point components must be finite")]
     NonFiniteWorldPoint,
+
+    /// At least one world-vector component is non-finite.
     #[error("world vector components must be finite")]
     NonFiniteWorldVector,
+
+    /// At least one local-point component is non-finite.
     #[error("local point components must be finite f32 values")]
     NonFiniteLocalPoint,
+
+    /// At least one local-vector component is non-finite.
     #[error("local vector components must be finite f32 values")]
     NonFiniteLocalVector,
+
+    /// The quaternion is non-finite, zero, or cannot be normalized.
     #[error("orientation must be a finite non-zero quaternion")]
     InvalidOrientation,
+
+    /// At least one model-scale component is non-finite, zero, or negative.
     #[error("model scale components must be finite and strictly positive")]
     InvalidScale,
+
+    /// A determinant, reciprocal scale, or derived model/normal matrix cannot be represented as required in f32.
     #[error("model determinant, reciprocal scale, or matrix is not finite f32")]
     NonRepresentableModelTransform,
+
+    /// Vertical field of view is non-finite or outside the open interval from zero to pi radians.
     #[error("perspective vertical field of view must be finite and in (0, PI)")]
     InvalidPerspectiveFieldOfView,
+
+    /// Perspective near distance is non-finite, zero, or negative.
     #[error("perspective near distance must be finite and positive")]
     InvalidPerspectiveNear,
+
+    /// A finite perspective far distance is non-finite or is not greater than near.
     #[error("finite perspective far distance must be finite and greater than near")]
     InvalidPerspectiveFar,
+
+    /// Orthographic vertical span is non-finite, zero, or negative.
     #[error("orthographic vertical span must be finite and positive")]
     InvalidOrthographicSpan,
+
+    /// Orthographic near distance is non-finite or negative.
     #[error("orthographic near distance must be finite and non-negative")]
     InvalidOrthographicNear,
+
+    /// Orthographic far distance is non-finite or is not greater than near.
     #[error("orthographic far distance must be finite and greater than near")]
     InvalidOrthographicFar,
+
+    /// A derived projection coefficient cannot be represented as required in f32.
     #[error("projection coefficients are not finite f32 values")]
     NonRepresentableProjection,
+
+    /// At least one physical render dimension is zero.
     #[error("physical render extent must be non-zero")]
     InvalidPhysicalExtent,
+
+    /// A normalized viewport coordinate is non-finite or outside the closed unit interval.
     #[error("viewport-local coordinates must be finite values in [0, 1]")]
     InvalidViewportCoordinate,
+
+    /// A render-relative component overflows f32 or a required nonzero component underflows to zero.
     #[error("render-relative translation is not representable as finite f32")]
     NonRepresentableRenderRelativeTranslation,
+
+    /// A view or combined view-projection matrix contains an unrepresentable f32 component.
     #[error("view or view-projection matrix is not representable as finite f32")]
     NonRepresentableViewTransform,
+
+    /// A vector or ray direction cannot be normalized from finite nonzero input.
     #[error("ray direction must be finite and non-zero")]
     InvalidRayDirection,
+
+    /// A requested distance along the ray is non-finite or negative.
     #[error("ray distance must be finite and non-negative")]
     InvalidRayDistance,
+
+    /// A plane normal cannot be normalized from finite nonzero input.
     #[error("plane normal must be finite and non-zero")]
     DegeneratePlane,
+
+    /// Sphere radius is non-finite, zero, or negative.
     #[error("sphere radius must be finite and strictly positive")]
     InvalidSphereRadius,
+
+    /// A minimum box bound exceeds the corresponding maximum component.
     #[error("axis-aligned box bounds must be ordered component-wise")]
     InvalidAabb,
+
+    /// Derived arithmetic is non-finite or loses a required nonzero value.
     #[error("3D arithmetic overflowed its finite scalar domain")]
     ArithmeticOverflow,
 }
 
+/// Finite f64 world-space position for cameras, model placements, and ray origins.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldPoint3 {
     x: f64,
@@ -61,6 +110,7 @@ pub struct WorldPoint3 {
 }
 
 impl WorldPoint3 {
+    /// Checks that all three f64 world-space point components are finite.
     pub fn try_new(x: f64, y: f64, z: f64) -> Result<Self, Math3DError> {
         if !(x.is_finite() && y.is_finite() && z.is_finite()) {
             return Err(Math3DError::NonFiniteWorldPoint);
@@ -68,22 +118,30 @@ impl WorldPoint3 {
         Ok(Self { x, y, z })
     }
 
+    /// Returns the zero point in world coordinates.
     pub const fn origin() -> Self {
         Self { x: 0.0, y: 0.0, z: 0.0 }
     }
 
+    /// Returns the X component in world coordinates.
     pub const fn x(self) -> f64 {
         self.x
     }
 
+    /// Returns the Y component in world coordinates.
     pub const fn y(self) -> f64 {
         self.y
     }
 
+    /// Returns the Z component in world coordinates.
     pub const fn z(self) -> f64 {
         self.z
     }
 
+    /// Subtracts the render origin in f64, then checks conversion of each component to f32.
+    ///
+    /// Rejects non-finite subtraction, f32 overflow, or a nonzero component that would
+    /// underflow to zero. This does not change the stored world point.
     pub fn render_relative_to(self, render_origin: Self) -> Result<RenderRelativeTranslation3, Math3DError> {
         let relative = checked_world_difference(self, render_origin)?;
         RenderRelativeTranslation3::try_from_dvec3(relative)
@@ -102,6 +160,7 @@ impl WorldPoint3 {
     }
 }
 
+/// Finite f64 world-space vector; normalization is an explicit checked operation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldVector3 {
     x: f64,
@@ -110,6 +169,7 @@ pub struct WorldVector3 {
 }
 
 impl WorldVector3 {
+    /// Checks that all three f64 world-space vector components are finite.
     pub fn try_new(x: f64, y: f64, z: f64) -> Result<Self, Math3DError> {
         if !(x.is_finite() && y.is_finite() && z.is_finite()) {
             return Err(Math3DError::NonFiniteWorldVector);
@@ -117,31 +177,40 @@ impl WorldVector3 {
         Ok(Self { x, y, z })
     }
 
+    /// Returns the X component in world coordinates.
     pub const fn x(self) -> f64 {
         self.x
     }
 
+    /// Returns the Y component in world coordinates.
     pub const fn y(self) -> f64 {
         self.y
     }
 
+    /// Returns the Z component in world coordinates.
     pub const fn z(self) -> f64 {
         self.z
     }
 
+    /// Returns finite Euclidean length, or `ArithmeticOverflow` when it cannot be represented.
     pub fn try_length(self) -> Result<f64, Math3DError> {
+        // Scale the components before evaluating length; check the final magnitude separately.
         let vector = self.to_dvec3();
         let maximum_component = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
         if maximum_component == 0.0 {
             return Ok(0.0);
         }
+
         let length = maximum_component * (vector / maximum_component).length();
+
         if !length.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         Ok(length)
     }
 
+    /// Returns a normalized vector; a zero vector returns `InvalidRayDirection`.
     pub fn normalized(self) -> Result<Self, Math3DError> {
         Self::try_from_normalized(self.to_dvec3())
     }
@@ -168,6 +237,7 @@ impl WorldVector3 {
     }
 }
 
+/// Finite f32 mesh-local position.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalPoint3 {
     x: f32,
@@ -176,6 +246,7 @@ pub struct LocalPoint3 {
 }
 
 impl LocalPoint3 {
+    /// Checks that all three f32 mesh-local point components are finite.
     pub fn try_new(x: f32, y: f32, z: f32) -> Result<Self, Math3DError> {
         if !(x.is_finite() && y.is_finite() && z.is_finite()) {
             return Err(Math3DError::NonFiniteLocalPoint);
@@ -183,18 +254,22 @@ impl LocalPoint3 {
         Ok(Self { x, y, z })
     }
 
+    /// Returns the zero point in mesh-local coordinates.
     pub const fn origin() -> Self {
         Self { x: 0.0, y: 0.0, z: 0.0 }
     }
 
+    /// Returns the X component in mesh-local coordinates.
     pub const fn x(self) -> f32 {
         self.x
     }
 
+    /// Returns the Y component in mesh-local coordinates.
     pub const fn y(self) -> f32 {
         self.y
     }
 
+    /// Returns the Z component in mesh-local coordinates.
     pub const fn z(self) -> f32 {
         self.z
     }
@@ -204,6 +279,7 @@ impl LocalPoint3 {
     }
 }
 
+/// Finite f32 mesh-local vector; construction permits zero and non-unit lengths.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalVector3 {
     x: f32,
@@ -212,6 +288,7 @@ pub struct LocalVector3 {
 }
 
 impl LocalVector3 {
+    /// Checks that all three f32 mesh-local vector components are finite.
     pub fn try_new(x: f32, y: f32, z: f32) -> Result<Self, Math3DError> {
         if !(x.is_finite() && y.is_finite() && z.is_finite()) {
             return Err(Math3DError::NonFiniteLocalVector);
@@ -219,24 +296,29 @@ impl LocalVector3 {
         Ok(Self { x, y, z })
     }
 
+    /// Returns the X component in mesh-local coordinates.
     pub const fn x(self) -> f32 {
         self.x
     }
 
+    /// Returns the Y component in mesh-local coordinates.
     pub const fn y(self) -> f32 {
         self.y
     }
 
+    /// Returns the Z component in mesh-local coordinates.
     pub const fn z(self) -> f32 {
         self.z
     }
 
+    /// Returns finite f32 Euclidean length, or `ArithmeticOverflow` when it cannot be represented.
     pub fn try_length(self) -> Result<f32, Math3DError> {
         let vector = Vec3::new(self.x, self.y, self.z);
         let maximum_component = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
         if maximum_component == 0.0 {
             return Ok(0.0);
         }
+
         checked_f32(maximum_component as f64 * (vector / maximum_component).length() as f64, Math3DError::ArithmeticOverflow)
     }
 
@@ -245,6 +327,7 @@ impl LocalVector3 {
     }
 }
 
+/// Checked normalized f32 quaternion mapping local axes into world axes; defaults to identity.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Orientation3 {
     x: f32,
@@ -254,6 +337,7 @@ pub struct Orientation3 {
 }
 
 impl Orientation3 {
+    /// Normalizes a finite nonzero quaternion supplied in X/Y/Z/W component order.
     pub fn try_from_xyzw(x: f32, y: f32, z: f32, w: f32) -> Result<Self, Math3DError> {
         if !(x.is_finite() && y.is_finite() && z.is_finite() && w.is_finite()) {
             return Err(Math3DError::InvalidOrientation);
@@ -290,6 +374,7 @@ impl Orientation3 {
         })
     }
 
+    /// Returns the identity orientation with quaternion components zero/zero/zero/one.
     pub const fn identity() -> Self {
         Self {
             x: 0.0,
@@ -299,24 +384,31 @@ impl Orientation3 {
         }
     }
 
+    /// Returns the normalized quaternion's X component.
     pub const fn x(self) -> f32 {
         self.x
     }
 
+    /// Returns the normalized quaternion's Y component.
     pub const fn y(self) -> f32 {
         self.y
     }
 
+    /// Returns the normalized quaternion's Z component.
     pub const fn z(self) -> f32 {
         self.z
     }
 
+    /// Returns the normalized quaternion's W component.
     pub const fn w(self) -> f32 {
         self.w
     }
 
     /// Returns this local-to-world orientation followed by `local` in this
     /// orientation's local axes.
+    ///
+    /// The checked product is `self * local`: the incremental rotation acts in this
+    /// orientation's local axes, and the result is normalized again.
     pub fn compose_local(self, local: Self) -> Result<Self, Math3DError> {
         let composed = self.to_quat() * local.to_quat();
         Self::try_from_xyzw(composed.x, composed.y, composed.z, composed.w)
@@ -337,6 +429,10 @@ impl Default for Orientation3 {
     }
 }
 
+/// Finite strictly positive model-scale components with checked f32 determinant and reciprocals.
+///
+/// Nonuniform scale is allowed; zero scale, reflection, and shear are outside this value.
+/// The default is unit scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PositiveScale3 {
     x: f32,
@@ -345,13 +441,16 @@ pub struct PositiveScale3 {
 }
 
 impl PositiveScale3 {
+    /// Checks positive finite components and representable nonzero determinant/reciprocal values.
     pub fn try_new(x: f32, y: f32, z: f32) -> Result<Self, Math3DError> {
         if !(x.is_finite() && y.is_finite() && z.is_finite() && x > 0.0 && y > 0.0 && z > 0.0) {
             return Err(Math3DError::InvalidScale);
         }
 
+        // Determinant and inverse scale must remain representable at GPU matrix precision.
         let determinant = x as f64 * y as f64 * z as f64;
         let determinant = checked_f32(determinant, Math3DError::NonRepresentableModelTransform)?;
+
         if determinant <= 0.0 {
             return Err(Math3DError::NonRepresentableModelTransform);
         }
@@ -363,22 +462,27 @@ impl PositiveScale3 {
         Ok(Self { x, y, z })
     }
 
+    /// Returns unit scale on all three axes.
     pub const fn one() -> Self {
         Self { x: 1.0, y: 1.0, z: 1.0 }
     }
 
+    /// Returns the positive scale factor on the X axis.
     pub const fn x(self) -> f32 {
         self.x
     }
 
+    /// Returns the positive scale factor on the Y axis.
     pub const fn y(self) -> f32 {
         self.y
     }
 
+    /// Returns the positive scale factor on the Z axis.
     pub const fn z(self) -> f32 {
         self.z
     }
 
+    /// Returns the checked positive product of the three scale components.
     pub fn determinant(self) -> f32 {
         (self.x as f64 * self.y as f64 * self.z as f64) as f32
     }
@@ -402,6 +506,7 @@ impl Default for PositiveScale3 {
     }
 }
 
+/// Immutable rigid pose combining f64 world translation with a checked local-to-world orientation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RigidPose3 {
     translation: WorldPoint3,
@@ -409,19 +514,26 @@ pub struct RigidPose3 {
 }
 
 impl RigidPose3 {
+    /// Combines the already checked translation and orientation without introducing scale.
     pub const fn new(translation: WorldPoint3, orientation: Orientation3) -> Self {
         Self { translation, orientation }
     }
 
+    /// Returns the world-space translation.
     pub const fn translation(self) -> WorldPoint3 {
         self.translation
     }
 
+    /// Returns the local-to-world orientation.
     pub const fn orientation(self) -> Orientation3 {
         self.orientation
     }
 }
 
+/// Checked local-to-world translation/rotation/positive-scale placement.
+///
+/// The linear transform applies scale before orientation. Its normal transform is
+/// the inverse transpose; this value carries no application object or selection identity.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModelPlacement3 {
     translation: WorldPoint3,
@@ -430,6 +542,10 @@ pub struct ModelPlacement3 {
 }
 
 impl ModelPlacement3 {
+    /// Checks the derived f32 linear and inverse-transpose normal matrices.
+    ///
+    /// Translation remains in world-space f64. Render-origin subtraction and the
+    /// resulting render-relative matrix are checked separately during preparation.
     pub fn try_new(translation: WorldPoint3, orientation: Orientation3, scale: PositiveScale3) -> Result<Self, Math3DError> {
         let placement = Self {
             translation,
@@ -440,22 +556,27 @@ impl ModelPlacement3 {
         Ok(placement)
     }
 
+    /// Returns the model's world-space translation.
     pub const fn translation(self) -> WorldPoint3 {
         self.translation
     }
 
+    /// Returns the model's local-to-world orientation.
     pub const fn orientation(self) -> Orientation3 {
         self.orientation
     }
 
+    /// Returns the checked positive scale.
     pub const fn scale(self) -> PositiveScale3 {
         self.scale
     }
 
+    /// Returns the positive determinant of the model's linear transform.
     pub fn determinant(self) -> f32 {
         self.scale.determinant()
     }
 
+    /// Subtracts the supplied world render origin and checks conversion to finite f32 translation.
     pub fn render_relative_translation(self, render_origin: WorldPoint3) -> Result<RenderRelativeTranslation3, Math3DError> {
         self.translation.render_relative_to(render_origin)
     }
@@ -484,6 +605,9 @@ impl ModelPlacement3 {
     }
 }
 
+/// Checked f32 translation produced by subtracting an explicit f64 world render origin.
+///
+/// The stored components are render-relative values, not absolute world coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenderRelativeTranslation3 {
     x: f32,
@@ -492,14 +616,17 @@ pub struct RenderRelativeTranslation3 {
 }
 
 impl RenderRelativeTranslation3 {
+    /// Returns the render-relative X component.
     pub const fn x(self) -> f32 {
         self.x
     }
 
+    /// Returns the render-relative Y component.
     pub const fn y(self) -> f32 {
         self.y
     }
 
+    /// Returns the render-relative Z component.
     pub const fn z(self) -> f32 {
         self.z
     }
@@ -517,12 +644,19 @@ impl RenderRelativeTranslation3 {
     }
 }
 
+/// Requested perspective far-plane kind; finite distance is checked by the projection constructor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PerspectiveFar {
+    /// Use a finite far distance greater than the checked near distance.
     Finite(f32),
+
+    /// Use reverse-Z perspective with no finite far plane.
     Infinite,
 }
 
+/// Checked right-handed reverse-Z perspective description with camera forward along negative Z.
+///
+/// Aspect ratio comes from the final physical target extent during preparation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PerspectiveProjection {
     vertical_fov_radians: f32,
@@ -531,13 +665,22 @@ pub struct PerspectiveProjection {
 }
 
 impl PerspectiveProjection {
+    /// Checks vertical field of view, near/far distances, and static f32 projection coefficients.
+    ///
+    /// Field of view is finite and strictly between zero and pi radians. Near is
+    /// positive; a finite far distance must exceed near. Infinite far is also supported.
     pub fn try_new(vertical_fov_radians: f32, near: f32, far: PerspectiveFar) -> Result<Self, Math3DError> {
+        // The focal scale requires an open angular interval.
         if !vertical_fov_radians.is_finite() || vertical_fov_radians <= 0.0 || vertical_fov_radians >= std::f32::consts::PI {
             return Err(Math3DError::InvalidPerspectiveFieldOfView);
         }
+
+        // Perspective depth starts strictly in front of the camera.
         if !near.is_finite() || near <= 0.0 {
             return Err(Math3DError::InvalidPerspectiveNear);
         }
+
+        // A finite far plane closes the same ordered depth interval.
         if let PerspectiveFar::Finite(far) = far
             && (!far.is_finite() || far <= near)
         {
@@ -553,22 +696,27 @@ impl PerspectiveProjection {
         Ok(projection)
     }
 
+    /// Checks a perspective projection with an explicit finite far distance.
     pub fn try_finite(vertical_fov_radians: f32, near: f32, far: f32) -> Result<Self, Math3DError> {
         Self::try_new(vertical_fov_radians, near, PerspectiveFar::Finite(far))
     }
 
+    /// Checks a perspective projection with an infinite far plane.
     pub fn try_infinite(vertical_fov_radians: f32, near: f32) -> Result<Self, Math3DError> {
         Self::try_new(vertical_fov_radians, near, PerspectiveFar::Infinite)
     }
 
+    /// Returns vertical field of view in radians.
     pub const fn vertical_fov_radians(self) -> f32 {
         self.vertical_fov_radians
     }
 
+    /// Returns the positive near distance.
     pub const fn near(self) -> f32 {
         self.near
     }
 
+    /// Returns the checked finite or infinite far-plane choice.
     pub const fn far(self) -> PerspectiveFar {
         self.far
     }
@@ -586,6 +734,9 @@ impl PerspectiveProjection {
     }
 }
 
+/// Checked right-handed reverse-Z orthographic description with finite near/far planes.
+///
+/// Vertical span is positive; aspect ratio comes from the final physical target extent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OrthographicProjection {
     vertical_span: f32,
@@ -594,13 +745,21 @@ pub struct OrthographicProjection {
 }
 
 impl OrthographicProjection {
+    /// Checks positive vertical span, nonnegative near, far greater than near, and f32 coefficients.
+    ///
+    /// All three inputs must be finite; an infinite orthographic far plane is not admitted.
     pub fn try_new(vertical_span: f32, near: f32, far: f32) -> Result<Self, Math3DError> {
+        // Vertical span controls the orthographic projection scale.
         if !vertical_span.is_finite() || vertical_span <= 0.0 {
             return Err(Math3DError::InvalidOrthographicSpan);
         }
+
+        // The orthographic near plane may coincide with the camera plane.
         if !near.is_finite() || near < 0.0 {
             return Err(Math3DError::InvalidOrthographicNear);
         }
+
+        // The far plane must preserve a positive finite depth interval.
         if !far.is_finite() || far <= near {
             return Err(Math3DError::InvalidOrthographicFar);
         }
@@ -613,22 +772,29 @@ impl OrthographicProjection {
         Ok(Self { vertical_span, near, far })
     }
 
+    /// Returns the positive vertical span in camera-space units.
     pub const fn vertical_span(self) -> f32 {
         self.vertical_span
     }
 
+    /// Returns the nonnegative near distance.
     pub const fn near(self) -> f32 {
         self.near
     }
 
+    /// Returns the finite far distance greater than near.
     pub const fn far(self) -> f32 {
         self.far
     }
 }
 
+/// One checked perspective or orthographic projection; target-dependent aspect is supplied during preparation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Projection3 {
+    /// Use the checked perspective description.
     Perspective(PerspectiveProjection),
+
+    /// Use the checked orthographic description.
     Orthographic(OrthographicProjection),
 }
 
@@ -655,6 +821,9 @@ impl From<OrthographicProjection> for Projection3 {
     }
 }
 
+/// Immutable camera pose and checked projection consumed by the 3D rendering owner.
+///
+/// This value owns no controller, input, timing, publication, or GPU state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewDescriptor3 {
     pose:       RigidPose3,
@@ -662,14 +831,19 @@ pub struct ViewDescriptor3 {
 }
 
 impl ViewDescriptor3 {
+    /// Combines already checked pose and projection values.
+    ///
+    /// Render-relative matrices and target-dependent aspect are checked later during preparation.
     pub const fn new(pose: RigidPose3, projection: Projection3) -> Self {
         Self { pose, projection }
     }
 
+    /// Returns the immutable camera pose.
     pub const fn pose(self) -> RigidPose3 {
         self.pose
     }
 
+    /// Returns the checked projection.
     pub const fn projection(self) -> Projection3 {
         self.projection
     }
@@ -716,6 +890,10 @@ impl ViewDescriptor3 {
     }
 }
 
+/// World-space forward half-line with a finite f64 origin and normalized f64 direction.
+///
+/// Queries return mechanical geometry only; hits do not establish rendered visibility
+/// or application selection and mutation authority.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ray3 {
     origin:    WorldPoint3,
@@ -723,6 +901,7 @@ pub struct Ray3 {
 }
 
 impl Ray3 {
+    /// Retains the finite world origin and normalizes the supplied nonzero direction.
     pub fn try_new(origin: WorldPoint3, direction: WorldVector3) -> Result<Self, Math3DError> {
         Ok(Self {
             origin,
@@ -730,14 +909,17 @@ impl Ray3 {
         })
     }
 
+    /// Returns the world-space ray origin.
     pub const fn origin(self) -> WorldPoint3 {
         self.origin
     }
 
+    /// Returns the normalized world-space direction.
     pub const fn direction(self) -> WorldVector3 {
         self.direction
     }
 
+    /// Evaluates the ray at a finite nonnegative world distance, rejecting arithmetic overflow.
     pub fn point_at(self, distance: f64) -> Result<WorldPoint3, Math3DError> {
         if !distance.is_finite() || distance < 0.0 {
             return Err(Math3DError::InvalidRayDistance);
@@ -745,21 +927,30 @@ impl Ray3 {
         self.origin.checked_add(self.direction.to_dvec3() * distance)
     }
 
+    /// Applies the inverse checked model placement and normalizes the resulting local direction.
+    ///
+    /// Retains the distance-conversion factor for nonuniform scale. Local hit parameters
+    /// can differ from the original ray's world distances.
     pub fn to_local(self, placement: ModelPlacement3) -> Result<LocalRay3, Math3DError> {
+        // Retain the inverse transform's distance factor before normalizing the local ray.
         let inverse_orientation = placement.orientation.to_dquat().conjugate();
         let inverse_scale = placement.scale.reciprocal_dvec3();
         let translated_origin = checked_world_difference(self.origin, placement.translation)?;
         let local_origin = (inverse_orientation * translated_origin) * inverse_scale;
         let raw_local_direction = (inverse_orientation * self.direction.to_dvec3()) * inverse_scale;
         let local_units_per_world_unit = raw_local_direction.length();
+
         if !local_origin.is_finite() || !raw_local_direction.is_finite() || !local_units_per_world_unit.is_finite() || local_units_per_world_unit <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let direction = raw_local_direction / local_units_per_world_unit;
         let world_units_per_parameter = local_units_per_world_unit.recip();
+
         if !direction.is_finite() || !world_units_per_parameter.is_finite() || world_units_per_parameter <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         Ok(LocalRay3 {
             origin: local_origin.to_array(),
             direction: direction.to_array(),
@@ -768,18 +959,31 @@ impl Ray3 {
         })
     }
 
+    /// Intersects a world plane on the forward half-line, or returns `None` for a miss.
+    ///
+    /// The normal must be nonzero. Parallel rays, including coplanar rays, return `None`.
     pub fn intersect_plane(self, point: WorldPoint3, normal: WorldVector3) -> Result<Option<RayHit3>, Math3DError> {
         self.arithmetic().intersect_plane(point.to_dvec3(), normal.to_dvec3())
     }
 
+    /// Returns the nearest admitted forward hit on a world sphere, or `None`.
+    ///
+    /// Radius must be finite and positive.
     pub fn intersect_sphere(self, center: WorldPoint3, radius: f64) -> Result<Option<RayHit3>, Math3DError> {
         self.arithmetic().intersect_sphere(center.to_dvec3(), radius)
     }
 
+    /// Returns the forward entry/exit interval for a world axis-aligned box, or `None`.
+    ///
+    /// Bounds must be ordered component-wise. An origin inside the box starts the interval at zero.
     pub fn intersect_aabb(self, min: WorldPoint3, max: WorldPoint3) -> Result<Option<RayIntervalHit3>, Math3DError> {
         self.arithmetic().intersect_aabb(min.to_dvec3(), max.to_dvec3())
     }
 
+    /// Intersects either side of the supplied world triangle in argument order.
+    ///
+    /// Returns `None` for a degenerate, parallel, or missed triangle. The result reports
+    /// barycentric weights and winding without applying raster culling or material visibility.
     pub fn intersect_triangle(self, a: WorldPoint3, b: WorldPoint3, c: WorldPoint3) -> Result<Option<TriangleHit3>, Math3DError> {
         self.arithmetic().intersect_triangle(a.to_dvec3(), b.to_dvec3(), c.to_dvec3())
     }
@@ -793,6 +997,10 @@ impl Ray3 {
     }
 }
 
+/// Placement-local f64 ray derived from a world ray, retaining its world-distance conversion.
+///
+/// Local geometry remains f32 source data. These derived coordinates preserve the
+/// mechanical query's local/world distance relationship.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalRay3 {
     origin:                     [f64; 3],
@@ -802,30 +1010,46 @@ pub struct LocalRay3 {
 }
 
 impl LocalRay3 {
+    /// Returns the placement-local origin as three f64 components.
     pub const fn origin(self) -> [f64; 3] {
         self.origin
     }
 
+    /// Returns the normalized placement-local direction as three f64 components.
     pub const fn direction(self) -> [f64; 3] {
         self.direction
     }
 
+    /// Returns the positive local-distance scale for one unit along the original world ray.
     pub const fn local_units_per_world_unit(self) -> f64 {
         self.local_units_per_world_unit
     }
 
+    /// Intersects a local plane on the forward half-line, or returns `None` for a miss.
+    ///
+    /// The normal must be nonzero. Parallel rays, including coplanar rays, return `None`.
     pub fn intersect_plane(self, point: LocalPoint3, normal: LocalVector3) -> Result<Option<RayHit3>, Math3DError> {
         self.arithmetic().intersect_plane(point.to_dvec3(), normal.to_dvec3())
     }
 
+    /// Returns the nearest admitted forward hit on a local sphere, or `None`.
+    ///
+    /// Radius must be finite and positive.
     pub fn intersect_sphere(self, center: LocalPoint3, radius: f32) -> Result<Option<RayHit3>, Math3DError> {
         self.arithmetic().intersect_sphere(center.to_dvec3(), radius as f64)
     }
 
+    /// Returns the forward entry/exit interval for a local axis-aligned box, or `None`.
+    ///
+    /// Bounds must be ordered component-wise. An origin inside the box starts the interval at zero.
     pub fn intersect_aabb(self, min: LocalPoint3, max: LocalPoint3) -> Result<Option<RayIntervalHit3>, Math3DError> {
         self.arithmetic().intersect_aabb(min.to_dvec3(), max.to_dvec3())
     }
 
+    /// Intersects either side of the supplied local triangle in argument order.
+    ///
+    /// Returns `None` for a degenerate, parallel, or missed triangle. The result reports
+    /// barycentric weights and winding without applying raster culling or material visibility.
     pub fn intersect_triangle(self, a: LocalPoint3, b: LocalPoint3, c: LocalPoint3) -> Result<Option<TriangleHit3>, Math3DError> {
         self.arithmetic().intersect_triangle(a.to_dvec3(), b.to_dvec3(), c.to_dvec3())
     }
@@ -839,6 +1063,7 @@ impl LocalRay3 {
     }
 }
 
+/// Mechanical ray hit carrying both the queried ray parameter and original world distance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RayHit3 {
     ray_parameter:  f64,
@@ -846,15 +1071,18 @@ pub struct RayHit3 {
 }
 
 impl RayHit3 {
+    /// Returns the queried ray's parameter; local-ray queries express it in local units.
     pub const fn ray_parameter(self) -> f64 {
         self.ray_parameter
     }
 
+    /// Returns the nonnegative distance along the original normalized world ray.
     pub const fn world_distance(self) -> f64 {
         self.world_distance
     }
 }
 
+/// Nonnegative entry/exit interval returned by a mechanical ray/box query.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RayIntervalHit3 {
     entry: RayHit3,
@@ -862,15 +1090,18 @@ pub struct RayIntervalHit3 {
 }
 
 impl RayIntervalHit3 {
+    /// Returns entry into the box, clamped to the ray origin when already inside.
     pub const fn entry(self) -> RayHit3 {
         self.entry
     }
 
+    /// Returns the forward exit from the box.
     pub const fn exit(self) -> RayHit3 {
         self.exit
     }
 }
 
+/// Mechanical triangle hit with argument-ordered barycentric weights and winding orientation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TriangleHit3 {
     hit:          RayHit3,
@@ -879,14 +1110,17 @@ pub struct TriangleHit3 {
 }
 
 impl TriangleHit3 {
+    /// Returns the ray parameter and world-distance hit.
     pub const fn hit(self) -> RayHit3 {
         self.hit
     }
 
+    /// Returns normalized nonnegative weights for the first, second, and third supplied vertices.
     pub const fn barycentric(self) -> [f64; 3] {
         self.barycentric
     }
 
+    /// Returns whether the supplied triangle winding faces the ray; this does not apply GPU culling.
     pub const fn is_front_facing(self) -> bool {
         self.front_facing
     }
