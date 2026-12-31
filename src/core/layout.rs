@@ -601,19 +601,6 @@ pub fn shrink_constraints(constraints: Constraints, margin: Margins, border: Bor
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_constraints_constrain() {
-        let c = Constraints::new(50.0, 200.0, 50.0, 200.0);
-        assert_eq!(c.constrain(Size::new(100.0, 100.0)), Size::new(100.0, 100.0));
-        assert_eq!(c.constrain(Size::new(10.0, 10.0)), Size::new(50.0, 50.0));
-        assert_eq!(c.constrain(Size::new(300.0, 300.0)), Size::new(200.0, 200.0));
-    }
-}
-
 /// Natural logical width and body-facing gap for one owned label or value part.
 ///
 /// The participating control measures its part and reports finite nonnegative
@@ -674,6 +661,7 @@ impl ControlSideRequirements {
                 }));
             }
         }
+
         merge(&mut self.label, other.label);
         merge(&mut self.value, other.value);
     }
@@ -758,26 +746,35 @@ impl ControlPartColumns {
     }
 
     pub(crate) fn with_trailing_order(width: f32, leading: ControlSideRequirements, trailing: ControlSideRequirements, order: ControlTrailingOrder) -> Self {
+        // Leading value and label slots advance toward the body.
         let mut x = 0.0;
         let mut next = |p: Option<ControlPartRequirement>, before: bool| {
             let p = p.unwrap_or(ControlPartRequirement { width: 0.0, gap: 0.0 });
+
             if before {
                 x += p.gap;
             }
+
             let slot = ControlPartInterval { start: x, width: p.width };
             x += p.width;
+
             if !before {
                 x += p.gap;
             }
+
             slot
         };
+
         let leading_value = next(leading.value, false);
         let leading_label = next(leading.label, false);
+
         let body = ControlPartInterval {
             start: x,
             width: (width - leading.width() - trailing.width()).max(0.0),
         };
         x += body.width;
+
+        // Trailing gaps face the body; their slots follow the selected order.
         let mut next = |p: Option<ControlPartRequirement>| {
             let p = p.unwrap_or(ControlPartRequirement { width: 0.0, gap: 0.0 });
             x += p.gap;
@@ -785,6 +782,7 @@ impl ControlPartColumns {
             x += p.width;
             slot
         };
+
         let (trailing_label, trailing_value) = match order {
             ControlTrailingOrder::LabelThenValue => {
                 let label = next(trailing.label);
@@ -795,6 +793,7 @@ impl ControlPartColumns {
                 (next(trailing.label), value)
             }
         };
+
         Self {
             body,
             leading_label,
@@ -850,6 +849,7 @@ impl ControlPartColumns {
             .label
             .map(|p| RectF::new(self.leading_label.start, 0.0, p.width, height))
             .or_else(|| req.trailing.label.map(|p| RectF::new(self.trailing_label.start, 0.0, p.width, height)));
+
         let value = req
             .leading
             .value
@@ -859,10 +859,24 @@ impl ControlPartColumns {
                     .value
                     .map(|p| RectF::new(self.trailing_value.start + self.trailing_value.width - p.width, 0.0, p.width, height))
             });
+
         ResolvedControlParts {
             body: RectF::new(self.body.start, 0.0, self.body.width, height),
             label,
             value,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_constraints_constrain() {
+        let c = Constraints::new(50.0, 200.0, 50.0, 200.0);
+        assert_eq!(c.constrain(Size::new(100.0, 100.0)), Size::new(100.0, 100.0));
+        assert_eq!(c.constrain(Size::new(10.0, 10.0)), Size::new(50.0, 50.0));
+        assert_eq!(c.constrain(Size::new(300.0, 300.0)), Size::new(200.0, 200.0));
     }
 }
