@@ -51,6 +51,7 @@ pub struct SpatialProjectionRevision(
 pub enum SpatialDirection {
     /// Increasing world coordinates map toward increasing logical pixels.
     IncreasingPixels,
+
     /// Increasing world coordinates map toward decreasing logical pixels.
     DecreasingPixels,
 }
@@ -93,24 +94,34 @@ impl SpatialAxisOrientation {
 pub enum SpatialViewportError {
     /// A required world-center or Canvas-origin component is not finite.
     NonFiniteWorldCenter,
+
     /// The supplied scale or Canvas zoom is not finite.
     NonFinitePixelsPerWorldUnit,
+
     /// The supplied scale or Canvas zoom is not greater than zero.
     NonPositivePixelsPerWorldUnit,
+
     /// A logical target-rectangle component is not finite.
     NonFiniteViewportRect,
+
     /// The target width or height is not greater than zero.
     NonPositiveViewportRect,
+
     /// A supplied world coordinate is not finite.
     NonFiniteWorldPoint,
+
     /// A supplied logical-pixel coordinate is not finite.
     NonFinitePixelPoint,
+
     /// A pan-delta component is not finite.
     NonFinitePanDelta,
+
     /// A zoom factor is not finite.
     NonFiniteZoomFactor,
+
     /// A zoom factor is not greater than zero.
     NonPositiveZoomFactor,
+
     /// An intermediate result, pixel narrowing or grid-index calculation is outside its accepted finite/range limits.
     ArithmeticOverflow,
 }
@@ -139,6 +150,7 @@ pub struct SpatialTransform {
 pub enum SpatialCoordinateMode {
     /// Requires both a camera and explicit axis orientation.
     AffineSurface,
+
     /// Requires neither camera nor axis orientation; mapping remains domain-owned.
     DomainMappedSurface,
 }
@@ -148,12 +160,15 @@ pub enum SpatialCoordinateMode {
 pub enum SpatialProjectionError {
     /// The wrapped camera/coordinate diagnostic.
     InvalidViewport(SpatialViewportError),
+
     /// The mode and optional camera/axes do not form an admitted combination.
     InvalidCoordinateModeAdmission {
         /// Requested closed coordinate mode.
-        coordinate_mode:          SpatialCoordinateMode,
+        coordinate_mode: SpatialCoordinateMode,
+
         /// Whether a camera was supplied.
-        viewport_present:         bool,
+        viewport_present: bool,
+
         /// Whether axis orientation was supplied.
         axis_orientation_present: bool,
     },
@@ -171,22 +186,31 @@ impl From<SpatialViewportError> for SpatialProjectionError {
 pub enum SpatialItemRole {
     /// A domain surface.
     Surface,
+
     /// An ordinary domain item.
     Item,
+
     /// A grouping/container item.
     Container,
+
     /// A connection or attachment anchor.
     Anchor,
+
     /// A manipulation handle.
     Handle,
+
     /// A connector route.
     Route,
+
     /// An alignment or structural guide.
     Guide,
+
     /// A text-label item.
     Label,
+
     /// An overlay item.
     Overlay,
+
     /// A background item.
     Background,
 }
@@ -195,13 +219,17 @@ pub enum SpatialItemRole {
 #[derive(Debug, Clone)]
 pub struct SpatialItem {
     /// Owner-supplied item identity.
-    pub id:         SpatialItemId,
+    pub id: SpatialItemId,
+
     /// Passive domain-neutral role.
-    pub role:       SpatialItemRole,
+    pub role: SpatialItemRole,
+
     /// Supplied query bounds, not recomputed from all primitive extents.
-    pub bounds:     WorldRect,
+    pub bounds: WorldRect,
+
     /// Draw/hit ordering value; item order breaks remaining ties where specified.
-    pub z_order:    i32,
+    pub z_order: i32,
+
     /// Owned primitive descriptions, without rendering submission.
     pub primitives: Vec<SpatialPrimitive>,
 }
@@ -211,37 +239,49 @@ pub struct SpatialItem {
 pub enum SpatialPrimitive {
     /// A supplied world rectangle.
     Rect(WorldRect),
+
     /// A rectangle and raw corner-radius hint.
     RoundedRect {
         /// Supplied rectangle.
-        rect:   WorldRect,
+        rect: WorldRect,
+
         /// Raw corner radius.
         radius: f32,
     },
+
     /// A raw circle description.
     Circle {
         /// Supplied world center.
         center: WorldPoint,
+
         /// Raw radius, without positivity validation.
         radius: f64,
     },
+
     /// A segment and visual stroke role.
     Line {
         /// Supplied start point.
-        from:   WorldPoint,
+        from: WorldPoint,
+
         /// Supplied end point.
-        to:     WorldPoint,
+        to: WorldPoint,
+
         /// Requested stroke appearance.
         stroke: SpatialStrokeRole,
     },
+
     /// An owned backend path.
     Path(Path),
+
     /// A passive route plan for separate realization.
     Route(SpatialRoutePlan),
+
     /// A raw guide plan.
     Guide(SpatialGuidePlan),
+
     /// Supplied label bounds used by label/region/world-bound queries, without text measurement.
     TextBounds(WorldRect),
+
     /// A raw viewport-anchored overlay plan.
     Overlay(SpatialOverlayPlan),
 }
@@ -251,12 +291,16 @@ pub enum SpatialPrimitive {
 pub enum SpatialStrokeRole {
     /// Ordinary stroke appearance.
     Default,
+
     /// Requested selection stroke.
     Selected,
+
     /// Requested hover stroke.
     Hovered,
+
     /// Requested blocked stroke.
     Blocked,
+
     /// Requested provisional stroke.
     Preview,
 }
@@ -269,33 +313,43 @@ pub enum SpatialHitRegion {
     /// Inclusive rectangle hit shape.
     Rect {
         /// Item ID that must match a projected item.
-        id:       SpatialItemId,
+        id: SpatialItemId,
+
         /// Raw world rectangle.
-        rect:     WorldRect,
+        rect: WorldRect,
+
         /// Hit precedence class.
         priority: SpatialHitPriority,
     },
+
     /// Circle hit shape using the raw squared radius.
     Circle {
         /// Item ID that must match a projected item.
-        id:       SpatialItemId,
+        id: SpatialItemId,
+
         /// Raw world center.
-        center:   WorldPoint,
+        center: WorldPoint,
+
         /// Raw radius, without positivity validation.
-        radius:   f64,
+        radius: f64,
+
         /// Hit precedence class.
         priority: SpatialHitPriority,
     },
+
     /// Approximate hit shape using flattened path windows without reconstructing subpath boundaries.
     Path {
         /// Item ID that must match a projected item.
-        id:        SpatialItemId,
+        id: SpatialItemId,
+
         /// Owned path flattened during hit testing.
-        path:      Path,
+        path: Path,
+
         /// Raw maximum point-to-segment distance.
         tolerance: f64,
+
         /// Hit precedence class.
-        priority:  SpatialHitPriority,
+        priority: SpatialHitPriority,
     },
 }
 
@@ -304,14 +358,19 @@ pub enum SpatialHitRegion {
 pub enum SpatialHitPriority {
     /// Lowest background precedence.
     Background,
+
     /// Container precedence.
     Container,
+
     /// Connector precedence above containers.
     Route,
+
     /// Ordinary item precedence above routes.
     Item,
+
     /// Anchor precedence above items.
     Anchor,
+
     /// Highest overlay precedence.
     Overlay,
 }
@@ -321,16 +380,20 @@ pub enum SpatialHitPriority {
 pub enum SpatialRoutePlan {
     /// An existing route-math owner's right-angle plan.
     RightAngle(RightAnglePlan),
+
     /// Raw fixed storage; direct construction can bypass the checked point-count constructor.
     Polyline {
         /// Four point slots, without finite-value checks.
-        points:      [Point; 4],
+        points: [Point; 4],
+
         /// Requested used count; access/realization clamps it to four.
         point_count: usize,
+
         /// Raw arrowhead anchor copied into realized metadata.
         head_anchor: Point,
+
         /// Raw arrowhead direction copied into realized metadata.
-        head_dir:    RouteDirection,
+        head_dir: RouteDirection,
     },
 }
 
@@ -341,8 +404,10 @@ pub enum SpatialRoutePlan {
 pub enum SpatialRouteSegmentAxis {
     /// Horizontal orientation; polyline classification accepts a y delta within `f32::EPSILON`.
     Horizontal,
+
     /// Vertical orientation after the horizontal test, accepting an x delta within `f32::EPSILON`.
     Vertical,
+
     /// Neither axis test matched.
     Freeform,
 }
@@ -352,8 +417,10 @@ pub enum SpatialRouteSegmentAxis {
 pub struct SpatialRouteSegment {
     /// Start point copied from the route plan.
     pub from: Point,
+
     /// End point copied from the route plan.
-    pub to:   Point,
+    pub to: Point,
+
     /// Derived or plan-supplied orientation metadata.
     pub axis: SpatialRouteSegmentAxis,
 }
@@ -363,8 +430,9 @@ pub struct SpatialRouteSegment {
 pub struct SpatialRouteHead {
     /// Raw head anchor.
     pub anchor: Point,
+
     /// Raw head direction.
-    pub dir:    RouteDirection,
+    pub dir: RouteDirection,
 }
 
 /// Fixed-capacity route realization containing at most three segments and copied head metadata.
@@ -374,8 +442,9 @@ pub struct SpatialRouteHead {
 pub struct SpatialRouteGeometry {
     segments:      [SpatialRouteSegment; 3],
     segment_count: usize,
+
     /// Copied arrowhead metadata.
-    pub head:      SpatialRouteHead,
+    pub head: SpatialRouteHead,
 }
 
 impl SpatialRouteGeometry {
@@ -458,6 +527,7 @@ pub fn realize_spatial_route_plan(plan: SpatialRoutePlan) -> SpatialRouteGeometr
 pub enum SpatialGuideRole {
     /// An active guide request.
     Active,
+
     /// A structural-context guide request.
     Structural,
 }
@@ -467,6 +537,7 @@ pub enum SpatialGuideRole {
 pub enum SpatialGuideAxis {
     /// Fixed y with an x span.
     Horizontal,
+
     /// Fixed x with a y span.
     Vertical,
 }
@@ -475,15 +546,19 @@ pub enum SpatialGuideAxis {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialGuidePlan {
     /// Guide orientation.
-    pub axis:     SpatialGuideAxis,
+    pub axis: SpatialGuideAxis,
+
     /// Requested guide appearance.
-    pub role:     SpatialGuideRole,
+    pub role: SpatialGuideRole,
+
     /// Fixed x for Vertical, or fixed y for Horizontal.
     pub position: f64,
+
     /// Start y for Vertical, or start x for Horizontal.
-    pub start:    f64,
+    pub start: f64,
+
     /// End y for Vertical, or end x for Horizontal.
-    pub end:      f64,
+    pub end: f64,
 }
 
 impl SpatialGuidePlan {
@@ -515,10 +590,13 @@ impl SpatialGuidePlan {
 pub enum SpatialOverlayAnchor {
     /// Inset from the top-left corner.
     TopLeft,
+
     /// Inset from the top-right corner.
     TopRight,
+
     /// Inset from the bottom-left corner.
     BottomLeft,
+
     /// Inset from the bottom-right corner.
     BottomRight,
 }
@@ -527,11 +605,14 @@ pub enum SpatialOverlayAnchor {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialOverlayPlan {
     /// Chosen viewport corner.
-    pub anchor:       SpatialOverlayAnchor,
+    pub anchor: SpatialOverlayAnchor,
+
     /// Raw additive logical-pixel offset.
-    pub offset:       Point,
+    pub offset: Point,
+
     /// Only width and height are used by placement; x and y are ignored.
-    pub size:         RectF,
+    pub size: RectF,
+
     /// Raw inset from the chosen viewport edges.
     pub edge_padding: f32,
 }
@@ -557,9 +638,11 @@ impl SpatialOverlayPlan {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialRoleVisual {
     /// Requested fill color.
-    pub fill:         Color,
+    pub fill: Color,
+
     /// Requested stroke color.
-    pub stroke:       Color,
+    pub stroke: Color,
+
     /// Raw consumer stroke width, without normalization here.
     pub stroke_width: f32,
 }
@@ -570,52 +653,72 @@ pub struct SpatialRoleVisual {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpatialVisualPolicy {
     /// Canvas background color.
-    pub canvas_background:  Color,
+    pub canvas_background: Color,
+
     /// Minor-grid appearance.
-    pub grid_minor:         SpatialRoleVisual,
+    pub grid_minor: SpatialRoleVisual,
+
     /// Major-grid appearance.
-    pub grid_major:         SpatialRoleVisual,
+    pub grid_major: SpatialRoleVisual,
+
     /// Active-guide appearance.
-    pub active_guide:       SpatialRoleVisual,
+    pub active_guide: SpatialRoleVisual,
+
     /// Structural-guide appearance.
-    pub structural_guide:   SpatialRoleVisual,
+    pub structural_guide: SpatialRoleVisual,
+
     /// Selection-outline appearance.
-    pub selection_outline:  SpatialRoleVisual,
+    pub selection_outline: SpatialRoleVisual,
+
     /// Drag-preview appearance.
-    pub drag_preview:       SpatialRoleVisual,
+    pub drag_preview: SpatialRoleVisual,
+
     /// Handle/anchor appearance.
-    pub handle_anchor:      SpatialRoleVisual,
+    pub handle_anchor: SpatialRoleVisual,
+
     /// Ordinary-route appearance.
-    pub route_default:      SpatialRoleVisual,
+    pub route_default: SpatialRoleVisual,
+
     /// Selected-route appearance.
-    pub route_selected:     SpatialRoleVisual,
+    pub route_selected: SpatialRoleVisual,
+
     /// Hovered-route appearance.
-    pub route_hovered:      SpatialRoleVisual,
+    pub route_hovered: SpatialRoleVisual,
+
     /// Blocked-route appearance, without availability computation.
-    pub route_blocked:      SpatialRoleVisual,
+    pub route_blocked: SpatialRoleVisual,
+
     /// Provisional-route appearance.
-    pub route_preview:      SpatialRoleVisual,
+    pub route_preview: SpatialRoleVisual,
+
     /// HUD background color.
-    pub hud_background:     Color,
+    pub hud_background: Color,
+
     /// HUD border color.
-    pub hud_border:         Color,
+    pub hud_border: Color,
+
     /// Primary HUD text color.
-    pub hud_text:           Color,
+    pub hud_text: Color,
+
     /// Secondary HUD text color.
     pub hud_secondary_text: Color,
+
     /// Raw HUD edge padding; fixed theme policies use `22`.
-    pub hud_edge_padding:   f32,
+    pub hud_edge_padding: f32,
 }
 
 /// Raw grid policy interpreted explicitly by [`realize_spatial_grid`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialGridPolicy {
     /// Whether realization attempts grid generation; default `true`.
-    pub enabled:            bool,
+    pub enabled: bool,
+
     /// World spacing before `max(1.0)`; default `32`.
-    pub base_spacing:       f64,
+    pub base_spacing: f64,
+
     /// Major-line interval before `max(1)`; default `4`.
-    pub major_every:        u32,
+    pub major_every: u32,
+
     /// Suppression threshold before `max(1.0)`; default `8` logical pixels.
     pub min_screen_spacing: f32,
 }
@@ -625,6 +728,7 @@ pub struct SpatialGridPolicy {
 pub enum SpatialGridLineRole {
     /// Ordinary grid line.
     Minor,
+
     /// Line selected by the configured major interval.
     Major,
 }
@@ -633,13 +737,16 @@ pub enum SpatialGridLineRole {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialGridLine {
     /// Vertical or horizontal line orientation.
-    pub axis:           SpatialGuideAxis,
+    pub axis: SpatialGuideAxis,
+
     /// Minor/major interval role.
-    pub role:           SpatialGridLineRole,
+    pub role: SpatialGridLineRole,
+
     /// World x for Vertical, or world y for Horizontal.
     pub world_position: f64,
+
     /// One-logical-pixel-wide or high viewport-spanning rectangle.
-    pub rect:           RectF,
+    pub rect: RectF,
 }
 
 /// Gesture vocabulary resolved from supplied facts, without input admission or Capture.
@@ -647,12 +754,16 @@ pub struct SpatialGridLine {
 pub enum SpatialGestureClass {
     /// Unsupported-class value; individual policy predicates retain their own matching rules.
     Disabled,
+
     /// Primary button without the resolver's Space/Shift overrides.
     PrimaryDrag,
+
     /// Primary button with Shift when Space is not pressed.
     ShiftPrimaryDrag,
+
     /// Primary button with Space, taking precedence over Shift.
     SpacePrimaryDrag,
+
     /// Auxiliary-button drag class.
     MiddleDrag,
 }
@@ -661,9 +772,11 @@ pub enum SpatialGestureClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpatialGestureFacts {
     /// Supplied keyboard modifier state.
-    pub modifiers:     Modifiers,
+    pub modifiers: Modifiers,
+
     /// Supplied pointer button.
-    pub button:        PointerButton,
+    pub button: PointerButton,
+
     /// Supplied Space-key state, considered before Shift for Primary.
     pub space_pressed: bool,
 }
@@ -673,16 +786,22 @@ pub struct SpatialGestureFacts {
 pub enum SpatialCursorPolicy {
     /// Ordinary cursor request.
     Default,
+
     /// Text cursor request.
     Text,
+
     /// Link cursor request.
     Link,
+
     /// Horizontal-resize cursor request.
     ResizeHorizontal,
+
     /// Vertical-resize cursor request.
     ResizeVertical,
+
     /// Active-drag cursor request.
     DragActive,
+
     /// Active crosshair cursor request.
     CrosshairActive,
 }
@@ -692,8 +811,10 @@ pub enum SpatialCursorPolicy {
 pub enum SpatialWheelZoomPolicy {
     /// The wheel-zoom helper returns `false`.
     Disabled,
+
     /// The current wheel-zoom helper returns `true` regardless of supplied modifiers.
     Unmodified,
+
     /// Requests zoom when either Control or Meta is supplied.
     ControlOrMeta,
 }
@@ -707,42 +828,56 @@ pub enum SpatialWheelZoomPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpatialInteractionPolicy {
     /// Primary pan class; default `SpacePrimaryDrag`.
-    pub pan_gesture:                       SpatialGestureClass,
+    pub pan_gesture: SpatialGestureClass,
+
     /// Alternate pan class; default `MiddleDrag`.
-    pub alternate_pan_gesture:             SpatialGestureClass,
+    pub alternate_pan_gesture: SpatialGestureClass,
+
     /// Wheel modifier lookup; default `ControlOrMeta`.
-    pub wheel_zoom:                        SpatialWheelZoomPolicy,
+    pub wheel_zoom: SpatialWheelZoomPolicy,
+
     /// Raw rubber-band class match; default `ShiftPrimaryDrag`.
-    pub rubber_band_gesture:               SpatialGestureClass,
+    pub rubber_band_gesture: SpatialGestureClass,
+
     /// Requires Control or Meta when `true`; default `true`. When false the helper accepts all modifier states.
     pub selection_toggle_requires_command: bool,
+
     /// Cursor returned for active recognized drag classes; default `DragActive`.
-    pub drag_cursor:                       SpatialCursorPolicy,
+    pub drag_cursor: SpatialCursorPolicy,
+
     /// Cursor taking precedence for an active rubber-band class match; default `CrosshairActive`.
-    pub rubber_band_cursor:                SpatialCursorPolicy,
+    pub rubber_band_cursor: SpatialCursorPolicy,
+
     /// Optional exact fit key code; default lowercase `f`.
-    pub fit_key:                           Option<KeyCode>,
+    pub fit_key: Option<KeyCode>,
+
     /// Optional exact reset key code; default `Home`.
-    pub reset_key:                         Option<KeyCode>,
+    pub reset_key: Option<KeyCode>,
+
     /// Allows Delete/Backspace lookup when true; default `true`.
-    pub delete_keys_enabled:               bool,
+    pub delete_keys_enabled: bool,
+
     /// Raw route-creation class match; default `PrimaryDrag`.
-    pub route_creation_gesture:            SpatialGestureClass,
+    pub route_creation_gesture: SpatialGestureClass,
 }
 
 /// Raw pointer-intent facts, without proof of admission, current identity or Capture.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialPointerFacts {
     /// Supplied keyboard modifiers.
-    pub modifiers:   Modifiers,
+    pub modifiers: Modifiers,
+
     /// Supplied pointer button.
-    pub button:      PointerButton,
+    pub button: PointerButton,
+
     /// Optional projected item identity, subject to owner-specific translation and validation.
-    pub item:        Option<SpatialItemId>,
+    pub item: Option<SpatialItemId>,
+
     /// Supplied domain/surface position.
     pub surface_pos: WorldPoint,
+
     /// Supplied logical-pixel point; compatibility conversion can fill zero.
-    pub screen_pos:  Point,
+    pub screen_pos: Point,
 }
 
 /// Passive spatial intent values for external owner interpretation, without automatic model or UI effects.
@@ -750,32 +885,43 @@ pub struct SpatialPointerFacts {
 pub enum SpatialIntent {
     /// A proposed camera value.
     ViewportChanged(SpatialViewportState),
+
     /// A hover-identity transition.
     HoverChanged {
         /// Previous optional item ID.
         previous: Option<SpatialItemId>,
+
         /// Current optional item ID.
-        current:  Option<SpatialItemId>,
+        current: Option<SpatialItemId>,
     },
+
     /// A press description carrying supplied pointer facts.
     Press(SpatialPointerFacts),
+
     /// A drag-start description carrying supplied pointer facts.
     DragStarted(SpatialPointerFacts),
+
     /// A drag update with supplied facts and movement.
     DragUpdated {
         /// Pointer facts supplied by the owner.
         facts: SpatialPointerFacts,
+
         /// Raw domain/surface movement value.
         delta: WorldPoint,
     },
+
     /// A drag-commit description, without applying domain work.
     DragCommitted(SpatialPointerFacts),
+
     /// A drag-cancel description, without acquiring cancellation authority.
     DragCanceled,
+
     /// A raw provisional world rectangle.
     RubberBandChanged(WorldRect),
+
     /// A raw committed-band rectangle for external interpretation.
     RubberBandCommitted(WorldRect),
+
     /// A key-code request, without phase/modifier/routing admission.
     KeyCommand(KeyCode),
 }
@@ -809,12 +955,16 @@ pub struct SpatialProjection {
 pub trait SpatialAdapter {
     /// Owner-authoritative domain snapshot to read.
     type DomainSnapshot;
+
     /// Owner-managed interaction snapshot to read.
     type SessionSnapshot;
+
     /// Explicit owner-supplied policy.
     type PolicyInput;
+
     /// Explicit translation context supplied by the owner.
     type Context;
+
     /// Domain request value to return, without applying or authorizing it.
     type DomainIntent;
 
@@ -1711,11 +1861,13 @@ pub fn resolve_spatial_gesture_class(facts: SpatialGestureFacts) -> SpatialGestu
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialHit {
     /// Selected projected item ID.
-    pub id:       SpatialItemId,
+    pub id: SpatialItemId,
+
     /// Winning hit precedence class.
     pub priority: SpatialHitPriority,
+
     /// Winning item's z value.
-    pub z_order:  i32,
+    pub z_order: i32,
 }
 
 impl SpatialHitRegion {
