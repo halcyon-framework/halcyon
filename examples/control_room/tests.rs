@@ -1,6 +1,7 @@
 use super::*;
 use halcyon::core::widget_tree::WidgetTree;
 
+mod feedback;
 mod form_columns;
 mod groups;
 mod slider_rows;

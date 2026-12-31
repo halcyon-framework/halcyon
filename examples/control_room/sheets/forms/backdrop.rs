@@ -1,6 +1,7 @@
 //! Dimmed equipment rows continue behind the two illustrated dialog faces.
 
-use super::super::super::presentation::EndLabel;
+mod end_label;
+use end_label::EndLabel;
 use halcyon::{
     core::{
         layout::{Constraints, LayoutResult},

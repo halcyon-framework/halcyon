@@ -21,48 +21,70 @@ pub(super) fn mount(
         ui,
         group: if trip { Group::Trip } else { Group::Setpoint },
     };
-    let alert_parent = body.reserve(rect(0.0, 0.0, 468.0, if trip { 44.0 } else { 32.0 }), Fit::Fill);
-    let mut alert = GridBuilder::new(body.tree, alert_parent, 468.0, if trip { 44.0 } else { 32.0 }, if trip { Surface::Critical } else { Surface::Warning });
-    alert.add(
-        rect(6.0, if trip { 12.0 } else { 6.0 }, 20.0, 20.0),
-        Fit::Fill,
-        halcyon::widgets::readout::PriorityBadge::new(if trip {
-            halcyon::widgets::readout::Priority::Critical
-        } else {
-            halcyon::widgets::readout::Priority::Warning
-        }),
-    );
-    let message = ui::label(
-        &mut alert,
-        rect(34.0, 0.0, 428.0, if trip { 22.0 } else { 32.0 }),
-        if trip {
+    use halcyon::{
+        core::{
+            composition::{flex, widget},
+            layout::FlexParams,
+        },
+        widgets::{
+            flex::{Flex, MessageBandStyle},
+            label::{Label, LabelColorRole},
+            readout::{Priority, PriorityBadge, ValueReadout},
+        },
+    };
+    let style = if trip { MessageBandStyle::Critical } else { MessageBandStyle::Warning };
+    let mark = widget(PriorityBadge::new(if trip { Priority::Critical } else { Priority::Warning })).with_flex(FlexParams::new(0.0, 0.0, 0.0));
+    let message = widget(
+        Label::new(if trip {
             "Confirm the simulated equipment stop"
         } else {
             "New setpoint is within 2 bar of the high alarm"
-        },
+        })
+        .with_feedback_ink(style.foreground()),
     );
-    if !trip {
-        super::super::super::presentation::line_tone(f.ui, message, |_| super::super::super::presentation::Tone::Warning);
+    if trip {
+        ui::message_band(
+            &mut body,
+            rect(0.0, 0.0, 468.0, 44.0),
+            style,
+            (
+                mark,
+                flex(
+                    Flex::column(),
+                    (
+                        message,
+                        widget(
+                            Label::new("This affects only the local equipment sample.")
+                                .with_size(12.0)
+                                .with_color_role(LabelColorRole::Secondary),
+                        ),
+                    ),
+                )
+                .with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+            ),
+        );
+    } else {
+        ui::message_band(&mut body, rect(0.0, 0.0, 468.0, 32.0), style, (mark, message.with_flex(FlexParams::new(1.0, 1.0, 1.0))));
     }
 
     if trip {
-        ui::muted(&mut alert, rect(34.0, 22.0, 428.0, 20.0), "This affects only the local equipment sample.");
-    }
-
-    alert.finish();
-
-    if trip {
-        for (index, (caption, value)) in [
-            ("Lube oil pressure", "2.38 bar"),
-            ("Standby pump", "Available"),
-            ("Last standby test", "2026-12-28 · Pass"),
+        for (index, (caption, value, unit)) in [
+            ("Lube oil pressure", "2.38", "bar"),
+            ("Standby pump", "Available", ""),
+            ("Last standby test", "2026-12-28 · Pass", ""),
         ]
         .into_iter()
         .enumerate()
         {
             let y = 48.0 + index as f32 * 22.0;
-            ui::muted(&mut body, rect(0.0, y, 220.0, 22.0), caption);
-            body.add(rect(230.0, y, 238.0, 22.0), Fit::Fill, super::super::super::presentation::EndLabel::new(value));
+            body.add(
+                rect(0.0, y, 468.0, 22.0),
+                Fit::Fill,
+                ValueReadout::new(value, unit)
+                    .expect("confirmation reading")
+                    .with_row_caption(caption)
+                    .expect("confirmation key"),
+            );
         }
 
         let tag = if kind == DialogKind::Stop {

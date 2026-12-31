@@ -161,39 +161,57 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         }
     }));
 
-    let mut alarm = super::super::pane(&mut detail, rect(0.0, 46.0, 639.0, 34.0), Surface::Warning);
-    alarm.add(rect(8.0, 6.0, 22.0, 22.0), Fit::Fill, halcyon::widgets::readout::PriorityBadge::new(halcyon::widgets::readout::Priority::Warning));
-    let message = ui::label(&mut alarm, rect(38.0, 3.0, 454.0, 28.0), "");
-    ui.dynamic(message.clone(), |model| {
-        model
-            .asset_alarm()
-            .map(|point| {
-                format!(
-                    "Bearing temperature high · {} · {:.1} °C  H{:.0}{}",
-                    point.tag,
-                    point.value,
-                    point.high,
-                    if point.acknowledged { " · ACK" } else { "" }
-                )
-            })
-            .unwrap_or_default()
-    });
-    super::super::super::presentation::line_tone(ui, message, |_| super::super::super::presentation::Tone::Warning);
-    let ack = ui::button(&mut alarm, rect(507.0, 4.0, 120.0, 26.0), "Acknowledge", actions, Command::Acknowledge);
-    let alarm = alarm.finish();
+    use halcyon::{
+        core::layout::FlexParams,
+        widgets::{
+            flex::MessageBandStyle,
+            readout::{Priority, PriorityBadge, ValueReadout},
+            retained_slot::RetainedSlot,
+        },
+    };
+    let alarm_visible = Rc::new(Cell::new(shared.lock().expect("initial alarm").asset_alarm().is_some()));
+    let read = alarm_visible.clone();
+    let alarm = detail.add(rect(0.0, 46.0, 639.0, 34.0), Fit::Fill, RetainedSlot::new().with_visibility(move || read.get()));
+    let parent = detail.tree.resolve_widget(&alarm).expect("retained alarm slot");
+    let (_, message, reading, ack) = ui::mount_message_band(
+        detail.tree,
+        parent,
+        MessageBandStyle::Warning,
+        (
+            widget(PriorityBadge::new(Priority::Warning)).with_flex(FlexParams::new(0.0, 0.0, 0.0)),
+            widget(Label::new("").with_size(12.0).with_feedback_ink(MessageBandStyle::Warning.foreground()))
+                .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                .capture(),
+            widget(Label::new("").with_size(12.0).with_feedback_ink(MessageBandStyle::Warning.foreground()))
+                .with_flex(FlexParams::new(0.0, 0.0, 0.0))
+                .capture(),
+            widget(Button::with_text("Acknowledge").on_click(super::super::super::commands::click(actions, Command::Acknowledge)))
+                .with_flex(FlexParams::new(0.0, 0.0, 0.0))
+                .capture(),
+        ),
+    );
     ui.projections.push(Box::new(move |tree, model| {
         let condition = model.asset_alarm();
-        tree.update_widget(&alarm, |grid, effects| {
-            if grid.visible != condition.is_some() {
-                grid.visible = condition.is_some();
-                effects.invalidate_layout();
-            }
-        })
-        .expect("selected asset alarm visibility");
+        let (caption, value) = condition.map_or_else(
+            || (String::new(), String::new()),
+            |point| {
+                (
+                    "Bearing temperature high ·".into(),
+                    format!("{} · {:.1} °C  H{:.0}{}", point.tag, point.value, point.high, if point.acknowledged { " · ACK" } else { "" }),
+                )
+            },
+        );
+        tree.set_label_text(&message, caption).expect("live alarm caption");
+        tree.set_label_text(&reading, value).expect("live alarm reading");
+        if alarm_visible.replace(condition.is_some()) != condition.is_some() {
+            tree.update_widget(&alarm, |_, effects| effects.invalidate_layout()).expect("alarm presence");
+        }
         tree.request_widget_enabled_handle(&ack, condition.is_some_and(|point| !point.acknowledged))
             .expect("alarm acknowledgement availability");
     }));
 
+    let mut headlines = Vec::new();
+    let mut rows = Vec::new();
     let mut summary = super::super::pane(&mut detail, rect(12.0, 80.0, 615.0, 59.0), Surface::Well);
     for (index, (caption, unit)) in [("SPEED", "rpm"), ("DISCHARGE", "bar"), ("FLOW", "m³/h"), ("SURGE MARGIN", "%")]
         .into_iter()
@@ -202,21 +220,7 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         let x = index as f32 * 153.75;
         ui::muted(&mut summary, rect(x + 10.0, 2.0, 140.0, 18.0), caption);
         let metric = summary.add(rect(x + 10.0, 21.0, 140.0, 34.0), Fit::Fill, halcyon::widgets::readout::ValueReadout::new("", unit).expect("summary text"));
-        ui.projections.push(Box::new(move |tree, model| {
-            let values = model.asset_readings();
-            let value = match index {
-                0 => format!("{:.0}", values[7]),
-                1 => format!("{:.1}", values[1]),
-                2 => format!("{:.0}", values[3]),
-                _ => format!("{:.1}", 14.2 + model.selected_asset as f64 - 1.0),
-            };
-            tree.update_widget(&metric, |metric, effects| {
-                if metric.set_content(value, unit).expect("summary text") {
-                    effects.invalidate_paint();
-                }
-            })
-            .expect("selected equipment summary");
-        }));
+        headlines.push((metric, unit));
         if index > 0 {
             summary.seam(x, 8.0, 1.0, 43.0);
         }
@@ -256,44 +260,78 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         ui::rule(&mut group, 6.0, 319.5, title);
         for (row, label) in labels.into_iter().enumerate() {
             let y = 30.0 + row as f32 * 22.0;
-            ui::muted(&mut group, rect(12.0, y, 157.0, 22.0), label);
-            let handle = ui::label(&mut group, rect(173.0, y, 134.0, 22.0), "");
-            ui.dynamic(handle, move |model| {
-                let values = model.asset_readings();
-                if column == 0 {
-                    match row {
-                        0 => format!("{:.2} bar", values[0]),
-                        1 => format!("{:.1} °C", 31.6 + model.selected_asset as f64 - 1.0),
-                        2 => format!(
-                            "{:.1} °C",
-                            if model.selected_asset == 1 {
-                                model.point(PointId(5)).map_or(112.4, |point| point.value)
-                            } else {
-                                107.0 + model.selected_asset as f64
-                            }
-                        ),
-                        3 => format!("{:.2}", values[2]),
-                        4 => format!("{:.2} MW", values[5]),
-                        5 => "0.0 %".into(),
-                        _ => format!("{:.1} %", values[6]),
-                    }
-                } else {
-                    match row {
-                        0 => format!("GT-{}", model.assets[model.selected_asset].tag.trim_start_matches("K-")),
-                        1 => format!("{} h", 18420 + model.selected_asset as u64 * 70 - 70),
-                        2 => format!("{}", 211 + model.selected_asset),
-                        3 => format!("{:.2} bar", values[12]),
-                        4 => format!("{:.2} bar", values[13]),
-                        5 => "2027-04".into(),
-                        _ => format!("K21-{:06}", 4416 + model.selected_asset),
-                    }
-                }
-            });
-            group.seam(12.0, y + 21.0, 295.5, 1.0);
+            let unit = if column == 0 {
+                ["bar", "°C", "°C", "", "MW", "%", "%"][row]
+            } else {
+                ["", "h", "", "bar", "bar", "", ""][row]
+            };
+            let handle = group.add(
+                rect(12.0, y, 295.5, 22.0),
+                Fit::Fill,
+                ValueReadout::new("", unit)
+                    .expect("selected asset reading")
+                    .with_row_caption(label)
+                    .expect("selected asset key"),
+            );
+            rows.push((handle, column, row, unit));
         }
 
         group.finish();
     }
+
+    ui.projections.push(Box::new(move |tree, model| {
+        let values = model.asset_readings();
+        for (index, (handle, unit)) in headlines.iter().enumerate() {
+            let value = match index {
+                0 => format!("{:.0}", values[7]),
+                1 => format!("{:.1}", values[1]),
+                2 => format!("{:.0}", values[3]),
+                _ => format!("{:.1}", 14.2 + model.selected_asset as f64 - 1.0),
+            };
+            tree.update_widget(handle, |reading, effects| {
+                if reading.set_content(value, *unit).expect("headline reading") {
+                    effects.invalidate_paint();
+                }
+            })
+            .expect("selected asset headline");
+        }
+        for (handle, column, row, unit) in &rows {
+            let value = if *column == 0 {
+                match row {
+                    0 => format!("{:.2}", values[0]),
+                    1 => format!("{:.1}", 31.6 + model.selected_asset as f64 - 1.0),
+                    2 => format!(
+                        "{:.1}",
+                        if model.selected_asset == 1 {
+                            model.point(PointId(5)).map_or(112.4, |point| point.value)
+                        } else {
+                            107.0 + model.selected_asset as f64
+                        }
+                    ),
+                    3 => format!("{:.2}", values[2]),
+                    4 => format!("{:.2}", values[5]),
+                    5 => "0.0".into(),
+                    _ => format!("{:.1}", values[6]),
+                }
+            } else {
+                match row {
+                    0 => format!("GT-{}", model.assets[model.selected_asset].tag.trim_start_matches("K-")),
+                    1 => format!("{}", 18420 + model.selected_asset as u64 * 70 - 70),
+                    2 => format!("{}", 211 + model.selected_asset),
+                    3 => format!("{:.2}", values[12]),
+                    4 => format!("{:.2}", values[13]),
+                    5 => "2027-04".into(),
+                    _ => format!("K21-{:06}", 4416 + model.selected_asset),
+                }
+            };
+            tree.update_widget(handle, |reading, effects| {
+                if reading.set_content(value, *unit).expect("selected asset row content") {
+                    effects.invalidate_paint();
+                }
+            })
+            .expect("selected asset row");
+        }
+    }));
 
     ui::rule(&mut detail, 334.0, 639.0, "LOAD SHARING");
     detail.caption_columns(&[(rect(12.0, 358.0, 615.0, 58.0), 142.0)]);

@@ -195,8 +195,8 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                         .find_map(|(id, node)| {
                             node.widget()
                                 .as_any()
-                                .downcast_ref::<Label>()
-                                .filter(|label| label.text == "Polytropic eff.")
+                                .downcast_ref::<halcyon::widgets::readout::ValueReadout>()
+                                .filter(|reading| reading.row_caption() == Some("Polytropic eff."))
                                 .and_then(|_| tree.get_absolute_paint_rect(id))
                         })
                         .unwrap();

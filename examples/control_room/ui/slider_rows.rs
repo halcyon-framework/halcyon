@@ -22,7 +22,10 @@ pub(crate) fn mount(
         parent,
         flex(
             Flex::row().with_spacing(6.0),
-            (widget(slider).with_flex(FlexParams::flexible(1.0)).capture(), widget(input).with_flex(FlexParams::fixed(editor_width)).capture()),
+            (
+                widget(slider).with_flex(FlexParams::new(1.0, 1.0, 26.0)).capture(),
+                widget(input).with_flex(FlexParams::new(0.0, 1.0, editor_width)).capture(),
+            ),
         ),
     )
     .expect("ordinary slider and numeric editor row")

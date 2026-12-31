@@ -1,5 +1,8 @@
 // SPEC-HAL-011: Label (Text Display)
 
+#[cfg(test)]
+mod feedback_tests;
+
 use crate::{
     core::{
         event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
@@ -71,6 +74,7 @@ pub struct Label {
     pub color: Option<Color>,
 
     color_role:     LabelColorRole,
+    feedback_role:  Option<crate::core::theme::FeedbackTextRole>,
     typography:     Option<crate::core::paragraph::TextStyle>,
     paint_disabled: bool,
     default_font:   DesktopFont,
@@ -90,6 +94,35 @@ pub struct Label {
 }
 
 impl Label {
+    /// Select live semantic ink without changing text, metrics or selection.
+    /// A literal color still wins.
+    ///
+    /// ```
+    /// use halcyon::{core::theme::FeedbackTextRole, widgets::label::Label};
+    /// let mut label = Label::new("Review the quantity").with_feedback_ink(FeedbackTextRole::Warning);
+    /// assert!(!label.set_feedback_ink(Some(FeedbackTextRole::Warning)));
+    /// assert!(label.set_feedback_ink(Some(FeedbackTextRole::Success)));
+    /// ```
+    pub fn with_feedback_ink(mut self, role: crate::core::theme::FeedbackTextRole) -> Self {
+        self.feedback_role = Some(role);
+        self
+    }
+
+    /// Change the semantic role silently. A true result requires local paint;
+    /// equality is inert. None restores the existing LabelColorRole.
+    pub fn set_feedback_ink(&mut self, role: Option<crate::core::theme::FeedbackTextRole>) -> bool {
+        if self.feedback_role == role {
+            return false;
+        }
+        self.feedback_role = role;
+        true
+    }
+
+    /// The authored optional semantic role, independent of a literal color.
+    pub fn feedback_ink(&self) -> Option<crate::core::theme::FeedbackTextRole> {
+        self.feedback_role
+    }
+
     /// Install a validated explicit style during construction.
     ///
     /// Its font size takes precedence over [`Self::size`] and the theme default.
@@ -165,18 +198,19 @@ impl Label {
     /// No explicit typography, text selection or forwarded activation target is installed.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            id:                 WidgetInternalId::new(),
-            text:               text.into(),
-            size:               None, // Default: use theme.typography.font_size
-            color:              None,
-            color_role:         LabelColorRole::Primary,
-            default_font:       DesktopFont::Regular,
-            form_caption:       false,
-            typography:         None,
-            paint_disabled:     false,
-            resolved_font:      crate::core::text_engine::UiText::new(13.0, None),
-            text_selection:     None,
-            for_widget_id:      None,
+            id:             WidgetInternalId::new(),
+            text:           text.into(),
+            size:           None, // Default: use theme.typography.font_size
+            color:          None,
+            color_role:     LabelColorRole::Primary,
+            feedback_role:  None,
+            default_font:   DesktopFont::Regular,
+            form_caption:   false,
+            typography:     None,
+            paint_disabled: false,
+            resolved_font:  crate::core::text_engine::UiText::new(13.0, None),
+            text_selection: None,
+            for_widget_id:  None,
         }
     }
 
@@ -336,11 +370,16 @@ impl Widget for Label {
             .expect("UI-TYPOGRAPHY-INPUT: Label paint input failed");
         // SPEC-HAL-011 INV-011-LABEL-COLOR-ROLE. Both drawing paths use the same live foreground.
         let ink = &cx.theme.colors.typography;
-        let color = self.color.unwrap_or(match self.color_role {
-            LabelColorRole::Primary if self.desktop_form_caption(cx.theme) => ink.secondary,
-            LabelColorRole::Primary => ink.primary,
-            LabelColorRole::Secondary => ink.secondary,
-            LabelColorRole::Muted => ink.muted,
+        let color = self.color.unwrap_or_else(|| {
+            self.feedback_role.map_or_else(
+                || match self.color_role {
+                    LabelColorRole::Primary if self.desktop_form_caption(cx.theme) => ink.secondary,
+                    LabelColorRole::Primary => ink.primary,
+                    LabelColorRole::Secondary => ink.secondary,
+                    LabelColorRole::Muted => ink.muted,
+                },
+                |role| cx.theme.feedback_ink(role),
+            )
         });
 
         // SPEC-HAL-078B §7: Interpolated geometry positions text; completed

@@ -8,11 +8,13 @@
 
 mod compact;
 mod indicators;
+mod numeric;
 mod priority;
 mod table;
 /// Single-surface compact controls with optional ordinary discrete activation.
 pub use compact::{LabelValueReadout, StatusBadge};
 pub use indicators::{Priority, PriorityBadge, ReadoutContentError, StatusMarker, StatusMarkerPresentation, ValueEmphasis, ValueReadout, ValueReadoutSize};
+pub use numeric::{ValueDirection, ValuePresentation, ValueTone};
 pub use priority::PriorityPresentation;
 
 // INV-READOUT-GEOM-1: These dense painters retain their existing table-like

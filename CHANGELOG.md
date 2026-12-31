@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.319.0-beta] - 2026-12-31
+
+- Add stock semantic message bands to Flex and theme-relative feedback ink to ordinary Labels.
+- Add dense and keyed ValueReadout rows with independent direction, shared numeric presentation and measured unit slots.
+- Compose Control Room feedback and changing measurements from the public owners, retaining its actions and editor feedback.
+
 ## [0.318.2-beta] - 2026-12-31
 
 - Use full-width slider rows with fixed numeric editors and in-field units in Control Room, preserving raw drafts and qualified Inspector edits.

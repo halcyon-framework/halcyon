@@ -1,7 +1,10 @@
 //! Shared ordinary controls and checked retained projections for the five sheets.
 
+mod feedback;
 mod slider_rows;
 mod tabs;
+
+pub(super) use feedback::{message_band, mount_message_band, trailing_label};
 
 pub(super) use slider_rows::mount as slider_number_row;
 

@@ -1,5 +1,6 @@
 //! Passive status, explicit priority and measured value presentations (HAL-350 §13).
 
+mod row_value;
 #[cfg(test)]
 mod tests;
 
@@ -267,22 +268,23 @@ pub enum ValueEmphasis {
 /// ```
 pub struct ValueReadout {
     id:            WidgetInternalId,
-    value:         String,
     unit:          String,
     size:          ValueReadoutSize,
-    emphasis:      ValueEmphasis,
+    row:           bool,
+    row_caption:   Option<String>,
+    presentation:  ValuePresentation,
     content_dirty: bool,
     paint_dirty:   bool,
     fixed:         bool,
 }
 
-struct ReadoutRun {
-    run:     GlyphRun,
-    metrics: TextMetrics,
+pub(super) struct ReadoutRun {
+    pub(super) run:     GlyphRun,
+    pub(super) metrics: TextMetrics,
 }
 
 impl ReadoutRun {
-    fn shape(text: &str, font: UiText, engine: &mut dyn TextEngine) -> Option<Self> {
+    pub(super) fn shape(text: &str, font: UiText, engine: &mut dyn TextEngine) -> Option<Self> {
         if text.is_empty() {
             return None;
         }
@@ -294,9 +296,10 @@ impl ReadoutRun {
     }
 }
 
-struct ValueReadoutRuns {
+pub(super) struct ValueReadoutRuns {
     value: Option<ReadoutRun>,
     unit:  Option<ReadoutRun>,
+    key:   Option<ReadoutRun>,
 }
 
 impl ValueReadoutRuns {
@@ -304,6 +307,7 @@ impl ValueReadoutRuns {
         self.value
             .iter()
             .chain(self.unit.iter())
+            .chain(self.key.iter())
             .fold((0.0_f32, 0.0_f32), |(ascent, descent), region| (ascent.max(region.metrics.ascent), descent.max(region.metrics.descent)))
     }
 
@@ -321,10 +325,11 @@ impl ValueReadout {
 
         Ok(Self {
             id: WidgetInternalId::new(),
-            value,
+            presentation: ValuePresentation::new(value, ValueDirection::None, ValueTone::Neutral),
             unit,
             size: ValueReadoutSize::Summary,
-            emphasis: ValueEmphasis::Neutral,
+            row: false,
+            row_caption: None,
             content_dirty: false,
             paint_dirty: false,
             fixed: false,
@@ -333,7 +338,7 @@ impl ValueReadout {
 
     /// Borrow the authored value before clipping.
     pub fn value(&self) -> &str {
-        &self.value
+        self.presentation.text()
     }
 
     /// Borrow the authored unit, which may be empty.
@@ -352,28 +357,40 @@ impl ValueReadout {
         let (value, unit) = (value.into(), unit.into());
         validate_text(&value)?;
         validate_text(&unit)?;
-        if self.value == value && self.unit == unit {
+        if self.presentation.text() == value && self.unit == unit {
             return Ok(false);
         }
 
-        self.value = value;
+        self.presentation.set_text(value);
         self.unit = unit;
         self.content_dirty = true;
         Ok(true)
     }
 
-    /// Project only the value's explicit emphasis, without changing metrics.
+    /// Project explicit value emphasis. Large displays keep their metrics;
+    /// row displays use the shared numeric font role and refresh measurement
+    /// when their allocation is not fixed.
     pub fn set_emphasis(&mut self, emphasis: ValueEmphasis) -> bool {
-        if self.emphasis == emphasis {
+        let tone = match emphasis {
+            ValueEmphasis::Neutral => ValueTone::Neutral,
+            ValueEmphasis::Warning => ValueTone::Warning,
+            ValueEmphasis::Critical => ValueTone::Error,
+        };
+        if !self.presentation.set_tone(tone) {
             return false;
         }
 
-        self.emphasis = emphasis;
+        if self.row {
+            self.content_dirty = true;
+        }
         self.paint_dirty = true;
         true
     }
 
     fn fonts(&self, theme: &Theme) -> (UiText, UiText) {
+        if self.row {
+            return (theme.ui_text(theme.typography.font_size, self.presentation.font_role()), theme.ui_body((theme.typography.font_size - 1.0).max(10.0)));
+        }
         let extra = match self.size {
             ValueReadoutSize::Summary => 7.0,
             ValueReadoutSize::Intermediate => 11.0,
@@ -386,8 +403,12 @@ impl ValueReadout {
         let (value_font, unit_font) = self.fonts(theme);
 
         ValueReadoutRuns {
-            value: ReadoutRun::shape(&self.value, value_font, engine),
+            value: ReadoutRun::shape(self.presentation.display_text(), value_font, engine),
             unit:  ReadoutRun::shape(&self.unit, unit_font, engine),
+            key:   self
+                .row_caption
+                .as_ref()
+                .and_then(|key| ReadoutRun::shape(key, theme.ui_body((theme.typography.font_size - 1.0).max(10.0)), engine)),
         }
     }
 }
@@ -450,7 +471,7 @@ impl Widget for PriorityBadge {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
         let presentation = super::PriorityPresentation::new(self.priority);
         let presentation = if self.solid { presentation.on_solid() } else { presentation };
-        presentation.paint(cx, rect, 1);
+        presentation.paint(cx, rect, crate::core::paint::LAYER_CONTENT);
     }
 }
 
@@ -462,6 +483,9 @@ impl Widget for ValueReadout {
         false
     }
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
+        if self.row {
+            return self.layout_row(cx, constraints);
+        }
         let runs = self.runs(cx.theme, cx.text_engine);
         let (ascent, descent) = runs.common_metrics();
         let value_width = runs.value.as_ref().map_or(0.0, |region| region.run.width);
@@ -490,6 +514,10 @@ impl Widget for ValueReadout {
         }
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+        if self.row {
+            self.paint_row(cx, rect);
+            return;
+        }
         if rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
@@ -510,14 +538,14 @@ impl Widget for ValueReadout {
         // Keep the fill and both text regions in one ordinary component clip.
         cx.scene.begin_clip(rect, None);
         let content_layer = crate::core::paint::LAYER_CONTENT;
-        let ink = match self.emphasis {
-            ValueEmphasis::Neutral => cx.theme.colors.typography.primary,
-            ValueEmphasis::Warning => {
+        let ink = match self.presentation.tone() {
+            ValueTone::Neutral => cx.theme.colors.typography.primary,
+            ValueTone::Warning => {
                 cx.scene
                     .push_rect(value_rect, cx.theme.colors.semantic.warning, content_layer.saturating_sub(1), None);
                 Color::BLACK
             }
-            ValueEmphasis::Critical => {
+            ValueTone::Error => {
                 cx.scene
                     .push_rect(value_rect, cx.theme.colors.semantic.error, content_layer.saturating_sub(1), None);
                 Color::WHITE

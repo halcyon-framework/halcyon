@@ -26,6 +26,7 @@ use halcyon::{
         control_preview::PreviewState,
         dropdown_menu::DropdownMenu,
         flex::Flex,
+        label::Label,
         progress_bar::ProgressBar,
     },
 };
@@ -35,7 +36,7 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     cells::mount(grid, shared, actions, ui);
     variants(grid, shared, actions, ui);
     menus(grid, shared, actions, ui);
-    signals(grid, actions, ui);
+    signals(grid, actions);
     super::workbench::mount(grid, shared, actions, ui);
     grid.seam(1100.0, 0.0, 1.0, 1016.0);
     grid.seam(0.0, 712.0, 1100.0, 1.0);
@@ -485,7 +486,7 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     {
         let y = 57.0 + index as f32 * 25.0;
         ui::muted(&mut tooltip, rect(10.0, y, 125.0, 24.0), label);
-        tooltip.add(rect(140.0, y, 155.0, 24.0), Fit::Fill, super::super::presentation::EndLabel::new(value));
+        ui::trailing_label(&mut tooltip, rect(140.0, y, 155.0, 24.0), Label::new(value));
     }
 
     tooltip.finish();
@@ -513,7 +514,7 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     frame.finish();
 }
 
-fn signals(grid: &mut GridBuilder<'_>, actions: &Actions, ui: &mut Ui) {
+fn signals(grid: &mut GridBuilder<'_>, actions: &Actions) {
     use halcyon::{
         core::{
             composition::{mount, widget},
@@ -588,44 +589,39 @@ fn signals(grid: &mut GridBuilder<'_>, actions: &Actions, ui: &mut Ui) {
     .into_iter()
     .enumerate()
     {
-        let surface = match severity {
-            Severity::Error => Surface::CriticalSolid,
-            Severity::Warning => Surface::Warning,
-            _ => Surface::Pane,
-        };
-        let mut banner = super::pane(&mut pane, rect(13.0, 160.0 + index as f32 * 40.0, 795.0, 32.0), surface);
-        banner.signal(severity);
-        if index < 2 {
-            let mark = halcyon::widgets::readout::PriorityBadge::new(
-                [
-                    halcyon::widgets::readout::Priority::Critical,
-                    halcyon::widgets::readout::Priority::Warning,
-                    halcyon::widgets::readout::Priority::Advisory,
-                ][index],
-            );
-            banner.add(rect(10.0, 5.0, 22.0, 22.0), Fit::Fill, if index == 0 { mark.on_solid() } else { mark });
-        }
-
-        let label = Label::new(text);
-        let timestamp = Label::new(["12:54:08", "12:53:40", "12:53:28"][index]).with_size(12.0);
-        let label =
-            banner.add(rect(42.0, 0.0, 551.0, 32.0), Fit::Center, if index == 0 { label.with_color(halcyon::core::paint::Color::WHITE) } else { label });
-        let timestamp = banner.add(
-            rect(594.0, 0.0, 76.0, 32.0),
-            Fit::Center,
-            if index == 0 {
-                timestamp.with_color(halcyon::core::paint::Color::WHITE)
-            } else {
-                timestamp.with_color_role(halcyon::widgets::label::LabelColorRole::Secondary)
+        use halcyon::{
+            core::{composition::widget, layout::FlexParams},
+            widgets::{
+                flex::MessageBandStyle,
+                readout::{Priority, PriorityBadge},
             },
-        );
-        if index == 1 {
-            super::super::presentation::line_tone(ui, label, |_| super::super::presentation::Tone::Warning);
-            super::super::presentation::line_tone(ui, timestamp, |_| super::super::presentation::Tone::Warning);
+        };
+        let style = match severity {
+            Severity::Error => MessageBandStyle::SolidCritical,
+            Severity::Warning => MessageBandStyle::Warning,
+            _ => MessageBandStyle::Notice,
+        };
+        let label = widget(Label::new(text).with_feedback_ink(style.foreground())).with_flex(FlexParams::new(1.0, 1.0, 1.0));
+        let timestamp = widget(
+            Label::new(["12:54:08", "12:53:40", "12:53:28"][index])
+                .with_size(12.0)
+                .with_feedback_ink(style.foreground()),
+        )
+        .with_flex(FlexParams::new(0.0, 0.0, 0.0));
+        let action = widget(Button::with_text(if index == 1 { "Acknowledge" } else { "Details" }).on_click(super::super::commands::click(actions, command)))
+            .with_flex(FlexParams::new(0.0, 0.0, 0.0));
+        let bounds = rect(13.0, 160.0 + index as f32 * 40.0, 795.0, 32.0);
+        if index < 2 {
+            let badge = PriorityBadge::new(if index == 0 { Priority::Critical } else { Priority::Warning });
+            ui::message_band(
+                &mut pane,
+                bounds,
+                style,
+                (widget(if index == 0 { badge.on_solid() } else { badge }).with_flex(FlexParams::new(0.0, 0.0, 0.0)), label, timestamp, action),
+            );
+        } else {
+            ui::message_band(&mut pane, bounds, style, (label, timestamp, action));
         }
-
-        ui::button(&mut banner, rect(677.0, 3.0, 106.0, 26.0), if index == 1 { "Acknowledge" } else { "Details" }, actions, command);
-        banner.finish();
     }
 
     pane.finish();

@@ -5,7 +5,7 @@ use super::{
         commands::{Actions, Command},
         layout::{Fit, GridBuilder, Surface},
         model::{Group, Shared},
-        presentation::{self, EndLabel, Tone},
+        presentation::{self, Tone},
         ui::{self, Fields, Ui, rect},
     },
     pane, row_caption,
@@ -402,19 +402,6 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         let field = &model.fields[&FieldKey("validation.target")];
         (field.value != field.committed).then_some(Tone::Pending)
     });
-    let parent = pane.reserve(rect(143.0, 218.0, 3.0, 22.0), Fit::Fill);
-    let pending = GridBuilder::new(pane.tree, parent, 3.0, 22.0, Surface::Focus).finish();
-    f.ui.projections.push(Box::new(move |tree, model| {
-        let field = &model.fields[&FieldKey("validation.target")];
-        let visible = field.value != field.committed;
-        tree.update_widget(&pending, |mark, effects| {
-            if mark.visible != visible {
-                mark.visible = visible;
-                effects.invalidate_layout();
-            }
-        })
-        .expect("actual pending inset");
-    }));
     let committed = ui::muted(&mut pane, rect(316.0, 216.0, 190.0, 26.0), "");
     f.ui.dynamic(committed, |model| format!("bar · committed {:.1}", model.fields[&FieldKey("validation.target")].committed.number()));
     let changed = ui::muted(&mut pane, rect(142.0, 244.0, 506.0, 20.0), "");
@@ -430,36 +417,23 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     ui::button(&mut pane, rect(520.0, 216.0, 128.0, 26.0), "Revert", actions, Command::Revert(Group::Parameters));
 
     ui::header(&mut pane, 264.0, 660.0, "Live values and alarm states", "");
-    for (index, (caption, value, unit, reading, domain, interval, limit, priority)) in [
-        ("Suction pressure", "12.40", "bar", Some(12.40), (0.0, 20.0), (10.0, 16.0), "10–16", 0),
-        ("Discharge pressure", "▲ 72.60", "bar", Some(72.60), (0.0, 80.0), (40.0, 68.0), "H 68", 1),
-        ("Bearing temp.", "▲ 86.4", "°C", Some(86.4), (0.0, 100.0), (0.0, 85.0), "H 85", 2),
-        ("Lube oil flow", "31.2", "L/min", Some(31.2), (0.0, 60.0), (20.0, 45.0), "20–45", 0),
-        ("Shaft speed", "1420", "rpm", Some(1420.0), (0.0, 1800.0), (0.0, 1500.0), "H 1500", 0),
-        ("Seal gas ΔP", "6.85", "bar", Some(6.85), (0.0, 12.0), (4.0, 10.0), "4–10", 0),
-        ("Vibration DE", "—", "mm/s", None, (0.0, 6.0), (0.0, 4.5), "stale", 0),
+    for (index, (caption, value, unit, reading, domain, interval, limit, priority, direction)) in [
+        ("Suction pressure", "12.40", "bar", Some(12.40), (0.0, 20.0), (10.0, 16.0), "10–16", 0, halcyon::widgets::readout::ValueDirection::None),
+        ("Discharge pressure", "72.60", "bar", Some(72.60), (0.0, 80.0), (40.0, 68.0), "H 68", 1, halcyon::widgets::readout::ValueDirection::Above),
+        ("Bearing temp.", "86.4", "°C", Some(86.4), (0.0, 100.0), (0.0, 85.0), "H 85", 2, halcyon::widgets::readout::ValueDirection::Above),
+        ("Lube oil flow", "31.2", "L/min", Some(31.2), (0.0, 60.0), (20.0, 45.0), "20–45", 0, halcyon::widgets::readout::ValueDirection::None),
+        ("Shaft speed", "1420", "rpm", Some(1420.0), (0.0, 1800.0), (0.0, 1500.0), "H 1500", 0, halcyon::widgets::readout::ValueDirection::None),
+        ("Seal gas ΔP", "6.85", "bar", Some(6.85), (0.0, 12.0), (4.0, 10.0), "4–10", 0, halcyon::widgets::readout::ValueDirection::None),
+        ("Vibration DE", "—", "mm/s", None, (0.0, 6.0), (0.0, 4.5), "stale", 0, halcyon::widgets::readout::ValueDirection::None),
     ]
     .into_iter()
     .enumerate()
     {
         let y = 306.0 + index as f32 * 32.0;
-        if priority != 0 {
-            pane.add(
-                rect(12.0, y + 4.0, 18.0, 18.0),
-                Fit::Fill,
-                halcyon::widgets::readout::PriorityBadge::new(if priority == 1 {
-                    halcyon::widgets::readout::Priority::Critical
-                } else {
-                    halcyon::widgets::readout::Priority::Warning
-                }),
-            );
-        }
-
-        ui::muted(&mut pane, rect(if priority == 0 { 12.0 } else { 36.0 }, y, 264.0, 26.0), caption);
-        let tone = match priority {
-            1 => Some(Tone::Error),
-            2 => Some(Tone::Warning),
-            _ => None,
+        let emphasis = match priority {
+            1 => halcyon::widgets::readout::ValueEmphasis::Critical,
+            2 => halcyon::widgets::readout::ValueEmphasis::Warning,
+            _ => halcyon::widgets::readout::ValueEmphasis::Neutral,
         };
         let marker = match priority {
             1 => halcyon::widgets::linear_gauge::RangeMarkerInk::Critical,
@@ -470,12 +444,36 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             .expect("explicit sample limits")
             .with_marker_ink(marker)
             .expect("stock state role");
-        pane.add(rect(309.0, y + 8.0, 132.0, 10.0), Fit::Fill, halcyon::widgets::linear_gauge::RangeIndicator::new(range));
-        ui::muted(&mut pane, rect(449.0, y, 66.0, 26.0), limit);
-        let mut number = EndLabel::new(value);
-        number.solid = tone;
-        pane.add(rect(518.0, y, 86.0, 26.0), Fit::Fill, number);
-        ui::muted(&mut pane, rect(612.0, y, 42.0, 26.0), unit);
+        let mut number = halcyon::widgets::readout::ValueReadout::new(value, unit)
+            .expect("authored scalar reading")
+            .with_row();
+        number.set_emphasis(emphasis);
+        number.set_direction(direction);
+        use halcyon::{
+            core::{
+                composition::{flex, mount, widget},
+                layout::{Alignment, FlexParams},
+            },
+            widgets::{
+                flex::Flex,
+                label::{Label, LabelColorRole},
+                readout::{Priority, PriorityBadge},
+            },
+        };
+        let parent = pane.reserve(rect(12.0, y, 642.0, 26.0), Fit::Fill);
+        let row = Flex::row().with_spacing(8.0).with_align_items(Alignment::Center);
+        let (caption, range, limit, number) = (
+            widget(Label::new(caption).with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::new(1.0, 1.0, 164.0)),
+            widget(halcyon::widgets::linear_gauge::RangeIndicator::new(range)).with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+            widget(Label::new(limit).with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::fixed(66.0)),
+            widget(number).with_flex(FlexParams::fixed(136.0)),
+        );
+        if priority != 0 {
+            let mark = widget(PriorityBadge::new(if priority == 1 { Priority::Critical } else { Priority::Warning })).with_flex(FlexParams::fixed(16.0));
+            mount(pane.tree, parent, flex(row, (mark, caption, range, limit, number))).expect("ordinary marked scalar row");
+        } else {
+            mount(pane.tree, parent, flex(row, (caption, range, limit, number))).expect("ordinary scalar row");
+        }
     }
 
     ui::header(&mut pane, 549.0, 660.0, "Read-only, locked and dependent", "");
@@ -548,10 +546,14 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         ui::muted(&mut pane, rect(x, 797.0, 312.0, 18.0), heading);
         for (row, (caption, value, unit)) in data.into_iter().enumerate() {
             let y = 819.0 + row as f32 * 24.0;
-            ui::muted(&mut pane, rect(x, y, 146.0, 24.0), caption);
-            pane.add(rect(x + 146.0, y, 98.0, 24.0), Fit::Fill, EndLabel::new(value));
-            ui::muted(&mut pane, rect(x + 252.0, y, 60.0, 24.0), unit);
-            pane.seam(x, y + 23.0, 312.0, 1.0);
+            pane.add(
+                rect(x, y, 312.0, 24.0),
+                Fit::Fill,
+                halcyon::widgets::readout::ValueReadout::new(value, unit)
+                    .expect("authored reading")
+                    .with_row_caption(caption)
+                    .expect("authored key"),
+            );
         }
     }
 

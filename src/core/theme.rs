@@ -1,5 +1,8 @@
+mod feedback;
 mod graphite;
 mod instruments;
+
+pub use feedback::{FeedbackTextRole, MessageBandStyle};
 
 use crate::core::{
     appearance::ButtonMaterialPolicy,

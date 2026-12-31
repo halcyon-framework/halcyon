@@ -27,6 +27,13 @@ Forms share measured caption columns with a 10px gap. Additional window width
 belongs to their editor regions; choices, numeric units and joined fields keep
 the same outer edges. Inspector columns remain stable while filtering or folding.
 
+Feedback bands use ordinary `Flex` rows with a stock message treatment, mounted
+Labels, PriorityBadges and real Buttons. Labels resolve semantic foregrounds from
+the active Theme. Pending editors display only their own TextField feedback.
+Dense `ValueReadout` rows keep caption, value, independent direction and unit
+separate; keyed rows own their shared baseline and bottom seam. The two selected
+equipment readout lists and four headline figures share one prepared update.
+
 The state matrix and inactive density comparisons use public, read-only
 `ControlPreview` declarations. Their measurement, faces, text, symbols and cues
 come from the same component owners as the adjacent live controls. Repeated

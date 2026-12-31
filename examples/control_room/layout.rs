@@ -27,10 +27,6 @@ pub(super) enum Surface {
     Well,
     Field,
     Button,
-    Warning,
-    Critical,
-    Focus,
-    CriticalSolid,
 }
 
 impl Surface {
@@ -45,10 +41,6 @@ impl Surface {
             Self::Well => theme.colors.surfaces.content,
             Self::Field => return theme.text_field_base_color(),
             Self::Button => theme.colors.controls.background,
-            Self::Warning => halcyon::core::paint::Color::from_hex(if theme.is_dark() { 0x45381c } else { 0xf5e7bf }),
-            Self::Critical => theme.colors.semantic.error.with_alpha(0.16),
-            Self::Focus => theme.colors.borders.focus,
-            Self::CriticalSolid => theme.colors.semantic.error,
         })
     }
 }
@@ -96,7 +88,6 @@ pub(super) struct Grid {
     size:           Size,
     pub visible:    bool,
     pub framed:     bool,
-    pub signal:     Option<halcyon::engines::cell_source::Severity>,
 }
 
 impl Grid {
@@ -119,7 +110,6 @@ impl Grid {
             size: Size::zero(),
             visible: true,
             framed: false,
-            signal: None,
         }
     }
 
@@ -436,12 +426,9 @@ impl Widget for Grid {
         }
 
         if let Some(color) = self.surface.color(cx.theme) {
-            // An authored inset marks the field, above its ordinary surface;
-            // the other grid fills remain disjoint background regions.
-            let layer = if matches!(self.surface, Surface::Focus) { halcyon::core::paint::LAYER_CONTENT + 1 } else { 0 };
             for region in &self.background {
                 cx.scene
-                    .push_rect(RectF::new(rect.x + region.x, rect.y + region.y, region.width, region.height), color, layer, None);
+                    .push_rect(RectF::new(rect.x + region.x, rect.y + region.y, region.width, region.height), color, 0, None);
             }
         }
 
@@ -452,15 +439,6 @@ impl Widget for Grid {
 
         if self.framed {
             cx.scene.push_border_rect(rect, cx.theme.colors.borders.strong, 1.0, 1, None);
-        }
-
-        if let Some(severity) = self.signal {
-            let ink = match severity {
-                halcyon::engines::cell_source::Severity::Error => cx.theme.colors.semantic.error,
-                halcyon::engines::cell_source::Severity::Warning => cx.theme.colors.semantic.warning,
-                _ => cx.theme.colors.semantic.info,
-            };
-            cx.scene.push_rect(RectF::new(rect.x, rect.y, 3.0, rect.height), ink, 2, None);
         }
     }
 
@@ -651,15 +629,6 @@ impl<'a> GridBuilder<'a> {
                 effects.invalidate_paint();
             })
             .expect("specimen frame");
-    }
-
-    pub fn signal(&mut self, severity: halcyon::engines::cell_source::Severity) {
-        self.tree
-            .update_widget(&self.handle, |grid, effects| {
-                grid.signal = Some(severity);
-                effects.invalidate_paint();
-            })
-            .expect("sample notice cue");
     }
 
     pub fn finish(self) -> WidgetHandle<Grid> {

@@ -4,6 +4,9 @@
 // In non-wrapping Flex, a child can request a viewport constraint for its probe
 // (SPEC-PM-005 §7).
 
+mod message_band;
+pub use crate::core::theme::MessageBandStyle;
+
 use crate::{
     core::{
         layout::{Alignment, Axis, Borders, Constraints, EdgeInsets, FlexWrap, Justification, LayoutResult, Margins, compute_box_model, shrink_constraints},
@@ -34,6 +37,10 @@ pub struct Flex {
     wrap:                FlexWrap,
     toolbar:             bool,
     toolbar_dividers:    Vec<RectF>,
+    message_band:        Option<MessageBandStyle>,
+    band_paint_dirty:    bool,
+    band_layout_dirty:   bool,
+    band_size:           Size,
 }
 
 /// Convenience alias for [`Flex`], commonly constructed with [`Flex::row`].
@@ -79,6 +86,10 @@ impl Flex {
             wrap:                FlexWrap::NoWrap,
             toolbar:             false,
             toolbar_dividers:    Vec::new(),
+            message_band:        None,
+            band_paint_dirty:    false,
+            band_layout_dirty:   false,
+            band_size:           Size::zero(),
         }
     }
 
@@ -101,6 +112,10 @@ impl Flex {
             wrap:                FlexWrap::NoWrap,
             toolbar:             false,
             toolbar_dividers:    Vec::new(),
+            message_band:        None,
+            band_paint_dirty:    false,
+            band_layout_dirty:   false,
+            band_size:           Size::zero(),
         }
     }
 
@@ -1115,6 +1130,23 @@ impl WidgetDowncast for Flex {
 }
 
 impl Widget for Flex {
+    fn hit_testable(&self) -> bool {
+        self.message_band.is_none()
+    }
+
+    fn update(&mut self, _: f32, cx: &mut crate::core::widget::UpdateContext) {
+        if std::mem::take(&mut self.band_layout_dirty) {
+            cx.invalidate_layout();
+        }
+        if std::mem::take(&mut self.band_paint_dirty) {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn clip_bounds(&self) -> Option<RectF> {
+        self.message_band.map(|_| RectF::new(0.0, 0.0, self.band_size.width, self.band_size.height))
+    }
+
     fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
         (self.scrollbar_clearance
             && previous.scrollbar_geom.thickness + previous.scrollbar_geom.hit_expansion != next.scrollbar_geom.thickness + next.scrollbar_geom.hit_expansion)
@@ -1125,19 +1157,23 @@ impl Widget for Flex {
         if self.form_spacing {
             self.spacing = if cx.theme.measured_desktop() { 4.0 } else { 0.0 };
         }
-        if self.toolbar {
-            return self.layout_wrap(cx, constraints, children);
-        }
-        match self.wrap {
-            FlexWrap::NoWrap => {
-                // Non-wrapped: returns LayoutResult with proper content_size for scroll
-                self.layout_no_wrap(cx, constraints, children)
+        let result = if self.toolbar {
+            self.layout_wrap(cx, constraints, children)
+        } else {
+            match self.wrap {
+                FlexWrap::NoWrap => {
+                    // Non-wrapped: returns LayoutResult with proper content_size for scroll
+                    self.layout_no_wrap(cx, constraints, children)
+                }
+                FlexWrap::Wrap => {
+                    // Wrapped: may overflow, returns LayoutResult with proper content_size
+                    self.layout_wrap(cx, constraints, children)
+                }
             }
-            FlexWrap::Wrap => {
-                // Wrapped: may overflow, returns LayoutResult with proper content_size
-                self.layout_wrap(cx, constraints, children)
-            }
-        }
+        };
+        self.band_size = result.size;
+        self.band_layout_dirty = false;
+        result
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -1145,7 +1181,9 @@ impl Widget for Flex {
             crate::widgets::divider::paint_divider(cx, RectF::new(rect.x + band.x, rect.y + band.y, band.width, band.height), cx.theme.colors.borders.default);
         }
         // Paint background if set
-        if let Some(color) = self.background {
+        if let Some(style) = self.message_band {
+            self.paint_message_band(cx, rect, style);
+        } else if let Some(color) = self.background {
             cx.scene.push_rect(rect, color, 0, cx.scene_key);
         }
         // Children are painted by traversal

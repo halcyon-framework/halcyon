@@ -1,4 +1,5 @@
 use super::*;
+mod row_tests;
 use crate::{
     core::{
         app::RetainedSceneTestHarness,
