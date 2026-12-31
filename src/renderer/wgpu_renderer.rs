@@ -1074,6 +1074,8 @@ impl DeviceLifetimeState {
 
     fn record(&self, reason: wgpu::DeviceLostReason, message: String) {
         let mut failure = self.failure.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        // Latch only the first terminal report.
         if failure.is_none() {
             *failure = Some(GpuDeviceFailure {
                 reason:  match reason {
@@ -1087,6 +1089,7 @@ impl DeviceLifetimeState {
         // Release the failure lock before walking the weak binding list.
         drop(failure);
 
+        // Revoke upgraded bindings and discard entries that no longer upgrade.
         let mut bindings = self.image_bindings.lock().unwrap_or_else(|error| error.into_inner());
         bindings.retain(|binding| {
             if let Some(binding) = binding.upgrade() {
@@ -1121,6 +1124,7 @@ impl RendererDeviceLifetimeOwner {
 
 impl DeviceLifetimeObservation {
     pub(crate) fn observe_image_binding(&self, binding: &Arc<crate::renderer::image_binding::ImageBindingState>) {
+        // Prune stale or revoked weak entries before registering this binding.
         let mut bindings = self.state.image_bindings.lock().unwrap_or_else(|error| error.into_inner());
         bindings.retain(|binding| binding.upgrade().is_some_and(|binding| !binding.is_revoked()));
         bindings.push(Arc::downgrade(binding));
@@ -1146,6 +1150,7 @@ impl DeviceLifetimeObservation {
         let mut registry = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         registry.retain(|_, (device, state)| device.strong_count() > 0 && state.strong_count() > 0);
 
+        // Reuse a surviving observation before installing another loss callback.
         if let Some(state) = registry.get(&key).and_then(|(_, state)| state.upgrade()) {
             return Self { state };
         }
