@@ -9,7 +9,7 @@
 //! The Multi-Window Architecture (MWA) layer is procedurally closed.
 //! This includes: Compositor, Multi-Surface, Overlay, and Interaction Domain isolation.
 //!
-//! **Any modification to this module requires explicit SPEC amendment.**
+//! **Any modification requires explicit SPEC amendment; documentation/presentation scope: SPEC-HAL-081E.**
 //!
 //! See `docs/MWA-AUDIT-REPORT.md` for the binding audit and invariant list.
 //!

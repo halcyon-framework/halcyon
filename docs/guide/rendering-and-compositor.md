@@ -317,16 +317,22 @@ Authority is enumerated in the module doc
 Contracts: `BaseContract` (SPEC-HAL-081A, single base surface,
 `snapshot()`) vs `MultiSurfaceContract` (SPEC-HAL-081B, `snapshot_multi()`)
 [implementation: implemented — `src/compositor/mod.rs:16-20`, `:60-63`].
-Contract internals, verified 2026-07-24 (`src/compositor/contract.rs`):
+Contract internals, rechecked 2026-12-31 against the
+[pinned source](https://github.com/halcyon-framework/halcyon/blob/43a30bd3b7f32fda81bbf449a79c0ff9c7090a89/src/compositor/contract.rs#L119-L305):
 each marker implements `Contract { NAME, MAX_SURFACES }` —
-`BaseContract` = "current-contract"/1 (`:142-147`),
+`BaseContract` = "current-contract"/1
+([159–160](https://github.com/halcyon-framework/halcyon/blob/43a30bd3b7f32fda81bbf449a79c0ff9c7090a89/src/compositor/contract.rs#L159-L160)),
 `MultiSurfaceContract` = "multi-surface-contract"/`usize::MAX`
-(`:168-173`); bound-restriction traits `AssertBaseContract` /
-`AssertMultiSurfaceContract` (`:186-197`); the single-surface invariant
-panics in both debug and release
-(`assert_base_contract_surface_count`, `:211-219`); `Contracted<P>` is a
-zero-cost `PhantomData` marker carrying the contract at type level
-(`:241-269`); `SceneKey(NonZeroU64)` (`:55`)
+([185–186](https://github.com/halcyon-framework/halcyon/blob/43a30bd3b7f32fda81bbf449a79c0ff9c7090a89/src/compositor/contract.rs#L185-L186)).
+The bound-restriction traits are `AssertBaseContract` /
+`AssertMultiSurfaceContract`
+([193–229](https://github.com/halcyon-framework/halcyon/blob/43a30bd3b7f32fda81bbf449a79c0ff9c7090a89/src/compositor/contract.rs#L193-L229)).
+The base-count check panics in both debug and release
+([231–251](https://github.com/halcyon-framework/halcyon/blob/43a30bd3b7f32fda81bbf449a79c0ff9c7090a89/src/compositor/contract.rs#L231-L251)).
+`Contracted<P>` carries `PhantomData` and exposes marker metadata
+([257–305](https://github.com/halcyon-framework/halcyon/blob/43a30bd3b7f32fda81bbf449a79c0ff9c7090a89/src/compositor/contract.rs#L257-L305));
+`SceneKey(NonZeroU64)` supplies an explicit nonzero scene key
+([43–69](https://github.com/halcyon-framework/halcyon/blob/43a30bd3b7f32fda81bbf449a79c0ff9c7090a89/src/compositor/contract.rs#L43-L69))
 [implementation: implemented].
 Lockdown: `SurfaceStack` is `pub(crate)`; the only externally renderable
 surface data is a `SurfaceStackSnapshot` [implementation: implemented —

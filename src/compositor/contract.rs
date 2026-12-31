@@ -69,9 +69,7 @@ use std::{marker::PhantomData, num::NonZeroU64};
 pub struct SceneKey(NonZeroU64);
 
 impl SceneKey {
-    /// Base surface scene key (value = 1).
-    ///
-    /// Current contract uses a single base surface with this key.
+    /// Conventional base scene key with raw nonzero value `1`.
     pub const BASE: SceneKey = SceneKey(
         // SAFETY: 1 is non-zero
         unsafe { NonZeroU64::new_unchecked(1) },
@@ -123,7 +121,7 @@ pub trait Contract: private::Sealed {
     /// Human-readable name for debug output.
     const NAME: &'static str;
 
-    /// Maximum number of surfaces allowed under this contract.
+    /// Declared base-surface limit for code parameterized by this marker.
     const MAX_SURFACES: usize;
 }
 
@@ -137,21 +135,14 @@ mod private {
 // Current Compositor Contract Marker
 // ============================================================================
 
-/// Marker type for the current compositor contract (SPEC-HAL-081A).
+/// Marker for single-base compositor contracts under SPEC-HAL-081A.
 ///
-/// # Current Contract Constraints
+/// Declares `MAX_SURFACES = 1` and satisfies [`AssertBaseContract`] bounds.
+/// [`Compositor::snapshot`](super::Compositor::snapshot) performs the runtime
+/// base-count assertion when it constructs a snapshot with this marker.
 ///
-/// - Single surface (base surface)
-/// - O(S×B) batch filtering (acceptable for single surface)
-/// - All content routes through the base surface
-/// - No overlay, modal, or multi-surface composition
-///
-/// # Compile-Time Guarantees
-///
-/// Types parameterized with `BaseContract` cannot:
-/// - Create multiple surfaces (enforced at type boundary)
-/// - Use multi-surface routing APIs (they don't exist)
-/// - Accidentally drift into unsupported behavior
+/// The marker carries no live compositor and performs no surface operation.
+/// Surface and overlay lifecycle remain owned by the compositor's explicit APIs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BaseContract;
 
@@ -164,20 +155,14 @@ impl Contract for BaseContract {
 // SPEC-HAL-081B Multi-Surface Contract
 // ============================================================================
 
-/// Multi-surface contract marker (SPEC-HAL-081B).
+/// Marker for multiple-base compositor contracts under SPEC-HAL-081B.
 ///
-/// # Contract Constraints
+/// Declares `MAX_SURFACES = usize::MAX` and satisfies
+/// [`AssertMultiSurfaceContract`] bounds. The marker selects the generic
+/// contract; surface creation and lifecycle remain explicit compositor operations.
 ///
-/// - Multiple base surfaces permitted
-/// - Overlay rules unchanged (renderer-invisible, cascade destruction, z-order)
-/// - No upper bound on surface count (practical limit is memory)
-///
-/// # Compile-Time Guarantees
-///
-/// Types parameterized with `MultiSurfaceContract`:
-/// - May create multiple base surfaces
-/// - Still enforce overlay invariants
-/// - Still enforce authority boundaries (INV-COMP-N*)
+/// Overlay ownership, parent checks and destruction retain their SPEC-HAL-081C
+/// owners. Both snapshot contracts continue to exclude overlay descriptors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MultiSurfaceContract;
 
@@ -228,17 +213,14 @@ impl AssertBaseContract for BaseContract {}
 pub trait AssertMultiSurfaceContract: Contract {}
 impl AssertMultiSurfaceContract for MultiSurfaceContract {}
 
-/// Runtime assertion for single-surface invariant.
+/// Enforces [`BaseContract`]'s declared base-surface count limit.
+///
+/// The caller supplies the measured count; this helper reads no compositor.
 ///
 /// # Panics
 ///
-/// Panics if surface_count > 1 (in BOTH debug and release builds).
-///
-/// # Contract Enforcement
-///
-/// This is a hard enforcement point for SPEC-HAL-081A. The single-surface
-/// invariant is architectural, not a debugging aid. Violating it in release
-/// builds would cause undefined rendering behavior.
+/// Panics in both debug and release builds when `surface_count` exceeds
+/// `BaseContract::MAX_SURFACES`. This is the SPEC-HAL-081A runtime contract check.
 #[inline]
 pub fn assert_base_contract_surface_count(surface_count: usize) {
     assert!(
@@ -254,10 +236,11 @@ pub fn assert_base_contract_surface_count(surface_count: usize) {
 // Phase-Parameterized Wrapper (for downstream use)
 // ============================================================================
 
-/// A wrapper that carries contract information at the type level.
+/// Zero-sized witness carrying compositor contract `P` through a generic type.
 ///
-/// This is a zero-cost abstraction - PhantomData adds no runtime overhead.
-/// The contract marker is purely compile-time information.
+/// [`PhantomData`] carries the marker; its name and limit remain available through
+/// the metadata getters. Constructing this value performs no surface-count check
+/// or compositor operation.
 ///
 /// # Usage
 ///
@@ -300,6 +283,7 @@ impl<P: Contract> Contracted<P> {
 }
 
 impl<P: Contract> Default for Contracted<P> {
+    /// Returns the same empty contract witness as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
