@@ -7900,6 +7900,7 @@ impl WgpuRenderer {
             return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         }
 
+        // A matching identity must still have renderer-owned suspended work.
         let Some(suspended) = self.suspended_compile.as_ref() else {
             return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         };
@@ -7912,11 +7913,13 @@ impl WgpuRenderer {
                     && self.multi_targets.scale_factor(target.surface_id) == Some(target.scale_factor)
                     && self.multi_targets.has_active_extent(target.surface_id)
             });
+
         if !valid {
             self.invalidate_compile_preparation();
             return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         }
 
+        // Device failure retires the preparation before resource readiness is checked.
         if self.gpu_resources().observe_device_lifetime().failure().is_some() {
             self.invalidate_compile_preparation();
             return Err(crate::renderer::RendererSurfaceError::Lost.into());
