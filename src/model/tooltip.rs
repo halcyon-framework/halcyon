@@ -174,6 +174,8 @@ pub(crate) fn passive_hint_rect(trigger: RectF, size: Size, workspace: RectF, pr
             && rect.width > 0.0
             && rect.height > 0.0
     };
+
+    // Validate every supplied rectangle and the tooltip size before placement.
     if !finite(trigger)
         || !finite(workspace)
         || !protected.iter().all(|rect| finite(*rect))
@@ -184,11 +186,17 @@ pub(crate) fn passive_hint_rect(trigger: RectF, size: Size, workspace: RectF, pr
     {
         return None;
     }
+
     let safe = workspace.expand(-12.0);
+
+    // Require the whole tooltip to fit the workspace's existing inset.
     if size.width > safe.width || size.height > safe.height {
         return None;
     }
+
     let overlaps = |a: RectF, b: RectF| a.intersection(&b).is_some_and(|r| r.width > 0.0 && r.height > 0.0);
+
+    // Preserve side priority and clamp only along the perpendicular axis.
     for side in [
         TooltipPlacement::Below,
         TooltipPlacement::Above,
@@ -200,11 +208,15 @@ pub(crate) fn passive_hint_rect(trigger: RectF, size: Size, workspace: RectF, pr
             TooltipPlacement::Above | TooltipPlacement::Below => x = x.clamp(safe.x, (safe.right() - size.width).max(safe.x)),
             _ => y = y.clamp(safe.y, (safe.bottom() - size.height).max(safe.y)),
         }
+
         let rect = RectF::new(x, y, size.width, size.height);
+
+        // Placement must also leave the trigger and protected regions clear.
         if tooltip_fits_viewport(x, y, size, safe) && !overlaps(rect, trigger) && !protected.iter().any(|area| overlaps(rect, *area)) {
             return Some(rect);
         }
     }
+
     None
 }
 
