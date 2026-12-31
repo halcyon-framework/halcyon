@@ -9,7 +9,7 @@
 
 ## 0. How to use this document
 
-[Choose a control](#111-choosing-the-control) · [Review a screen](#22-review-checklist) · [Compare palettes](#18-light-theme-mapping)
+[Choose a control](#111-choosing-the-control) · [Review a screen](#22-review-checklist) · [Compare palettes](#18-light-theme-mapping) · [Navigation and help](#25-navigation-command-palette-help-and-guided-procedures)
 
 1. Choose the human task and the applicable design profile before choosing controls.
 2. Use the role tables as review references. Resolve actual appearance through the current Theme and component owners, including explicit product styles.
@@ -217,7 +217,7 @@ The palette tint references do not fix every component's final pixel. [Feedback 
 | Focus outline, focused field edge, pending-change bar | #86c1dc | #126b8f |
 | Text selection highlight | #3f6a80 with #ffffff text | #c5dfe9 with contrasting dark text |
 
-- C-7. Reserve cyan for current eligible focus and pending feedback. Text selection has its own highlight role. Do not use the focus accent for decorative annotations, primary buttons, active tabs or headings.
+- C-7. Reserve cyan for current eligible focus and pending feedback. Text selection has its own highlight role. Do not use the focus accent for decorative annotations, primary buttons, active tabs or headings. The proposed navigation and guidance profiles in [25](#25-navigation-command-palette-help-and-guided-procedures) keep location and emphasis neutral.
 - C-8. Selection is neutral: row #3c4247 with a 3 px leading bar #d5d8da (light: #c5cdd1 with bar #303538). Checked controls use #bcc1c5 with a #151617 mark (light: #3d4245 with white mark).
 
 ### 5.4 Alarm priority shapes
@@ -368,7 +368,7 @@ Rules:
 
 ### 9.1 Shell
 
-- Y-1. The stock workspace reference has a 40 px top bar with a 15 px semibold title and context, plus a 24 px footer with status and actual counters. Use the configured identifier role and readable 12 px supporting ink rather than an automatic low-contrast footer color.
+- Y-1. The stock workspace reference has a 40 px top bar with a 15 px semibold title and context, plus a 24 px footer with status and actual counters. Use the configured identifier role and readable 12 px supporting ink rather than an automatic low-contrast footer color. [25.3](#253-general-navigation-rules) gives an optional hierarchy/history shell, not a universal replacement.
 - Y-2. In the Control Room example, the reference client is 1920×1080 and the working board has an explicitly authored 1200×768 minimum. These are not framework-wide limits. Ordinary pane compositions distribute available space without scaling type, icons or control heights with the window.
 - Y-3. Panes touch edge to edge with one 1 px seam. No outer margin around the working area.
 
@@ -479,7 +479,7 @@ Adopted Dark role references are shown unless Light is named. Board-only variant
 
 ### 10.5 Tabs, lists, section headers
 
-- W-23. Tabs use the 28 px strip, pane-header tone, padding 14 and separator seam. The active tab takes panel fill, semibold text and a 2 px #d5d8da top bar. The board's #34363a hover is reference-only. Actual hover, navigation and activation follow TabBar's owner.
+- W-23. Tabs use the 28 px strip, pane-header tone, padding 14 and separator seam. The active tab takes panel fill, semibold text and a 2 px #d5d8da top bar. The board's #34363a hover is reference-only. Actual hover, navigation and activation follow TabBar's owner. See the application navigation choices and proposed flat Control Room example in [25.2–25.3](#252-choosing-a-composition-pattern).
 - W-24. List and tree rows use the stock 24 px Regular role. Dark row selection is #3c4247 with a 3 px #d5d8da bar. Tree tracing and 18 px indentation retain their owner. Persistent TreeView node checks use stable IDs and an aligned real check lane before indentation. They are distinct from CMS Boolean data, row selection and an application's retained subject.
 - W-25. The board's section-band hover #3a3c3f, pressed #2a2c2e and disabled #5c5f62 text on #2a2b2d are reference combinations only. Actual header variants use the component's admitted theme resolution.
 
@@ -487,7 +487,7 @@ Adopted Dark role references are shown unless Light is named. Board-only variant
 
 - W-26. MenuList/DropdownMenu commands and ChoiceList/ComboBox values have separate semantics. Ordinary single-choice lists reserve no check column or checkmark. Their accepted option has a neutral inset independent of hover. Command entries retain actual marks, shortcuts, disabled states and separators where authored. Stock retained and detached panels share the menu-edge role (#62666a Dark / #929292 Light) and 1 logical px outline. Detached root shadows stop at their own trigger's facing edge. Inline lists are flat. Keep actual 3 px vertical inset and 24 px Regular rows.
 - W-27. A value selector shows its accepted identity. An action menu performs repeatable commands without storing the last action as a selection. Ordinary text DropdownMenu and standalone noneditable ComboBox share selector chrome, not state or ownership.
-- W-28. TooltipSurface and InlineHint are passive. Their shared material uses the actual text face, padding 8 horizontally and 4 vertically, with matched measurement and drawing. TooltipHost retains the managed lifetime. An information composition may place separately owned ordinary controls beside passive content, without turning a tooltip into an action target. Keep essential instructions in the normal flow.
+- W-28. TooltipSurface and InlineHint are passive. Their shared material uses the actual text face, padding 8 horizontally and 4 vertically, with matched measurement and drawing. TooltipHost retains the managed lifetime. An information composition may place separately owned ordinary controls beside passive content, without turning a tooltip into an action target. Keep essential instructions in the normal flow. [25.10–25.11](#2510-proposed-anchored-callouts-and-guidance-emphasis) distinguish proposed passive callouts from separately owned procedure controls.
 
 ### 10.7 Checkbox, radio and Switch focus
 
@@ -555,7 +555,7 @@ Use a Gauge for a prominent reading, a LinearGauge for compact comparisons and a
 
 ### 11.6 Hints
 
-- F-12. Explain ambiguous settings and non-obvious consequences next to the control in readable supporting ink. Required instructions need the text contrast target, even when short. Do not repeat the label.
+- F-12. Explain ambiguous settings and non-obvious consequences next to the control in readable supporting ink. Required instructions need the text contrast target, even when short. Do not repeat the label. [25.9](#259-contextual-help) extends this advice to contextual help without replacing inline instructions.
 
 ### 11.7 Validation
 
@@ -621,7 +621,7 @@ Use a Gauge for a prominent reading, a LinearGauge for compact comparisons and a
 - A-4. Banner actions are neutral or flat buttons ("Acknowledge", "Details"), never colored.
 - A-5. Where the application requires acknowledgement records, its domain operation owns the time, source and user. A band or Button does not create an audit log.
 - A-6. Alarm text format: condition · tag · value, limit ("Bearing temperature high · TI-2102B 86.4 °C, limit 85.0").
-- A-7. Alarm counts appear on tabs and lists as priority badges with numbers.
+- A-7. Alarm counts appear on tabs and lists as priority badges with numbers. [NV-28](#253-general-navigation-rules) discusses navigation counts without changing alarm ownership.
 - A-8. Shelved, inhibited and suppressed alarms are shown as such in words, never hidden silently.
 - A-9. Motion: an unacknowledged alarm MAY blink slowly between two states; blinking MUST stop on acknowledgement and MUST NOT be the only cue. Respect reduced-motion settings.
 
@@ -689,9 +689,9 @@ Consequences:
 
 ### 17.2 Keyboard and focus
 
-- K-7. Preserve the control's admitted keyboard route and logical traversal. Current eligible cues follow HAL-328 and its selector, integrated and application-policy qualifications. Navigation and activation are distinct.
-- K-8. Passive text has no focus target or ornament. A real caption-backed Button retains its own focus and activation (W-4).
-- K-9. Follow the actual owner's Tab, arrow, activation and structural Escape paths. Escape and CaptureLeave are not universal semantic Cancel commands. Text cancellation, popup closure, modal dismissal and application draft policy retain their adopted precedence. No new global key handler follows from this advice.
+- K-7. Preserve the control's admitted keyboard route and logical traversal. Current eligible cues follow HAL-328 and its selector, integrated and application-policy qualifications. Navigation and activation are distinct. Apply the same routing boundaries to the app-owned shortcut candidates in [25.3](#253-general-navigation-rules).
+- K-8. Passive text has no focus target or ornament. A real caption-backed Button retains its own focus and activation (W-4). The proposed current-crumb display and separate help controls retain that distinction in [25.4](#254-proposed-flat-breadcrumb-appearance) and [25.9](#259-contextual-help).
+- K-9. Follow the actual owner's Tab, arrow, activation and structural Escape paths. Escape and CaptureLeave are not universal semantic Cancel commands. Text cancellation, popup closure, modal dismissal and application draft policy retain their adopted precedence. No new global key handler follows from this advice. Navigation, palette and Help candidates in [25](#25-navigation-command-palette-help-and-guided-procedures) add no global binding or fallback after claim.
 - K-10. Check the actual control and row hit allocation for its input mode. Compact's stock data-row reference is 20 px, not a universal touch-target guarantee. A roomier preset may suit the application.
 
 ### 17.3 No color-only signals
@@ -887,6 +887,25 @@ Mark each applicable item **Yes** or **No**. A No is a finding. Use **N/A** for 
 32. Does the available evidence support the same applicable claims in the other palette without losing retained state?
 33. At 125%, 150% and 200% scale and in a narrow window, can you reach all content without clipping, overlap or lost edits?
 
+**Navigation and help**
+
+Apply the proposed domain-path, flat-crumb, overflow, palette and guidance visual questions only to an expressly selected profile. Otherwise use N/A. A conforming current HAL-220 resolved path or HAL-012 capsule is not a failed proposed visual test. Use Unverified for missing evidence rather than claiming implementation or acceptance.
+
+34. Within the selected navigation pattern, is current location projected from final resolved state, with history Back distinct from Up and any domain-path display identified as the proposed profile?
+35. Does a cross-location jump use one complete same-root NavigatePath or an explicit application-routed target-host context, without splicing paths or merging history?
+36. After denied, unavailable or no-op navigation, are history, path, selection and drafts unchanged, with replacements projected only after their actual final commit?
+37. Where visible primary navigation is the selected pattern, are its sections and navigation controls discoverable at rest without depending on a title menu or shortcut?
+38. For the proposed long-path profile, are genuinely hidden levels reachable through labelled overflow, with real text measurement, no hard clipping and no empty … menu?
+39. For the proposed flat-crumb profile, is geometry the same in both palettes, with current text distinct and eligible keyboard cues visible inside their allocation?
+40. Do effective navigation and Help shortcuts preserve Capture and text, tree and property-editor routes, with no global interception or fallback after a claim?
+41. Does the command palette use the invoking context, request close before token revalidation, run nothing on stale/refused input and follow the real focus-return owner?
+42. Are essential instructions visible in the workspace without requiring a tooltip?
+43. Where anchored guidance is selected, does it follow the same live target, hide when placement is invalid and keep its separate controls reachable without covering the target?
+44. Is proposed dotted guidance emphasis neutral, distinct from focus/pending/alarms in greyscale and omitted wherever it would cover a more authoritative cue?
+45. Does each action step advance only on confirmed success for its intended target, with Show me/reveal owned by the application and all procedure controls separate from the passive callout?
+46. Can the user see alarms and operate the workspace during guidance, with no procedure timer, dimming, blocked input or implicit focus transfer?
+47. Where training is selected, is data isolated from live writes and the persistent band clearly labelled, with a reachable Exit action and enough room for its focus cue?
+
 Record accepted for the named scope, needs correction with concrete findings, or unverified with the missing evidence. Do not infer completion of framework contracts from this advisory checklist.
 
 ---
@@ -919,6 +938,259 @@ These seven editorial decisions defer to the adopted owning contracts.
 - **Action bar.** The stock desktop reference is 40. A 40–42 sketch range does not replace that scope or remove actual content-fit requirements.
 - **Tertiary contrast.** Shortness is no exemption. Required units, hints and metadata need the same local text target. Record the supplied low-contrast pairs as findings where applicable (K-4 and K-5).
 - **Dialog backdrop.** The rgba samples in X-1 and Appendix A are board references only. The real modal owner resolves its admitted scrim, shadow and lifetime.
+
+---
+
+## 25. Navigation, command palette, help and guided procedures
+
+**Section review baseline** 5464d56f979c6d6b31523aa899cf03661552a724, 2026-12-31. Sections 0–24 retain their earlier review baseline.
+
+This section is advisory application design under [HAL-404 §6.1 and §12](specs/SPEC-HAL-404-Application-Chrome-and-Command-Surfaces.md). The patterns are choices for a task, not a universal shell. New dimensions are proposed Regular references in logical px, with the same geometry in both palettes. Existing Theme roles and explicit styles retain their owners.
+
+Keep three scopes distinct. Current Breadcrumbs project a resolved path under [HAL-220](specs/SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md). The proposed domain-path, flat-crumb and automatic-overflow profile needs express HAL-220 and [HAL-012](specs/SPEC-HAL-012-Theming.md) revisions. The proposed palette and guidance presentations are design directions, not declarations of implemented controls. Review only the selected profile, with N/A or Unverified where appropriate.
+
+### 25.1 Location, history and structural parent
+
+| Concept | Question it answers | Owner or proposed presentation |
+|---|---|---|
+| Current Breadcrumbs | What is the current resolved path? | External NavigationHost projection, not taxonomy and not the chronological history list |
+| Proposed domain path | Where is this object in the application's declared structure? | Application-authored path such as Plant › Area › K-2102, requiring the HAL-220 revision described in 25.13 |
+| Back / Forward | Which retained committed location precedes or follows this one? | Host-local HistoryBack / HistoryForward |
+| Up | What preceding entry is the intended parent in this application's path? | Explicit NavigateUp, separate from history traversal |
+
+- NV-1. Current HAL-220 Breadcrumbs project the supplied resolved navigation path. They do not infer taxonomy and do not display the host's chronological history list. The proposed domain-path profile would instead show an explicitly authored root-to-object structure and needs express HAL-220 revision.
+- NV-2. Keep HistoryBack, HistoryForward and NavigateUp distinct. In the existing host mechanics, accepted Back/Forward move the history cursor. An accepted state-changing Up creates one new committed state. Guard and commit ownership remain with the navigation application, not the controls.
+- NV-3. For the proposed domain display, a same-host alarm-to-equipment jump changes Plant › Alarm log to Plant › Area › K-2102 through one guarded NavigatePath. From the compressor, Back returns to Alarm log, whereas Up opens Area. If Up commits, the next Back returns to K-2102. These are separate choices from the same compressor state, not successive edits to a history list.
+- NV-4. The application supplies complete entries and any declared domain relationships. Breadcrumbs project the final resolved path without computing, reordering or discovering it from widgets or focus. Empty input still produces no output under HAL-220.
+- NV-5. Use one NavigatePath with the complete destination path for an alarm-to-equipment, related-record or object-search jump. NavigateTo mechanically appends a new entry or returns to an equal ancestor. It does not discover a domain edge. Use it for a child only when the application has explicitly established that relationship.
+- NV-6. A supplied path begins with the owning host's exact immutable root NavigationEntry and contains no duplicate complete entry. Preserve node identity, parameters and restoration key. Matching a route ID alone is insufficient. Do not splice a destination path into the old path or duplicate its root.
+- NV-7. Reproject only after the actual final commit, including an accepted replacement. Denied, unavailable and no-op requests consume no history or drafts. NavigatorEvent::Navigated is currently not proof of that commit, as the [HAL-310 §8.6 migration note](specs/SPEC-HAL-310-Navigator.md#86-runtime-migration-note-01600-beta) explains.
+- NV-8. Leaving a location with pending changes follows the application's existing guard and draft policy under F-19 and F-20. A navigation widget does not discard drafts. A replacement must pass the same final-destination qualification as an ordinary request.
+- NV-9. Returning to a list should restore filters, selection and scroll only when the application has retained the required data and its restoration policy supports it. An optional restoration key is part of the complete entry identity. It does not guarantee restoration.
+- NV-10. Each host keeps independent history and an explicitly bound destination context. A cross-host operation is routed by the application to a target-local path under the [237/247 boundary](specs/SPEC-HAL-247-Runtime-Authority-Map-Post-Navigation.md). It is not cross-host Back, ambient routing by focus or an unconditional HAL-228 change.
+
+The following conceptual entries illustrate the complete identities in the same-host example. These are application values, not a new API.
+
+| Entry | Node identity | Parameters | Restoration key |
+|---|---|---|---|
+| E₀ | Plant | site=west | plant-overview |
+| L | Alarm log | site=west, state=active | alarms-west |
+| A | Area | site=west, area=export | export-area |
+| K | Equipment | site=west, tag=K-2102 | equipment-K-2102 |
+
+The exact E₀ value is the host's root in every path. From [E₀, L], request NavigatePath([E₀, A, K]) once through the guard. On commit, the host records that one destination state. From [E₀, A, K], Back can select the retained [E₀, L] state. Alternatively, Up can commit [E₀, A], after which Back selects [E₀, A, K]. No caller constructs history entries or infers domain links. [NavigationEntry and NavigationHost](../src/model/navigation_host.rs) own the actual mechanics, including complete-entry equality.
+
+### 25.2 Choosing a composition pattern
+
+Choose by the main task under HAL-404 §6.1. A hybrid application can use different patterns in different sections while keeping each section understandable.
+
+| Pattern | Use when | Suggested elements |
+|---|---|---|
+| Operations and control room | People monitor a process and move from overview to area, equipment and faceplate | Visible primary sections, overview first, a declared location presentation, separate history controls and priority badges, alarm list reachable in one activation |
+| Record-centric administration | People manage lists and records of several types | Labelled section rail, list/detail when both fit or a list-to-record transition, explicit location and return context |
+| Document and tool work | People edit documents, models or configurations | Project/object tree, document or peer-view tabs, selected-object inspector and active-document commands |
+| Settings | People change groups of preferences | Visible groups, measured settings rows and hints, a pending count plus Revert/Apply where editing is deferred |
+
+- NV-11. In an operations pattern, prefer a faceplate in a suitable inline pane or nonblocking panel. Use NV-5 for a cross-location jump and retain access to urgent alarm information. Opening a faceplate never implies acknowledgement.
+- NV-12. In a record-centric pattern, keep current-section and selected-record cues independent. Use W-24 where the actual row owner admits that treatment. A Customers › Customer 1042 domain path is an application-authored proposal under NV-1. Details, Orders and History are peer views of that record.
+- NV-13. In a document pattern, keep the selected object, its tree projection and inspector subject consistent. Unsaved document tabs can use the F-19 pending cue where admitted. Closing a document is distinct from changing its view and follows the application's guard.
+- NV-14. In settings, keep groups visible and search supplementary. A domain breadcrumb is useful only for a sufficiently deep chosen hierarchy, such as three levels, and remains the proposed NV-1 profile. A flat settings page needs no decorative path.
+
+### 25.3 General navigation rules
+
+- NV-15. For the selected visible-navigation pattern, expose primary sections at its declared minimum size through a labelled rail, tree or small peer TabBar. A menu or shortcut can supplement it. This design target does not invalidate a conforming stock control or require every application to use that shell.
+- NV-16. A collapsible rail or tree needs a visible labelled way to restore it. Prefer visible primary navigation on first use. Below the supported layout size, keep an explicit reachable overflow route rather than silently dropping destinations.
+- NV-17. Use tabs for peer views and avoid nested strips or using one strip as a multilevel hierarchy. A small flat application's primary screens can be peers too. Preserve [TabBar's ownership](specs/SPEC-HAL-219-TabBar-Control-Invariants.md).
+- NV-18. A proposed W-23 example for Control Room is five visible tabs named 01 Widgets, 02 Fields, 03 Forms, 04 Composition and 05 Density. A 28 px strip can sit in the 40 px shell. The current [heading](../examples/control_room/heading.rs) still uses a title menu, with [Normal Ctrl+Shift+1–5 screen actions](../examples/control_room/navigation.rs) in the [application](../examples/control_room/main.rs). Those current actions remain unchanged. The tab example is not an implemented migration.
+- NV-19. Make navigation legible at rest. Use familiar names on rail/tree rows and an accessible name plus tooltip for an icon-only action. Proposed domain crumbs use › separators. A navigation target should not become discoverable only on hover.
+- NV-20. Show the current primary section with the actual owner's neutral selection treatment. A proposed rail can use the W-24 leading bar. Tabs keep their own W-23 cue. Do not substitute focus cyan for current-location state.
+- NV-21. Name sections with the user's nouns, such as Alarms, Customers and Invoices. Framework names and internal IDs are not destination labels.
+- NV-22. For a selected hierarchy/history shell, the proposed 40 px bar orders Back, Forward, optional Up, a 1 px strong divider with 4 px margins, the location presentation and trailing application controls. Use 12 px side insets and vertically centered controls. Other shells keep Y-1.
+- NV-23. Where history exists, keep Back and Forward visible with independent mechanical can_history_back/can_history_forward projections. Those flags indicate a possible traversal, not permission or guaranteed guard acceptance. A shell with no history needs no invented history buttons.
+- NV-24. Proposed compact navigation buttons use 26×26 at Regular, 22 at Compact and 30 at Comfortable, a 2 px gap and 14–16 px icons. Resolve real button roles and measure captions or tooltips from actual content. Name the action and available destination, such as Back to Alarm log or Up to Area, and display only its effective shortcut.
+- NV-25. App-owned history candidates are Alt+Left/Right on Windows/Linux and Cmd+[ and Cmd+] on macOS, only where the existing action policy admits them. Alt+Up is a Windows/Linux Up proposal. Cmd+Up on macOS is conditional and conflicts with TreeView and PropertyEditor routes, including MoveFocusPrevious. Bind nothing globally. Keep visible Up and palette access when unbound, and show only the actual effective binding.
+- NV-26. Preserve HAL-020B/D and [HAL-328](specs/SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md) priority, Capture and the focused owner's existing navigation/editing routes. An app navigation action can run only if the key remains unclaimed and that action is available. There is no navigation fallback after another owner claims or refuses it.
+- NV-27. Keep destinations keyboard-reachable through their admitted controls. An accepted content change follows the actual focus/restoration owner. It does not universally move focus to the first child or treat navigation as activation.
+- NV-28. Navigation rows or tabs can show A-7 priority counts. In the proposed domain-path profile, an ancestor badge can follow its label when measured as part of that item. Keep the whole badge visible and do not turn crumb text into alarm color.
+- NV-29. For the proposed responsive shell, let lower-priority commands and the middle path yield before losing current location and history access. Use labelled overflow where needed. Measure controls and their focus clearance at the actual width rather than assuming a nominal minimum fits.
+
+### 25.4 Proposed flat breadcrumb appearance
+
+This subsection is a proposed replacement profile, not current HAL-220/HAL-012 conformance. The current capsule and optional current-crumb menu remain valid until express revisions.
+
+- NV-30. Proposed flat crumbs use single-line 13/18 text at Regular, with 12 at Compact and 14 at Comfortable. Ancestors use weight 400 and secondary ink (#a6aaae / #424242). Current uses 600 and primary ink (#e3e5e7 / #1d1d1d). The decorative › can use contrast-qualified tertiary ink (#7b7f83 / #555555).
+- NV-31. In this proposed flat profile, omit the capsule, gradient, resting fill, border and rounded corners. Keep radius 0 and identical geometry in both themes. This differs from the current HAL-012 current-crumb treatment and does not reject it.
+- NV-32. Proposed crumb height follows 22/26/30 controls, with horizontal padding 4/6/8 for Compact/Regular/Comfortable. Center the real text vertically and account for its measured font.
+- NV-33. Put 2 px between each padded crumb and its adjacent separator. At Regular, the two 6 px paddings plus two 2 px gaps give 16 px in addition to the separator glyph. Omit a trailing separator.
+- NV-34. Proposed ancestor hover uses primary underlined text and the button hover role (#474a4d / #f7f7f7). Press uses the actual button pressed role (#2a2c2e / #d8d8d8). These states change no metrics.
+- NV-35. The current crumb is passive by default, with no navigation activation or focus target. Keep the current HAL-220 explicitly configured current-crumb DropdownMenu separate from that default. It is not the proposed automatic path-overflow menu.
+- NV-36. Proposed ancestor and overflow keyboard cues use the eligible focus role (#86c1dc / #126b8f), 2 px with 1 px offset. A proposed single Tab stop with Left/Right movement and Enter/Space activation needs an admitted control route. It does not override existing Breadcrumbs, Capture or owner keyboard policy.
+- NV-37. Treat separators as decoration, not part of a destination's accessible name. Project location/group semantics only through supported accessibility owners under K-14. This is not a platform-support claim.
+- NV-38. Hover never navigates. A qualified ancestor activation requests that explicit path prefix through its bound navigation context. Only an actual final commit changes the displayed location.
+
+### 25.5 Proposed long-path overflow
+
+Automatic path-derived overflow requires HAL-220 revision. It is distinct from the existing explicitly configured current-crumb menu.
+
+- NV-39. Show the whole proposed path when it fits. Otherwise first retain root, parent and current, replacing genuinely hidden middle levels with one … control. Next hide the parent into that menu. Then budget the root and current labels using measured text. References of 64 px for root and 96 for current are planning offers, not forced widths or guarantees. Do not shorten a short label to meet those numbers. If they cannot fit with controls and cues, show overflow plus current in the available span. At an extreme width, provide reachable enclosing overflow rather than paint outside the allocation.
+- NV-40. Widening reverses the collapse choices from the full supplied path. Resolve from current measurement at Layout, not an accumulated hidden-path copy. Theme swaps preserve the current committed identity.
+- NV-41. In this proposed profile, do not hard-clip, fade or wrap path labels. Ellipsize only when the full identity remains reachable under T-8, using middle ellipsis where the end distinguishes an ID. Keep units and badges intact. A passive current crumb needs a page/pane heading or another admitted display of its full name.
+- NV-42. The proposed … control has the same height and admitted states as an ancestor. Give it a meaningful visible label such as Path where space permits, the accessible name Show hidden path levels and a readable full explanation. Show it only when at least one hidden level exists, never for an empty menu.
+- NV-43. Its proposed DropdownMenu lists hidden levels from the same supplied path in order, with full labels. Use W-26 menu roles, 1 px edge (#62666a / #929292), 3 px vertical inset and 24 px Regular rows. Bound both axes to the real window and scroll when necessary. Do not infer new targets.
+- NV-44. Choosing an overflow entry requests that explicit prefix. Opening, closing or dismissing the menu does not navigate. Escape and focus return follow the actual popup/focus owner, not a global handler.
+- NV-45. Keep the 2 px cue plus 1 px offset inside the allocated bar, with 3 px clearance on each side. A 26 px target needs 32 px including that clearance and fits a 40 px reference bar. Measure wider labels and narrow allocations instead of relying on that example alone.
+
+### 25.6 Wizards and steppers
+
+[HAL-233](specs/SPEC-HAL-233-Step-Oriented-Surface-Progression-Contract.md) remains Draft. These are application-design choices, not adoption of its proposed progression system.
+
+- NV-46. Prefer a grouped form. Consider a wizard when later fields substantially depend on earlier answers, an external validation must precede further work, or an infrequent consequential task needs a final review. Commission device and Import customer records are examples. Length alone is insufficient.
+- NV-47. A useful proposed wizard has 2–6 task-named steps. Name a consequential final action for its result, such as Import 120 records, after showing the entered values.
+- NV-48. A proposed passive step band has a 30 px minimum, band tone (#303234 / #d2d2d2), 12 px side padding and one bottom seam. Grow for actual content. Use numbers and 13/18 labels with 12 px gaps and fine separators. Current can use 600 primary text and a 2 px neutral underline. Completed can show a check, future secondary text, and error a word plus semantic ink. Avoid decorative connected circles or cyan progress.
+- NV-49. A step is interactive only when the application declares that jump as valid. Retain the HAL-233 draft distinction between visited-step jumps and ordinary progression, with complete destination paths. At narrow widths, Step 3 of 5 · Map fields is a readable summary. Passive steps gain no focus target.
+- NV-50. Group Cancel, Previous and Next or the final action at the trailing edge of the F-21 bar. Previous is a declared backward step transition, not HistoryBack. It uses the intended complete path and guards rather than editing navigation history.
+- NV-51. Preserve entered values according to the declared step/draft policy. Cancel does not report partial completion. Explain actual loss before leaving when required by that application, without inventing a universal confirmation or authorization policy.
+
+### 25.7 Command palette appearance
+
+Current [ActionPalette](../src/widgets/action_palette.rs) owns its query. [ActionPaletteModal](../src/core/action_palette_modal.rs) uses a centered preferred 600×400 offer with 30 px result pitch. The 560 px, top-anchored, stock-field and rich-row design below is a proposed profile. It does not describe the current owner or authorize a second query/editor.
+
+- CP-1. Use the existing palette and action/modal owners for current commands, not a local copy. Where useful, offer a visible Command palette action displaying its effective shortcut. The proposed richer profile needs its own explicit owner decision.
+- CP-2. Proposed profile only, use a 560 px preferred width and a top position 48 px below the window top, after the 40 px shell plus 8. Clamp both axes with 12 px window insets. At short heights reduce content capacity. Typing should not cause unnecessary horizontal movement.
+- CP-3. Proposed surface uses menu roles (#2e3033 / #f5f5f5), the 1 px menu edge (#62666a / #929292), radius 2 and only an admitted detached shadow. It is not a new stock palette material.
+- CP-4. The proposed query presentation is one stock TextField, inset 8, 26 px high at Regular, with Run a command… and a fine seam below. An owner revision must preserve one palette query source, not mirror it into a second draft. Current query and focus behavior remain unchanged.
+- CP-5. Proposed results use 24 px Regular rows, 20 Compact and 28 Comfortable, with 3 px vertical inset. Twelve single-line rows is a maximum, not a guarantee. Short windows, multiline reasons and headers reduce that count. Keep reachable scrolling and real scrollbar clearance.
+- CP-6. Proposed rich rows have 8 px side padding, 13/18 primary command text, an optional category 8 px after it in readable 12 px secondary ink, and a trailing effective shortcut. Measure the parts and let the name yield before clipping a required reason or key label.
+- CP-7. Proposed selected results use neutral menu highlight (#4a5056 / #c5cdd1) and a 3 px neutral leading bar (#d5d8da / #303538), distinct from pointer hover. Preserve existing actual marks and selection semantics. Do not infer checked state or use focus cyan.
+- CP-8. A proposed unavailable result pairs disabled command ink with a readable reason such as Select a pump first. Increase row height for a second line rather than clipping the reason. This display does not grant authorization or require a stale picker to remain open.
+- CP-9. Proposed group headers use passive 24 px band rows (#303234 / #d2d2d2), 12 px primary text at 600. Their height counts against available capacity.
+- CP-10. A proposed 24 px footer uses outer-chrome roles (#1c1d1f / #c9c9c9), a top seam, 8 px side padding and readable 12 px hints such as ↑↓ Select · Enter Run · Esc Close. Show only routes actually admitted by the active owner and platform.
+- CP-11. Show an explicit no-results message naming the actual query, such as No commands match "query". Do not represent an empty result as an unexplained blank list.
+
+### 25.8 Command palette behavior
+
+[HAL-020B](specs/SPEC-HAL-020B-Contextual-Action-Resolution-and-Dispatch-Contract.md) and [HAL-020D](specs/SPEC-HAL-020D-Action-Execution-and-Scope-Lifecycle.md) own resolution and execution. Proposed presentation does not change picker close or token revalidation.
+
+- CP-12. Preserve existing Cmd+Shift+P on macOS and Ctrl+Shift+P on Windows/Linux through their admitted action route. Opening retains the qualified invoking context and follows the palette's query/focus owner. No global interception or bypass of a higher-priority claimant follows from this guide.
+- CP-13. Project commands from the explicit invoking context and current Action projections. Do not add unrelated scopes or treat the opening snapshot as permanent permission.
+- CP-14. Use the same verb-and-object name as menus/toolbars, such as Acknowledge alarm or Export invoice. Use an ellipsis consistently when the command opens further input.
+- CP-15. Rank through the existing deterministic search for a given current input and projection. Live availability/context changes may re-evaluate results even when the query is unchanged. Preserve a surviving selected identity where valid rather than freezing stale rows.
+- CP-16. Up/Down and Enter follow the palette's admitted result-navigation/activation route while query editing remains with its owner. A qualified result click may activate; hover does not. Keep current input priority and exactly-once action handling.
+- CP-17. Submit the existing context-bound activation token. The execution owner revalidates the target, scope, availability and permission. An ActionId or a visible row alone is not authority.
+- CP-18. The current picker requests closure, then queues its token for execution revalidation under HAL-020B/D. A stale or refused token runs nothing and never retargets. Do not require the closed picker to remain open or invent an inline refusal reason there. A keep-open/reason workflow would need a separate contract.
+- CP-19. Palette activation preserves each command's actual confirmation and authorization policy. It neither bypasses required confirmation nor introduces confirmation where the application has none.
+- CP-20. Escape closure, release of Capture and focus return follow the active owners. Restore the qualified invoking target only where still valid and eligible. A command that navigates or opens another surface follows that destination's focus policy, not a universal first-child rule.
+- CP-21. A palette is an accelerator. Keep essential commands discoverable through appropriate visible controls or menus and primary navigation visible within the selected application pattern.
+
+Domain-object search is future capability, separate from current commands and not an implementation requirement.
+
+- CP-22. A future Go to object mode needs its own label and placeholder, such as Go to tag, equipment or record…. Cmd+P or Ctrl+P is only a possible app-owned binding when unclaimed and permitted by context. It is never a new global shortcut.
+- CP-23. Future object rows can show type, name/tag and declared domain path, such as Compressor · K-2102 · Plant › Area. Use the path to distinguish identical names. That text does not change current Breadcrumbs semantics.
+- CP-24. Recheck access and complete destination identity before a future object jump. Use an explicit same-host NavigatePath or the application's explicit target-host route under NV-10. Do not reveal objects the user is not allowed to know about.
+- CP-25. If a future design combines commands and objects, keep them under distinct labelled groups rather than an ambiguous result list. Preserve existing command marks and execution tokens.
+- CP-26. Future loading and failure rows identify current work, the actual cause and an available retry. Do not present stale results as current.
+
+### 25.9 Contextual help
+
+- H-1. Make ordinary navigation and actions understandable from the workspace. Help does not repair hidden primary navigation within a selected visible-navigation pattern.
+- H-2. Put essential ranges, units, prerequisites and consequences beside their control in normal flow. Use readable 12 px secondary ink with a 6 px reference gap. Do not repeat the label.
+- H-3. A tooltip may add explanation or an effective shortcut. It is not the sole location of instructions needed to complete the task or work safely.
+- H-4. TooltipSurface and InlineHint remain passive under W-28. Ordinary tooltip padding stays 8 horizontally and 4 vertically. Separate reachable help controls do not turn the informational surface into an action target.
+- H-5. Longer help can occupy an ordinary pane/inspector area with panel roles (#26282a / #e1e1e1), one seam, 12 px padding and 13/18 text. Longer reading follows 20.3. Offer a visible Help control. F1 on Windows/Linux or the application's Help menu/Cmd+? on macOS is conditional on its actual action policy, availability and unclaimed input. Show only the effective shortcut, with no fallback after another owner claims it.
+- H-6. Describe the current location and selected object, naming it when ambiguous, such as K-2102 · Compressor. Reproject from current application context unless the user explicitly pins that help.
+- H-7. Write actions and results in domain language, such as Enter a setpoint between 0 and 85.0 bar, then choose Apply. Keep framework internals out of task help.
+- H-8. Empty states follow O-3/O-4. Errors follow F-13 and state a known corrective action. Do not invent a remedy or imply a retry is authorized.
+- H-9. Avoid automatically opening help on first launch. A visible nonblocking offer can invite explicit start. Remember dismissal only through the application's declared persistence.
+
+### 25.10 Proposed anchored callouts and guidance emphasis
+
+[HAL-227 §7](specs/SPEC-HAL-227-Tutorial-Coachmark-Guided-Hint-Sequencing.md#7-adopted-existing-linear-tutorial-consumer-profile-2026-11-30) admits caller-projected placement for the existing linear controller. The richer connector and dotted emphasis below are a desired visual profile, not implemented HAL-316 facilities or an extension of ordinary tooltip payloads.
+
+- H-10. Reuse an admitted anchored-surface placement owner, such as the current [native popover placement](../src/core/app/anchored_popover.rs), within its actual scope. The application maps each active step to its current mounted target and can reproject that same step after layout, scroll, resize, density, scale or splitter changes. Do not advance/restart the controller to reposition it or infer a new generic annotation implementation.
+- H-11. Qualify against the target's current visible region and inherited clips. If it is unmounted, obscured or entirely out of view, hide the callout and emphasis until the same intended target is valid again. Do not retain a stale coordinate or switch to another matching-looking control.
+- H-12. Keep the instruction and separate procedure controls reachable while the target is hidden. An application-owned Reveal or Return to step action can use H-23. The passive callout owns neither operation.
+- H-13. Proposed callout material uses menu roles (#2e3033 / #f5f5f5), 1 px menu edge (#62666a / #929292), radius 2 and only an admitted shadow. Use 12 px horizontal and 8 px vertical padding, a 320 px maximum width and 12 px window insets. Clamp both axes. This is distinct from ordinary W-28 tooltip material.
+- H-14. Proposed content is an optional 13/18 title at 600, one to three short 13/18 instructions and an optional counter. Keep buttons, links and inputs outside the passive callout. It takes no focus, pointer hit or hover state.
+- H-15. A multistep counter such as 1 of 4 uses tabular 12 px secondary text, on a first line 4 px above the instruction/title. Repeat it in the procedure bar. A standalone hint needs no invented counter.
+- H-16. A proposed 1 px straight or orthogonal connector can use neutral primary ink (#e3e5e7 / #1d1d1d). It joins the facing callout edge to the qualified emphasis without covering another callout, focus cue, neighboring control or alarm. Omit it if no safe route exists, rather than invent a pointer tail or animation.
+- H-17. The proposed target-to-callout gap is 8 px. Try below, above, right and left, aligning toward the target center and clamping along the chosen side inside 12 px window insets. Use an admitted fitting placement, not a post-paint translation or stale rectangle.
+- H-18. Never cover the target or controls, alarms and confirmation information needed for the task. If no safe placement fits, omit the floating callout and retain the full instruction in the reachable procedure bar. Emphasis also remains subject to H-19.
+- H-19. Proposed emphasis is a neutral 2 px dotted outline with radius 0 and a 4 px outside offset, no fill. The 2+1 px focus reference remains independent. Neither the outline nor connector may cover actual focus, pending feedback, a neighbor or an alarm. Clip only within an admitted region and omit unsafe emphasis rather than pushing it inward over a cue. Dots distinguish it from the scoped offline/read-only dashed treatment.
+- H-20. The adopted linear profile has one active step. A separate static annotation may use the proposed visual vocabulary but cannot start, advance or dismiss that procedure. It adds no sequencing authority.
+- H-21. Expose instructions through the actual supported accessibility projection where available under K-14. A step change does not itself move keyboard focus or establish assistive-technology support.
+
+### 25.11 Guided procedures, Show me and training
+
+- H-22. A guided procedure is an explicit user-started aid to a task with declared results, such as acknowledging an alarm or confirming a setpoint change. Do not start a tour automatically.
+- H-23. Show me is an application-owned action. It first requests authorized navigation through the existing guarded route, using the intended complete path for a cross-location jump. A denied or unavailable request stops with a readable reason. After actual commit, verify the final destination, including any redirect, and the intended current target. If either differs, stop. Only then may ordinary app commands select a tab, expand a section/tree and reveal the real control before projecting the hint. The controller never navigates, simulates input or falls back to coordinates.
+- H-24. Reuse [TutorialController](../src/model/tutorial.rs) only within HAL-227 §7's existing linear start/signal/dismiss and Show/Hide profile. Do not adopt unimplemented graph or persistence facilities. HAL-316 Draft §8 proposes conflicting sequencing, timers and blocking. The desired visual-only annotation scope would need a separate revision, not a second controller now.
+- H-25. Advance an action step only on the application's confirmed success signal for the intended current target at its real settlement boundary. A click, key, focus change, elapsed time or stale success for another target is insufficient. A refused operation leaves the step active and its error with the normal owner.
+- H-26. An informational step may advance through an explicit Next control. A manual acknowledgement or Skip is independent of task success. Do not report a skipped action as completed.
+- H-27. Put actual procedure controls in a separate in-flow bar at the pane bottom above its footer. Use a 40 px minimum, action-bar roles (#222325 / #d8d8d8), one top seam, 12 px side insets and room for eligible focus. Leading name and counter have an 8 px gap. The instruction uses readable secondary ink. Trailing Skip, Dismiss and Next/Finish have 6 px gaps where supplied. Wrap/grow when needed. If the callout is hidden, the bar retains the full instruction rather than ellipsizing its only copy.
+- H-28. Next is for informational steps. An action step keeps its instruction until confirmed success. Offer Skip only where the application's declared policy permits it, and record it independently. Omit it for safety-critical work where that policy forbids skipping. Keep an ordinary reachable Dismiss action.
+- H-29. The linear procedure owns no timer, delayed appearance, expiry or auto-advance. A hint remains until the step/context changes or explicit dismissal. This does not alter an ordinary tooltip manager's separate dwell policy.
+- H-30. Guidance does not dim the workspace, block input or displace urgent operations. Keep critical alarms visible and usable through their actual surface/order owners. An annotation introduces no emergency or authorization policy.
+- H-31. If the application context leaves the intended step, keep the current linear step and a reachable Return to step action where appropriate. Requalify through H-23 before showing its target again. Never pull the user back automatically. Required navigation can itself be the declared action.
+- H-32. The controller executes no app action, changes no data, simulates no input and reads no widget tree. Explicit Show me/reveal belongs to the application. Removing the guidance composition leaves normal commands and task behavior intact.
+- H-33. After the declared sequence finishes, remove its callout/emphasis and show a short result with a Close control. Distinguish skipped steps from confirmed success. Restart begins at the first linear step.
+- H-34. Training is an optional application direction using isolated data and storage, with no write connection to live equipment, messages or production records. The application owns that separation. Neither a banner nor the tutorial controller creates it.
+- H-35. A training band carrying Exit training has a 40 px minimum, actual measured Button and focus clearance, growing as needed. Use band roles (#303234 / #d2d2d2), a bottom seam and 13/18 text at 600 reading TRAINING · Simulated data. A passive band without an action can have a 30 px minimum. Preserve both palettes and a noncolor label.
+- H-36. Enter and exit are explicit application actions. State whether training data will be retained or discarded and prevent it entering the live workspace. Training must not hide live alarms for which that user remains responsible. Their presentation stays with the live application.
+- H-37. An application can reset training for a known start or explicitly offer resume under its own persistence policy. TutorialController keeps the active step in memory. The application owns any saved progress and must verify the intended target before resuming.
+
+### 25.12 Profile-specific anti-patterns
+
+Judge these against the selected proposed profile. Conforming current HAL-220/HAL-012 breadcrumbs are not defects for differing from that proposal.
+
+| Anti-pattern within the selected scope | Why it fails | Use instead |
+|---|---|---|
+| Presenting a visit history as the proposed domain location | Back and declared parent become ambiguous | App-authored domain display after express HAL-220 revision, with separate host-local history |
+| Capsule or gradient in the proposed flat-crumb profile | Conflicts with that chosen visual profile | Proposed plain text, while the current stock capsule remains conforming |
+| Hiding primary sections in a title menu when visible primary navigation was selected | Conceals the chosen workspace structure | Labelled rail/tree/tabs or admitted labelled overflow, not an automatic rejection of the current Control Room menu |
+| Hard-clipped proposed paths or an empty … menu | Loses identity or invents an affordance | Measured proposed overflow with actual hidden entries and full labels |
+| Timer-driven or blocking task tours | Confuses interaction with success and interrupts work | Explicit start, confirmed intended-target success and independent Skip |
+| Emphasis covering a focus cue, neighbor or alarm | Hides more authoritative information | Safe neutral dotted emphasis or omission |
+| Essential instructions only in a tooltip | The task depends on transient discovery | Normal-flow instructions and reachable help |
+| Actions inside a passive callout | Adds a conflicting input owner | Separate ordinary procedure controls |
+| Training connected to live writes | Practice can alter real records/equipment | Explicit application-owned isolation and a persistent labelled band |
+
+### 25.13 Relationship to rules, specifications and source
+
+The cross-references in earlier sections preserve their existing meanings.
+
+| Existing rule | Section-specific relationship |
+|---|---|
+| W-23 | Peer tabs retain their owner. NV-18's five-tab Control Room shell is a proposal, not the current screen chooser. |
+| Y-1 | NV-22 supplies one optional application-shell arrangement, not a universal replacement title. |
+| A-7 | NV-28 can project existing priority badges without changing alarm or navigation authority. |
+| K-7, K-8, K-9 | Current key routing, passive text and focus remain authoritative. New shortcut candidates need explicit app availability and an unclaimed route. |
+| C-7 | Location and proposed emphasis stay neutral. Eligible focus and pending feedback retain the accent. |
+| F-12 and W-28 | Essential help stays in flow. Current tooltip/InlineHint owners stay passive. A proposed callout does not revise their payload or manager. |
+
+| Reference | Current status and consequence |
+|---|---|
+| [HAL-219](specs/SPEC-HAL-219-TabBar-Control-Invariants.md) and [HAL-220](specs/SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md) | Binding controls. HAL-220 §3 forbids hierarchy interpretation. Its optional current-crumb menu is explicit, never automatically populated. |
+| [HAL-012](specs/SPEC-HAL-012-Theming.md) | Binding adopted appearance. Current-crumb capsule/weight/ink remain current until revised. The proposed flat display needs coordinated Light/Dark changes. |
+| [HAL-228](specs/SPEC-HAL-228-NavigationHost-Navigation-State-Authority-and-Resolution.md), [229](specs/SPEC-HAL-229-NavigationHost-Surface-Scoping-and-Projection-Binding.md) and [231](specs/SPEC-HAL-231-Application-Navigation-Guard-and-Resolution-Override.md) | Retain Draft headers and their applicable existing scoped mechanics/guard boundaries. This guide grants no blanket adoption or change. Complete entries, exact root and final committed projection remain necessary in the current owner. |
+| [HAL-232](specs/SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md) and [247](specs/SPEC-HAL-247-Runtime-Authority-Map-Post-Navigation.md) | Binding navigation governance and runtime ownership. No ambient host discovery, history merging or routing by keyboard focus follows from a design choice. |
+| [HAL-233](specs/SPEC-HAL-233-Step-Oriented-Surface-Progression-Contract.md) and [237](specs/SPEC-HAL-237-Multiroot-Navigation-Isolation-and-Delegation-Contracts.md) | Draft step and multiroot contracts. Their explicit backward/jump and target-context distinctions inform the examples without new adoption. |
+| [HAL-020B](specs/SPEC-HAL-020B-Contextual-Action-Resolution-and-Dispatch-Contract.md), [020D](specs/SPEC-HAL-020D-Action-Execution-and-Scope-Lifecycle.md) and [328](specs/SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md) | Binding scoped resolution, execution, focus and Capture. Picker close precedes queued-token revalidation. Availability is not permission. No global shortcut or fallback after claim is added. |
+| [HAL-227 §7](specs/SPEC-HAL-227-Tutorial-Coachmark-Guided-Hint-Sequencing.md#7-adopted-existing-linear-tutorial-consumer-profile-2026-11-30) | Only the adopted existing linear consumer profile is binding here. The parent Draft's unimplemented graph/persistence facilities are not adopted. |
+| [HAL-310 §8.6](specs/SPEC-HAL-310-Navigator.md#86-runtime-migration-note-01600-beta) | Draft migration note. Current [Navigator](../src/widgets/navigator/navigator.rs) directly applies its host and its Navigated event is not a reliable application-commit acknowledgement. Do not use it to complete a task or release a draft. |
+| [HAL-316 §8](specs/SPEC-HAL-316-Annotation-Layer.md#8-tutorial--guide-system) | Draft proposes another guide sequence, timed triggers and spotlight blocking. Those conflict with the desired visual-only direction here. No revision, implementation or approval is implied. |
+
+A domain-path/flat-breadcrumb/automatic-overflow decision would require express revisions to HAL-220's semantic boundary, current-menu and automatic-target restrictions, and HAL-012's two-palette treatment. The existing optional current-crumb menu remains a separate explicit choice. Valid same-root NavigatePath mechanics do not themselves require changing HAL-228.
+
+Current [Breadcrumbs](../src/widgets/breadcrumbs.rs), [NavigationHost](../src/model/navigation_host.rs), [NavigatorBody](../src/widgets/navigator/body.rs), [ActionPalette](../src/widgets/action_palette.rs), [ActionPaletteModal](../src/core/action_palette_modal.rs), [TutorialController](../src/model/tutorial.rs) and [anchored placement](../src/core/app/anchored_popover.rs) remain their actual owners. References establish source locations, not runtime conformance.
+
+### 25.14 Open product directions
+
+These questions remain open. No control, binding, contract revision or application migration is approved by this guide.
+
+1. Choose whether to revise HAL-220 and HAL-012 for an explicit domain path, flat current crumb and automatic hidden-level menu. Retain the current resolved-path control until that choice is expressly adopted.
+2. Choose whether commands alone suffice or a separate future object-search mode is useful. Define participating objects, authorized target contexts, unclaimed app shortcuts and any combined result view before implementation.
+3. Choose whether to revise HAL-316 in place or split a visual-only annotation scope from its Draft §8 guide system. Keep HAL-227 §7 as the existing linear sequence owner. Placement, connectors and emphasis do not acquire timer, input or navigation authority.
+4. Choose the scope and timing of the HAL-310 §8.6 migration to projected semantic locations, intent-only navigation and bounded data windows. Until then, treat the live host reference and Navigated event as the documented compatibility path, not proof of final commit.
 
 ---
 
