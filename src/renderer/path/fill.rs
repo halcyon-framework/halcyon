@@ -44,7 +44,9 @@ impl FillContours {
             }
         }
 
+        // Reject unrepresentable source bounds before retaining the contours.
         let bounds = compute_bounds(&points);
+
         if !bounds.width.is_finite() || !bounds.height.is_finite() {
             return Err(PathFillError::InvalidSource);
         }
@@ -85,6 +87,7 @@ impl FillContours {
 
             // Check the projected extent independently of the stored source bounds.
             let projected_bounds = compute_bounds(&self.points);
+
             if !projected_bounds.width.is_finite() || !projected_bounds.height.is_finite() {
                 return Err(PathFillError::InvalidScale);
             }
@@ -108,7 +111,9 @@ impl FillContours {
 
     pub(in crate::renderer) fn tessellate_projected(&self, rule: FillRule) -> Result<PathMesh, PathFillError> {
         let mut path = lyon_tessellation::path::Path::builder();
+
         for contour in self.contours() {
+            // Fewer than three points cannot enclose a filled area.
             if contour.len() < 3 {
                 continue;
             }
@@ -116,14 +121,17 @@ impl FillContours {
             // Lyon closes each contour. Omit a repeated closing point.
             let first = contour[0];
             let end = contour.len() - usize::from(contour.last() == Some(&first));
+
             path.begin(point(first[0], first[1]));
             let mut previous = first;
+
             for &[x, y] in &contour[1..end] {
                 if [x, y] != previous {
                     path.line_to(point(x, y));
                     previous = [x, y];
                 }
             }
+
             path.end(true);
         }
 
@@ -134,7 +142,9 @@ impl FillContours {
         };
         let mut options = FillOptions::default().with_fill_rule(lyon_rule);
         options.handle_intersections = true;
+
         let mut buffers = VertexBuffers::<[f32; 2], u32>::new();
+
         FillTessellator::new()
             .tessellate_path(
                 &path.build(),
@@ -159,7 +169,9 @@ fn current_point(points: &[[f32; 2]]) -> Result<[f32; 2], PathFillError> {
 }
 
 fn validate_mesh(buffers: VertexBuffers<[f32; 2], u32>) -> Result<PathMesh, PathFillError> {
+    // Require complete triangles, a representable index count and finite source vertices.
     let triangles = buffers.indices.chunks_exact(3);
+
     if !triangles.remainder().is_empty() || u32::try_from(buffers.indices.len()).is_err() || !buffers.vertices.iter().copied().all(finite_point) {
         return Err(PathFillError::InvalidMesh);
     }
@@ -170,6 +182,7 @@ fn validate_mesh(buffers: VertexBuffers<[f32; 2], u32>) -> Result<PathMesh, Path
     let mut remap = vec![u32::MAX; buffers.vertices.len()];
 
     for triangle in triangles {
+        // Resolve every source index before computing this triangle's winding.
         let mut corners = [triangle[0], triangle[1], triangle[2]];
         let [Some(a), Some(b), Some(c)] = corners.map(|index| buffers.vertices.get(index as usize)) else {
             return Err(PathFillError::InvalidMesh);
@@ -192,15 +205,19 @@ fn validate_mesh(buffers: VertexBuffers<[f32; 2], u32>) -> Result<PathMesh, Path
 
         for index in corners {
             let mapped = &mut remap[index as usize];
+
             if *mapped == u32::MAX {
                 *mapped = u32::try_from(vertices.len()).map_err(|_| PathFillError::InvalidMesh)?;
                 vertices.push(buffers.vertices[index as usize]);
             }
+
             indices.push(*mapped);
         }
     }
 
+    // Validate the compacted output independently of the original contour bounds.
     let bounds = compute_bounds(&vertices);
+
     if !bounds.width.is_finite() || !bounds.height.is_finite() {
         return Err(PathFillError::InvalidMesh);
     }
