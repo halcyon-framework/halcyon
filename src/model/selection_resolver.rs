@@ -38,7 +38,8 @@ impl OptionId {
 #[derive(Debug, Clone, Copy)]
 pub struct OptionEntry<'a> {
     /// Caller-supplied option identity, without uniqueness or membership validation.
-    pub id:    OptionId,
+    pub id: OptionId,
+
     /// Borrowed label storage owned outside this view.
     pub label: &'a str,
 }
@@ -103,6 +104,7 @@ impl LegacyPrefixPreview {
 pub enum CommitSource {
     /// An explicit option-selection commit request.
     Selection,
+
     /// An explicit typed-input confirmation request.
     InputConfirm,
 }
@@ -116,13 +118,16 @@ pub enum CommitSource {
 #[derive(Debug, Clone, Copy)]
 pub struct ResolverInput<'a> {
     /// Raw optional input text; absence is distinct from an absent highlight.
-    pub input_text:     Option<&'a str>,
+    pub input_text: Option<&'a str>,
+
     /// Optional highlighted identity, independent of text and without a membership check.
     pub highlighted_id: Option<OptionId>,
+
     /// Explicit source governing the chosen resolver policy.
-    pub commit_source:  CommitSource,
+    pub commit_source: CommitSource,
+
     /// Read-only borrowed option view in caller-supplied matching order.
-    pub options:        &'a [OptionEntry<'a>],
+    pub options: &'a [OptionEntry<'a>],
 }
 
 // Decisions are return data; consumers own subsequent commit effects.
@@ -134,6 +139,7 @@ pub struct ResolverInput<'a> {
 pub enum CommittedValue {
     /// An existing-option identity selected by policy, without automatic membership validation.
     ExistingOption(OptionId),
+
     /// An owned custom value chosen by policy; downstream validation and persistence remain external.
     CustomValue(String),
 }
@@ -143,8 +149,10 @@ pub enum CommittedValue {
 pub enum RejectionReason {
     /// The policy could not choose a permitted match or selection.
     NoMatch,
+
     /// Input required by the policy is absent or empty.
     EmptyInput,
+
     /// An owned refusal explanation supplied by a custom policy.
     Custom(String),
 }
@@ -156,6 +164,7 @@ pub enum RejectionReason {
 pub enum ResolverDecision {
     /// Chooses a value for the consumer's commit continuation.
     Commit(CommittedValue),
+
     /// Refuses the requested commit with a reason.
     Reject(RejectionReason),
 }
