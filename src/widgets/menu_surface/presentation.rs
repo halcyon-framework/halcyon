@@ -40,9 +40,12 @@ impl MenuSurfaceOverlay {
         for (index, (item, local_row)) in surface.items_at_level(level).iter().zip(&geometry.rows).enumerate() {
             let translated_row = local_row.translate(offset.0, offset.1);
             let row = &translated_row;
+
+            // Retained rows need their complete height inside the prepared panel.
             if surface.is_retained() && (row.y < bounds.y || row.bottom() > bounds.bottom()) {
                 continue;
             }
+
             match item {
                 MenuItem::Separator => cx.scene.push_rect(
                     RectF::new(row.x + 4.0, row.y + (row.height * 0.5).floor(), (row.width - 8.0).max(0.0), cx.one_px()),
@@ -78,6 +81,7 @@ impl MenuSurfaceOverlay {
                             cx.scene.push_rect(marker, cx.theme.desktop_selection_ink(), z + 3, None);
                         }
                     }
+
                     let color = if disabled {
                         cx.theme.disabled_control_ink()
                     } else if selected || pressed {
@@ -145,6 +149,7 @@ impl MenuSurfaceOverlay {
 
     pub(crate) fn prepare_retained(&self, text: &mut dyn TextEngine, theme: &Theme, surface: &MenuSurface, size: Size) {
         debug_assert!(surface.is_retained());
+
         let (padding_x, padding_y) = theme.menu_padding();
         let bounds = RectF::new(0.0, 0.0, size.width, size.height);
         let key = ProjectionKey {
@@ -161,15 +166,23 @@ impl MenuSurfaceOverlay {
             padding_y,
             dropdown_root: false,
         };
+
         let mut current = self.projection.borrow_mut();
+
+        // Exact preparation keys keep repeated layout quiescent.
         if current.as_ref().is_some_and(|p| p.key == key) {
             return;
         }
+
+        // Only geometry changes retire the pending press here.
         if current.as_ref().is_none_or(|p| !p.key.same_geometry(key)) {
             self.reset_press();
         }
+
         let (_, _, icons, marks) = Self::measure_items(text, theme, surface.items(), 0.0, |id| surface.action_mark(id));
         let rows = Self::row_rects(surface.items(), bounds, key.row_height, key.padding_y);
+
+        // Publish the prepared rows and shared content gutters together.
         *current = Some(MenuProjection {
             key,
             levels: vec![LevelProjection {
@@ -189,10 +202,14 @@ impl MenuSurfaceOverlay {
         if rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
+
         let projection = self.projection.borrow();
+
+        // Layout's projection must still describe the current menu offer.
         let Some(p) = projection.as_ref().filter(|p| p.key.revision == surface.projection_revision()) else {
             return;
         };
+
         cx.scene.begin_clip(rect, None);
         if let Some(level) = p.levels.first() {
             self.paint_level(cx, surface, &p.key, 0, level, (rect.x, rect.y));
