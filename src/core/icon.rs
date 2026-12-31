@@ -103,6 +103,18 @@ impl IconId {
 
     /// Ring silhouette for an explicit advisory priority badge.
     pub const PRIORITY_ADVISORY: IconId = IconId(29);
+
+    /// Returning arrow for refreshing content.
+    pub const REFRESH: IconId = IconId(30);
+
+    /// Funnel for filtering content.
+    pub const FILTER: IconId = IconId(31);
+
+    /// Paired solid pause bars.
+    pub const PAUSE: IconId = IconId(32);
+
+    /// Overlapping document outlines.
+    pub const DUPLICATE: IconId = IconId(33);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.

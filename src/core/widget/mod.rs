@@ -1857,13 +1857,7 @@ impl<'a> PaintContext<'a> {
         };
         let color = self.theme.colors.borders.focus;
 
-        if geom.radius > 0.0 {
-            let corners = crate::core::paint::RoundedCorners::uniform(geom.radius);
-            self.scene
-                .push_border_rounded_rect(geom.rect, color, width, corners, crate::core::paint::LAYER_FOCUS, None);
-        } else {
-            self.scene.push_border_rect(geom.rect, color, width, crate::core::paint::LAYER_FOCUS, None);
-        }
+        crate::core::appearance::paint_focus_geometry(self.scene, geom.rect, geom.radius, width, color);
     }
 
     /// Returns `1.0 / scale_factor` using the stored factor unchanged.

@@ -7,7 +7,6 @@ mod commands;
 mod data;
 mod fold;
 mod heading;
-mod icons;
 mod inspector;
 mod layout;
 mod master;
@@ -24,6 +23,14 @@ mod ui;
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use sheets::assert_sheet03_numeric_rows;
+
+#[cfg(all(test, feature = "test-harness"))]
+#[allow(unused_imports)]
+pub(crate) use tests::assert_square_command_symbol;
+
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use specimens::tests::assert_preview_consumer_inputs;
 
 use commands::{Actions, Command};
 use halcyon::{

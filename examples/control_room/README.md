@@ -27,6 +27,18 @@ Forms share measured caption columns with a 10px gap. Additional window width
 belongs to their editor regions; choices, numeric units and joined fields keep
 the same outer edges. Inspector columns remain stable while filtering or folding.
 
+The state matrix and inactive density comparisons use public, read-only
+`ControlPreview` declarations. Their measurement, faces, text, symbols and cues
+come from the same component owners as the adjacent live controls. Repeated
+icons and binary controls are ordinary composition, and current model values
+project into the retained illustrations. Previews own no input, editing, popup
+or animation session. A `RetainedSlot` excludes the inactive density's Patient,
+Profile and numeric value fields from focus and hits while preserving their
+values. All three density Volume sliders remain ordinary interactive controls,
+sharing the same value in every preset. Command icons use named ordinary
+`Button` instances and the stock symbol registry. Text illustrations preserve
+the live field's document verbatim, including admitted tabs and Unicode.
+
 Joined numeric entries use one ordinary `TextField` with public `TextAffixes`.
 The field measures its passive prefix and unit beside one editable viewport;
 selection, clipboard text, raw drafts, focus and keyboard shortcuts contain only

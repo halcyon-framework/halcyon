@@ -18,6 +18,8 @@
 
 use std::cell::Cell;
 
+pub(super) mod visual;
+
 use crate::{
     core::{
         animation::{Animation, Easing, TransitionHandle},
@@ -34,7 +36,7 @@ use crate::{
         widget_tree::NodeId,
     },
     utils::id::WidgetInternalId,
-    widgets::disclosure_indicator::{paint_disclosure_indicator, paint_disclosure_triangle},
+    widgets::disclosure_indicator::paint_disclosure_indicator,
 };
 
 // Existing logical recipe used by this file's layout and paint paths.
@@ -795,45 +797,22 @@ impl WidgetDowncast for DisclosureSectionHeader {
 
 impl Widget for DisclosureSectionHeader {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        self.typography = SectionSurfaceTypography::for_theme(cx.theme);
-        let run = self.typography.label.shape(cx.text_engine, &label_text(&self.label));
-        self.control_width = if self.inline { cx.theme.geometry.icon.size_small } else { DISCLOSURE_CONTROL_WIDTH };
-        let natural_width = H_PADDING * 2.0 + self.control_width + DISCLOSURE_CONTROL_GAP + run.width;
+        let geometry = visual::measure(cx.theme, cx.text_engine, constraints, &self.label, self.inline);
+        self.typography = geometry.typography;
+        self.control_width = geometry.control_width;
+        self.layout_bounds = geometry.size;
 
-        let size = constrained_size(constraints, natural_width, DISCLOSURE_HEIGHT);
-        self.layout_bounds = size;
-
-        LayoutResult::fit(size)
+        LayoutResult::fit(self.layout_bounds)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         self.refresh_animation_cache(cx);
-        let hover_t = self.hover_t.get();
-        let pressed_t = self.pressed_t.get();
-
-        cx.scene.push_rect(rect, cx.theme.colors.list.header_background, LAYER_CONTENT, None);
-        paint_band_overlay(cx, rect, hover_t, pressed_t);
-        paint_hairline(cx, rect);
-        paint_marker(cx, rect, self.marker);
-
-        cx.scene.begin_clip(rect, None);
-        if self.inline {
-            let glyph = RectF::new(rect.x + H_PADDING, rect.y, self.control_width, rect.height);
-            paint_disclosure_triangle(cx, glyph, self.expanded, LAYER_CONTENT + 2);
-        } else {
-            paint_disclosure_control(cx, disclosure_control_slot_rect(rect), self.expanded, hover_t, pressed_t);
+        visual::SectionGeometry {
+            typography:    self.typography,
+            control_width: self.control_width,
+            size:          self.layout_bounds,
         }
-
-        let text_rect = RectF::new(
-            rect.x + H_PADDING + self.control_width + DISCLOSURE_CONTROL_GAP,
-            rect.y,
-            (rect.width - H_PADDING * 2.0 - self.control_width - DISCLOSURE_CONTROL_GAP).max(0.0),
-            rect.height,
-        );
-        cx.scene.begin_clip(text_rect, None);
-        paint_label_at(cx, text_rect, &self.label, self.typography);
-        cx.scene.end_clip();
-        cx.scene.end_clip();
+        .paint(cx, rect, &self.label, self.expanded, self.inline, self.marker, self.hover_t.get(), self.pressed_t.get());
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -981,14 +960,7 @@ impl Widget for DisclosureSectionHeader {
     }
 
     fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
-        if self.inline {
-            FocusIndicatorGeometry { rect: own_rect, radius: 0.0 }
-        } else {
-            FocusIndicatorGeometry {
-                rect:   disclosure_control_button_rect(disclosure_control_slot_rect(own_rect)),
-                radius: DISCLOSURE_CONTROL_RADIUS,
-            }
-        }
+        visual::focus_geometry(own_rect, self.inline)
     }
 
     fn paints_own_focus_indicator(&self) -> bool {

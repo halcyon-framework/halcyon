@@ -5,7 +5,7 @@ use super::{
         commands::{Actions, Command},
         layout::{Fit, GridBuilder, Surface},
         model::{Group, Shared},
-        specimens::{Kind, Specimen},
+        specimens,
         ui::{self, Fields, Ui, rect},
     },
     pane, row_caption,
@@ -13,9 +13,13 @@ use super::{
 use halcyon::{
     core::{
         composition::{group_box, mount as install, widget},
-        theme::{ControlChromeState, DensityMode, Theme},
+        theme::{DensityMode, Theme},
     },
-    widgets::{button::Button, label::Label},
+    widgets::{
+        button::Button,
+        control_preview::{PreviewContent, PreviewState, TextPreview},
+        label::Label,
+    },
 };
 
 pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
@@ -125,7 +129,20 @@ fn grouping(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
             swatch.finish();
         }
 
-        group.add(rect(102.0, 374.0 + index as f32 * 36.0, 210.0, 28.0), Fit::Center, super::super::specimens::RoleCaption::new(caption, surface));
+        let label = ui::muted(&mut group, rect(102.0, 374.0 + index as f32 * 36.0, 210.0, 28.0), caption);
+        let mut previous = None;
+        ui.theme.push(Box::new(move |tree, theme, _| {
+            let color = surface.color(theme);
+            if previous != Some(color) {
+                let encode = |value| (halcyon::core::scene::linear_to_srgb(value) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let text = color.map_or_else(
+                    || format!("{caption}  no fill"),
+                    |color| format!("{caption}  #{:02x}{:02x}{:02x}", encode(color.r), encode(color.g), encode(color.b)),
+                );
+                tree.set_label_text(&label, text).expect("ordinary depth caption");
+                previous = Some(color);
+            }
+        }));
     }
 
     let mut assembly = pane(&mut group, rect(428.0, 375.0, 499.0, 240.0), Surface::Workspace);
@@ -355,40 +372,50 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             ),
         );
         sample.add(rect(24.0, control_y, 118.0, height), Fit::Caption, Label::new("Patient").with_size(text_size - 1.0));
-        let mut patient = Specimen::new(Kind::Text, ControlChromeState::Idle, "ICU-0412 · Bed 7");
-        patient.density = Some(density);
-        sample.add(rect(152.0, control_y, 462.0, height), Fit::Fill, patient);
         let mut fields = Fields {
             shared,
             actions,
             ui,
             group: Group::Density,
         };
+        let patient_pair = specimens::density_pair(&mut sample, rect(152.0, control_y, 462.0, height), density, fields.ui);
+        let mut live_patient = GridBuilder::new(sample.tree, patient_pair[0], 462.0, height, Surface::None);
+        fields.text(&mut live_patient, rect(0.0, 0.0, 462.0, height), "density.patient", "ICU-0412 · Bed 7", true);
+        live_patient.finish();
+        let mut patient = GridBuilder::new(sample.tree, patient_pair[1], 462.0, height, Surface::None);
+        specimens::install(
+            &mut patient,
+            rect(0.0, 0.0, 462.0, height),
+            Fit::Fill,
+            PreviewContent::Text(TextPreview::new("ICU-0412 · Bed 7")),
+            PreviewState::Rest,
+            Some(density),
+            fields.ui,
+            |previous, model| specimens::text_projection(previous, &model.fields[&super::super::model::FieldKey("density.patient")].raw),
+        );
+        patient.finish();
         sample.add(rect(24.0, profile_y, 118.0, height), Fit::Caption, Label::new("Profile").with_size(text_size - 1.0));
         let profile_parts = sample.trailing_editor(rect(152.0, profile_y, 462.0, height), &[None], Label::new("+ 15 min").with_size(text_size - 1.0));
         let mut profile_region = GridBuilder::new(sample.tree, profile_parts[0], 280.0, height, Surface::None);
-        let profile_pair = super::super::specimens::density_pair(&mut profile_region, rect(0.0, 0.0, 280.0, height), density);
+        let profile_pair = specimens::density_pair(&mut profile_region, rect(0.0, 0.0, 280.0, height), density, fields.ui);
         profile_region.finish();
         let mut live_profile = GridBuilder::new(sample.tree, profile_pair[0], 280.0, height, Surface::None);
         live_profile.fill_editor_width();
         fields.choice(&mut live_profile, rect(0.0, 0.0, 280.0, height), "density.profile", &["Post-op", "Observation", "Recovery"], 0);
         live_profile.finish();
-        let mut profile = Specimen::new(Kind::Dropdown, ControlChromeState::Idle, "Post-op");
-        profile.density = Some(density);
         let mut comparison = GridBuilder::new(sample.tree, profile_pair[1], 280.0, height, Surface::None);
         comparison.fill_editor_width();
-        let profile = comparison.add(rect(0.0, 0.0, 280.0, height), Fit::Fill, profile);
+        specimens::install(
+            &mut comparison,
+            rect(0.0, 0.0, 280.0, height),
+            Fit::Fill,
+            PreviewContent::Selector(specimens::selector(&["Post-op", "Observation", "Recovery"], 0)),
+            PreviewState::Rest,
+            Some(density),
+            fields.ui,
+            |previous, model| specimens::selector_projection(previous, model.fields[&super::super::model::FieldKey("density.profile")].value.choice()),
+        );
         comparison.finish();
-        fields.ui.projections.push(Box::new(move |tree, model| {
-            tree.update_widget(&profile, |sample, effects| {
-                let text = ["Post-op", "Observation", "Recovery"][model.fields[&super::super::model::FieldKey("density.profile")].value.choice()];
-                if sample.text != text {
-                    sample.text = text.into();
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("shared comparative profile");
-        }));
         sample.add(rect(24.0, volume_y, 118.0, height), Fit::Caption, Label::new("Volume").with_size(text_size - 1.0));
         let volume_key = super::super::model::FieldKey("density.volume");
         shared.lock().expect("density value").register(
@@ -424,26 +451,25 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             .expect("shared density slider");
         }));
         let mut value_region = GridBuilder::new(sample.tree, volume_parts[1], 80.0, height, Surface::None);
-        let value_pair = super::super::specimens::density_pair(&mut value_region, rect(0.0, 0.0, 80.0, height), density);
+        let value_pair = specimens::density_pair(&mut value_region, rect(0.0, 0.0, 80.0, height), density, fields.ui);
         value_region.finish();
         let mut live_value = GridBuilder::new(sample.tree, value_pair[0], 80.0, height, Surface::None);
         fields.number(&mut live_value, rect(0.0, 0.0, 80.0, height), "density.volume", 6.0, 0.0, 10.0, 0);
         live_value.finish();
-        let mut value = Specimen::new(Kind::Number, ControlChromeState::Idle, "6").with_number_unit("");
-        value.density = Some(density);
+        let mut value = TextPreview::new("6");
+        value.alignment = halcyon::core::paragraph::TextAlign::Right;
         let mut comparison = GridBuilder::new(sample.tree, value_pair[1], 80.0, height, Surface::None);
-        let value = comparison.add(rect(0.0, 0.0, 80.0, height), Fit::Fill, value);
+        specimens::install(
+            &mut comparison,
+            rect(0.0, 0.0, 80.0, height),
+            Fit::Fill,
+            PreviewContent::Text(value),
+            PreviewState::Rest,
+            Some(density),
+            fields.ui,
+            move |previous, model| specimens::text_projection(previous, &model.fields[&volume_key].raw),
+        );
         comparison.finish();
-        fields.ui.projections.push(Box::new(move |tree, model| {
-            tree.update_widget(&value, |sample, effects| {
-                let text = model.fields[&volume_key].raw.clone();
-                if sample.text != text {
-                    sample.text = text;
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("comparative numeric value");
-        }));
         let entries = [
             ("HR", "Heart rate", 72.0, "bpm", 50.0, 100.0),
             ("RR", "Respiratory rate", 22.0, "/min", 8.0, 20.0),

@@ -7,15 +7,15 @@ use super::{
         commands::{Actions, Command, DialogKind, click},
         layout::{Fit, GridBuilder, Surface},
         model::{FieldKey, Group, Shared, Value},
-        specimens::{Kind, Specimen},
+        specimens::Kind,
         ui::{self, Fields, Ui, rect},
     },
     pane,
 };
 use halcyon::{
-    core::{appearance::ButtonTone, theme::ControlChromeState},
+    core::appearance::ButtonTone,
     model::{dropdown_menu::dropdown_menu_handle, menu_item::MenuItem},
-    widgets::{button::Button, dropdown_menu::DropdownMenu, progress_bar::ProgressBar},
+    widgets::{button::Button, control_preview::PreviewState, dropdown_menu::DropdownMenu, progress_bar::ProgressBar},
 };
 
 pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
@@ -86,9 +86,9 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                 Kind::Destructive => ui::tone(&mut pane, bounds, text, ButtonTone::Destructive, actions, Command::Dialog(DialogKind::Trip)),
                 Kind::Icons => {
                     for (index, (icon, caption, command)) in [
-                        (super::super::icons::CommandIcon::Refresh, "Reset sample controls", Command::Revert(Group::Anatomy)),
-                        (super::super::icons::CommandIcon::Filter, "Filter alarm points", Command::PointFilter(super::super::model::Filter::Alarms)),
-                        (super::super::icons::CommandIcon::Pause, "Pause live update", Command::Pause),
+                        (halcyon::core::icon::IconId::REFRESH, "Reset sample controls", Command::Revert(Group::Anatomy)),
+                        (halcyon::core::icon::IconId::FILTER, "Filter alarm points", Command::PointFilter(super::super::model::Filter::Alarms)),
+                        (halcyon::core::icon::IconId::PAUSE, "Pause live update", Command::Pause),
                     ]
                     .into_iter()
                     .enumerate()
@@ -181,7 +181,18 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                     list.set_on_choice(move |_| sender(Command::SelectAsset(1)));
                     let sender = actions.clone();
                     list.set_on_item_activated(move |_| sender(Command::SelectAsset(1)));
-                    pane.add(bounds, Fit::Fill, list);
+                    let handle = pane.add(bounds, Fit::Fill, list);
+                    fields.ui.projections.push(Box::new(move |tree, model| {
+                        tree.update_widget(&handle, |list, effects| {
+                            if list
+                                .set_selected_item((model.selected_asset == 1).then_some(id))
+                                .expect("single authored subject")
+                            {
+                                effects.invalidate_paint();
+                            }
+                        })
+                        .expect("single list subject projection");
+                    }));
                 }
 
                 Kind::Section => {
@@ -192,41 +203,11 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
             pane.finish();
         }
 
-        for (index, state) in [
-            ControlChromeState::Hovered,
-            ControlChromeState::Focused,
-            ControlChromeState::Pressed,
-            ControlChromeState::Disabled,
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, state) in [PreviewState::Hover, PreviewState::Focus, PreviewState::Pressed, PreviewState::Disabled]
+            .into_iter()
+            .enumerate()
         {
-            let handle = pane.add(rect(350.0 + index as f32 * 183.5, y, width, 26.0), Fit::Compact, Specimen::new(kind, state, text));
-            if matches!(kind, Kind::Text | Kind::Number | Kind::Slider | Kind::Dropdown) {
-                let key = FieldKey(match kind {
-                    Kind::Text => "anatomy.tag",
-                    Kind::Number => "anatomy.speed",
-                    Kind::Dropdown => "anatomy.mode",
-                    _ => "anatomy.slider",
-                });
-                fields.ui.projections.push(Box::new(move |tree, model| {
-                    tree.update_widget(&handle, |sample, effects| {
-                        sample.text = if matches!(kind, Kind::Slider) {
-                            format!("{:.0}%", model.fields[&key].value.number())
-                        } else if matches!(kind, Kind::Dropdown) {
-                            ["Manual", "Auto", "Cascade"][model.fields[&key].value.choice()].into()
-                        } else {
-                            model.fields[&key].raw.clone()
-                        };
-                        if let Value::Number(value) = model.fields[&key].value {
-                            sample.value = (value / 100.0) as f32;
-                        }
-
-                        effects.invalidate_paint();
-                    })
-                    .expect("comparative state values");
-                }));
-            }
+            super::super::specimens::state(&mut pane, rect(350.0 + index as f32 * 183.5, bounds.y, width, bounds.height), kind, text, state, fields.ui);
         }
 
         pane.seam(12.0, y + 34.0, 1076.0, 1.0);
@@ -450,7 +431,7 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     }
 
     tooltip.finish();
-    ui::icon_button(&mut pane, rect(503.0, 190.0, 26.0, 26.0), super::super::icons::CommandIcon::Pause, "Pause live update", actions, Command::Pause);
+    ui::icon_button(&mut pane, rect(503.0, 190.0, 26.0, 26.0), halcyon::core::icon::IconId::PAUSE, "Pause live update", actions, Command::Pause);
     let mut tooltip = pane.rigid(rect(503.0, 220.0, 190.0, 27.0), Surface::Well);
     tooltip.frame();
     ui::muted(&mut tooltip, rect(8.0, 0.0, 174.0, 27.0), "Pause live update");

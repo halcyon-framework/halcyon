@@ -12,6 +12,15 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.317.0-beta] - 2026-12-31
+
+- Add inert retained ControlPreview declarations sharing stock measurement, materials, content and decoration with their live control owners, including local density.
+- Add registered authored icons to ordinary callback Buttons with complete action-projection precedence and shared icon extents.
+- Add built-in Refresh, Filter, Pause and Duplicate command symbols and expose the ordinary idle TextField base color.
+- Correct half-open TextField selection edges through the shared live and preview geometry, including partial shaped clusters.
+- Preserve every admitted TextField document in illustrations and keep all three density comparison sliders interactive with shared values.
+- Compose Control Room's state matrix and density comparisons from stock previews, retain actual input only in active branches, and replace private command-symbol painters with ordinary Buttons.
+
 ## [0.316.0-beta] - 2026-12-30
 
 - Add an independent application subject cue to ListView without changing selection, focus, editing or reveal.

@@ -8,6 +8,8 @@
 //! standalone strips retain their local overflow path. Framework routing and
 //! the existing Timeline own input qualification and presentation motion.
 
+pub(super) mod visual;
+
 use crate::{
     core::{
         animation::{Animation, Easing, TransitionHandle},
@@ -937,232 +939,34 @@ impl TabBar {
     }
 
     /// Derives the existing snapped face from canonical geometry and local offsets.
-    fn mechanical_face(&self, index: usize, rect: RectF, scale: f32) -> RectF {
-        let tab = self.tab_rects[index];
-        let abs = RectF::new(rect.x + tab.x - self.scroll_x, rect.y + tab.y - self.scroll_y, tab.width, tab.height);
-        if self.axis == Axis::Vertical {
-            let left = snap_to_physical(abs.x, scale);
-            let right = snap_to_physical(abs.right(), scale) - 1.0 / scale;
-            let top = snap_to_physical(abs.y, scale);
-            let bottom = snap_to_physical(abs.bottom(), scale);
-            return RectF::new(left, top, (right - left).max(0.0), bottom - top);
+    fn visual(&self, focus_cue: bool, captured: bool) -> visual::TabsVisual<'_> {
+        visual::TabsVisual {
+            tabs: &self.tabs,
+            tab_rects: &self.tab_rects,
+            primary_rects: &self.primary_rects,
+            axis: self.axis,
+            scroll_x: self.scroll_x,
+            scroll_y: self.scroll_y,
+            active_tab: self.active_tab,
+            disabled: self.disabled,
+            focus_index: self.focus_index,
+            hovered_index: self.hovered_index,
+            composed: self.composed,
+            reordering: self.reorder_preview_active(),
+            focus_cue,
+            captured,
         }
-
-        let inset = if abs.width.min(abs.height) > 2.0 { 1.0 } else { 0.0 };
-        let left = snap_to_physical(abs.x, scale);
-        let boundary = self.tab_rects.get(index + 1).map_or(abs.right(), |next| rect.x + next.x - self.scroll_x);
-        let right = snap_to_physical(boundary, scale);
-        let top = snap_to_physical(abs.y + inset, scale);
-
-        RectF::new(left, top, right - left, snap_to_physical(rect.bottom(), scale) - 1.0 / scale - top)
     }
 
     /// Selects ordinary or mechanical face geometry without mutating layout or applying ancestor scroll twice.
     fn displayed_face(&self, index: usize, rect: RectF, scale: f32, mechanical: bool) -> RectF {
-        if mechanical {
-            self.mechanical_face(index, rect, scale)
-        } else {
-            let tab = self.tab_rects[index];
-            RectF::new(rect.x + tab.x - self.scroll_x, rect.y + tab.y - self.scroll_y, tab.width, tab.height)
-        }
+        self.visual(false, false).displayed_face(index, rect, scale, mechanical)
     }
 
     /// Paints one current entry's face, caption/icon, passive dirty mark and independent focus cue.
     fn paint_entry(&self, cx: &mut PaintContext, rect: RectF, i: usize, layer: u32, recipe: Option<&TabBarRecipe>, contact: Option<&TabsContact>) {
-        let font_size = cx.theme.typography.font_size;
-        let controls = &cx.theme.colors.controls;
-        let mechanical = recipe.is_some();
-        let stroke = cx.theme.focus_ring.focused_width;
-        let scroll = contact.map_or((0.0, 0.0), |contact| contact.scroll);
-        let entry = &self.tabs[i];
-        let TabEntry { id, label, enabled, .. } = entry;
-        let abs_rect = self.displayed_face(i, rect, cx.scale_factor, false);
-        let primary = self.primary_rects[i].translate(rect.x - self.scroll_x, rect.y - self.scroll_y);
-
-        // Current keyboard ownership is distinct from selected content.
-        let focused = !self.disabled
-            && *enabled
-            && i == self.focus_index
-            && cx.has_focus_cue()
-            && stroke > 0.0
-            && stroke.is_finite()
-            && abs_rect.x.is_finite()
-            && abs_rect.y.is_finite()
-            && abs_rect.width > 0.0
-            && abs_rect.width.is_finite()
-            && abs_rect.height > 0.0
-            && abs_rect.height.is_finite();
-
-        // Background
-        let is_active = self.active_tab == Some(*id);
-        let is_hovered = self.hovered_index == Some(i) && *enabled && ((!mechanical && self.axis == Axis::Horizontal) || !self.disabled);
-        let surface = recipe.map(|recipe| {
-            let ordinary = if is_active {
-                &recipe.selected
-            } else if is_hovered {
-                &recipe.hovered
-            } else {
-                &recipe.inactive
-            };
-            if self.disabled || !*enabled { recipe.disabled.as_ref().unwrap_or(ordinary) } else { ordinary }
-        });
-        let face = if self.axis == Axis::Vertical {
-            let face = self.displayed_face(i, rect, cx.scale_factor, true);
-            if let Some((recipe, surface)) = recipe.zip(surface) {
-                paint_vertical_tab_face(cx, face, recipe, is_active, surface, i == 0, i + 1 == self.tabs.len());
-            } else {
-                let bg = if is_active {
-                    controls.background_pressed
-                } else if is_hovered {
-                    controls.background_hover
-                } else {
-                    controls.background
-                };
-                let edge = snap_to_physical(cx.theme.borders.b1.max(0.0), cx.scale_factor)
-                    .min(face.width * 0.5)
-                    .min(face.height * 0.5);
-                cx.scene.push_rect(face, cx.theme.colors.borders.default, layer, None);
-                let inner = RectF::new(face.x + edge, face.y + edge, face.width - edge, face.height - edge - if i + 1 == self.tabs.len() { edge } else { 0.0 });
-                cx.scene.push_rect(inner, bg, layer + 1, None);
-                cx.scene
-                    .push_rect(RectF::new(face.right(), face.y, cx.one_px(), face.height), cx.theme.colors.borders.default, layer, None);
-            }
-            Some(face)
-        } else if let Some((recipe, surface)) = recipe.zip(surface) {
-            let face = self
-                .displayed_face(i, rect.translate(-scroll.0, -scroll.1), cx.scale_factor, true)
-                .translate(scroll.0, scroll.1);
-            let active_neighbor_on_right = self.active_tab.filter(|_| !is_active && !self.reorder_preview_active()).and_then(|active| {
-                if self.tabs.get(i + 1).is_some_and(|tab| tab.id == active) {
-                    Some(true)
-                } else if i > 0 && self.tabs[i - 1].id == active {
-                    Some(false)
-                } else {
-                    None
-                }
-            });
-            paint_tab_face(cx, face, recipe, is_active, surface, active_neighbor_on_right, contact, layer);
-            Some(face)
-        } else {
-            let attached = contact.filter(|c| is_active && c.joined.iter().next().is_some());
-            let bg = if let Some(attached) = attached {
-                attached.fill
-            } else if is_active {
-                controls.background_pressed
-            } else if is_hovered {
-                controls.background_hover
-            } else {
-                controls.background
-            };
-            cx.scene.push_rect(abs_rect, bg, layer, None);
-            if is_active {
-                let indicator_height = 2.0;
-                let indicator_rect = RectF::new(abs_rect.x, abs_rect.bottom() - indicator_height, abs_rect.width, indicator_height);
-                let mut indicator = Rects::default();
-                indicator.add(indicator_rect);
-                if let Some(attached) = attached {
-                    for run in attached.joined.iter() {
-                        indicator.subtract(RectF::new(run.x, indicator_rect.y, run.width, indicator_rect.height));
-                    }
-                }
-                for run in indicator.iter() {
-                    cx.scene.push_rect(run, cx.theme.colors.borders.focus, layer + 1, None);
-                }
-            }
-            None
-        };
-
-        // Text label
-        let text_color = if !*enabled || ((mechanical || self.axis == Axis::Vertical) && self.disabled) {
-            cx.theme.colors.typography.muted
-        } else if mechanical {
-            cx.theme.colors.typography.primary
-        } else {
-            controls.text
-        };
-        let font = if is_active && *enabled {
-            cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold)
-        } else {
-            cx.theme.ui_body(font_size)
-        };
-        let run = font.shape(cx.text_engine, label);
-        let gap = cx.theme.tab_padding_x() * 0.5;
-        let text_width = if entry.display == TabDisplay::Icon { 0.0 } else { run.width };
-        let icon_width = if entry.display == TabDisplay::Text {
-            0.0
-        } else {
-            font_size + if text_width > 0.0 { gap } else { 0.0 }
-        };
-        let dirty_width = if entry.dirty { font_size * 0.5 + gap } else { 0.0 };
-        let content_width = text_width + icon_width + dirty_width;
-        let start = if self.axis == Axis::Vertical && entry.display != TabDisplay::Icon {
-            primary.x + cx.theme.tab_padding_x()
-        } else {
-            primary.x + (primary.width - content_width) * 0.5
-        };
-        let text_y = primary.y + (primary.height - run.height) * 0.5;
-        let text_x = start + icon_width;
-        let content_layer = layer + if mechanical { 6 } else { 1 };
-
-        // Display controls icon/text emission; dirty is a separate passive mark.
-        if entry.display != TabDisplay::Text {
-            if let Some(glyph) = entry.icon.and_then(|icon| cx.icon_registry.get_for_size(icon, font_size)) {
-                cx.scene
-                    .push_icon(glyph, start, primary.center().y - font_size * 0.5, font_size, text_color, content_layer);
-            }
-        }
-
-        if entry.display != TabDisplay::Icon {
-            cx.scene
-                .push_text_with_backgrounds(&run, text_x, text_y, text_color, vec![], content_layer, None);
-        }
-
-        if entry.dirty {
-            let diameter = (font_size * 0.3).max(cx.one_px());
-            cx.scene.push_rounded_rect(
-                RectF::new(start + content_width - font_size * 0.5, primary.center().y - diameter * 0.5, diameter, diameter),
-                text_color,
-                RoundedCorners::uniform(diameter * 0.5),
-                content_layer,
-                None,
-            );
-        }
-
-        if focused {
-            if let Some(face) = face {
-                let caption = RectF::new(start, text_y, content_width, run.height);
-                let mut focus_face = if self.composed { face.intersection(&primary).unwrap_or_default() } else { face };
-                let pixel = cx.one_px();
-                let selected_rule = snap_to_physical(2.0, cx.scale_factor).max(pixel);
-                if mechanical && is_active && self.axis == Axis::Vertical {
-                    // Keep the focus perimeter and its fallback mark off the leading rule.
-                    let inset = selected_rule.min(focus_face.width);
-                    focus_face.x += inset;
-                    focus_face.width -= inset;
-                }
-                let desktop_cue = (mechanical && cx.theme.ordinary_control_focus()).then(|| {
-                    // SPEC-HAL-012 INV-012-DESKTOP-STATE. Reserve the shared
-                    // rail, selection stripe and actual shaped caption.
-                    let top = if is_active && self.axis == Axis::Horizontal { selected_rule } else { pixel };
-                    let cue = RectF::new(focus_face.x + pixel, focus_face.y + top, focus_face.width - 2.0 * pixel, focus_face.height - top - pixel);
-                    let clearance = (caption.x - cue.x)
-                        .min(cue.right() - caption.right())
-                        .min(caption.y - cue.y)
-                        .min(cue.bottom() - caption.bottom());
-                    (cue, clearance)
-                });
-                if let Some((cue, clearance)) = desktop_cue.filter(|(_, clearance)| *clearance >= cx.one_px()) {
-                    cx.paint_control_focus(cue, 1.0, clearance, cx.has_capture(), layer + 7);
-                } else if let Some((mark, corners)) = tab_focus_mark(focus_face, rect, caption, abs_rect.center().y, stroke, cx.scale_factor) {
-                    // The small mark keeps the original active perimeter distinct.
-                    let ink = if mechanical { cx.theme.tab_focus_color() } else { cx.theme.colors.borders.focus };
-                    cx.scene.push_rounded_rect(mark, ink, corners, layer + 7, None);
-                }
-            } else {
-                cx.scene
-                    .push_border_rect(abs_rect, cx.theme.colors.borders.focus, stroke, if layer == LAYER_CONTENT { LAYER_FOCUS } else { layer + 7 }, None);
-            }
-        }
+        self.visual(cx.has_focus_cue(), cx.has_capture())
+            .paint_entry(cx.theme, cx, rect, i, layer, recipe, contact);
     }
 
     /// Offers the current horizontal active face's contact span when no reorder preview is active.
@@ -1262,101 +1066,50 @@ impl Widget for TabBar {
     /// Publishes canonical geometry and axis-sensitive extent; composed strips clear local
     /// offsets so the ancestor viewport remains the scroll/clip/reveal owner.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        let font_size = cx.theme.typography.font_size;
-        let padding_x = cx.theme.tab_padding_x();
-        let mut height = cx.theme.tab_height();
-        let body = cx.theme.ui_body(font_size);
-        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
-
-        self.tab_rects.clear();
-        self.primary_rects.clear();
-        let mut cursor = 0.0f32;
-        let mut cross_width = 0.0f32;
-
-        for entry in &self.tabs {
-            let run = body.shape(cx.text_engine, &entry.label);
-            // Reserve both genuine weights before selection changes.
-            let (width, text_height) = if active.font.is_some() {
-                active
-                    .shape_styled(cx.text_engine, &entry.label, None)
-                    .map_or((run.width, run.height), |selected| (run.width.max(selected.width), run.height.max(selected.height)))
-            } else {
-                (run.width, run.height)
-            };
-            let text_width = if entry.display == TabDisplay::Icon { 0.0 } else { width };
-            let icon_width = if entry.display == TabDisplay::Text {
-                0.0
-            } else {
-                font_size + if text_width > 0.0 { padding_x * 0.5 } else { 0.0 }
-            };
-            let dirty_width = if entry.dirty { font_size * 0.5 + padding_x * 0.5 } else { 0.0 };
-            let primary_width = text_width + icon_width + dirty_width + padding_x * 2.0;
-            let close = self.close_roles.iter().find(|(id, _)| *id == entry.id).map(|(_, node)| *node);
-            let close_size = close.map_or(Size::zero(), |node| {
-                assert!(children.contains(&node), "HAL420: composed Close is a direct child");
-                cx.layout_child(node, Constraints::unbounded())
-            });
-            let caption_height = match entry.display {
-                TabDisplay::Text => text_height,
-                TabDisplay::Icon => font_size,
-                TabDisplay::TextAndIcon => text_height.max(font_size),
-            };
-            let minimum = if cx.theme.measured_desktop() { height.max(caption_height + 2.0) } else { height };
-            let cell_height = minimum.max(close_size.height);
-            height = height.max(cell_height);
-            let gutter = if close.is_some() { cx.theme.spacing.xxs } else { 0.0 };
-            let width = primary_width + close_size.width + gutter;
-            let (x, y) = if self.axis == Axis::Horizontal { (cursor, 0.0) } else { (0.0, cursor) };
-            self.tab_rects.push(RectF::new(x, y, width, cell_height));
-            self.primary_rects.push(RectF::new(x, y, primary_width, cell_height));
-            cross_width = cross_width.max(width);
-            cursor += if self.axis == Axis::Horizontal { width } else { cell_height };
-        }
-
-        let natural = if self.axis == Axis::Horizontal {
-            Size::new(cursor, height)
-        } else {
-            Size::new(cross_width, cursor)
-        };
-        let size = if self.composed || self.axis == Axis::Vertical {
-            constraints.constrain(natural)
-        } else {
-            Size::new(natural.width.min(constraints.max_width), natural.height.min(constraints.max_height))
-        };
-        let allocated_cross = cross_width.max(size.width);
-        for (index, entry) in self.tabs.iter().enumerate() {
-            let cell = &mut self.tab_rects[index];
-            let primary = &mut self.primary_rects[index];
-            // Canonical row/column geometry precedes placement of the real Close control.
-            if self.axis == Axis::Horizontal {
-                cell.height = height;
-                primary.height = height;
-            } else {
-                primary.width += allocated_cross - cell.width;
-                cell.width = allocated_cross;
-            }
-
-            if let Some((_, child)) = self.close_roles.iter().find(|(id, _)| *id == entry.id) {
-                let size = cx.layout_child(*child, Constraints::unbounded());
+        let closes: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|entry| {
+                self.close_roles.iter().find(|(id, _)| *id == entry.id).map(|(_, node)| {
+                    assert!(children.contains(node), "HAL420: composed Close is a direct child");
+                    (*node, cx.layout_child(*node, Constraints::unbounded()))
+                })
+            })
+            .collect();
+        let geometry = visual::measure(
+            cx.theme,
+            cx.text_engine,
+            &self.tabs,
+            self.axis,
+            self.composed,
+            closes.iter().map(|close| close.as_ref().map(|(_, size)| *size)),
+            constraints,
+        );
+        self.tab_rects = geometry.tabs;
+        self.primary_rects = geometry.primary;
+        for (index, close) in closes.iter().enumerate() {
+            if let Some((child, size)) = close {
+                let primary = self.primary_rects[index];
+                let cell = self.tab_rects[index];
                 cx.set_child_rect(*child, RectF::new(primary.right(), cell.y + (cell.height - size.height) * 0.5, size.width, size.height));
             }
         }
 
-        self.content_width = cursor;
+        self.content_width = geometry.cursor;
         self.update_reorder_targets();
-        self.viewport_width = if self.axis == Axis::Horizontal { size.width } else { size.height };
+        self.viewport_width = geometry.viewport;
         if self.composed {
             self.scroll_x = 0.0;
             self.scroll_y = 0.0;
         } else {
             let offset = if self.axis == Axis::Horizontal { &mut self.scroll_x } else { &mut self.scroll_y };
-            *offset = offset.clamp(0.0, (cursor - self.viewport_width).max(0.0));
+            *offset = visual::clamp_scroll(*offset, geometry.cursor, self.viewport_width);
         }
 
         if self.composed || self.axis == Axis::Vertical {
-            LayoutResult::new(size, natural)
+            LayoutResult::new(geometry.size, geometry.natural)
         } else {
-            LayoutResult::fit(size)
+            LayoutResult::fit(geometry.size)
         }
     }
 
@@ -1367,44 +1120,10 @@ impl Widget for TabBar {
             return;
         }
 
-        let mut recipe = cx.theme.tab_bar_recipe();
         let contact = if self.axis == Axis::Horizontal { *self.surface_contact.borrow() } else { None };
-        if let (Some(recipe), Some(contact)) = (&mut recipe, contact) {
-            if contact.joined.iter().next().is_some() {
-                // A joined stock face uses the contact fill at every stop.
-                for stop in &mut recipe.selected.face.stops {
-                    stop.color = contact.fill;
-                }
-            }
-        }
-
-        let mechanical = recipe.is_some();
-
-        // Bound this strip's paint while applying its axis-local offsets.
-        // The composed ancestor retains its own viewport clip and transform.
         cx.scene.begin_clip(rect, None);
-
-        let scroll = contact.map_or((0.0, 0.0), |c| c.scroll);
-        let rail_y = snap_to_physical(rect.bottom() - scroll.1, cx.scale_factor) + scroll.1 - cx.one_px();
-        if let Some(recipe) = &recipe {
-            cx.scene.push_gradient_rect(rect, 0.0, &recipe.rail, LAYER_CONTENT, None);
-            if self.axis == Axis::Horizontal {
-                let mut rail = Rects::default();
-                rail.add(RectF::new(rect.x, rail_y, rect.width, cx.one_px()));
-                if let Some(contact) = contact {
-                    for cut in contact.rail_cuts.iter() {
-                        rail.subtract(cut)
-                    }
-                }
-                for run in rail.iter() {
-                    cx.scene.push_rect(run, recipe.boundary, LAYER_CONTENT + 1, None);
-                }
-            } else {
-                let x = snap_to_physical(rect.right(), cx.scale_factor) - cx.one_px();
-                cx.scene
-                    .push_rect(RectF::new(x, rect.y, cx.one_px(), rect.height), recipe.boundary, LAYER_CONTENT + 1, None);
-            }
-        }
+        let recipe = visual::paint_base(cx.theme, cx, rect, self.axis, contact.as_ref());
+        let mechanical = recipe.is_some();
 
         let source = self
             .reorder

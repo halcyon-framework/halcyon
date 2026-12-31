@@ -276,29 +276,29 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             .collect(),
     );
     ui.menus.push((sink, ui.columns.iter().map(|(id, _)| Command::ToggleColumn(*id)).collect()));
-    let (columns, selectors, captions) = ui::toolbar(
+    let (columns, selectors) = ui::toolbar(
         &mut table,
         rect(0.0, 30.0, 1540.0, 36.0),
         build(|scope| {
-            let captions = scope.mount(toolbar_group(
+            scope.mount(toolbar_group(
                 ToolbarGroup::new(),
                 build(|group| {
-                    let mut captions = Vec::new();
                     for (text, icon, command, width) in [
-                        ("Add point", super::super::icons::CommandIcon::Add, Command::AddPoint(false), 114.0),
-                        ("Duplicate", super::super::icons::CommandIcon::Duplicate, Command::AddPoint(true), 114.0),
-                        ("Remove", super::super::icons::CommandIcon::Delete, Command::RemovePoint, 102.0),
+                        ("Add point", halcyon::core::icon::IconId::PLUS, Command::AddPoint(false), 114.0),
+                        ("Duplicate", halcyon::core::icon::IconId::DUPLICATE, Command::AddPoint(true), 114.0),
+                        ("Remove", halcyon::core::icon::IconId::TRASH, Command::RemovePoint, 102.0),
                     ] {
-                        captions.push(
-                            group.mount(
-                                halcyon::core::composition::button(widget(super::super::icons::Caption::with_text(icon, text)).capture())
-                                    .on_click(click(actions, command))
-                                    .with_flex(FlexParams::fixed(width)),
-                            )?,
-                        );
+                        let button = Button::with_text(text)
+                            .try_with_icon(icon, halcyon::core::icon::IconSize::L)
+                            .expect("registered toolbar symbol")
+                            .try_with_presentation(halcyon::widgets::button::ButtonPresentation::TextAndIcon)
+                            .expect("named toolbar content")
+                            .with_toolbar_chrome(ToolbarButtonTone::Neutral)
+                            .on_click(click(actions, command));
+                        group.mount(widget(button).with_flex(FlexParams::fixed(width)))?;
                     }
 
-                    Ok(captions)
+                    Ok(())
                 }),
             ))?;
             let selectors = scope.mount(toolbar_group(
@@ -324,23 +324,9 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             scope.mount(widget(halcyon::widgets::flex_spacer::FlexSpacer::new()).with_flex(FlexParams::flexible(1.0)))?;
             scope.mount(widget(filter).with_flex(FlexParams::fixed(220.0)))?;
             let columns = scope.mount(widget(column_menu).capture().with_flex(FlexParams::fixed(127.0)))?;
-            Ok((columns, selectors, captions))
+            Ok((columns, selectors))
         }),
     );
-    for caption in captions {
-        let node = table.tree.resolve_widget(&caption).expect("command caption");
-        let button = table
-            .tree
-            .widget_handle::<Button>(table.tree.parent(node).expect("ordinary toolbar command"))
-            .expect("command Button");
-        table
-            .tree
-            .update_widget(&button, |button, effects| {
-                button.set_toolbar_chrome(ToolbarButtonTone::Neutral, None);
-                effects.invalidate_layout();
-            })
-            .expect("quiet icon command");
-    }
 
     ui.column_menu = Some(columns);
     ui.projections.push(Box::new(move |tree, model| {

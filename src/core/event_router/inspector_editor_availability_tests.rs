@@ -178,7 +178,8 @@ fn inspector_spin_box_availability_retires_delegation_and_touch() {
         let owner = f.owner(node);
         let rect = f.tree.get_absolute_paint_rect(node).unwrap();
         let center = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
-        let increment = Point::new(rect.right() - 4.0, center.y);
+        // The shared midpoint belongs to the lower stock compartment.
+        let increment = Point::new(rect.right() - 4.0, rect.y + rect.height * 0.25);
         f.route(FusedInputEvent::PointerDown {
             window_id:   WindowId::PRIMARY,
             time:        Instant::now(),

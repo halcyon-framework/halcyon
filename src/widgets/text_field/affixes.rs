@@ -156,20 +156,6 @@ impl TextField {
     }
 
     pub(super) fn paint_affixes(&self, cx: &mut PaintContext, rect: RectF, baseline: f32, layer: u32, disabled_ink: Color) {
-        let ink = if self.config.is_enabled { cx.theme.colors.typography.secondary } else { disabled_ink };
-        let suffix = self.affix_geometry.suffix();
-        for (run, x) in [
-            (self.affix_geometry.prefix(), rect.x + self.affix_geometry.inset + self.leading_width),
-            (suffix, rect.x + rect.width - self.affix_geometry.inset - suffix.map_or(0.0, |run| run.width)),
-        ] {
-            if let Some(run) = run {
-                let clip = RectF::new(x, rect.y, run.width, rect.height);
-                if let Some(clip) = clip.intersection(&rect) {
-                    cx.scene.begin_clip(clip, None);
-                    cx.text_engine.draw(run, x, baseline - run.ascent, ink, layer, cx.scene);
-                    cx.scene.end_clip();
-                }
-            }
-        }
+        visual::paint_affixes(cx.theme, cx, rect, baseline, layer, self.config.is_enabled, disabled_ink, self.leading_width, &self.affix_geometry);
     }
 }

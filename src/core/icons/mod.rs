@@ -333,7 +333,7 @@ fn def_trash(width: Option<f32>) -> IconDefinition {
 /// Construct the registry of built-in icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
-    let factories: [fn(Option<f32>) -> IconDefinition; 29] = [
+    let factories: [fn(Option<f32>) -> IconDefinition; 33] = [
         def_close,
         def_chevron_right,
         def_chevron_down,
@@ -363,6 +363,10 @@ pub fn builtin_registry() -> IconRegistry {
         def_priority_critical,
         def_priority_warning,
         def_priority_advisory,
+        def_refresh,
+        def_filter,
+        def_pause,
+        def_duplicate,
     ];
     let definitions: &'static [IconDefinition] = Box::leak(factories.iter().map(|make| make(None)).collect::<Vec<_>>().into_boxed_slice());
     // HAL-265: prepare the 1.8 logical-pixel outlines once, alongside the exact
@@ -389,6 +393,34 @@ fn def_disclosure_collapsed(width: Option<f32>) -> IconDefinition {
         IconRole::Structural,
         IconRenderMode::Fill,
     )
+}
+
+fn def_refresh(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
+        .arc_stroke(12.0, 12.0, 7.0, 45.0, 320.0, 2.2)
+        .polygon(&[(20.5, 5.0), (20.5, 12.0), (13.5, 5.0)])
+        .build(IconId::REFRESH, "refresh", IconRole::Action, IconRenderMode::Stroke)
+}
+
+fn def_filter(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
+        .polyline(&[(4.0, 5.0), (20.0, 5.0), (14.0, 12.0), (14.0, 19.0), (10.0, 17.0), (10.0, 12.0), (4.0, 5.0)], 2.2)
+        .build(IconId::FILTER, "filter", IconRole::Action, IconRenderMode::Stroke)
+}
+
+fn def_pause(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
+        .rect(5.5, 4.0, 4.0, 16.0)
+        .rect(14.5, 4.0, 4.0, 16.0)
+        .build(IconId::PAUSE, "pause", IconRole::Action, IconRenderMode::Fill)
+}
+
+fn def_duplicate(width: Option<f32>) -> IconDefinition {
+    BuiltinBuilder::new(24.0, width)
+        .polyline(&[(7.0, 7.0), (17.0, 7.0), (17.0, 21.0), (3.0, 21.0), (3.0, 7.0), (7.0, 7.0)], 2.2)
+        .layer(LayerRole::Base)
+        .polyline(&[(8.0, 3.0), (21.0, 3.0), (21.0, 16.0)], 2.2)
+        .build(IconId::DUPLICATE, "duplicate", IconRole::Action, IconRenderMode::Stroke)
 }
 
 fn def_priority_critical(width: Option<f32>) -> IconDefinition {
@@ -435,8 +467,7 @@ mod tests {
     #[test]
     fn records_visual_builtin_identity_geometry_and_control_ink() {
         let registry = builtin_registry();
-        for raw in 1..=24 {
-            let icon = registry.get(IconId(raw)).unwrap();
+        for icon in registry.iter() {
             validate_icon(icon).unwrap_or_else(|error| panic!("{}: {error:?}", icon.name));
         }
         for (id, name) in [
@@ -455,6 +486,27 @@ mod tests {
         assert!(check.width * 12.0 / 24.0 > 8.0 && check.height * 12.0 / 24.0 > 6.0);
         let chevron = registry.get(IconId::CHEVRON_DOWN).unwrap().layers[0].path.bounds();
         assert!(chevron.width * 12.0 / 24.0 > 8.0 && chevron.height * 12.0 / 24.0 > 4.0);
+    }
+
+    #[test]
+    fn authored_button_icon_commands_extend_the_registry_in_declaration_order() {
+        let registry = builtin_registry();
+        assert_eq!(registry.len(), 33);
+        for (icon, (id, name)) in registry.iter().skip(29).zip([
+            (IconId::REFRESH, "refresh"),
+            (IconId::FILTER, "filter"),
+            (IconId::PAUSE, "pause"),
+            (IconId::DUPLICATE, "duplicate"),
+        ]) {
+            assert_eq!((icon.id, icon.name, icon.role), (id, name, IconRole::Action));
+            validate_icon(icon).unwrap();
+            for size in [12.0, 14.0, 16.0] {
+                let presentation = registry.get_for_size(id, size).unwrap();
+                validate_icon(presentation).unwrap();
+                assert_eq!((presentation.id, presentation.name), (id, name));
+                assert!(presentation.layers.iter().all(|layer| !layer.path.commands.is_empty()));
+            }
+        }
     }
 
     #[test]

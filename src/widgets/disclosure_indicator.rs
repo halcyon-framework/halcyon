@@ -81,9 +81,13 @@ pub fn paint_disclosure_indicator(cx: &mut PaintContext, rect: RectF, expanded: 
 /// The caller supplies the complete allocation and expansion projection; this
 /// primitive adds no input, focus or expansion owner.
 pub fn paint_disclosure_triangle(cx: &mut PaintContext, rect: RectF, expanded: bool, layer: u32) {
+    paint_disclosure_triangle_with_size(cx, rect, expanded, cx.theme.geometry.icon.size_small, layer);
+}
+
+pub(crate) fn paint_disclosure_triangle_with_size(cx: &mut PaintContext, rect: RectF, expanded: bool, extent: f32, layer: u32) {
     use crate::core::icon::IconId;
 
-    let size = cx.theme.geometry.icon.size_small.min(rect.width).min(rect.height).max(0.0);
+    let size = extent.min(rect.width).min(rect.height).max(0.0);
     if size <= 0.0 {
         return;
     }

@@ -14,7 +14,7 @@ use crate::{
     model::form_binder::{BindingKey, ChangeWriter},
     utils::id::WidgetInternalId,
     widgets::{
-        radio_button::{paint_radio_button, project_radio_button},
+        radio_button::project_radio_button,
         radio_group::{RadioGroupEvent, RadioGroupState, RadioId, reduce_radio_group},
     },
 };
@@ -506,11 +506,6 @@ impl WidgetDowncast for RadioGroup {
 
 impl Widget for RadioGroup {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        let indicator_size = cx.theme.geometry.checkbox.size;
-        let label_gap = cx.theme.geometry.checkbox.label_gap;
-        let font_size = cx.theme.typography.font_size;
-        let font = cx.theme.ui_body(font_size);
-
         self.rows.clear();
         let mut max_content_w: f32 = 0.0;
         let mut total_height = 0.0;
@@ -518,13 +513,9 @@ impl Widget for RadioGroup {
         let mut max_height: f32 = 0.0;
 
         for label in &self.labels {
-            let (content_width, row_height) = if let Some(label) = label.as_ref().filter(|label| !self.horizontal || !label.is_empty()) {
-                let run = font.shape(cx.text_engine, label);
-                let line_height = font.run_metrics(cx.text_engine, &run, None).expect("radio group caption metrics").line_height;
-                (indicator_size + label_gap + run.width, indicator_size.max(run.height).max(line_height))
-            } else {
-                (indicator_size, indicator_size)
-            };
+            let member =
+                super::radio_button::visual::member_size(cx.theme, cx.text_engine, label.as_deref().filter(|label| !self.horizontal || !label.is_empty()));
+            let (content_width, row_height) = (member.width, member.height);
 
             if !self.rows.is_empty() {
                 total_height += OPTION_GAP;
@@ -566,23 +557,23 @@ impl Widget for RadioGroup {
         // Project member values without allocating widget identity or lifecycle.
         for ((&id, label), row) in self.members.iter().zip(&self.labels).zip(&self.rows) {
             let button_rect = RectF::new(rect.x + row.left, rect.y + row.top, row.content_width, row.height);
-            if self.horizontal {
-                let Some(clip) = button_rect.intersection(&rect).filter(|clip| clip.width > 0.0 && clip.height > 0.0) else {
-                    continue;
-                };
-                cx.scene.begin_clip(clip, None);
-            }
-            paint_radio_button(
+            let state = project_radio_button(id, &self.state);
+            super::radio_button::visual::paint_member(
+                cx.theme,
                 cx,
+                rect,
                 button_rect,
-                label.as_deref(),
-                &project_radio_button(id, &self.state),
-                if self.hovered == Some(id) && !self.state.disabled { 1.0 } else { 0.0 },
-                0.0,
+                &super::radio_button::visual::RadioVisual {
+                    label:    label.as_deref(),
+                    checked:  state.checked,
+                    disabled: state.disabled,
+                    focused:  state.focused && cx.has_focus_cue(),
+                    active:   state.active,
+                    hover_t:  if self.hovered == Some(id) && !self.state.disabled { 1.0 } else { 0.0 },
+                    captured: cx.has_capture(),
+                },
+                self.horizontal,
             );
-            if self.horizontal {
-                cx.scene.end_clip();
-            }
         }
     }
 

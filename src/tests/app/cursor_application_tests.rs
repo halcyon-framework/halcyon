@@ -180,10 +180,13 @@ fn slider_track_cursor_follows_actual_mouse_capture_and_terminates() {
     let track = frame
         .iter()
         .find_map(|node| match node {
-            SceneNode::GradientRect(track) if track.z_index == 2 => Some(track.rect),
+            SceneNode::Rect(track) if track.z_index == 2 && track.color == f.app.context.theme.desktop_separator().into() => Some(track.rect),
             _ => None,
         })
-        .unwrap();
+        .expect("the actual stock track's outer well");
+    assert!(frame.iter().any(|node| matches!(node, SceneNode::Rect(inner)
+        if inner.z_index == 3 && inner.rect == track.expand(-1.0)
+            && inner.color == f.app.context.theme.inactive_track_color().into())));
     let mid = track.center();
     let point = |x| Point::new(x, mid.y);
     let drag_end = point(track.right());
@@ -610,23 +613,20 @@ fn slider_value_field_first_click_selects_all_and_later_click_places_caret() {
         composite_text_edit::CompositeEditorId,
         event::KeyboardAuthorityMode,
         math::snap_to_physical,
-        paint::Color,
         scene::{SceneNode, TextNode},
     };
     use std::{cell::Cell, rc::Rc};
 
-    fn collect(nodes: &[SceneNode], field: RectF, fields: &mut Vec<RectF>, texts: &mut Vec<TextNode>) {
+    fn collect(nodes: &[SceneNode], field: RectF, fields: &mut Vec<SceneNode>, texts: &mut Vec<TextNode>) {
         for node in nodes {
             match node {
                 SceneNode::RetainedFragment(fragment) => collect(&fragment.children, field, fields, texts),
                 SceneNode::Clip(clip) => collect(&clip.children, field, fields, texts),
                 SceneNode::Scroll(scroll) => collect(&scroll.children, field, fields, texts),
                 SceneNode::Layer(layer) => collect(&layer.children, field, fields, texts),
-                SceneNode::RoundedRect(rect)
-                    if rect.z_index == crate::core::scene::LAYER_CONTENT + 1 && rect.rect == field && rect.color == Color::from_hex(0x96989b).into() =>
-                {
-                    fields.push(rect.rect)
-                }
+                SceneNode::RoundedRect(rect) if rect.rect == field => fields.push(node.clone()),
+                SceneNode::GradientRect(rect) if rect.rect == field => fields.push(node.clone()),
+                SceneNode::BorderRect(rect) if rect.rect == field => fields.push(node.clone()),
                 SceneNode::Text(text) => texts.push(text.clone()),
                 _ => {}
             }
@@ -715,8 +715,17 @@ fn slider_value_field_first_click_selects_all_and_later_click_places_caret() {
                     let mut fields = Vec::new();
                     let mut texts = Vec::new();
                     collect(&f.retained.local_fragment(owner).unwrap(), field_bounds, &mut fields, &mut texts);
-                    assert_eq!(fields.len(), 1, "actual host chrome for the sealed child allocation");
-                    let field = fields[0];
+                    let [SceneNode::RoundedRect(face), SceneNode::BorderRect(edge)] = fields.as_slice() else {
+                        panic!("one actual host face and edge for the sealed child allocation: {fields:?}");
+                    };
+                    let chrome = f.app.context.theme.ordinary_input_chrome(crate::core::theme::ControlChromeState::Idle).chrome;
+                    assert_eq!(face.color, chrome.fill.unwrap().into());
+                    assert_eq!(face.z_index, crate::core::scene::LAYER_CONTENT + 3);
+                    assert_eq!(edge.border_color, chrome.border_color.into());
+                    assert_eq!(edge.border_width, 1.0);
+                    assert_eq!(edge.z_index, crate::core::scene::LAYER_CONTENT + 4);
+                    assert_eq!(edge.fill_color.a, 0.0);
+                    let field = field_bounds;
                     assert!(!f.tree.composite_child_presentation_visible(composite.child()));
                     assert_eq!(f.tree.composite_editor_snapshot(&composite).unwrap().text, "42.0");
                     let inactive = texts.iter().find(|text| text.text == "42.0").expect("inactive host value");
@@ -2123,11 +2132,11 @@ fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
         platform::font_manager::DesktopFont,
     };
 
-    fn value_x(nodes: &[SceneNode], value: &str) -> Option<f32> {
+    fn value_run<'a>(nodes: &'a [SceneNode], value: &str) -> Option<&'a crate::core::scene::TextNode> {
         nodes.iter().find_map(|node| match node {
-            SceneNode::Text(text) if text.text == value => Some(text.position.x),
-            SceneNode::Clip(clip) => value_x(&clip.children, value),
-            SceneNode::RetainedFragment(fragment) => value_x(&fragment.children, value),
+            SceneNode::Text(text) if text.text == value => Some(text),
+            SceneNode::Clip(clip) => value_run(&clip.children, value),
+            SceneNode::RetainedFragment(fragment) => value_run(&fragment.children, value),
             _ => None,
         })
     }
@@ -2183,9 +2192,11 @@ fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
 
     f.frame();
     let idle = f.retained.local_fragment(host).unwrap();
-    let idle_x = value_x(&idle, "7").unwrap();
+    let idle_run = value_run(&idle, "7").unwrap();
+    let idle_x = idle_run.position.x;
     let catalog = f.text.font_face_catalog().unwrap();
     let medium = catalog.desktop_binding(DesktopFont::Medium, Default::default()).unwrap();
+    assert!(idle_run.binding.as_ref().is_some_and(|binding| binding.face() == medium.face()), "stock idle text uses the actual Medium face");
     let width = f
         .text
         .shape_bound_text("7", f.app.context.theme.typography.input_font_size, &medium)
@@ -2212,7 +2223,7 @@ fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
     assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
     assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
     let editing = f.retained.local_fragment(relation.child()).unwrap();
-    assert!((value_x(&editing, "7").unwrap() - idle_x).abs() < 0.001);
+    assert!((value_run(&editing, "7").unwrap().position.x - idle_x).abs() < 0.001);
 
     let input = |text: &str| RawInputEvent::TextInput {
         window_id: WindowId::PRIMARY,
@@ -2233,7 +2244,7 @@ fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
         (recolored, true),
         (explicit, false),
         (intermediate, false),
-        (Theme::light(), false),
+        (Theme::light(), true),
         (Theme::dark(), true),
     ] {
         f.app.context.set_theme(theme);
@@ -2247,11 +2258,14 @@ fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
 
         let field = f.tree.get_absolute_paint_rect(editor).unwrap();
         let size = published.typography.input_font_size;
-        let width = if published.is_dark() {
-            f.text.shape_bound_text("42", size, &medium).unwrap().width
-        } else {
-            f.text.measure("42", size).0
-        };
+        let editing = f.retained.local_fragment(relation.child()).unwrap();
+        let run = value_run(&editing, "42").unwrap();
+        let binding = run.binding.as_ref().expect("the actual mounted editor face");
+        if trailing {
+            assert!(binding.face() == medium.face(), "both stock palettes bind the Medium face");
+        }
+        assert_eq!(run.font_size, size);
+        let width = f.text.shape_bound_text("42", size, binding).unwrap().width;
         let expected = if trailing {
             assert_eq!(field.x, f.rect().x);
             field.right() - 7.0 - width
@@ -2259,8 +2273,7 @@ fn spin_box_stock_dark_stepper_routes_and_realigns_the_same_editor() {
             assert_eq!(field.x, f.rect().x + published.geometry.spin_box.button_width);
             field.center().x - width * 0.5
         };
-        let editing = f.retained.local_fragment(relation.child()).unwrap();
-        assert!((value_x(&editing, "42").unwrap() - expected).abs() < 0.001);
+        assert!((run.position.x - expected).abs() < 0.001);
     }
 
     f.batch(vec![input("123456789012345678901234567890")]);

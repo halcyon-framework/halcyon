@@ -8429,6 +8429,8 @@ fn combo_joined_capture_perimeter_gpu_preserves_contact_and_ledges() {
 
 #[test]
 fn combo_box_overlay_pointer_route_isolated_from_list_view() {
+    use crate::core::event::InteractionDomains;
+
     const TARGET_WIDTH: f32 = 420.0;
     const TARGET_HEIGHT: f32 = 280.0;
 
@@ -8475,7 +8477,13 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
     let mut text_engine = FontManagerTextEngine::new();
     let constraints = Constraints::tight(Size::new(TARGET_WIDTH, TARGET_HEIGHT));
     let icons = IconRegistry::new(&[]);
-    let _initial = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
+    let mut router = EventRouter::new();
+    let mut domains = InteractionDomains::new();
+    // Layout discovers CMS roles; the next ordinary preparation publishes them.
+    for _ in 0..2 {
+        tree.process_composite_choice_work(&mut router, domains.primary_state_mut(), &mut text_engine, 0);
+        harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text_engine, &icons, &domains, WindowId::PRIMARY);
+    }
 
     let combo_node = tree
         .iter_nodes()
@@ -8491,8 +8499,6 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
         .expect("realized ListView ComboBox");
     let combo_rect = tree.get_absolute_paint_rect(combo_node).expect("ComboBox absolute rect");
 
-    let mut router = EventRouter::new();
-    let mut domain_state = InteractionDomainState::new();
     let mut bindings = BindingRegistry::new();
     let control_point = Point::new(combo_rect.x + combo_rect.width * 0.5, combo_rect.y + combo_rect.height * 0.5);
     router.route_input_event(
@@ -8508,7 +8514,7 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
         Some(root),
         &mut text_engine,
         None,
-        &mut domain_state,
+        domains.primary_state_mut(),
         &mut bindings,
     );
     assert!(
@@ -8519,12 +8525,38 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
         "ordinary cell hover must still reach ListViewBody"
     );
 
-    tree.node_mut(combo_node)
-        .and_then(|node| node.widget.as_any_mut().downcast_mut::<ComboBox>())
-        .expect("ListView ComboBox")
-        .open_popup();
-    tree.mark_paint_dirty(combo_node);
-    let _popup = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
+    let affordance = Point::new(combo_rect.right() - 8.0, combo_rect.center().y);
+    for event in [
+        FusedInputEvent::PointerDown {
+            window_id:   WindowId::PRIMARY,
+            time:        Instant::now(),
+            pos:         affordance,
+            device:      PointerDevice::Mouse,
+            button:      PointerButton::Primary,
+            click_count: 1,
+        },
+        FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time:      Instant::now(),
+            pos:       affordance,
+            device:    PointerDevice::Mouse,
+            button:    PointerButton::Primary,
+        },
+    ] {
+        router.route_input_event(&mut tree, event, Some(root), &mut text_engine, None, domains.primary_state_mut(), &mut bindings);
+    }
+    assert_eq!(domains.primary_state().focus_manager.focused(), Some(tree.node(combo_node).unwrap().id));
+    assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+    tree.process_composite_choice_work(&mut router, domains.primary_state_mut(), &mut text_engine, 0);
+    harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text_engine, &icons, &domains, WindowId::PRIMARY);
+    harness.advance_transition_time(0.1);
+    tree.process_composite_choice_work(&mut router, domains.primary_state_mut(), &mut text_engine, 0);
+    let _popup = harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text_engine, &icons, &domains, WindowId::PRIMARY);
+    let mut beta_painted = false;
+    visit_scene_nodes(&harness.overlay_fragment(tree.node(combo_node).unwrap().id).expect("actual popup fragment"), &mut |node| {
+        beta_painted |= matches!(node, SceneNode::Text(label) if label.text == "Beta");
+    });
+    assert!(beta_painted, "the real revealed option must be painted before input");
 
     let popup_rect = ComboBox::test_popup_local_rect(&tree, combo_node);
     let popup_row_height = popup_rect.height / 4.0;
@@ -8548,7 +8580,7 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
         Some(root),
         &mut text_engine,
         None,
-        &mut domain_state,
+        domains.primary_state_mut(),
         &mut bindings,
     );
     assert_eq!(
@@ -8579,7 +8611,7 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
         Some(root),
         &mut text_engine,
         None,
-        &mut domain_state,
+        domains.primary_state_mut(),
         &mut bindings,
     );
     router.route_input_event(
@@ -8594,7 +8626,7 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
         Some(root),
         &mut text_engine,
         None,
-        &mut domain_state,
+        domains.primary_state_mut(),
         &mut bindings,
     );
 

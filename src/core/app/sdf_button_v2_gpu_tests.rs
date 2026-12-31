@@ -354,10 +354,51 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
         let pressed = trial.pixels(&pressed_binding);
         let width = (240.0 * scale) as usize;
         let sample = |p: &[[u8; 4]], x: f32, y: f32| p[(y * scale) as usize * width + (x * scale) as usize];
-        let rest_face = sample(&resting, 32.0, 35.0);
-        let press_face = sample(&pressed, 32.0, 35.0);
+        let interior = Point::new(face.x + face.height * 0.5, face.center().y);
+        let rest_face = sample(&resting, interior.x, interior.y);
+        let press_face = sample(&pressed, interior.x, interior.y);
+        let input = &trial.harness.cache.sdf_paint_inputs.as_ref().unwrap()[&owner];
+        assert_eq!(input.key.metrics().final_logical_rect, face);
+        let local = trial.harness.local_fragment(owner).unwrap();
+        let nodes = leaves(&local);
+        let image_layer = nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Image(image) if image.texture_source == ImageTextureSource::Admitted(pressed_binding.identity()) => Some(image.z_index),
+                _ => None,
+            })
+            .expect("actual admitted pressed face");
+        let rings: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::BorderRect(ring) if ring.z_index > image_layer && ring.rect.x <= face.center().x && ring.rect.right() >= face.center().x => {
+                    Some(ring)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!rings.is_empty(), "the actual focus/frame geometry qualifies material samples");
+        // The historical y=21.5/48.5 probes hit the live focus ring, not V2.
+        // Take symmetric pixel centres just inside every overlaid border instead.
+        let top = rings.iter().fold(face.y, |top, ring| top.max(ring.rect.y + ring.border_width));
+        let bottom = rings
+            .iter()
+            .fold(face.bottom(), |bottom, ring| bottom.min(ring.rect.bottom() - ring.border_width));
+        let upper_y = ((top * scale).ceil() + 0.5) / scale;
+        let lower_y = face.bottom() - (upper_y - face.y);
+        assert!(upper_y < face.center().y && lower_y < bottom && lower_y > face.center().y);
+        assert!(((upper_y - face.y) - (face.bottom() - lower_y)).abs() < 0.0001);
+        let upper = sample(&pressed, face.center().x, upper_y);
+        let lower = sample(&pressed, face.center().x, lower_y);
+        println!(
+            "V2_GEOMETRY dark={dark} scale={scale} face={face:?} key={:?} coverage={:?} rings={rings:?} interior={interior:?}:{rest_face:?}->{press_face:?} old_upper={:?} old_lower={:?} rim=({upper_y},{lower_y}):{upper:?},{lower:?}",
+            input.key,
+            input.image.as_ref().unwrap().coverage,
+            sample(&pressed, 80.0, 21.5),
+            sample(&pressed, 80.0, 48.5),
+        );
         assert!(press_face[0] + 3 < rest_face[0], "pressed face must visibly depress: {rest_face:?}->{press_face:?}");
-        assert!(sample(&pressed, 80.0, 21.5)[0] < sample(&pressed, 80.0, 48.5)[0], "concave upper edge is darker than lower edge");
+        assert!(upper[0] < lower[0], "concave upper edge is darker than lower edge at equal material depth: {upper:?}, {lower:?}");
         trial.pointer(false);
         trial.settle(false);
         assert_eq!(trial.clicks.get(), 1);

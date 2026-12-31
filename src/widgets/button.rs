@@ -4,6 +4,8 @@ use crate::core::event::KeyCode;
 
 use std::cell::Cell;
 
+pub(super) mod visual;
+
 pub use crate::core::appearance::{ButtonTone, ToolbarButtonTone};
 
 use crate::{
@@ -446,6 +448,7 @@ pub struct Button {
     pub text: Option<String>,
 
     presentation:      ButtonPresentation,
+    authored_icon:     Option<(IconId, IconSize)>,
     typography:        Option<crate::core::paragraph::TextStyle>,
     text_offset_y:     f32,
     caption_alignment: TextAlign,
@@ -523,6 +526,32 @@ pub struct Button {
 }
 
 impl Button {
+    /// Add a registered symbol to a named standalone button (HAL-419 §13).
+    ///
+    /// Action projections replace the entire authored content, including an absent
+    /// projected icon. This does not change activation or the presentation policy.
+    ///
+    /// ```
+    /// use halcyon::{core::icon::{IconId, IconSize}, widgets::button::Button};
+    /// let button = Button::with_text("Refresh entries")
+    ///     .try_with_icon(IconId::REFRESH, IconSize::L)?
+    ///     .on_click(|| {});
+    /// # Ok::<(), halcyon::widgets::button::ButtonPresentationError>(())
+    /// ```
+    pub fn try_with_icon(mut self, icon: IconId, size: IconSize) -> Result<Self, ButtonPresentationError> {
+        if self.child.is_some() {
+            return Err(ButtonPresentationError::ChildBacked);
+        }
+
+        if self.text.as_ref().is_none_or(|name| name.trim().is_empty()) {
+            return Err(ButtonPresentationError::MissingName);
+        }
+
+        self.authored_icon = Some((icon, size));
+
+        Ok(self)
+    }
+
     /// Select visible standalone content at construction, retaining the resolved action name.
     ///
     /// Returns [`ButtonPresentationError::ChildBacked`] for a nondefault choice
@@ -669,6 +698,7 @@ impl Button {
             child:                       explicit_child,
             text:                        None,
             presentation:                ButtonPresentation::default(),
+            authored_icon:               None,
             typography:                  None,
             text_offset_y:               0.0,
             caption_alignment:           TextAlign::Center,
@@ -714,6 +744,7 @@ impl Button {
             child:                       None,
             text:                        Some(text.into()),
             presentation:                ButtonPresentation::default(),
+            authored_icon:               None,
             typography:                  None,
             text_offset_y:               0.0,
             caption_alignment:           TextAlign::Center,
@@ -812,20 +843,20 @@ impl Button {
         }
     }
 
-    fn action_content(&self) -> (ActionMark, Option<IconId>, Option<&str>) {
+    fn action_content(&self) -> (ActionMark, Option<IconId>, Option<&str>, IconSize) {
         self.content_from_projection(self.activation.action_projection())
     }
 
-    fn content_from_projection<'a>(&self, projection: Option<&'a ActionProjection>) -> (ActionMark, Option<IconId>, Option<&'a str>) {
+    fn content_from_projection<'a>(&self, projection: Option<&'a ActionProjection>) -> (ActionMark, Option<IconId>, Option<&'a str>, IconSize) {
         let Some(projection) = projection else {
-            return (ActionMark::None, None, None);
+            return (ActionMark::None, self.authored_icon.map(|(id, _)| id), None, self.authored_icon.map_or(IconSize::S, |(_, size)| size));
         };
         let caption = projection
             .facts
             .label
             .as_deref()
             .or_else(|| self.text.as_ref().is_some_and(String::is_empty).then_some(projection.label.as_str()));
-        (projection.facts.mark, projection.icon, caption)
+        (projection.facts.mark, projection.icon, caption, IconSize::S)
     }
 
     fn uses_square_icon(&self, theme: &Theme, padding: Padding) -> bool {
@@ -844,122 +875,8 @@ impl Button {
         }
     }
 
-    fn caption_role(tone: Option<ButtonTone>) -> DesktopFont {
+    pub(super) fn caption_role(tone: Option<ButtonTone>) -> DesktopFont {
         if tone == Some(ButtonTone::Primary) { DesktopFont::SemiBold } else { DesktopFont::Medium }
-    }
-
-    fn paint_icon_content(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        text: &str,
-        font: crate::core::text_engine::UiText,
-        typography: Option<&crate::core::paragraph::TextStyle>,
-        appearance: &ResolvedButtonAppearance,
-        color: Color,
-    ) {
-        let mut padding = appearance.metrics().padding;
-        if self.uses_square_icon(cx.theme, padding) {
-            padding.left = padding.top;
-            padding.right = padding.bottom;
-        }
-        if let Some(inset) = self.stock_icon_inset {
-            padding.top = inset;
-            padding.bottom = inset;
-        }
-        let content = RectF::new(
-            rect.x + padding.left,
-            rect.y + padding.top,
-            (rect.width - padding.left - padding.right).max(0.0),
-            (rect.height - padding.top - padding.bottom).max(0.0),
-        );
-        let (mark, icon, _) = self.action_content();
-        let glyph = IconSize::S.logical_px();
-        let mark_slot = if mark == ActionMark::None { 0.0 } else { glyph + cx.theme.spacing.s };
-        let available_width = (content.width - mark_slot).max(0.0);
-        if available_width <= 0.0 || content.height <= 0.0 {
-            return;
-        }
-        let registered = icon.and_then(|id| cx.icon_registry.get(id));
-        let mut fitted_style = typography.cloned();
-        let mut fitted_font = font;
-        fitted_font.size = typography.map_or(font.size, |style| style.font_size);
-        let mut fallback = None;
-        let ink_width = if registered.is_some() {
-            glyph.min(available_width).min(content.height)
-        } else {
-            // Keep the existing baseline/offset owner and bound its actual glyph box.
-            let center_y = rect.center().y + cx.theme.typography.baseline_offset + self.text_offset_y;
-            let available_height = (2.0 * (center_y - content.y).min(content.bottom() - center_y)).max(0.0);
-            if available_height <= 0.0 {
-                return;
-            }
-            let mut run = fitted_font
-                .shape_styled(cx.text_engine, text, fitted_style.as_ref())
-                .expect("Button descriptive content");
-            let metrics = fitted_font
-                .run_metrics(cx.text_engine, &run, fitted_style.as_ref())
-                .expect("Button descriptive metrics");
-            let glyph_height = metrics.ascent + metrics.descent;
-            let height = if self.stock_icon_inset.is_some() { glyph_height } else { run.height.max(glyph_height) };
-            let scale = (available_width / run.width.max(f32::MIN_POSITIVE))
-                .min(available_height / height.max(f32::MIN_POSITIVE))
-                .min(1.0);
-            if scale < 1.0 {
-                let original_size = fitted_font.size;
-                fitted_font.size = (fitted_font.size * scale).next_down();
-                if !fitted_font.size.is_finite() || fitted_font.size <= 0.0 {
-                    return;
-                }
-                if let Some(style) = &mut fitted_style {
-                    style.font_size = fitted_font.size;
-                    style.cluster_gap = crate::core::text_shaper::ClusterGap::new(style.cluster_gap.value() * (fitted_font.size / original_size))
-                        .expect("proportional validated cluster gap");
-                }
-                run = fitted_font
-                    .shape_styled(cx.text_engine, text, fitted_style.as_ref())
-                    .expect("Button fitted descriptive content");
-            }
-            let width = run.width;
-            fallback = Some(run);
-            width
-        };
-        let block_width = mark_slot + ink_width;
-        let x = match self.caption_alignment {
-            TextAlign::Center => rect.center().x - block_width * 0.5,
-            TextAlign::Left => content.x,
-            TextAlign::Right => content.right() - block_width,
-        }
-        .max(content.x)
-        .min((content.right() - block_width).max(content.x));
-        cx.scene.begin_clip(content, None);
-        let mark_icon = match mark {
-            ActionMark::On => Some(IconId::CHECK),
-            ActionMark::Mixed => Some(IconId::MINUS),
-            ActionMark::Off | ActionMark::None => None,
-        };
-        if let Some(mark) = mark_icon.and_then(|id| cx.icon_registry.get(id)) {
-            let size = glyph.min(content.height);
-            let mark = cx.icon_registry.presentation(mark, size);
-            cx.scene
-                .push_icon(mark, x, content.center().y - size * 0.5, size, color, BUTTON_CONTENT_Z_INDEX);
-        }
-        if let Some(icon) = registered {
-            let icon = cx.icon_registry.presentation(icon, ink_width);
-            cx.scene
-                .push_icon(icon, x + mark_slot, content.center().y - ink_width * 0.5, ink_width, color, BUTTON_CONTENT_Z_INDEX);
-        } else if let Some(run) = fallback {
-            let metrics = fitted_font
-                .run_metrics(cx.text_engine, &run, fitted_style.as_ref())
-                .expect("Button fitted descriptive metrics");
-            let baseline = rect.y
-                + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset)
-                + self.text_offset_y;
-            cx.text_engine
-                .draw(&run, x + mark_slot, baseline - metrics.ascent, color, BUTTON_CONTENT_Z_INDEX, cx.scene);
-            draw_text_debug_overlay(cx.scene, rect, baseline - metrics.ascent, baseline, &metrics, 100);
-        }
-        cx.scene.end_clip();
     }
 
     fn contains_local_point(&self, (x, y): (f32, f32)) -> bool {
@@ -1324,44 +1241,7 @@ impl Button {
     }
 
     fn appearance_style_for_material(&self, theme: &Theme, material: bool) -> Result<PreparedButtonStyle, ButtonAppearanceError> {
-        let instance = ButtonInstanceAppearance { padding: self.padding };
-        if let Some(RequestedButtonAppearance::Prepared(style, _)) = &self.requested_appearance {
-            return style.clone().with_instance(instance).map_err(ButtonAppearanceError::InvalidInput);
-        }
-        let contract = match &self.requested_appearance {
-            Some(RequestedButtonAppearance::ToolbarChrome(_, selection)) => {
-                ButtonAppearanceContract::new(vec![AppearanceSelector::button()], selection.map(|fact| fact.owner))
-                    .map_err(ButtonAppearanceError::InvalidInput)?
-            }
-            _ => ButtonAppearanceContract::standard(),
-        };
-        let selector = AppearanceSelector::button();
-        let configuration = ButtonAppearanceConfiguration::new(
-            AppearanceConfigurationId {
-                owner:      AppearanceConfigurationOwner::Framework,
-                generation: 0,
-            },
-            contract.clone(),
-            vec![ButtonAppearanceDefinition {
-                selector: selector.clone(),
-                values:   match &self.requested_appearance {
-                    Some(RequestedButtonAppearance::InlineChrome) => theme.button_inline_appearance_values(&contract),
-                    Some(RequestedButtonAppearance::ToolbarChrome(tone, selection)) => {
-                        theme.button_toolbar_appearance_values(&contract, *tone, selection.is_some_and(|fact| fact.selected))
-                    }
-                    Some(RequestedButtonAppearance::Tone(tone)) => theme.button_tone_appearance_values(&contract, *tone),
-                    _ if material => theme.button_material_appearance_values(&contract),
-                    _ => theme.button_appearance_values(&contract),
-                },
-            }],
-            Vec::new(),
-        )
-        .map_err(ButtonAppearanceError::InvalidInput)?;
-        configuration
-            .prepare_style(selector, AppearanceFallbackPolicy::Reject)
-            .map_err(ButtonAppearanceError::UnresolvedStyle)?
-            .with_instance(instance)
-            .map_err(ButtonAppearanceError::InvalidInput)
+        visual::prepare_style(theme, &self.requested_appearance, ButtonInstanceAppearance { padding: self.padding }, material)
     }
 
     fn appearance_facts(&self) -> ButtonAppearanceFacts {
@@ -1541,11 +1421,7 @@ impl Widget for Button {
             .button_control_fit()
             .filter(|_| self.uses_stock_padding(cx.theme, padding) && self.typography.is_none() && (self.child.is_none() || standard_child_caption));
         self.stock_icon_inset = None;
-        let mut layout_padding = padding;
-        if stock_fit.is_some() {
-            layout_padding.top = 0.0;
-            layout_padding.bottom = 0.0;
-        }
+        let layout_padding = visual::layout_padding(padding, stock_fit.is_some());
 
         // SPEC-HAL-010: Use canonical box model
         let child_constraints = shrink_constraints(constraints, Margins::zero(), Borders::none(), layout_padding);
@@ -1586,42 +1462,18 @@ impl Widget for Button {
                 size
             }
         } else {
-            // SPEC-HAL-319: Standalone button (no child) — size from stored text.
-            let metrics = caption_font.metrics(cx.text_engine);
-            let line_height = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
-            if let Some(text) = self.action_content().2.or(self.text.as_deref()) {
-                let run = caption_font
-                    .shape_styled(cx.text_engine, text, self.typography.as_ref())
-                    .expect("UI-TYPOGRAPHY-INPUT: Button measurement failed");
-                if self.typography.is_some() {
-                    Size::new(run.width, run.height)
-                } else {
-                    let height = if stock_fit.is_some() { line_height.max(run.height) } else { line_height };
-                    Size::new(run.width.max(40.0), height)
-                }
-            } else {
-                Size::new(40.0, line_height)
-            }
+            visual::caption_size(
+                cx.theme,
+                cx.text_engine,
+                caption_font,
+                self.action_content().2.or(self.text.as_deref()),
+                self.typography.as_ref(),
+                stock_fit.is_some(),
+            )
         };
 
-        // SPEC-HAL-010: Final size from box model
-        let (mark, icon, caption) = self.action_content();
+        let (mark, icon, caption, icon_size) = self.action_content();
         let icon = if self.presentation == ButtonPresentation::Text { None } else { icon };
-        let glyph_width = IconSize::S.logical_px() + cx.theme.spacing.s;
-        if self.child.is_none() && self.presentation == ButtonPresentation::Icon {
-            let ph = padding.left + padding.right;
-            let pv = padding.top + padding.bottom;
-            let glyph = IconSize::S.logical_px();
-            let content_height = child_size.height.max(glyph);
-            let height = stock_fit.map_or(content_height + pv, |fit| fit.natural_height(content_height));
-            let square = self.uses_square_icon(cx.theme, padding);
-            let width = if square { height } else { (child_size.height + pv).max(glyph + ph) };
-            let natural = Size::new(width + if mark == ActionMark::None { 0.0 } else { glyph_width }, height);
-            self.layout_bounds = constraints.constrain(natural);
-            self.stock_icon_inset = stock_fit.map(|fit| fit.inset(self.layout_bounds.height, content_height));
-            return LayoutResult::fit(self.layout_bounds);
-        }
-        let slots = u8::from(mark != ActionMark::None) + u8::from(icon.is_some());
         let caption_width = if self.child.is_some() {
             caption.map_or(child_size.width, |caption| {
                 caption_font
@@ -1632,20 +1484,29 @@ impl Widget for Button {
         } else {
             child_size.width
         };
-        let content_height = if stock_fit.is_some() && slots > 0 {
-            child_size.height.max(IconSize::S.logical_px())
-        } else {
-            child_size.height
-        };
-        let content = Size::new(caption_width + f32::from(slots) * glyph_width, content_height);
-        let box_model = compute_box_model(content, Margins::zero(), Borders::none(), layout_padding);
-        let height = stock_fit.map_or(box_model.size.height, |fit| fit.natural_height(content_height));
-        self.layout_bounds = constraints.constrain(Size::new(box_model.size.width, height));
+        let geometry = visual::measure_box(
+            cx.theme,
+            constraints,
+            visual::ButtonMeasure {
+                padding,
+                layout_padding,
+                stock_fit: stock_fit.is_some(),
+                square: self.uses_square_icon(cx.theme, padding),
+                icon_only: self.child.is_none() && self.presentation == ButtonPresentation::Icon,
+                child_size,
+                caption_width,
+                mark,
+                icon: icon.map(|_| icon_size),
+                icon_size,
+            },
+        );
+        self.layout_bounds = geometry.size;
+        self.stock_icon_inset = geometry.icon_inset;
         if let Some((child, size)) = child_layout {
-            let top = stock_fit.map_or(box_model.content_offset.1, |fit| fit.inset(self.layout_bounds.height, size.height));
-            cx.set_child_rect(child, RectF::new(box_model.content_offset.0, top, size.width, size.height));
+            let top = stock_fit.map_or(geometry.content_offset.1, |fit| fit.inset(self.layout_bounds.height, size.height));
+            cx.set_child_rect(child, RectF::new(geometry.content_offset.0, top, size.width, size.height));
         }
-        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+
         LayoutResult::fit(self.layout_bounds)
     }
 
@@ -1667,46 +1528,7 @@ impl Widget for Button {
         assert_eq!(cx.appearance_facts(), Some(appearance.request().input.framework()), "Button paint must consume its update's framework publication");
         let ordinary = paint_ordinary && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
         let desktop = (ordinary && cx.theme.desktop_button()) || self.published_tone.is_some();
-        let scale = cx.scale_factor;
-        let snap = |value| crate::core::math::snap_to_physical(value, scale);
-        let paint_rect = if desktop {
-            let (left, top) = (snap(rect.x), snap(rect.y));
-            RectF::new(left, top, snap(rect.right()) - left, snap(rect.bottom()) - top)
-        } else {
-            rect
-        };
-        let default_relief = ordinary && !desktop;
-        let radius = if ordinary || desktop {
-            appearance.radius().min(paint_rect.width.max(0.0) * 0.5).min(paint_rect.height.max(0.0) * 0.5)
-        } else {
-            appearance.radius()
-        };
-        // SPEC-HAL-012 INV-012-GRAPHITE-PIXELS. Only the stock material has a
-        // physical seam and bevel. Keep supplied logical widths authoritative.
-        let graphite = default_relief && cx.theme.borders.b1 == crate::core::theme::BorderSpec::default().b1;
-        let pixel = cx.one_px().min(rect.width.min(rect.height).max(0.0) * 0.25);
-        let bevel = if default_relief {
-            appearance
-                .composition()
-                .iter()
-                .find_map(|layer| match (&layer.role, &layer.primitive) {
-                    (AppearanceRole::Border, AppearancePrimitive::Stroke(stroke)) => Some(if graphite { 2.0 * pixel } else { stroke.width * 3.0 }),
-                    _ => None,
-                })
-                .unwrap_or(0.0)
-                .min(rect.width.max(0.0) * 0.25)
-                .min(rect.height.max(0.0) * 0.25)
-        } else {
-            0.0
-        };
         let key = SceneNodeKey::from(self.id.0);
-        let outline_radius = if champagne {
-            CHAMPAGNE_V4_RADIUS
-        } else if !paint_ordinary && sdf.is_some() && request.is_some_and(|r| r.profile.is_v3()) {
-            3.0
-        } else {
-            radius
-        };
         let material_image = sdf
             .as_ref()
             .filter(|input| input.key.metrics().final_logical_rect == rect)
@@ -1717,111 +1539,28 @@ impl Widget for Button {
             appearance.content_color()
         };
         cx.with_scene_key(key, |cx| {
-            // All five roles occupy distinct ordinary-paint Z values. Text stays
-            // at its existing layer; decoration cannot enter overlay scope.
-            for layer in appearance.composition() {
-                let z = appearance_layer_z_index(layer.role);
-                if layer.role == AppearanceRole::Surface && !paint_ordinary {
-                    if let Some(image) = material_image {
-                        cx.scene
-                            .push_admitted_image(image.coverage, &image.binding, image.uv, Color::from_hex(0xFFFFFF), z, Some(key));
-                    }
-                    continue;
-                }
-                if champagne && layer.role == AppearanceRole::Border {
-                    // ChampagneV4's inset edge is part of the SDF face.
-                    continue;
-                }
-                // Only the framework default exposes its underlay as a bevel.
-                // Prepared product surfaces and material images retain their full face.
-                let (surface_rect, surface_radius) = if layer.role == AppearanceRole::Surface && default_relief {
-                    (RectF::new(rect.x + bevel, rect.y + bevel, rect.width - bevel * 2.0, rect.height - bevel * 2.0), (radius - bevel).max(0.0))
-                } else {
-                    (paint_rect, radius)
-                };
-                match &layer.primitive {
-                    AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) => {
-                        cx.scene.push_rounded_rect(
-                            surface_rect,
-                            *color,
-                            RoundedCorners::uniform(surface_radius),
-                            z,
-                            (layer.role == AppearanceRole::Surface).then_some(key),
-                        );
-                    }
-                    AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) => {
-                        cx.scene.push_gradient_rect(
-                            surface_rect,
-                            surface_radius,
-                            gradient.definition(),
-                            z,
-                            (layer.role == AppearanceRole::Surface).then_some(key),
-                        );
-                    }
-                    AppearancePrimitive::Surface(AppearanceSurface::NinePatch(material)) => {
-                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) = material.source() else {
-                            unreachable!("Button rejects unadmitted NinePatch before publication");
-                        };
-                        cx.scene.push_admitted_surface_fill(
-                            rect,
-                            &SurfaceFill::NinePatch(material.with_source(binding.clone())),
-                            z,
-                            (layer.role == AppearanceRole::Surface).then_some(key),
-                        );
-                    }
-                    AppearancePrimitive::Stroke(stroke) => {
-                        let radius = if matches!(layer.role, AppearanceRole::Border | AppearanceRole::FocusCue) {
-                            outline_radius
-                        } else {
-                            appearance.radius()
-                        };
-                        let width = match layer.role {
-                            AppearanceRole::Border if desktop => snap(stroke.width).max(cx.one_px()),
-                            AppearanceRole::Border if graphite => pixel,
-                            AppearanceRole::FocusCue if graphite && cx.theme.ordinary_control_focus() => pixel,
-                            _ => stroke.width,
-                        };
-                        if desktop && layer.role == AppearanceRole::FocusCue && cx.theme.ordinary_control_focus() {
-                            // SPEC-HAL-012 INV-012-DESKTOP-STATE. Keep the offset
-                            // inside this control's allocation and away from adjacent edges.
-                            let inset = 1.0_f32.min(paint_rect.width.min(paint_rect.height) * 0.125);
-                            let cue = paint_rect.expand(-inset);
-                            let width = width.min(cue.width.min(cue.height).max(0.0) * 0.5);
-                            cx.scene
-                                .push_border_rounded_rect(cue, stroke.color, width, RoundedCorners::uniform((radius - inset).max(0.0)), z, None);
-                        } else {
-                            cx.scene
-                                .push_border_rounded_rect(paint_rect, stroke.color, width, RoundedCorners::uniform(radius), z, None);
-                        }
-                    }
-                    AppearancePrimitive::Surface(AppearanceSurface::Image(image)) => {
-                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) = &image.source else {
-                            unreachable!("Button rejects unadmitted Image before publication");
-                        };
-                        cx.scene
-                            .push_admitted_image(rect, binding, image.uv_rect, image.tint, z, (layer.role == AppearanceRole::Surface).then_some(key));
-                    }
-                }
-            }
-
-            let button = appearance.request().input.button();
-            if desktop && button.enabled {
-                let inset = radius.max(1.0);
-                let edge = snap(1.0).max(cx.one_px());
-                let depth = snap(if button.pressed { 2.0 } else { 1.0 }).max(cx.one_px());
-                if paint_rect.width > 2.0 * inset && paint_rect.height > depth + 2.0 * edge {
-                    let color = if button.pressed { Color::BLACK.with_alpha(0.5) } else { Color::WHITE.with_alpha(0.06) };
-                    cx.scene.push_rect(
-                        RectF::new(paint_rect.x + inset, paint_rect.y + edge, paint_rect.width - 2.0 * inset, depth),
-                        color,
-                        LAYER_CONTENT + 1,
-                        None,
-                    );
-                }
-            }
-
-            // Existing content paths retain their text and typography owners.
-            let (mark, icon, caption) = self.action_content();
+            visual::paint_material(
+                cx.theme,
+                cx,
+                rect,
+                key,
+                visual::ButtonMaterial::from_resolved(appearance),
+                visual::ButtonFacePolicy {
+                    ordinary,
+                    desktop,
+                    champagne,
+                    skip_surface: !paint_ordinary,
+                    material_image,
+                    outline_radius: if champagne {
+                        Some(CHAMPAGNE_V4_RADIUS)
+                    } else if !paint_ordinary && sdf.is_some() && request.is_some_and(|r| r.profile.is_v3()) {
+                        Some(3.0)
+                    } else {
+                        None
+                    },
+                },
+            );
+            let (mark, icon, caption, icon_size) = self.action_content();
             let icon = if self.presentation == ButtonPresentation::Text { None } else { icon };
             let label_text = if let Some(text) = caption.or(self.text.as_deref()) {
                 let font = cx.theme.ui_text(cx.theme.typography.font_size, Self::caption_role(self.published_tone));
@@ -1844,44 +1583,20 @@ impl Widget for Button {
             };
 
             if let Some((text, font, typography)) = label_text {
-                if self.child.is_none() && self.presentation == ButtonPresentation::Icon {
-                    self.paint_icon_content(cx, rect, &text, font, typography.as_ref(), appearance, content_color);
-                    return;
+                visual::ButtonContent {
+                    text: &text,
+                    font,
+                    typography: typography.as_ref(),
+                    mark,
+                    icon,
+                    icon_size,
+                    icon_only: self.child.is_none() && self.presentation == ButtonPresentation::Icon,
+                    square_icon: self.uses_square_icon(cx.theme, appearance.metrics().padding),
+                    stock_icon_inset: self.stock_icon_inset,
+                    caption_alignment: self.caption_alignment,
+                    text_offset_y: self.text_offset_y,
                 }
-                let run = font
-                    .shape_styled(cx.text_engine, &text, typography.as_ref())
-                    .expect("UI-TYPOGRAPHY-INPUT: Button paint input failed");
-                let glyph_size = IconSize::S.logical_px();
-                let glyph_width = glyph_size + cx.theme.spacing.s;
-                let slots = u8::from(mark != ActionMark::None) + u8::from(icon.is_some());
-                let content_width = run.width + f32::from(slots) * glyph_width;
-                let mut label_x = rect.x
-                    + match self.caption_alignment {
-                        TextAlign::Center => (rect.width - content_width) * 0.5,
-                        TextAlign::Left => appearance.metrics().padding.left,
-                        TextAlign::Right => rect.width - appearance.metrics().padding.right - content_width,
-                    };
-                let metrics = font
-                    .run_metrics(cx.text_engine, &run, typography.as_ref())
-                    .expect("UI-TYPOGRAPHY-INPUT: Button metrics failed");
-                let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
-                let label_y = baseline_y - metrics.ascent + self.text_offset_y;
-                let mark_icon = match mark {
-                    ActionMark::On => Some(IconId::CHECK),
-                    ActionMark::Mixed => Some(IconId::MINUS),
-                    ActionMark::Off | ActionMark::None => None,
-                };
-                for (reserved, glyph) in [(mark != ActionMark::None, mark_icon), (icon.is_some(), icon)] {
-                    if let Some(glyph) = glyph.and_then(|id| cx.icon_registry.get_for_size(id, glyph_size)) {
-                        cx.scene
-                            .push_icon(glyph, label_x, rect.center().y - glyph_size * 0.5, glyph_size, content_color, BUTTON_CONTENT_Z_INDEX);
-                    }
-                    if reserved {
-                        label_x += glyph_width;
-                    }
-                }
-                cx.text_engine.draw(&run, label_x, label_y, content_color, BUTTON_CONTENT_Z_INDEX, cx.scene);
-                draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y + self.text_offset_y, &metrics, 100);
+                .paint(cx.theme, cx, rect, visual::ButtonMaterial::from_resolved(appearance), content_color);
             }
         });
     }

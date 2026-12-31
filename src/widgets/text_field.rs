@@ -57,6 +57,7 @@ use std::cell::Cell;
 mod affixes;
 mod edit_projection;
 mod resident;
+pub(super) mod visual;
 
 pub use crate::core::text_affixes::{TextAffixError, TextAffixes};
 use affixes::{AffixGeometry, AffixRuns};
@@ -847,15 +848,7 @@ impl TextField {
 
     /// Fits a leading icon to current content dimensions and reserves its following gap.
     fn leading_width_for(&self, width: f32, height: f32, padding_x: f32, padding_y: f32, font_size: f32, caret: f32) -> f32 {
-        if self.leading_icon.is_none() {
-            return 0.0;
-        }
-        let size = self
-            .leading_icon_size
-            .unwrap_or(font_size)
-            .min((height - padding_y * 2.0).max(0.0))
-            .min((width - padding_x * 3.0 - caret).max(0.0));
-        if size > 0.0 { size + padding_x } else { 0.0 }
+        visual::leading_width(self.leading_icon, self.leading_icon_size, width, height, padding_x, padding_y, font_size, caret)
     }
 
     /// Returns the field's stored enabled setting.
@@ -2998,39 +2991,30 @@ impl TextField {
 
         let t = cx.theme;
         let standalone = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
-        let ordinary_shell = !self.embedded && self.input_surface_appearance.is_none() && standalone;
-        let desktop = ordinary_shell && t.desktop_input_colors();
-        let pointer_down = desktop && cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
-        let chrome_state = if !self.config.is_enabled {
-            ControlChromeState::Disabled
-        } else if self.text_capture(cx) {
-            ControlChromeState::Captured
-        } else if cx.has_focus_cue() {
-            ControlChromeState::Focused
-        } else if pointer_down {
-            ControlChromeState::Pressed
-        } else if desktop && self.hover {
-            ControlChromeState::Hovered
-        } else {
-            ControlChromeState::Idle
-        };
-        let mut style = if ordinary_shell { t.ordinary_input_chrome(chrome_state) } else { t.input_chrome(chrome_state) };
-        if pointer_down && self.config.is_enabled {
-            style.chrome.fill = t.input_chrome(ControlChromeState::Pressed).chrome.fill;
-        }
         let feedback_shell = !self.embedded && !self.composite_role && self.input_surface_appearance.is_none() && self.config.is_enabled;
-        if feedback_shell {
-            t.apply_text_field_feedback(&mut style, chrome_state, self.validation);
+        let material = visual::TextVisualFacts {
+            ordinary_shell: !self.embedded && self.input_surface_appearance.is_none() && standalone,
+            pointer_down: cx.appearance_facts().is_some_and(|facts| facts.pointer_captured()),
+            captured: self.text_capture(cx),
+            focus_cue: cx.has_focus_cue(),
+            enabled: self.config.is_enabled,
+            hovered: self.hover,
+            feedback_shell,
+            validation: self.validation,
+            composite: self.composite_role,
+            standalone,
+            editable: !self.config.is_read_only,
         }
+        .resolve(t);
+        let visual::TextMaterial {
+            style,
+            recipe: surface_recipe,
+            state: chrome_state,
+            stock_editor,
+            desktop,
+            text_layer,
+        } = material;
         let content_color = style.chrome.content_color;
-        let editor_recipe = (ordinary_shell && !self.composite_role && self.config.is_enabled && !self.config.is_read_only)
-            .then(|| t.text_editor_surface_recipe(&style, chrome_state))
-            .flatten();
-        let stock_editor = editor_recipe.is_some();
-        let surface_recipe = editor_recipe.or_else(|| ordinary_shell.then(|| t.input_surface_recipe(&style)).flatten());
-        // A stock host can contribute a face at CONTENT+3.
-        let above_host_face = self.composite_role && standalone && t.has_input_surface_recipe(&style);
-        let text_layer = TEXT_FIELD_TEXT_LAYER + u32::from(surface_recipe.is_some() || above_host_face);
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
@@ -3060,25 +3044,16 @@ impl TextField {
         let descent = self.descent;
 
         let text_viewport = self.text_viewport(rect);
-        if self.leading_width > 0.0
-            && let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id))
-        {
-            let size = self.leading_width - self.padding_x;
-            let definition = cx.icon_registry.presentation(definition, size);
-            let centered_top = (rect.height - size) * 0.5;
-            let clearance = centered_top.max(0.0);
-            let offset = self.leading_icon_y_offset.clamp(-clearance, clearance);
-            cx.scene.begin_clip(rect, None);
-            cx.scene.push_icon(
-                definition,
-                snap_to_physical(rect.x + self.padding_x, cx.scale_factor),
-                snap_to_physical(rect.y + centered_top + offset, cx.scale_factor),
-                size,
-                content_color,
-                LAYER_CONTENT + 2 + 2 * u32::from(surface_recipe.is_some()),
-            );
-            cx.scene.end_clip();
-        }
+        visual::paint_icon(
+            cx,
+            rect,
+            self.leading_icon,
+            self.leading_width,
+            self.padding_x,
+            self.leading_icon_y_offset,
+            content_color,
+            surface_recipe.is_some(),
+        );
         // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
         // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
         // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
@@ -3094,38 +3069,13 @@ impl TextField {
         // SPEC-HAL-141: ensure_focus_visible is now called from layout, not paint.
         // Paint only reads scroll_x, never writes it.
 
-        let viewport_width = text_viewport.width;
-        let scroll_x = self.state.scroll_x;
-        let text_align = self.text_align;
-        // Alignment helper: when text fits the viewport, honor text_align;
-        // otherwise (overflow), keep the existing left-anchored scroll behavior.
-        let align_x_for = |text_width: f32| -> f32 {
-            if text_width <= viewport_width {
-                match text_align {
-                    TextAlign::Left => text_viewport.x,
-                    TextAlign::Center => text_viewport.x + (viewport_width - text_width) / 2.0,
-                    TextAlign::Right => text_viewport.x + viewport_width - text_width,
-                }
-            } else {
-                text_viewport.x - scroll_x
-            }
-        };
+        let align_x_for = |text_width| visual::aligned_x(text_viewport, text_width, self.text_align, self.state.scroll_x);
 
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
         let stock_marks = stock_editor && !self.composite_role;
-        let caret_height = if stock_marks { t.desktop_caret_height(ascent + descent) } else { ascent + descent };
-
-        // INV-012-EDITOR-ALIGNMENT: the stock optical correction belongs only
-        // to glyph origins. Marks retain any additional authored displacement.
-        let glyph_correction = if stock_marks { crate::core::theme::TypographySpec::default().baseline_offset } else { 0.0 };
-        let axis_y = baseline_y + (descent - ascent) * 0.5 - glyph_correction;
-        let mark_top_y = snap_to_physical(axis_y - caret_height * 0.5, cx.scale_factor);
-        let mark_bottom_y = snap_to_physical(axis_y + caret_height * 0.5, cx.scale_factor);
-        let caret_height = mark_bottom_y - mark_top_y;
-        // Stock selection and caret share one centered band across all runs.
-        // Non-stock and cell editors retain their complete metric extent.
+        let (mark_top_y, caret_height) = visual::mark_band(t, baseline_y, ascent, descent, stock_marks, cx.scale_factor);
         let selection_top_y = mark_top_y;
         let selection_height = caret_height;
 
@@ -3198,14 +3148,13 @@ impl TextField {
                     if self.text_selection_visible(cx) && self.state.selection.anchor != self.state.selection.head {
                         let sel_start = self.state.selection.anchor.min(self.state.selection.head);
                         let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-                        let x0_logical = self.x_for_selection_start(sel_start);
-                        let x1_logical = self.x_for_selection_end(sel_end);
-                        let sel_width = x1_logical - x0_logical;
-                        if sel_width > 0.01 {
+                        if let Some((x0_logical, x1_logical)) = self.selection_span(sel_start..sel_end)
+                            && x1_logical - x0_logical > 0.01
+                        {
                             backgrounds.push(TextBackgroundSpan {
                                 x_offset: x0_logical,
                                 y_offset: selection_top_y - text_top_y,
-                                width:    sel_width,
+                                width:    x1_logical - x0_logical,
                                 height:   selection_height,
                                 color:    selection_color,
                             });
@@ -3264,14 +3213,13 @@ impl TextField {
                     if self.text_selection_visible(cx) && self.state.selection.anchor != self.state.selection.head {
                         let sel_start = self.state.selection.anchor.min(self.state.selection.head);
                         let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-                        let x0_logical = self.x_for_selection_start(sel_start);
-                        let x1_logical = self.x_for_selection_end(sel_end);
-                        let sel_width = x1_logical - x0_logical;
-                        if sel_width > 0.01 {
+                        if let Some((x0_logical, x1_logical)) = self.selection_span(sel_start..sel_end)
+                            && x1_logical - x0_logical > 0.01
+                        {
                             backgrounds.push(TextBackgroundSpan {
                                 x_offset: x0_logical,
                                 y_offset: selection_top_y - text_top_y,
-                                width:    sel_width,
+                                width:    x1_logical - x0_logical,
                                 height:   selection_height,
                                 color:    selection_color,
                             });
@@ -3289,29 +3237,7 @@ impl TextField {
                         });
                     }
 
-                    // Attach the existing backgrounds once to the first visual
-                    // run, preserving the single-run scene and canonical control
-                    // baseline while a fallback face may have another ascent.
-                    let mut backgrounds = Some(backgrounds);
-                    let cache = &self.state.layout_cache;
-                    let mut line_y = 0.0;
-                    for line in cache.lines() {
-                        let mut run_x = text_x;
-                        for face_run in &line.runs {
-                            let run = cache
-                                .shape_run(text, face_run, cx.text_engine)
-                                .expect("UI-TYPOGRAPHY-INPUT: TextField paint binding failed");
-                            let run_y = baseline_y + line_y - run.ascent;
-                            let mut run_backgrounds = backgrounds.take().unwrap_or_default();
-                            for background in &mut run_backgrounds {
-                                background.y_offset -= run_y - text_top_y;
-                            }
-                            cx.text_engine
-                                .draw_with_backgrounds(&run, run_x, run_y, content_color, run_backgrounds, text_layer, cx.scene);
-                            run_x += face_run.width;
-                        }
-                        line_y += line.height;
-                    }
+                    visual::paint_runs(cx, &self.state.layout_cache, text, text_x, baseline_y, text_top_y, content_color, backgrounds, text_layer);
                 }
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
@@ -3342,31 +3268,27 @@ impl TextField {
             // Draw caret via text pipeline for cross-pipeline z-order
             if self.text_capture(cx) && self.blink_caret_visible.get() {
                 let caret_x = align_x_for(0.0);
-                let caret_bg = vec![TextBackgroundSpan {
+                let caret_bg = TextBackgroundSpan {
                     x_offset: self.painted_caret_x(cx, rect, 0.0),
                     y_offset: mark_top_y - text_top_y,
                     width:    t.typography.caret_thickness,
                     height:   caret_height,
                     color:    caret_color,
-                }];
-                let empty_run = cx.text_engine.shape("\u{200B}", font_size);
-                cx.text_engine
-                    .draw_with_backgrounds(&empty_run, caret_x, text_top_y, t.colors.typography.primary, caret_bg, text_layer, cx.scene);
+                };
+                visual::paint_empty_caret(cx, font_size, caret_x, text_top_y, caret_bg, text_layer);
             }
         } else {
             // No text and no placeholder - just draw caret if captured
             if self.text_capture(cx) && self.blink_caret_visible.get() {
                 let caret_x = align_x_for(0.0);
-                let caret_bg = vec![TextBackgroundSpan {
+                let caret_bg = TextBackgroundSpan {
                     x_offset: self.painted_caret_x(cx, rect, 0.0),
                     y_offset: mark_top_y - text_top_y,
                     width:    t.typography.caret_thickness,
                     height:   caret_height,
                     color:    caret_color,
-                }];
-                let empty_run = cx.text_engine.shape("\u{200B}", font_size);
-                cx.text_engine
-                    .draw_with_backgrounds(&empty_run, caret_x, text_top_y, t.colors.typography.primary, caret_bg, text_layer, cx.scene);
+                };
+                visual::paint_empty_caret(cx, font_size, caret_x, text_top_y, caret_bg, text_layer);
             }
         }
 
@@ -4017,61 +3939,22 @@ impl TextField {
         (natural_advance * scale).round().max(1.0) / scale
     }
 
-    /// Resolves cursor x from current boundaries, with the existing end fallback.
+    /// Resolves a logical byte position through the canonical fresh visual-cluster mapping.
     fn caret_x_from_boundaries(&self, caret_idx: usize) -> f32 {
         if self.config.is_password {
             return self.password_x_for_byte(caret_idx);
         }
 
-        let boundaries = self.state.layout_cache.boundaries();
-        // Find boundary where byte_start == caret_idx
-        for b in boundaries {
-            if b.byte_start == caret_idx {
-                return b.x_logical;
-            }
-        }
-        // Fallback: if caret_idx not found, use sentinel (last boundary) x_logical
-        boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
+        crate::core::editing::visual_cluster_for_pos(self.state.layout_cache.boundaries(), caret_idx).x_logical
     }
 
-    /// Resolves the lower selection endpoint from current geometry.
-    fn x_for_selection_start(&self, byte_idx: usize) -> f32 {
+    /// Resolves the actual half-open selection span, retaining uniform mask slots.
+    fn selection_span(&self, range: std::ops::Range<usize>) -> Option<(f32, f32)> {
         if self.config.is_password {
-            return self.password_x_for_byte(byte_idx);
+            return (range.start < range.end).then(|| (self.password_x_for_byte(range.start), self.password_x_for_byte(range.end)));
         }
 
-        let boundaries = self.state.layout_cache.boundaries();
-        for b in boundaries {
-            if b.byte_start == byte_idx {
-                return b.x_logical;
-            }
-        }
-
-        // Fallback: sentinel
-        boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
-    }
-
-    /// Resolves the upper selection edge using the current boundary's following slot.
-    fn x_for_selection_end(&self, byte_idx: usize) -> f32 {
-        if self.config.is_password {
-            return self.password_x_for_byte(byte_idx);
-        }
-
-        let boundaries = self.state.layout_cache.boundaries();
-
-        // Find the boundary at byte_idx, then return the next boundary's x_logical
-        for (i, b) in boundaries.iter().enumerate() {
-            if b.byte_start == byte_idx {
-                // Return next boundary's x_logical if it exists
-                if let Some(next) = boundaries.get(i + 1) {
-                    return next.x_logical;
-                }
-                // No next boundary - use this one (shouldn't happen for valid selection)
-                return b.x_logical;
-            }
-        }
-        // Fallback: sentinel
-        boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
+        visual::selection_x(self.state.layout_cache.boundaries(), range)
     }
 
     /// Returns complete content advance from mask slots or the end sentinel.
@@ -4149,16 +4032,9 @@ impl TextField {
         let max_scroll = (content_width - viewport_width).max(0.0);
 
         self.state.scroll_x = self.state.scroll_x.clamp(0.0, max_scroll);
-
-        // Tight alignment may allocate less than one caret, including zero.
-        // Keep scrolling bounded; full containment is physically impossible here.
         if viewport_width < target_w {
             return;
         }
-
-        let scroll_x_before = self.state.scroll_x;
-
-        // INV-H.VIS4: No scroll when content fits viewport
         if content_width <= viewport_width {
             self.state.scroll_x = 0.0;
             return;
@@ -4166,30 +4042,7 @@ impl TextField {
 
         // INV-H.FOCUS1: Single focus target (selection.head or caret)
         let target_x = self.focus_target_content_x();
-
-        // Visibility bounds with margin
-        let effective_margin = if viewport_width < caret_margin * 2.0 + target_w + 1.0 { 0.0 } else { caret_margin };
-        let visible_left = scroll_x_before + effective_margin;
-        let visible_right = scroll_x_before + viewport_width - effective_margin - target_w;
-
-        // INV-H.VIS2: Target fully visible → return (idempotence)
-        if target_x >= visible_left && target_x <= visible_right {
-            return;
-        }
-
-        // Compute new scroll position
-        let new_scroll_x = if target_x < visible_left {
-            // Target left of viewport → align left edge
-            (target_x - effective_margin).max(0.0)
-        } else {
-            // Target right of viewport → align right edge
-            target_x + target_w + effective_margin - viewport_width
-        };
-
-        // INV-H.VIS4: Clamp to valid range (no overscroll)
-        let clamped_scroll_x = new_scroll_x.clamp(0.0, max_scroll);
-
-        self.state.scroll_x = clamped_scroll_x;
+        self.state.scroll_x = visual::reveal_scroll(self.state.scroll_x, viewport_width, content_width, target_w, target_x, caret_margin);
 
         // Debug assertions for post-conditions
         #[cfg(debug_assertions)]
@@ -4229,28 +4082,7 @@ impl TextField {
 
     /// Computes the text viewport after theme padding and any fitted leading icon.
     fn text_viewport(&self, rect: RectF) -> RectF {
-        let (padding_x, padding_y) = (self.padding_x, self.padding_y);
-        if self.affix_geometry.active() {
-            let origin = self.text_origin_x();
-            return RectF::new(
-                rect.x + origin,
-                rect.y + padding_y,
-                (rect.width - origin - self.affix_geometry.inset - self.affix_geometry.suffix_extent).max(0.0),
-                (rect.height - padding_y * 2.0).max(0.0),
-            );
-        }
-
-        let width = rect.width - padding_x * 2.0 - self.leading_width;
-        RectF::new(
-            rect.x + padding_x + self.leading_width,
-            rect.y + padding_y,
-            if self.leading_icon.is_some() { width.max(0.0) } else { width },
-            if self.leading_icon.is_some() {
-                (rect.height - padding_y * 2.0).max(0.0)
-            } else {
-                rect.height - padding_y * 2.0
-            },
-        )
+        visual::viewport(rect, self.padding_x, self.padding_y, self.leading_width, self.leading_icon, &self.affix_geometry)
     }
 
     // =========================================================================
@@ -4450,25 +4282,7 @@ pub(super) fn paint_desktop_input_shell(
     emphasized: bool,
     layer_offset: u32,
 ) -> (RectF, f32) {
-    let extent = bounds.width.min(bounds.height).max(0.0);
-    if extent == 0.0 {
-        return (bounds, 0.0);
-    }
-
-    let radius = radius.clamp(0.0, extent * 0.5);
-    let edge = graphite_input_edge(cx, extent).min(extent * 0.25);
-    let face = chrome.fill.unwrap_or(cx.theme.colors.surfaces.content);
-    let corners = RoundedCorners::uniform(radius);
-    cx.scene.push_rounded_rect(bounds, face, corners, layer_offset + LAYER_CONTENT + 3, None);
-    let layer = layer_offset + if emphasized { crate::core::paint::LAYER_FOCUS + 1 } else { LAYER_CONTENT + 4 };
-    cx.scene.push_border_rounded_rect(bounds, chrome.border_color, edge, corners, layer, None);
-    let inner = bounds.expand(-edge);
-    if emphasized {
-        cx.scene
-            .push_border_rounded_rect(inner, chrome.focus_color, edge, RoundedCorners::uniform((radius - edge).max(0.0)), layer + 1, None);
-        return (inner.expand(-edge), (radius - 2.0 * edge).max(0.0));
-    }
-    (inner, (radius - edge).max(0.0))
+    visual::paint_desktop_shell(cx.theme, cx, bounds, radius, chrome, emphasized, layer_offset)
 }
 
 /// Realizes input chrome and returns its actual face rectangle and radius.
@@ -4481,76 +4295,8 @@ pub(super) fn paint_input_surface_impl(
     bound_radius: bool,
     recipe: Option<&crate::core::theme::InputSurfaceRecipe>,
 ) -> (RectF, f32) {
-    let chrome = style.chrome;
-    let scale = cx.scale_factor;
-    let one_px = cx.one_px();
-    let bx = snap_to_physical(rect.x, scale);
-    let by = snap_to_physical(rect.y, scale);
-    let br = snap_to_physical(rect.right(), scale);
-    let bb = snap_to_physical(rect.bottom(), scale);
-    let bw = br - bx;
-    let bh = bb - by;
-
-    if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
-        let fill = cx
-            .theme
-            .integrated_editor_face(emphasized, chrome.fill.unwrap_or(cx.theme.colors.surfaces.content));
-        cx.scene.push_rect(RectF::new(bx, by, bw, bh), fill, LAYER_CONTENT + 2, None);
-        return (RectF::new(bx, by, bw, bh), 0.0);
-    }
-    if recipe.is_some() && cx.theme.ordinary_control_focus() {
-        let radius = radius.unwrap_or(cx.theme.geometry.text_field.radius);
-        return paint_desktop_input_shell(cx, RectF::new(bx, by, bw, bh), radius, chrome, emphasized, 0);
-    }
-    let edge_thick = if emphasized { (chrome.border_width * scale).round().max(1.0) / scale } else { one_px };
-    let radius = radius.unwrap_or_else(|| {
-        cx.theme
-            .chrome_radius(ControlChromeCategory::RecessedEditable, cx.theme.geometry.text_field.radius, false)
-    });
-    let radius = if bound_radius { radius.clamp(0.0, bw.min(bh).max(0.0) * 0.5) } else { radius };
-
-    let shell_layer = LAYER_CONTENT + u32::from(recipe.is_some());
-    if let Some((offset, blur, color)) = recipe.as_ref().and_then(|_| cx.theme.control_contact_shadow()) {
-        cx.paint_drop_shadow_spread(RectF::new(bx, by, bw, bh), radius, offset, 0.0, blur, color, LAYER_CONTENT);
-    }
-    cx.scene
-        .push_rounded_rect(RectF::new(bx, by, bw, bh), chrome.border_color, RoundedCorners::uniform(radius), shell_layer, None);
-    // Capture occupies the inner band without moving the face or its contents.
-    let inset = edge_thick + one_px;
-    if edge_thick < inset {
-        let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
-        if let Some(recipe) = recipe {
-            cx.scene
-                .push_gradient_rect(inner, (radius - edge_thick).max(0.0), &recipe.inner_edge, shell_layer + 1, cx.scene_key);
-        } else {
-            cx.scene
-                .push_rounded_rect(inner, style.inner_edge, RoundedCorners::uniform((radius - edge_thick).max(0.0)), shell_layer + 1, cx.scene_key);
-        }
-    }
-    let face = RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0));
-    if let Some(recipe) = recipe {
-        cx.scene
-            .push_gradient_rect(face, (radius - inset).max(0.0), &recipe.face, shell_layer + 2, None);
-    } else {
-        cx.scene.push_rounded_rect(
-            face,
-            chrome.fill.unwrap_or(cx.theme.colors.surfaces.content),
-            RoundedCorners::uniform((radius - inset).max(0.0)),
-            shell_layer + 2,
-            None,
-        );
-    }
-    if emphasized {
-        cx.scene.push_border_rounded_rect(
-            RectF::new(bx, by, bw, bh),
-            chrome.border_color,
-            edge_thick,
-            RoundedCorners::uniform(radius),
-            crate::core::paint::LAYER_FOCUS + 1,
-            None,
-        );
-    }
-    (face, (radius - inset).max(0.0))
+    let integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+    visual::paint_surface(cx.theme, integrated, cx, rect, style, emphasized, radius, bound_radius, recipe)
 }
 
 /// Realizes an explicitly selected input appearance without changing the text owner's geometry.
@@ -4653,9 +4399,7 @@ impl Widget for TextField {
         let geom = cx.theme.geometry.text_field;
         let font_size = cx.theme.typography.input_font_size;
         let font = cx.theme.ui_text(font_size, self.editor_font);
-        let metrics = font.metrics(cx.text_engine);
-        let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
-        let natural_height = stock_fit.map_or(line_height + 2.0 * geom.padding_y, |fit| fit.natural_height(line_height));
+        let (ascent, descent, line_height, natural_height) = visual::field_metrics(cx.theme, cx.text_engine, font);
         let affix_runs = AffixRuns::measure(&self.affixes, cx.theme, cx.text_engine);
         let affix_extent = affix_runs.as_ref().map_or(0.0, |runs| runs.natural_extent(geom.padding_x));
 
@@ -4715,8 +4459,8 @@ impl Widget for TextField {
         self.padding_x = padding_x;
         self.padding_y = padding_y;
 
-        self.ascent = metrics.ascent;
-        self.descent = metrics.descent;
+        self.ascent = ascent;
+        self.descent = descent;
         let mask = font.shape(cx.text_engine, PASSWORD_MASK_TEXT);
         self.password_mask_advance.set(mask.width);
         self.password_mask_font_id = if self.config.is_password
@@ -4777,7 +4521,7 @@ impl Widget for TextField {
         let width = if !constraints.max_width.is_finite() && !self.affixes.is_empty() {
             let value_width = self.text_width_from_boundaries();
             let icon = self.leading_width_for(f32::INFINITY, height, padding_x, padding_y, font_size, cx.theme.typography.caret_thickness);
-            (padding_x * 2.0 + icon + affix_extent + value_width.max(geom.min_hit_size) + cx.theme.typography.caret_thickness).max(constraints.min_width)
+            visual::natural_width(padding_x, icon, affix_extent, value_width, geom.min_hit_size, cx.theme.typography.caret_thickness, constraints.min_width)
         } else {
             constraints.max_width
         };
@@ -6108,6 +5852,7 @@ mod smooth_caret_tests {
     use super::*;
     mod affix_tests;
     mod aligned_undo;
+    mod selection_tests;
     use crate::{
         core::{
             app::RetainedSceneTestHarness,

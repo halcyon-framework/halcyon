@@ -603,11 +603,14 @@ fn button_presentation_modes_use_published_padding_real_icons_and_off_mark_reser
             assert_eq!(captions.iter().any(|n| n.text == "Resolved command"), policy != P::Icon);
             if policy == P::Icon {
                 let p = f.button().resolved_appearance().unwrap().metrics().padding;
-                let metrics = f.text.font_metrics(f.theme.typography.font_size);
+                let metrics = f
+                    .theme
+                    .ui_text(f.theme.typography.font_size, crate::platform::font_manager::DesktopFont::Medium)
+                    .metrics(&mut f.text);
                 let c = compute_control_line_height(f.theme.typography.line_height, &metrics, f.theme.typography.baseline_offset);
                 let s = IconSize::S.logical_px();
                 let reserve = s + f.theme.spacing.s;
-                if theme.is_dark() {
+                if theme.desktop_square_icon_button() {
                     assert_eq!(size, Size::new(26.0 + reserve, 26.0));
                 } else {
                     assert!((size.width - ((c + p.vertical()).max(s + p.horizontal()) + reserve)).abs() < 0.001);
@@ -631,6 +634,86 @@ fn button_presentation_modes_use_published_padding_real_icons_and_off_mark_reser
         assert!((sizes[0].width - sizes[1].width - IconSize::S.logical_px() - theme.spacing.s).abs() < 0.001);
         assert_eq!(sizes[0].height, sizes[1].height);
     }
+}
+
+#[test]
+fn authored_button_icon_uses_effective_projection_extent_and_restores_authored_content() {
+    use crate::{
+        core::icon::IconSize,
+        runtime::actions::ActionMark,
+        widgets::button::{Button, ButtonPresentation as P},
+    };
+    let icons = crate::core::icons::builtin_registry();
+    for theme in [Theme::dark(), Theme::light()] {
+        for policy in [P::Text, P::Icon, P::TextAndIcon] {
+            let mut f = ButtonAppearanceFixture::new();
+            f.theme = theme.clone();
+            f.tree.replace_widget_only(
+                f.nodes[1],
+                Box::new(
+                    Button::with_text("Authored refresh")
+                        .try_with_icon(crate::core::icon::IconId::REFRESH, IconSize::M)
+                        .unwrap()
+                        .try_with_presentation(policy)
+                        .unwrap(),
+                ),
+            );
+            let constraints = Constraints::loose(Size::new(320.0, 180.0));
+            let before = button_presentation_frame(&mut f, &icons, constraints);
+            let before_paths = button_presentation_nodes(&before)
+                .iter()
+                .filter(|node| matches!(node, crate::core::scene::SceneNode::Path(_)))
+                .count();
+            assert_eq!(before_paths > 0, policy != P::Text);
+            let before_size = f.button().layout_bounds;
+            let mut projection = button_presentation_projection(ActionMark::None, "Projected refresh", 19);
+            projection.icon = Some(crate::core::icon::IconId::REFRESH);
+            assert!(f.button_mut().set_action_projection(Some(projection.clone())));
+            f.tree.mark_layout_dirty(f.nodes[1]);
+            let projected = button_presentation_frame(&mut f, &icons, constraints);
+            assert_eq!(ui_typography_texts(&projected.scene_root).iter().any(|text| text.text == "Projected refresh"), policy != P::Icon);
+            if policy == P::TextAndIcon {
+                let font = f
+                    .theme
+                    .ui_text(f.theme.typography.font_size, crate::platform::font_manager::DesktopFont::Medium);
+                let old = font.measure(&mut f.text, "Authored refresh").0;
+                let new = font.measure(&mut f.text, "Projected refresh").0;
+                assert!(
+                    ((f.button().layout_bounds.width - before_size.width) - (new - old + IconSize::S.logical_px() - IconSize::M.logical_px())).abs() < 0.03
+                );
+            }
+            assert!(!f.button_mut().set_action_projection(Some(projection.clone())), "equal effective content is inert");
+            projection.icon = None;
+            assert!(f.button_mut().set_action_projection(Some(projection)));
+            f.tree.mark_layout_dirty(f.nodes[1]);
+            let absent = button_presentation_frame(&mut f, &icons, constraints);
+            assert_eq!(
+                button_presentation_nodes(&absent)
+                    .iter()
+                    .filter(|node| matches!(node, crate::core::scene::SceneNode::Path(_)))
+                    .count(),
+                0,
+                "an absent projected icon does not fall through to the authored symbol"
+            );
+            assert!(ui_typography_texts(&absent.scene_root).iter().any(|text| text.text == "Projected refresh"));
+            assert!(f.button_mut().set_action_projection(None));
+            f.tree.mark_layout_dirty(f.nodes[1]);
+            let restored = button_presentation_frame(&mut f, &icons, constraints);
+            assert_eq!(f.button().layout_bounds, before_size);
+            assert_eq!(
+                button_presentation_nodes(&restored)
+                    .iter()
+                    .filter(|node| matches!(node, crate::core::scene::SceneNode::Path(_)))
+                    .count(),
+                before_paths
+            );
+            assert_eq!(ui_typography_texts(&restored.scene_root).iter().any(|text| text.text == "Authored refresh"), policy != P::Icon);
+        }
+    }
+    assert!(matches!(
+        Button::with_text(" ").try_with_icon(crate::core::icon::IconId::REFRESH, IconSize::M),
+        Err(crate::widgets::button::ButtonPresentationError::MissingName)
+    ));
 }
 
 #[test]
@@ -2278,7 +2361,7 @@ fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
 }
 #[test]
 fn button_appearance_relief_small_geometry_preserves_prepared_surface_coverage() {
-    use crate::core::{appearance::*, scene::SceneNode};
+    use crate::core::{appearance::*, scene::SceneNode, theme::DensityMode};
 
     fn frame(f: &mut ButtonAppearanceFixture, size: Size) -> crate::core::app::RetainedSceneTestFrame {
         f.harness.frame_with_appearance(
@@ -2294,73 +2377,125 @@ fn button_appearance_relief_small_geometry_preserves_prepared_surface_coverage()
     }
 
     for dark in [false, true] {
-        for size in [Size::new(1.0, 1.0), Size::new(3.0, 2.0), Size::new(14.0, 7.0)] {
-            let mut f = ButtonAppearanceFixture::new();
-            f.theme = if dark { Theme::dark() } else { Theme::light() };
-            let before = frame(&mut f, size);
-            let allocation = f.tree.get_rect(f.nodes[1]).unwrap();
-            let owner = f.owner(1);
-            let metrics = *f.button().resolved_appearance().unwrap().metrics();
-            assert_eq!(allocation.size(), size);
-            assert_eq!(f.button().layout_bounds, size);
-            let nodes = button_scene_nodes(&before);
-            let fill_geometry = |nodes: &[&SceneNode]| {
-                nodes.iter().filter_map(|node| match node {
-                    SceneNode::GradientRect(value) => Some((value.rect, value.radius, value.z_index)),
-                    SceneNode::RoundedRect(value) => Some((value.rect, value.radius, value.z_index)),
-                    _ => None,
-                }).collect::<Vec<_>>()
-            };
-            let fills = fill_geometry(&nodes);
-            assert_eq!(fills.len(), if dark { 1 } else { 2 });
-            for &(rect, radius, _) in &fills {
-                assert!([rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite));
-                assert!(rect.width > 0.0 && rect.height > 0.0);
-                assert!(rect.x >= allocation.x && rect.y >= allocation.y);
-                assert!(rect.right() <= allocation.right());
-                assert!(rect.bottom() <= allocation.bottom());
-                assert!(radius.is_finite() && radius >= 0.0);
-                assert!(radius <= rect.width.min(rect.height) * 0.5);
-            }
-            let outer = fills.iter().find(|fill| fill.0 == allocation).unwrap();
-            if !dark {
-                let inner = fills.iter().find(|fill| fill.0 != allocation).unwrap();
-                assert!(outer.2 < inner.2);
-                assert!(inner.0.x > allocation.x && inner.0.y > allocation.y);
-                assert!(inner.0.right() < allocation.right());
-                assert!(inner.0.bottom() < allocation.bottom());
-            }
-            assert!(!frame(&mut f, size).scene_built);
+        for density in [
+            DensityMode::Compact,
+            DensityMode::Regular,
+            DensityMode::Comfortable,
+            DensityMode::Intermediate30,
+        ] {
+            for authored in [false, true] {
+                for size in [Size::new(1.0, 1.0), Size::new(3.0, 2.0), Size::new(14.0, 7.0)] {
+                    let mut f = ButtonAppearanceFixture::new();
+                    f.theme = if dark { Theme::dark_with_density(density) } else { Theme::light_with_density(density) };
+                    if authored {
+                        f.theme.colors.controls.background = Color::from_hex(0x657481);
+                    }
+                    assert_eq!(f.theme.desktop_button(), !authored);
+                    let before = frame(&mut f, size);
+                    let allocation = f.tree.get_rect(f.nodes[1]).unwrap();
+                    let owner = f.owner(1);
+                    let metrics = *f.button().resolved_appearance().unwrap().metrics();
+                    assert_eq!(allocation.size(), size);
+                    assert_eq!(f.button().layout_bounds, size);
+                    let nodes = button_scene_nodes(&before);
+                    let fill_geometry = |nodes: &[&SceneNode]| {
+                        nodes
+                            .iter()
+                            .filter_map(|node| match node {
+                                SceneNode::GradientRect(value) => Some((value.rect, value.radius, value.z_index)),
+                                SceneNode::RoundedRect(value) => Some((value.rect, value.radius, value.z_index)),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let fills = fill_geometry(&nodes);
+                    assert_eq!(fills.len(), if authored { 2 } else { 1 });
+                    for &(rect, radius, _) in &fills {
+                        assert!([rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite));
+                        assert!(rect.width > 0.0 && rect.height > 0.0);
+                        assert!(rect.x >= allocation.x && rect.y >= allocation.y);
+                        assert!(rect.right() <= allocation.right());
+                        assert!(rect.bottom() <= allocation.bottom());
+                        assert!(radius.is_finite() && radius >= 0.0);
+                        assert!(radius <= rect.width.min(rect.height) * 0.5);
+                    }
+                    let outer = fills.iter().find(|fill| fill.0 == allocation).unwrap();
+                    if authored {
+                        let inner = fills.iter().find(|fill| fill.0 != allocation).unwrap();
+                        assert!(outer.2 < inner.2);
+                        assert!(inner.0.x > allocation.x && inner.0.y > allocation.y);
+                        assert!(inner.0.right() < allocation.right());
+                        assert!(inner.0.bottom() < allocation.bottom());
+                        assert!(nodes.iter().filter(|node| matches!(node, SceneNode::GradientRect(_))).count() == 2);
+                    } else {
+                        assert_eq!(outer.0, allocation);
+                        let expected = Color::from_hex(if dark { 0x3b3d40 } else { 0xededed });
+                        assert!(
+                            nodes
+                                .iter()
+                                .any(|node| matches!(node, SceneNode::RoundedRect(face) if face.rect == allocation && face.color == expected.into()))
+                        );
+                        assert!(!nodes.iter().any(|node| matches!(node, SceneNode::GradientRect(_))));
+                        assert!(
+                            f.button()
+                                .resolved_appearance()
+                                .unwrap()
+                                .composition()
+                                .iter()
+                                .all(|layer| layer.role != AppearanceRole::Underlay)
+                        );
+                    }
+                    assert!(!frame(&mut f, size).scene_built);
 
-            let contract = ButtonAppearanceContract::standard();
-            let values = f.theme.button_appearance_values(&contract);
-            let radius = values.resting.as_ref().unwrap().radius;
-            f.button_mut().set_appearance(button_product_style(contract, values, 1).unwrap(), None).unwrap();
-            let prepared = frame(&mut f, size);
-            let prepared_nodes = button_scene_nodes(&prepared);
-            let prepared_fills = fill_geometry(&prepared_nodes);
-            assert_eq!(prepared_fills.len(), if dark { 1 } else { 2 });
-            assert!(prepared_fills.iter().all(|fill| fill.0 == allocation));
-            assert!(prepared_fills.iter().all(|fill| fill.1 == radius));
-            assert_eq!(*f.button().resolved_appearance().unwrap().metrics(), metrics);
-            assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), allocation);
-            assert_eq!(f.button().layout_bounds, size);
-            assert_eq!(f.owner(1), owner);
-            assert_eq!(f.layouts.get(), 1);
-            assert_eq!(f.clicks.get(), 0);
-            assert!(!frame(&mut f, size).scene_built);
+                    let contract = ButtonAppearanceContract::standard();
+                    let values = f.theme.button_appearance_values(&contract);
+                    let radius = values.resting.as_ref().unwrap().radius;
+                    f.button_mut().set_appearance(button_product_style(contract, values, 1).unwrap(), None).unwrap();
+                    let prepared = frame(&mut f, size);
+                    let prepared_nodes = button_scene_nodes(&prepared);
+                    let prepared_fills = fill_geometry(&prepared_nodes);
+                    assert_eq!(prepared_fills.len(), if authored { 2 } else { 1 });
+                    assert!(prepared_fills.iter().all(|fill| fill.0 == allocation));
+                    assert!(prepared_fills.iter().all(|fill| fill.1 == radius));
+                    assert_eq!(f.button().resolved_appearance().unwrap().radius(), radius);
+                    if !authored {
+                        let expected = Color::from_hex(if dark { 0x3b3d40 } else { 0xededed });
+                        assert!(
+                            prepared_nodes
+                                .iter()
+                                .any(|node| matches!(node, SceneNode::RoundedRect(face) if face.rect == allocation && face.color == expected.into()))
+                        );
+                        assert!(!prepared_nodes.iter().any(|node| matches!(node, SceneNode::GradientRect(_))));
+                        assert!(
+                            f.button()
+                                .resolved_appearance()
+                                .unwrap()
+                                .composition()
+                                .iter()
+                                .all(|layer| layer.role != AppearanceRole::Underlay)
+                        );
+                    }
+                    assert_eq!(*f.button().resolved_appearance().unwrap().metrics(), metrics);
+                    assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), allocation);
+                    assert_eq!(f.button().layout_bounds, size);
+                    assert_eq!(f.owner(1), owner);
+                    assert_eq!(f.layouts.get(), 1);
+                    assert_eq!(f.clicks.get(), 0);
+                    assert!(!frame(&mut f, size).scene_built);
 
-            f.button_mut().use_default_appearance();
-            let restored = frame(&mut f, size);
-            let restored_nodes = button_scene_nodes(&restored);
-            assert_eq!(fill_geometry(&restored_nodes), fills);
-            assert_eq!(*f.button().resolved_appearance().unwrap().metrics(), metrics);
-            assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), allocation);
-            assert_eq!(f.button().layout_bounds, size);
-            assert_eq!(f.owner(1), owner);
-            assert_eq!(f.layouts.get(), 1);
-            assert_eq!(f.clicks.get(), 0);
-            assert!(!frame(&mut f, size).scene_built);
+                    f.button_mut().use_default_appearance();
+                    let restored = frame(&mut f, size);
+                    let restored_nodes = button_scene_nodes(&restored);
+                    assert_eq!(fill_geometry(&restored_nodes), fills);
+                    assert_eq!(*f.button().resolved_appearance().unwrap().metrics(), metrics);
+                    assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), allocation);
+                    assert_eq!(f.button().layout_bounds, size);
+                    assert_eq!(f.owner(1), owner);
+                    assert_eq!(f.layouts.get(), 1);
+                    assert_eq!(f.clicks.get(), 0);
+                    assert!(!frame(&mut f, size).scene_built);
+                }
+            }
         }
     }
 }
@@ -2401,6 +2536,12 @@ fn button_appearance_default_states_preserve_density_metrics_and_shape() {
             .unwrap();
             let style = configuration.prepare_style(selector, AppearanceFallbackPolicy::Reject).unwrap();
 
+            // Explicit non-stock palettes retain the admitted gradient relief.
+            let mut custom = f.theme.clone();
+            custom.colors.controls.background = Color::from_hex(0x657481);
+            assert!(!custom.desktop_button());
+            let authored = button_product_style(contract.clone(), custom.button_appearance_values(&contract), 1).unwrap();
+
             for (enabled, hovered, pressed, expected) in [
                 (true, false, false, ButtonPaintCase::Resting),
                 (true, true, false, ButtonPaintCase::Hovered),
@@ -2420,19 +2561,31 @@ fn button_appearance_default_states_preserve_density_metrics_and_shape() {
                 assert_eq!(value.radius(), radius);
                 assert!(value.radius().is_finite() && value.radius() >= 0.0);
                 let surface = value.composition().iter().find(|layer| layer.role == AppearanceRole::Surface).unwrap();
-                if dark {
-                    let face = Color::from_hex(match expected {
-                        ButtonPaintCase::Resting => 0x3b3d40,
-                        ButtonPaintCase::Hovered => 0x474a4d,
-                        ButtonPaintCase::Pressed => 0x2a2c2e,
-                        ButtonPaintCase::Disabled => 0x2d2f31,
-                        _ => unreachable!(),
-                    });
-                    assert!(matches!(&surface.primitive, AppearancePrimitive::Surface(AppearanceSurface::Solid(actual)) if *actual == face));
-                    assert!(value.composition().iter().all(|layer| layer.role != AppearanceRole::Underlay));
-                } else {
-                    let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) = &surface.primitive else {
-                        panic!("Light Button uses the admitted Gradient path")
+                let face = Color::from_hex(match (dark, expected) {
+                    (true, ButtonPaintCase::Resting) => 0x3b3d40,
+                    (true, ButtonPaintCase::Hovered) => 0x474a4d,
+                    (true, ButtonPaintCase::Pressed) => 0x2a2c2e,
+                    (true, ButtonPaintCase::Disabled) => 0x2d2f31,
+                    (false, ButtonPaintCase::Resting) => 0xededed,
+                    (false, ButtonPaintCase::Hovered) => 0xf7f7f7,
+                    (false, ButtonPaintCase::Pressed) => 0xd8d8d8,
+                    (false, ButtonPaintCase::Disabled) => 0xeaeaea,
+                    _ => unreachable!(),
+                });
+                assert!(matches!(&surface.primitive, AppearancePrimitive::Surface(AppearanceSurface::Solid(actual)) if *actual == face));
+                assert!(value.composition().iter().all(|layer| layer.role != AppearanceRole::Underlay));
+                assert_eq!(value.composition().iter().filter(|layer| layer.role == AppearanceRole::Surface).count(), 1);
+                assert!([face.r, face.g, face.b, face.a].into_iter().all(f32::is_finite));
+
+                let AppearanceValueResolution::Resolved(custom_value) = authored.resolve(AppearanceResolutionInput::new(framework, facts, None)) else {
+                    panic!("explicit non-stock Button state must resolve")
+                };
+                assert_eq!(custom_value.paint_case(), expected);
+                assert_eq!(*custom_value.metrics(), metrics);
+                for role in [AppearanceRole::Underlay, AppearanceRole::Surface] {
+                    let layer = custom_value.composition().iter().find(|layer| layer.role == role).unwrap();
+                    let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) = &layer.primitive else {
+                        panic!("explicit non-stock relief retains its admitted Gradient path")
                     };
                     let definition = gradient.definition();
                     assert!(

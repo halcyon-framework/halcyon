@@ -909,7 +909,7 @@ fn control_room_header_and_asset_commands_have_their_real_hit_owner() {
 }
 
 #[test]
-fn control_room_square_command_keeps_its_real_symbol_extent() {
+fn control_room_square_command_has_one_named_stock_button() {
     use halcyon::{
         core::{
             app::{EngineTicker, layout_tree},
@@ -922,19 +922,79 @@ fn control_room_square_command_keeps_its_real_symbol_extent() {
     ticker.begin_frame();
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
-    let actions: Actions = Rc::new(|_| {});
-    let mut grid = layout::GridBuilder::new(&mut tree, root, 26.0, 26.0, layout::Surface::None);
-    ui::icon_button(&mut grid, RectF::new(0.0, 0.0, 26.0, 26.0), icons::CommandIcon::Pause, "Pause", &actions, Command::Pause);
-    grid.finish();
+    mount_square_command(&mut tree, root);
     let _layout = LayoutAuthorityGuard::enter();
     layout_tree(&mut tree, root, Constraints::tight(Size::new(26.0, 26.0)), &Theme::dark(), &mut FontManagerTextEngine::new(), None);
-    let symbols: Vec<_> = tree
+    let buttons: Vec<_> = tree
         .iter_nodes()
-        .filter_map(|(id, node)| node.widget().as_any().is::<icons::Caption>().then(|| tree.get_rect(id).unwrap()))
+        .filter_map(|(id, node)| node.widget().as_any().is::<Button>().then_some(id))
         .collect();
-    assert_eq!(symbols.len(), 1);
-    assert_eq!(symbols[0].width, 16.0);
-    assert_eq!(symbols[0].height, 16.0);
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(tree.get_rect(buttons[0]).unwrap().size(), Size::new(26.0, 26.0));
+    assert!(tree.children(buttons[0]).is_empty());
+}
+
+fn mount_square_command(tree: &mut WidgetTree, root: NodeId) {
+    let actions: Actions = Rc::new(|_| {});
+    let mut grid = layout::GridBuilder::new(tree, root, 26.0, 26.0, layout::Surface::None);
+    ui::icon_button(&mut grid, RectF::new(0.0, 0.0, 26.0, 26.0), halcyon::core::icon::IconId::PAUSE, "Pause", &actions, Command::Pause);
+    grid.finish();
+}
+
+#[cfg(feature = "test-harness")]
+pub(crate) fn assert_square_command_symbol(
+    mut frame: impl FnMut(&mut WidgetTree, NodeId, &halcyon::core::theme::Theme) -> Vec<halcyon::core::scene::SceneNode>,
+) {
+    for theme in [halcyon::core::theme::Theme::dark(), halcyon::core::theme::Theme::light()] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        mount_square_command(&mut tree, root);
+        let nodes = frame(&mut tree, root, &theme);
+        let buttons: Vec<_> = tree
+            .iter_nodes()
+            .filter_map(|(id, node)| node.widget().as_any().is::<Button>().then_some(id))
+            .collect();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(tree.get_rect(buttons[0]).unwrap().size(), Size::new(26.0, 26.0));
+        assert!(tree.children(buttons[0]).is_empty());
+        let mut leaves = Vec::new();
+        specimens::tests::leaves(&nodes, &mut leaves);
+        let ink = leaves
+            .iter()
+            .filter_map(|node| if let halcyon::core::scene::SceneNode::Path(path) = node { Some(path.path.bounds()) } else { None })
+            .reduce(|a, b| {
+                let x = a.x.min(b.x);
+                let y = a.y.min(b.y);
+                RectF::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+            })
+            .expect("actual registered symbol ink");
+        let registry = halcyon::core::icons::builtin_registry();
+        let definition = registry.get(halcyon::core::icon::IconId::PAUSE).unwrap();
+        let source = definition
+            .layers
+            .iter()
+            .map(|layer| layer.path.bounds())
+            .reduce(|a, b| {
+                let x = a.x.min(b.x);
+                let y = a.y.min(b.y);
+                RectF::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+            })
+            .unwrap();
+        let expected = RectF::new(
+            5.0 + source.x * 16.0 / definition.viewbox_width,
+            5.0 + source.y * 16.0 / definition.viewbox_height,
+            source.width * 16.0 / definition.viewbox_width,
+            source.height * 16.0 / definition.viewbox_height,
+        );
+        for (actual, expected) in [
+            (ink.x, expected.x),
+            (ink.y, expected.y),
+            (ink.width, expected.width),
+            (ink.height, expected.height),
+        ] {
+            assert!((actual - expected).abs() < 0.03, "the positioned ink uses the actual 16px slot: {ink:?}, {expected:?}");
+        }
+    }
 }
 
 #[test]
@@ -966,6 +1026,7 @@ fn control_room_five_real_sheets_have_finite_geometry_and_palette_parity() {
             let mut geometry = Vec::new();
             for dark in [true, false, true] {
                 let theme = if dark { Theme::dark_with_density(density) } else { Theme::light_with_density(density) };
+                ui.project_theme(&mut tree, &theme, &snapshot);
                 ticker.begin_frame();
                 // Explicit layout/paint qualification; App's deferred scroll and
                 // publication boundary is exercised by the native witness.

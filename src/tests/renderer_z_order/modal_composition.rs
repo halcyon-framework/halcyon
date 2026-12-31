@@ -654,93 +654,95 @@ fn records_visual_builtin_icon_sheet_actual_metal() {
     let registry = builtin_registry();
     for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
         for density in [1u32, 2] {
-            let (width, height) = (420 * density, (registry.len() as u32 * 26 + 40) * density);
-            let scale = density as f32;
-            let (mut renderer, compositor, surface) =
-                setup_with_size_and_scale(width / density, height / density, scale).expect("ordinary offscreen Metal icon path");
-            assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
-            renderer.text_engine_mut().set_scale(scale);
-            let mut builder = SceneBuilder::with_scale_factor(scale);
-            let mut row = 0;
-            for raw in 1..=24 {
-                let Some(icon) = registry.get(IconId(raw)) else { continue };
-                let y = 30.0 + row as f32 * 26.0;
-                let text = renderer.text_engine_mut().shape(icon.name, 12.0);
-                renderer
-                    .text_engine_mut()
-                    .draw(&text, 8.0, y, theme.colors.typography.primary, 10, &mut builder);
-                for (column, size) in [12.0, 14.0, 16.0, 12.0, 14.0, 16.0].into_iter().enumerate() {
-                    let color = if column < 3 { theme.colors.icons.primary } else { theme.colors.icons.muted };
-                    PaintSink::push_icon(&mut builder, icon, 145.0 + column as f32 * 42.0, y, size, color, 1);
-                    let bounds = icon
-                        .layers
-                        .iter()
-                        .map(|layer| layer.path.bounds())
-                        .reduce(|a, b| {
-                            let x = a.x.min(b.x);
-                            let y = a.y.min(b.y);
-                            RectF::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
-                        })
-                        .unwrap();
-                    println!(
-                        "ICON {name} {density}x {} size={size} projected-ink={}x{}",
-                        icon.name,
-                        bounds.width * size / icon.viewbox_width * scale,
-                        bounds.height * size / icon.viewbox_height * scale
-                    );
-                }
-                row += 1;
-            }
-            assert_eq!(row, registry.len());
-            let mut scene = builder.build();
-            scene.clear_color = theme.colors.surfaces.base0.into();
-            let plan = DrawPlanBuilder::new()
-                .build_multi(&HashMap::from([(surface, scene)]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
-                .unwrap();
-            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("builtin icon sheet Compile");
-            let pixels = read_compiled_surface(&renderer, &compiled, surface).expect("actual Metal icon pixels");
-            assert_eq!(pixels.len(), width as usize * height as usize * 4, "physical capture extent matches the recorded grid");
-            let background = &pixels[..3];
-            for (row, icon) in (1..=24).filter_map(|raw| registry.get(IconId(raw))).enumerate() {
-                for (column, size) in [12u32, 14, 16, 12, 14, 16].into_iter().enumerate() {
-                    let origin = ((145 + column as u32 * 42) * density, (30 + row as u32 * 26) * density);
-                    let mut ink = Vec::new();
-                    for y in 0..size * density {
-                        for x in 0..size * density {
-                            let offset = ((origin.1 + y) * width + origin.0 + x) as usize * 4;
-                            if pixels[offset..offset + 3].iter().zip(background).any(|(a, b)| a.abs_diff(*b) > 32) {
-                                ink.push((x, y));
-                            }
-                        }
-                    }
-                    assert!(!ink.is_empty(), "{} {name} {density}x size={size} column={column} has actual rendered ink", icon.name);
-                    let ink_width = ink.iter().map(|(x, _)| *x).max().unwrap() - ink.iter().map(|(x, _)| *x).min().unwrap() + 1;
-                    let ink_height = ink.iter().map(|(_, y)| *y).max().unwrap() - ink.iter().map(|(_, y)| *y).min().unwrap() + 1;
-                    let minimum = match icon.id {
-                        IconId::CHECK => Some((6, 5)),
-                        IconId::CHEVRON_DOWN => Some((6, 3)),
-                        IconId::CHEVRON_LEFT | IconId::CHEVRON_RIGHT => Some((3, 6)),
-                        IconId::FILE => Some((5, 7)),
-                        IconId::CLOSE => Some((5, 5)),
-                        _ => None,
-                    };
-                    if let Some((w, h)) = minimum {
-                        assert!(
-                            ink_width >= w * density && ink_height >= h * density,
-                            "{} {name} {density}x size={size} actual ink={ink_width}x{ink_height}",
-                            icon.name
+            for stock_presentation in [false, true] {
+                let (width, height) = (420 * density, (registry.len() as u32 * 26 + 40) * density);
+                let scale = density as f32;
+                let (mut renderer, compositor, surface) =
+                    setup_with_size_and_scale(width / density, height / density, scale).expect("ordinary offscreen Metal icon path");
+                assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+                renderer.text_engine_mut().set_scale(scale);
+                let mut builder = SceneBuilder::with_scale_factor(scale);
+                let mut row = 0;
+                for icon in registry.iter() {
+                    let y = 30.0 + row as f32 * 26.0;
+                    let text = renderer.text_engine_mut().shape(icon.name, 12.0);
+                    renderer
+                        .text_engine_mut()
+                        .draw(&text, 8.0, y, theme.colors.typography.primary, 10, &mut builder);
+                    for (column, size) in [12.0, 14.0, 16.0, 12.0, 14.0, 16.0].into_iter().enumerate() {
+                        let color = if column < 3 { theme.colors.icons.primary } else { theme.colors.icons.muted };
+                        let icon = if stock_presentation { registry.presentation(icon, size) } else { icon };
+                        PaintSink::push_icon(&mut builder, icon, 145.0 + column as f32 * 42.0, y, size, color, 1);
+                        let bounds = icon
+                            .layers
+                            .iter()
+                            .map(|layer| layer.path.bounds())
+                            .reduce(|a, b| {
+                                let x = a.x.min(b.x);
+                                let y = a.y.min(b.y);
+                                RectF::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+                            })
+                            .unwrap();
+                        println!(
+                            "ICON {name} {density}x {} size={size} projected-ink={}x{}",
+                            icon.name,
+                            bounds.width * size / icon.viewbox_width * scale,
+                            bounds.height * size / icon.viewbox_height * scale
                         );
                     }
+                    row += 1;
                 }
-            }
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(output.join(format!("{name}-{density}x.ppm")))
-                .unwrap();
-            write!(file, "P6\n{width} {height}\n255\n").unwrap();
-            for pixel in pixels.chunks_exact(4) {
-                file.write_all(&pixel[..3]).unwrap();
+                assert_eq!(row, registry.len());
+                let mut scene = builder.build();
+                scene.clear_color = theme.colors.surfaces.base0.into();
+                let plan = DrawPlanBuilder::new()
+                    .build_multi(&HashMap::from([(surface, scene)]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
+                    .unwrap();
+                let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("builtin icon sheet Compile");
+                let pixels = read_compiled_surface(&renderer, &compiled, surface).expect("actual Metal icon pixels");
+                assert_eq!(pixels.len(), width as usize * height as usize * 4, "physical capture extent matches the recorded grid");
+                let background = &pixels[..3];
+                for (row, icon) in registry.iter().enumerate() {
+                    for (column, size) in [12u32, 14, 16, 12, 14, 16].into_iter().enumerate() {
+                        let origin = ((145 + column as u32 * 42) * density, (30 + row as u32 * 26) * density);
+                        let mut ink = Vec::new();
+                        for y in 0..size * density {
+                            for x in 0..size * density {
+                                let offset = ((origin.1 + y) * width + origin.0 + x) as usize * 4;
+                                if pixels[offset..offset + 3].iter().zip(background).any(|(a, b)| a.abs_diff(*b) > 32) {
+                                    ink.push((x, y));
+                                }
+                            }
+                        }
+                        assert!(!ink.is_empty(), "{} {name} {density}x size={size} column={column} has actual rendered ink", icon.name);
+                        let ink_width = ink.iter().map(|(x, _)| *x).max().unwrap() - ink.iter().map(|(x, _)| *x).min().unwrap() + 1;
+                        let ink_height = ink.iter().map(|(_, y)| *y).max().unwrap() - ink.iter().map(|(_, y)| *y).min().unwrap() + 1;
+                        let minimum = match icon.id {
+                            IconId::CHECK => Some((6, 5)),
+                            IconId::CHEVRON_DOWN => Some((6, 3)),
+                            IconId::CHEVRON_LEFT | IconId::CHEVRON_RIGHT => Some((3, 6)),
+                            IconId::FILE => Some((5, 7)),
+                            IconId::CLOSE => Some((5, 5)),
+                            _ => None,
+                        };
+                        if let Some((w, h)) = minimum {
+                            assert!(
+                                ink_width >= w * density && ink_height >= h * density,
+                                "{} {name} {density}x size={size} actual ink={ink_width}x{ink_height}",
+                                icon.name
+                            );
+                        }
+                    }
+                }
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(output.join(format!("{name}-{density}x-{}.ppm", if stock_presentation { "stock" } else { "raw" })))
+                    .unwrap();
+                write!(file, "P6\n{width} {height}\n255\n").unwrap();
+                for pixel in pixels.chunks_exact(4) {
+                    file.write_all(&pixel[..3]).unwrap();
+                }
             }
         }
     }

@@ -422,8 +422,8 @@ fn density(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
                         let widget = node.widget().as_any();
                         let choice = widget.is::<ComboBox>()
                             || widget
-                                .downcast_ref::<super::super::specimens::Specimen>()
-                                .is_some_and(|s| matches!(s.kind, super::super::specimens::Kind::Dropdown));
+                                .downcast_ref::<halcyon::widgets::control_preview::ControlPreview>()
+                                .is_some_and(|preview| matches!(preview.content(), halcyon::widgets::control_preview::PreviewContent::Selector(_)));
                         if !choice || abs(tree, id).width <= 0.0 {
                             return None;
                         }

@@ -31,6 +31,7 @@ pub mod console;
 pub mod container;
 pub mod control_alignment_group;
 pub mod control_caption;
+pub mod control_preview;
 pub use control_alignment_group::ControlAlignmentGroup;
 pub use control_caption::ControlCaption;
 pub mod context_menu;

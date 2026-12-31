@@ -43,7 +43,7 @@ impl Surface {
             Self::Header => theme.colors.surfaces.level3,
             Self::Band => theme.colors.surfaces.level2,
             Self::Well => theme.colors.surfaces.content,
-            Self::Field => theme.colors.combo_box_input.browsing,
+            Self::Field => return theme.text_field_base_color(),
             Self::Button => theme.colors.controls.background,
             Self::Warning => halcyon::core::paint::Color::from_hex(if theme.is_dark() { 0x45381c } else { 0xf5e7bf }),
             Self::Critical => theme.colors.semantic.error.with_alpha(0.16),

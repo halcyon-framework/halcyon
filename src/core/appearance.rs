@@ -21,6 +21,15 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+/// Paint a resolved legacy cue, after its caller qualifies ownership or authors an inert illustration.
+pub(crate) fn paint_focus_geometry(scene: &mut dyn crate::core::paint::PaintSink, rect: crate::core::math::RectF, radius: f32, width: f32, color: Color) {
+    if radius > 0.0 {
+        scene.push_border_rounded_rect(rect, color, width, crate::core::paint::RoundedCorners::uniform(radius), crate::core::paint::LAYER_FOCUS, None);
+    } else {
+        scene.push_border_rect(rect, color, width, crate::core::paint::LAYER_FOCUS, None);
+    }
+}
+
 mod contrast;
 #[cfg(test)]
 pub(crate) use contrast::contrast_ratio;
@@ -1649,6 +1658,10 @@ struct PreparedStyle {
 }
 
 impl PreparedButtonStyle {
+    pub(crate) fn visual(&self, paint_case: ButtonPaintCase, focus_cue: bool) -> Result<ButtonVisualValues, AppearanceProblem> {
+        resolve_button_visual(&self.prepared.values, paint_case, focus_cue && self.prepared.rule.profile != PartProfile::Decorative)
+    }
+
     /// Return the prepared metrics before the consuming Button's instance override.
     pub fn metrics(&self) -> ButtonAppearanceMetrics {
         self.prepared.metrics
@@ -2028,7 +2041,6 @@ fn resolve_values(
     coverage: AppearanceCoverage,
 ) -> Result<ResolvedButtonAppearance, AppearanceProblem> {
     let metrics = validate_values(rule, values, request.instance)?;
-    let missing = |value| AppearanceProblem::Missing(value);
 
     // Property precedence chooses paint values only; no fact is collapsed or
     // consumed. Framework cue eligibility remains independent of focus truth.
@@ -2039,6 +2051,33 @@ fn resolve_values(
         request.input.selection.is_some_and(|fact| fact.selected),
     );
 
+    let framework = request.input.framework;
+    let modality_allows_cue = request.input.focus_cue_modality == FocusCueModality::Default || framework.keyboard_focus_cue || framework.keyboard_captured;
+    let focus_cue = framework.focus_cue_visible() && modality_allows_cue && rule.profile != PartProfile::Decorative;
+    let visual = resolve_button_visual(values, paint_case, focus_cue)?;
+
+    Ok(ResolvedButtonAppearance {
+        request: request.clone(),
+        metrics,
+        paint_case,
+        radius: visual.paint_values.radius,
+        content_color: visual.paint_values.content_color,
+        paint_values: visual.paint_values,
+        composition: visual.composition,
+        optional_absences: visual.optional_absences,
+        coverage,
+    })
+}
+
+/// Pure material output; it carries no framework facts, request or interaction authority.
+pub(crate) struct ButtonVisualValues {
+    pub(crate) paint_values:      ButtonPaintValues,
+    pub(crate) composition:       Vec<AppearanceLayer>,
+    pub(crate) optional_absences: Vec<AppearanceRole>,
+}
+
+fn resolve_button_visual(values: &ButtonAppearanceValues, paint_case: ButtonPaintCase, focus_cue: bool) -> Result<ButtonVisualValues, AppearanceProblem> {
+    let missing = |value| AppearanceProblem::Missing(value);
     let paint = match paint_case {
         ButtonPaintCase::Disabled => values.disabled.as_ref(),
         ButtonPaintCase::Pressed => values.pressed.as_ref(),
@@ -2073,25 +2112,17 @@ fn resolve_values(
         }
     }
 
-    let framework = request.input.framework;
-    let modality_allows_cue = request.input.focus_cue_modality == FocusCueModality::Default || framework.keyboard_focus_cue || framework.keyboard_captured;
-    if framework.focus_cue_visible() && modality_allows_cue && rule.profile != PartProfile::Decorative {
+    if focus_cue {
         composition.push(AppearanceLayer {
             role:      AppearanceRole::FocusCue,
             primitive: AppearancePrimitive::Stroke(values.focus.ok_or(missing(MissingAppearanceValue::FocusCue))?),
         });
     }
 
-    Ok(ResolvedButtonAppearance {
-        request: request.clone(),
-        metrics,
-        paint_case,
+    Ok(ButtonVisualValues {
         paint_values: paint.clone(),
-        radius: paint.radius,
-        content_color: paint.content_color,
         composition,
         optional_absences,
-        coverage,
     })
 }
 

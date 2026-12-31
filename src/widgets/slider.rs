@@ -12,6 +12,8 @@
 
 use std::cell::Cell;
 
+pub(super) mod visual;
+
 use crate::{
     core::{
         animation::{Animation, Easing, TransitionHandle},
@@ -237,12 +239,16 @@ pub(super) fn paint_stock_track_thumb(
 
 /// Paint the existing bounded stock authority mark within the supplied thumb.
 pub(super) fn paint_stock_track_indicator(cx: &mut PaintContext, thumb: RectF, recipe: crate::core::theme::SliderTrackRecipe, z: ZIndex) {
+    paint_stock_track_indicator_with_capture(cx, thumb, recipe, cx.has_capture(), z);
+}
+
+fn paint_stock_track_indicator_with_capture(cx: &mut PaintContext, thumb: RectF, recipe: crate::core::theme::SliderTrackRecipe, captured: bool, z: ZIndex) {
     let diameter = 4.0_f32.min(thumb.width.min(thumb.height) * 0.25);
     if diameter <= 0.0 {
         return;
     }
     if cx.theme.ordinary_control_focus() {
-        cx.paint_control_focus(thumb, 0.0, f32::INFINITY, cx.has_capture(), z);
+        cx.paint_control_focus(thumb, 0.0, f32::INFINITY, captured, z);
     }
     let center = thumb.center();
     let rect = RectF::new(center.x - diameter * 0.5, center.y - diameter * 0.5, diameter, diameter);
@@ -1040,19 +1046,6 @@ impl Slider {
     }
 
     /// Resolve the existing theme focus/Capture stroke without new geometry policy.
-    fn focus_cue_width(cx: &PaintContext, captured: bool) -> f32 {
-        let chrome = cx.theme.control_chrome(
-            ControlChromeCategory::TrackRange,
-            if captured { ControlChromeState::Captured } else { ControlChromeState::Focused },
-            ControlValidationState::Neutral,
-        );
-        if captured && chrome.focus_width == cx.theme.focus_ring.focused_width {
-            chrome.focus_width + cx.one_px()
-        } else {
-            chrome.focus_width
-        }
-    }
-
     /// Read current local drag/framework Capture facts, excluding numeric editing.
     fn track_is_active(&self, cx: &PaintContext) -> bool {
         !self.state.disabled && !self.value_editing && (self.state.active || cx.has_capture())
@@ -1060,54 +1053,19 @@ impl Slider {
 
     /// Paint the existing bounded authority cue from current qualified appearance.
     fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF) {
-        let track = self.display_style == TrackDisplayStyle::Track;
-        let captured = track && cx.has_capture();
-
-        if self.state.disabled || self.value_editing || (!track && self.track_is_active(cx)) || (!captured && !cx.has_focus_cue()) {
-            return;
-        }
-
-        if track && cx.theme.ordinary_control_focus() {
-            if let Some(recipe) = cx.theme.slider_track_recipe() {
-                paint_stock_track_indicator(cx, target, recipe, LAYER_CONTENT + 6);
-                return;
-            }
-        }
-
-        let chrome = cx.theme.control_chrome(
-            ControlChromeCategory::TrackRange,
-            if captured { ControlChromeState::Captured } else { ControlChromeState::Focused },
-            ControlValidationState::Neutral,
-        );
-        let width = Self::focus_cue_width(cx, captured);
-
-        // Keep the Track cue separate from the thumb fill.
-        let gap = if track { 2.0 * cx.one_px() } else { 0.0 };
-        let outset = width + gap;
-        let expanded = target.expand(outset);
-        let cue_rect =
-            if expanded.left() >= bounds.left() && expanded.right() <= bounds.right() && expanded.top() >= bounds.top() && expanded.bottom() <= bounds.bottom()
-            {
-                expanded
-            } else {
-                let Some(clipped) = expanded.intersection(&bounds) else {
-                    return;
-                };
-                clipped
-            };
-        let radius = match self.display_style {
-            TrackDisplayStyle::Track => target.height * 0.5,
-            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => 0.0,
-            TrackDisplayStyle::Radial => chrome.radius,
-        };
-        let cue_radius = (radius + outset).min(cue_rect.width.min(cue_rect.height) * 0.5);
-        cx.scene.push_border_rounded_rect(
-            cue_rect,
-            if captured { cx.theme.focus_ring.capture_color } else { chrome.focus_color },
-            width,
-            RoundedCorners::uniform(cue_radius),
-            crate::core::paint::LAYER_FOCUS + 1,
-            None,
+        visual::paint_focus(
+            cx.theme,
+            cx,
+            target,
+            bounds,
+            visual::SliderFocus {
+                style:         self.display_style,
+                disabled:      self.state.disabled,
+                value_editing: self.value_editing,
+                active:        !self.state.disabled && !self.value_editing && self.display_style != TrackDisplayStyle::Track && self.track_is_active(cx),
+                captured:      cx.has_capture(),
+                focused:       cx.has_focus_cue(),
+            },
         );
     }
 
@@ -1118,89 +1076,16 @@ impl Slider {
             return;
         }
 
-        let theme = cx.theme;
-        let geom = &theme.geometry.slider;
-        let recipe = theme.slider_track_recipe();
-        let accent = recipe.map_or_else(|| theme.track_accent_colors(false).0, |recipe| recipe.fill);
-
-        let _track_length = geom.track_length;
-        let track_thickness = geom.track_thickness;
-        let thumb_diameter = geom.thumb_diameter;
-
-        // Track centered vertically
-        let track_y = rect.y + (rect.height - track_thickness) * 0.5;
-
-        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
-        // 1-physical-pixel sunken sculpted border (input control).
-        let scale = cx.scale_factor;
-        let one_px = cx.one_px();
-
         let parts = self.layout_parts.expect("Slider must be laid out before Paint");
-        let actual_track_w = parts.body.width;
-        let track_x = rect.x + parts.body.x;
-
-        let slot_left = snap_to_physical(track_x, scale);
-        let by = snap_to_physical(track_y, scale);
-        let slot_right = snap_to_physical(track_x + actual_track_w, scale);
-        let bb = snap_to_physical(track_y + track_thickness, scale);
-        let thumb_y_logical = rect.y + (rect.height - thumb_diameter) * 0.5;
-        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
-        let thumb_diameter_snapped = snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale) - thumb_y_snapped;
-        // Keep the cue outside the visible track, with the thumb touching
-        // each visible endpoint. Label/value placement retains the outer slot.
-        // SPEC-HAL-012 INV-012-DESKTOP-CONTROLS. The new cue and paint
-        // silhouette do not participate in this existing hit/center inset.
-        let cue_outset = if theme.ordinary_control_focus() {
-            1.0 + 3.0 * one_px
-        } else {
-            Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px
-        };
-        let inset = if self.aligned_allocation {
-            0.0
-        } else {
-            ((cue_outset / one_px).ceil() * one_px).min(((slot_right - slot_left - thumb_diameter_snapped) * 0.5).max(0.0))
-        };
-        let bx = slot_left + inset;
-        let br = slot_right - inset;
-        let bw = br - bx;
-        let bh = bb - by;
-        let snapped_track = RectF::new(bx, by, bw, bh);
-
-        // Cache the actual rendered track width and offset for handle_event pointer mapping.
+        let geometry = visual::track_geometry(cx.theme, rect, parts.body, self.aligned_allocation, self.thumb_render_t.get(), cx.scale_factor, cx.one_px());
         if !self.aligned_allocation {
-            self.cached_paint_width.set(bw);
-            self.cached_track_offset_x.set(bx - rect.x);
-            self.cached_thumb_snapped.set(thumb_diameter_snapped);
+            self.cached_paint_width.set(geometry.track.width);
+            self.cached_track_offset_x.set(geometry.offset);
+            self.cached_thumb_snapped.set(geometry.hit_thumb.width);
         }
 
-        paint_track_well(cx, snapped_track, bh * 0.5, 2);
-
-        // Thumb (raised — circular, snapped position)
-        let t = self.thumb_render_t.get();
-        let thumb_travel = (bw - thumb_diameter_snapped).max(0.0);
-        let thumb_x = bx + thumb_travel * t;
-        let thumb_x_snapped = snap_to_physical(thumb_x, scale);
-
-        // Filled portion of track (from track start to thumb center)
-        let thumb_center_x = thumb_x_snapped + thumb_diameter_snapped * 0.5;
-        let fill_width = thumb_center_x - bx;
-        if fill_width > 0.0 {
-            let fill_rect = RectF::new(bx, by, fill_width, bh);
-            let fill_color = if self.state.disabled { theme.colors.borders.default } else { accent };
-            paint_track_extent(cx, fill_rect, bh * 0.5, fill_color, self.state.disabled, 4);
-        }
-
-        let hit_thumb = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_diameter_snapped, thumb_diameter_snapped);
-        let thumb_rect = if recipe.is_some() { stock_thumb_rect(hit_thumb.center(), rect) } else { hit_thumb };
-        let thumb_color = if self.state.disabled { theme.colors.typography.muted } else { accent };
-
-        if let Some(recipe) = recipe {
-            paint_stock_track_thumb(cx, thumb_rect, recipe, self.hover.value, self.state.disabled, 5);
-        } else {
-            paint_track_thumb(cx, thumb_rect, thumb_color, false, self.state.disabled, 5);
-        }
-
-        self.paint_focus_cue(cx, thumb_rect, rect);
+        visual::paint_track(cx.theme, cx, &geometry, self.state.disabled, self.hover.value);
+        self.paint_focus_cue(cx, geometry.thumb, rect);
         self.paint_label(cx, rect);
     }
 
@@ -1561,21 +1446,26 @@ impl Widget for Slider {
             return LayoutResult::fit(self.layout_bounds.get());
         }
 
-        let track_height = match self.display_style {
-            TrackDisplayStyle::Track => geom.thumb_diameter, // Height accommodates thumb
-            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => cx.theme.geometry.track_bar.bar_height,
-            TrackDisplayStyle::Radial => unreachable!(),
-        };
-        let track_width = geom.track_length;
+        if self.label.is_none() && !self.show_value {
+            let request = cx.control_parts_request();
+            let geometry = visual::plain_layout(cx.theme, constraints, self.display_style, request);
+            if request == Some(ControlPartsRequest::Measure) {
+                cx.report_control_parts(geometry.requirements);
+            }
+            self.cached_track_length = geometry.parts.body.width;
+            self.cached_thumb_diameter = geom.thumb_diameter;
+            self.aligned_allocation = geometry.aligned;
+            self.layout_parts = Some(geometry.parts);
+            self.layout_bounds.set(geometry.layout.size);
+            return geometry.layout;
+        }
 
-        // Cache geometry for handle_event (no theme access in EventContext).
-        // The final parent allocation is resolved below before child Layout.
-        self.cached_track_length = track_width;
+        let body_size = visual::body_size(cx.theme, self.display_style);
+        self.cached_track_length = body_size.width;
         self.cached_thumb_diameter = geom.thumb_diameter;
 
-        // SPEC-HAL-210 INV-D1: Layout accounts for track + label + value label
-        let mut total_width = track_width;
-        let mut height = track_height.max(cx.theme.geometry.text_field.height);
+        let mut total_width = body_size.width;
+        let mut height = body_size.height;
 
         if self.label.is_some() || self.show_value {
             let font_size = if self.show_value {
@@ -1636,7 +1526,7 @@ impl Widget for Slider {
                     gap:   geom.label_gap,
                 }),
             },
-            body_width: track_width,
+            body_width: body_size.width,
             height,
         };
         let size = constraints.constrain(Size::new(total_width, height));

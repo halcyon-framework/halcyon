@@ -3552,6 +3552,14 @@ impl Theme {
         }
     }
 
+    /// Resolved base fill of an ordinary idle TextField (HAL-012).
+    ///
+    /// This reports the neutral input recipe using the current theme inputs.
+    /// It does not sample a pixel or resolve a particular field's supplied appearance.
+    pub fn text_field_base_color(&self) -> Option<Color> {
+        self.ordinary_input_chrome(ControlChromeState::Idle).chrome.fill
+    }
+
     pub(crate) fn ordinary_input_chrome(&self, state: ControlChromeState) -> InputChrome {
         let mut style = self.input_chrome(state);
         if self.has_input_surface_recipe(&style) {

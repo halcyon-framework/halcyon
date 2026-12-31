@@ -202,3 +202,7 @@ SPEC-HAL-142 is satisfied when:
 **AUTH-142-1:** “Interaction is truth; visuals are commentary.”
 **AUTH-142-2:** “Pixels do not decide behavior.”
 **AUTH-142-3:** “If logic needs paint, the design is broken.”
+
+## Read-only illustrations
+
+**INV-142-ILLUSTRATION.** The state of an explicitly read-only illustration under HAL-012 is authored content. The illustrative value is never interaction state. Only the common measurement and visual operations consume that content. It must be impossible to publish it as framework interaction facts or apply it to a live control. Do not synthesize gestures, forge framework appearance facts, acquire widget focus or keyboard Capture, create hit targets, impersonate a selection or dispatch an action to obtain a picture. Existing interactive state derivation and HAL-142A enforcement remain unchanged.

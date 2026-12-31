@@ -394,25 +394,23 @@ pub(super) fn tone(grid: &mut GridBuilder<'_>, bounds: RectF, text: &str, appear
     grid.add(bounds, Fit::Action, Button::with_text(text).with_tone(appearance).on_click(click(actions, command)));
 }
 
-pub(super) fn icon_button(grid: &mut GridBuilder<'_>, bounds: RectF, icon: super::icons::CommandIcon, name: &str, actions: &Actions, command: Command) {
-    use halcyon::core::composition::{button, mount, widget};
+pub(super) fn icon_button(grid: &mut GridBuilder<'_>, bounds: RectF, icon: halcyon::core::icon::IconId, name: &str, actions: &Actions, command: Command) {
+    use halcyon::{
+        core::{
+            composition::{mount, widget},
+            icon::IconSize,
+        },
+        widgets::button::ButtonPresentation,
+    };
     let host = grid.add(bounds, Fit::Compact, halcyon::widgets::tooltip_host::TooltipHost::new(name));
     let parent = grid.tree.resolve_widget(&host).expect("command tooltip");
-    let caption =
-        mount(grid.tree, parent, button(widget(super::icons::Caption::new(icon)).capture()).on_click(click(actions, command))).expect("ordinary icon Button");
-    let caption = grid.tree.resolve_widget(&caption).expect("command symbol identity");
-    let button = grid
-        .tree
-        .widget_handle::<Button>(grid.tree.parent(caption).expect("command Button host"))
-        .expect("command Button type");
-    grid.tree
-        .update_widget(&button, |button, effects| {
-            // A 26px square reserves the real 16px symbol instead of applying the
-            // ordinary 12px text-caption inset on both sides.
-            button.padding = Some(halcyon::core::layout::Padding::all(5.0));
-            effects.invalidate_layout();
-        })
-        .expect("command symbol allocation");
+    let button = Button::with_text(name)
+        .try_with_icon(icon, IconSize::L)
+        .expect("registered command symbol")
+        .try_with_presentation(ButtonPresentation::Icon)
+        .expect("named icon Button")
+        .on_click(click(actions, command));
+    mount(grid.tree, parent, widget(button)).expect("ordinary named command Button");
 }
 
 pub(super) fn toolbar<C: halcyon::core::composition::Children>(grid: &mut GridBuilder<'_>, bounds: RectF, children: C) -> C::Output {

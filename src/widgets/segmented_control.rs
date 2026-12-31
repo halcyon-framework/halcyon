@@ -9,6 +9,8 @@
 //! layout addendum. The rest of SPEC-HAL-274 retains its Draft status; these docs
 //! describe the currently installed index-based API.
 
+pub(super) mod visual;
+
 use crate::{
     core::{
         animation::{Animation, AnimationSample, Easing, TransitionHandle},
@@ -28,7 +30,7 @@ use crate::{
 ///
 /// Entries are addressed by their zero-based vector indices. These raw public
 /// fields do not validate labels or define a mounted update/notification lane.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Segment {
     /// Label text, copied verbatim by [`Self::new`]; empty strings are not rejected.
     pub label: String,
@@ -222,16 +224,6 @@ impl SegmentedControl {
     }
 
     /// Round only the outer ends of an interval in the connected bar.
-    fn selected_corners(&self, idx: usize, radius: f32) -> RoundedCorners {
-        let is_first = idx == 0;
-        let is_last = idx == self.segments.len() - 1;
-        RoundedCorners {
-            tl: if is_first { radius } else { 0.0 },
-            tr: if is_last { radius } else { 0.0 },
-            bl: if is_first { radius } else { 0.0 },
-            br: if is_last { radius } else { 0.0 },
-        }
-    }
 
     /// Find a cached half-open segment interval; gaps between intervals have no index.
     fn index_at_x(&self, local_x: f32) -> Option<usize> {
@@ -311,279 +303,29 @@ impl WidgetDowncast for SegmentedControl {
 
 impl Widget for SegmentedControl {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        let geom = &cx.theme.geometry.segmented_control;
-        let font_size = cx.theme.typography.font_size;
-        let body = cx.theme.ui_body(font_size);
-        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
+        let geometry = visual::measure(cx.theme, cx.text_engine, constraints, &self.segments, self.equal_width, self.fill_width, false);
+        self.segment_widths = geometry.widths;
+        self.segment_x_offsets = geometry.offsets;
+        self.total_width = geometry.total;
 
-        // Reserve the selected caption's width before it becomes active.
-        let mut widths: Vec<f32> = Vec::with_capacity(self.segments.len());
-
-        for seg in &self.segments {
-            let run = body.shape(cx.text_engine, &seg.label);
-            let width = if seg.enabled && active.font.is_some() {
-                active
-                    .shape_styled(cx.text_engine, &seg.label, None)
-                    .map_or(run.width, |selected| run.width.max(selected.width))
-            } else {
-                run.width
-            };
-
-            let w = (width + 2.0 * geom.padding_x).max(geom.min_segment_width);
-            widths.push(w);
-        }
-
-        let sep_total = geom.separator_width * (self.segments.len() as f32 - 1.0);
-        let finite_fill = self.fill_width && constraints.max_width.is_finite();
-
-        if self.equal_width || finite_fill {
-            let mut max_w = widths.iter().copied().fold(0.0_f32, f32::max);
-            if finite_fill {
-                let offered = (constraints.max_width - sep_total) / self.segments.len() as f32;
-                max_w = max_w.max(offered);
-            }
-
-            for w in &mut widths {
-                *w = max_w;
-            }
-        }
-
-        // Compute x-offsets and total width
-        let total: f32 = widths.iter().sum::<f32>() + sep_total;
-
-        let mut offsets = Vec::with_capacity(self.segments.len());
-        let mut x = 0.0;
-        for (i, w) in widths.iter().enumerate() {
-            offsets.push(x);
-            x += w;
-            if i < self.segments.len() - 1 {
-                x += geom.separator_width;
-            }
-        }
-
-        self.segment_widths = widths;
-        self.segment_x_offsets = offsets;
-        self.total_width = total;
-
-        let w = total.min(constraints.max_width).max(constraints.min_width);
-        let size = Size::new(w, geom.height);
-
-        // Fill mode exposes the logical bar separately from its constrained allocation.
-        if self.fill_width {
-            LayoutResult::new(size, Size::new(total.max(w), geom.height))
-        } else {
-            LayoutResult::fit(size)
-        }
+        geometry.layout
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let geom = &cx.theme.geometry.segmented_control;
-        let radius = cx.theme.chrome_radius(ControlChromeCategory::BinarySelector, geom.radius, false);
-        let font_size = cx.theme.typography.font_size;
-        let selector_chrome = cx
-            .theme
-            .control_chrome(ControlChromeCategory::BinarySelector, ControlChromeState::Idle, ControlValidationState::Neutral);
-        let selected_chrome = cx
-            .theme
-            .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Idle, ControlValidationState::Neutral);
-        let recipe = cx.theme.segmented_control_recipe(self.segments[self.selected].enabled);
-        let mechanical = recipe.is_some();
-        let graphite = mechanical;
-        // SPEC-HAL-012 INV-012-DESKTOP-METRICS. Snap shared paint edges once
-        // on the target grid. Keep the original advances and label baselines.
-        let scale = cx.scale_factor;
-        let snap = |value| if graphite { crate::core::math::snap_to_physical(value, scale) } else { value };
-        let frame = if graphite {
-            let (x, y) = (snap(rect.x), snap(rect.y));
-            RectF::new(x, y, snap(rect.right()) - x, snap(rect.bottom()) - y)
-        } else {
-            rect
-        };
-        let segment = |index: usize| {
-            let x = rect.x + self.segment_x_offsets[index];
-            let width = self.segment_widths[index];
-            let aligned = if graphite { snap(x + width) - snap(x) } else { width };
-            RectF::new(snap(x), frame.y, aligned, frame.height)
-        };
-
-        // Intrinsic segments can retain their geometry when Flex shrinks the
-        // ordinary bar. Explicit fill-width overflow is owned by the parent.
-        let clip_to_allocation = !self.fill_width && self.total_width > rect.width;
-        if clip_to_allocation {
-            cx.scene.begin_clip(rect, None);
+        visual::SegmentVisual {
+            segments:          &self.segments,
+            selected:          self.selected,
+            segment_widths:    &self.segment_widths,
+            segment_x_offsets: &self.segment_x_offsets,
+            total_width:       self.total_width,
+            fill_width:        self.fill_width,
+            hovered_index:     self.hovered_index,
+            hover_t:           self.hover_t,
+            focused_index:     self.focused_index,
+            focus_cue:         cx.has_focus_cue(),
+            disabled:          false,
         }
-
-        // Widget background
-        if let Some(recipe) = &recipe {
-            cx.scene.push_gradient_rect(frame, radius, &recipe.face, LAYER_CONTENT, None);
-            if let Some(disabled) = recipe.disabled {
-                for (i, item) in self.segments.iter().enumerate().take(self.segment_widths.len()) {
-                    if !item.enabled && i != self.selected && i < self.segment_x_offsets.len() {
-                        cx.scene
-                            .push_rounded_rect(segment(i), disabled, self.selected_corners(i, radius), LAYER_CONTENT + 1, None);
-                    }
-                }
-            }
-        } else {
-            cx.scene
-                .push_rounded_rect(rect, cx.theme.colors.surfaces.content, RoundedCorners::uniform(radius), LAYER_CONTENT, None);
-        }
-
-        // Selected segment fill
-        if self.selected < self.segment_x_offsets.len() {
-            let seg_rect = segment(self.selected);
-            let corners = self.selected_corners(self.selected, radius);
-
-            if let Some(recipe) = &recipe {
-                cx.scene.begin_clip(seg_rect, Some(corners));
-                cx.scene.push_gradient_rect(seg_rect, 0.0, &recipe.selected, LAYER_CONTENT + 1, None);
-                cx.scene.end_clip();
-            } else {
-                cx.scene
-                    .push_rounded_rect(seg_rect, selected_chrome.fill.unwrap_or(cx.theme.colors.controls.background), corners, LAYER_CONTENT + 1, None);
-            }
-        }
-
-        // Hover needs an unselected cached segment and a visible projected amount.
-        let hover_alpha = self.hover_t;
-
-        if let Some(hi) = self.hovered_index {
-            if hi != self.selected
-                && hi < self.segment_x_offsets.len()
-                && hover_alpha > 0.001
-                && (!graphite || self.segments.get(hi).is_some_and(|s| s.enabled))
-            {
-                let seg_rect = segment(hi);
-                let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
-                let overlay_color = if mechanical {
-                    let mut color = if graphite { cx.theme.colors.controls.background_hover } else { cx.theme.colors.surfaces.level2 };
-                    color.a = if graphite { hover_alpha } else { alpha };
-                    color
-                } else {
-                    Color::from_srgb(1.0, 1.0, 1.0, alpha)
-                };
-
-                cx.scene.begin_clip(frame, Some(RoundedCorners::uniform(radius)));
-                cx.scene.push_rect(seg_rect, overlay_color, LAYER_CONTENT + 1 + u32::from(mechanical), None);
-                cx.scene.end_clip();
-            }
-        }
-
-        // Dark uses one shared seam at every contact.
-        for i in 0..self.segments.len() - 1 {
-            if !graphite && (i == self.selected || i + 1 == self.selected) {
-                continue;
-            }
-
-            let sep_x = snap(rect.x + self.segment_x_offsets[i] + self.segment_widths[i]);
-            let sep_inset = rect.height * 0.2;
-            let sep_rect = RectF::new(sep_x, rect.y + sep_inset, geom.separator_width, rect.height - 2.0 * sep_inset);
-            let edge = if graphite { cx.theme.desktop_separator() } else { cx.theme.colors.borders.default };
-
-            cx.scene.push_rect(sep_rect, edge, LAYER_CONTENT + 1 + 2 * u32::from(mechanical), None);
-        }
-
-        // Outer border
-        cx.scene.push_border_rounded_rect(
-            frame,
-            recipe.as_ref().map_or(selector_chrome.border_color, |recipe| recipe.edge),
-            if mechanical && !graphite { cx.one_px() } else { selector_chrome.border_width },
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 2 + u32::from(mechanical),
-            None,
-        );
-
-        if let Some(recipe) = &recipe {
-            let selected_rect = segment(self.selected);
-
-            if graphite {
-                let inner = frame.expand(-1.0);
-                let marker = RectF::new(selected_rect.x, inner.bottom() - 2.0, selected_rect.width, 2.0);
-                if let Some(marker) = marker.intersection(&inner) {
-                    cx.scene.push_rect(marker, recipe.selected_edge, LAYER_CONTENT + 4, None);
-                }
-            } else {
-                cx.scene.push_border_rounded_rect(
-                    selected_rect,
-                    recipe.selected_edge,
-                    cx.one_px(),
-                    self.selected_corners(self.selected, radius),
-                    LAYER_CONTENT + 4,
-                    None,
-                );
-            }
-        }
-
-        // SPEC-HAL-012/328: qualify the existing segment ring with current
-        // framework ownership and application cue policy.
-        if cx.has_focus_cue() {
-            if let Some(fi) = self.focused_index {
-                if fi < self.segment_x_offsets.len() {
-                    let chrome = cx
-                        .theme
-                        .control_chrome(ControlChromeCategory::BinarySelector, ControlChromeState::Focused, ControlValidationState::Neutral);
-                    let ring_radius = cx.theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
-                    let focused = segment(fi);
-                    // Offset the navigation cue inside the shared boundary.
-                    let physical = graphite && cx.theme.ordinary_control_focus();
-                    let inset = if physical { 1.0_f32.min(focused.width.min(focused.height) * 0.25) } else { 0.0 };
-                    let focus_rect = focused.expand(-inset);
-                    let corners = self.selected_corners(fi, (ring_radius - inset).max(0.0));
-
-                    cx.scene.push_border_rounded_rect(
-                        focus_rect,
-                        chrome.focus_color,
-                        chrome.focus_width.min(focus_rect.width.min(focus_rect.height).max(0.0) * 0.5),
-                        corners,
-                        LAYER_CONTENT + 3 + 4 * u32::from(mechanical),
-                        None,
-                    );
-                }
-            }
-        }
-
-        // Labels
-        let body = cx.theme.ui_body(font_size);
-        let active = cx.theme.ui_text(font_size, crate::platform::font_manager::DesktopFont::SemiBold);
-        for (i, seg) in self.segments.iter().enumerate() {
-            let text_color = if mechanical && !seg.enabled {
-                cx.theme.disabled_control_ink()
-            } else if graphite && i == self.selected {
-                cx.theme.colors.typography.inverse
-            } else if i == self.selected {
-                cx.theme.colors.controls.text
-            } else if mechanical {
-                cx.theme.colors.typography.primary
-            } else if seg.enabled {
-                cx.theme.colors.typography.secondary
-            } else {
-                cx.theme.colors.typography.muted
-            };
-
-            let font = if i == self.selected && seg.enabled { active } else { body };
-            let run = font.shape(cx.text_engine, &seg.label);
-            let metrics = font.run_metrics(cx.text_engine, &run, None).expect("segment caption metrics");
-            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
-            let label_y = baseline_y - metrics.ascent;
-            let seg_x = rect.x + self.segment_x_offsets[i];
-            let seg_w = self.segment_widths[i];
-            let text_x = seg_x + (seg_w - run.width) * 0.5;
-
-            // Intrinsic clipping omits a label unless its whole run fits the admitted interval.
-            if clip_to_allocation {
-                let admitted_right = rect.right().min(seg_x + seg_w);
-                if text_x < rect.x || text_x + run.width > admitted_right {
-                    continue;
-                }
-            }
-
-            cx.scene
-                .push_text_with_backgrounds(&run, text_x, label_y, text_color, vec![], LAYER_CONTENT + 2 + 4 * u32::from(mechanical), None);
-        }
-
-        if clip_to_allocation {
-            cx.scene.end_clip();
-        }
+        .paint(cx.theme, cx, rect);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -1087,9 +829,9 @@ mod tests {
                 };
                 let inset = if theme.is_dark() { 1.0 } else { 0.0 };
                 let radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, theme.geometry.segmented_control.radius, false);
-                let corners = control.selected_corners(index, radius).to_array();
+                let corners = visual::selected_corners(control.segments.len(), index, radius).to_array();
                 let ring_radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
-                let ring_corners = control.selected_corners(index, (ring_radius - inset).max(0.0)).to_array();
+                let ring_corners = visual::selected_corners(control.segments.len(), index, (ring_radius - inset).max(0.0)).to_array();
                 let fragment = harness.local_fragment(owner).unwrap();
                 let mut nodes = Vec::new();
                 leaves(&fragment, &mut nodes);
@@ -1304,7 +1046,9 @@ mod tests {
         assert_eq!(resting.3.len(), 2);
         let radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, theme.geometry.segmented_control.radius, false);
         let ring_radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
-        let ring_radii = (0..2).map(|index| control.selected_corners(index, ring_radius).to_array()).collect::<Vec<_>>();
+        let ring_radii = (0..2)
+            .map(|index| visual::selected_corners(control.segments.len(), index, ring_radius).to_array())
+            .collect::<Vec<_>>();
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let check_projection = |nodes: &[SceneNode], target: Option<usize>, phase: &str| {
@@ -1659,7 +1403,13 @@ mod tests {
         assert_eq!(resting.4[0], (None, origin, radius, recipe.face.clone(), LAYER_CONTENT));
         assert_eq!(
             resting.4[1],
-            (Some((selected, Some(control.selected_corners(0, radius).to_array()))), selected, 0.0, recipe.selected.clone(), LAYER_CONTENT + 1)
+            (
+                Some((selected, Some(visual::selected_corners(control.segments.len(), 0, radius).to_array()))),
+                selected,
+                0.0,
+                recipe.selected.clone(),
+                LAYER_CONTENT + 1
+            )
         );
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();

@@ -24,7 +24,7 @@ use std::{
 };
 
 mod prepared;
-mod presentation;
+pub(super) mod presentation;
 use prepared::RowIndex;
 pub use prepared::{ListContentChange, ListContentError, ListDecoration, ListItem};
 
@@ -922,7 +922,7 @@ impl Widget for List {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint background at content rect. ScrollArea clips to viewport.
-        cx.scene.push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
+        presentation::paint_background(cx.theme, cx, rect);
 
         if self.item_count == 0 {
             return;
@@ -934,7 +934,6 @@ impl Widget for List {
         // Subtracting here would double-apply scroll.
         let selection_state = self.tabular.ordered_selection();
         let focus_state = self.tabular.focus_state();
-        let list_colors = &cx.theme.colors.list;
 
         // INV-HOVER-IDENTITY: hovered_index is a logical index into row_ids, but
         // RowProjection.row_index is frame-local (NOT identity) — they diverge once
@@ -943,14 +942,9 @@ impl Widget for List {
         // under the pointer at any scroll offset.
         let hovered_row_id = self.hovered_index.and_then(|i| self.row_ids.get(i).copied());
 
-        // Pressed state darken factor (matches List v1 VirtualizedSlot).
-        const PRESSED_DARKEN: f32 = 0.70;
-        // Selection indicator stripe width (matches List v1).
-        const SELECTION_INDICATOR_WIDTH: f32 = 2.0;
-
         for row_proj in self.tabular.body().realized_rows() {
-            let row_y = rect.y + row_proj.y_offset;
-            let row_rect = RectF::new(rect.x, row_y, rect.width, row_proj.height);
+            let row_rect = presentation::row_rect(rect, row_proj.y_offset, row_proj.height);
+            let row_y = row_rect.y;
 
             // Determine row state for styling.
             let is_selected = selection_state.is_selected(row_proj.row_id);
@@ -958,59 +952,27 @@ impl Widget for List {
             let is_pressed = self.pressed_index.and_then(|i| self.index_to_row_id(i)) == Some(row_proj.row_id);
             let is_focused = focus_state.focused().map(|c| c.row_id == row_proj.row_id).unwrap_or(false);
 
-            // ===================================================================
-            // Background color priority (matches List v1 VirtualizedSlot):
-            //   1. selected+active → row_selected
-            //   2. selected+inactive → row_selected_inactive
-            //   3. hovered → row_hover
-            //   4. zebra alt (odd index) → row_background_alt
-            //   5. default → row_background
-            //   6. pressed → darken modifier on top
-            // ===================================================================
-            let base_color = if is_selected {
-                if self.focused { list_colors.row_selected } else { list_colors.row_selected_inactive }
-            } else if is_hovered {
-                list_colors.row_hover
-            } else if self.zebra_enabled && self.row_id_to_index(row_proj.row_id).unwrap_or(row_proj.row_index) % 2 == 1 {
-                list_colors.row_background_alt
-            } else {
-                cx.theme.navigation_row_background()
-            };
-
-            // Apply pressed modifier (darken, multiplicative).
-            let row_bg = if is_pressed {
-                Color::from_linear(base_color.r * PRESSED_DARKEN, base_color.g * PRESSED_DARKEN, base_color.b * PRESSED_DARKEN, base_color.a)
-            } else {
-                base_color
-            };
-
-            cx.scene.push_rect(row_rect, row_bg, 0, None);
-
-            // Paint focus outline (always visible if item is focused, regardless of list focus).
-            // Matches List v1: "Always show focused item outline, even when List doesn't have keyboard focus."
-            if is_focused {
-                cx.scene.push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
-            }
-
-            // A prepared row's accepted stripe remains visible without List focus.
-            if is_selected && (self.focused || self.items.is_some()) {
-                let width = if cx.theme.desktop_row_selection() { 3.0 } else { SELECTION_INDICATOR_WIDTH };
-                let stripe_rect = RectF::new(rect.x, row_y, width.min(row_rect.width), row_proj.height);
-                cx.scene.push_rect(stripe_rect, list_colors.selection_indicator, 1, None);
-            }
+            let text_color = presentation::paint_row(
+                cx.theme,
+                cx,
+                row_rect,
+                presentation::RowVisual {
+                    selected:  is_selected,
+                    active:    self.focused,
+                    hovered:   is_hovered,
+                    pressed:   is_pressed,
+                    focused:   is_focused,
+                    disabled:  self.disabled,
+                    alternate: self.zebra_enabled && self.row_id_to_index(row_proj.row_id).unwrap_or(row_proj.row_index) % 2 == 1,
+                    prepared:  self.items.is_some(),
+                },
+            );
 
             // INV-PAINT-CONTENT-EXISTS: Paint deterministic per-row content.
             // This ensures rows are visually distinguishable and verifies hit-test correctness.
-            let text_color = if self.disabled {
-                cx.theme.disabled_control_ink()
-            } else if is_selected {
-                list_colors.text_selected
-            } else {
-                list_colors.text
-            };
             if let Some(items) = &self.items {
                 if let Some(item) = self.row_id_to_index(row_proj.row_id).and_then(|index| items.get(index)) {
-                    presentation::paint_item(cx, row_rect, item, text_color, self.disabled);
+                    presentation::paint_item(cx.theme, cx, row_rect, item, text_color, self.disabled);
                 }
                 continue;
             }

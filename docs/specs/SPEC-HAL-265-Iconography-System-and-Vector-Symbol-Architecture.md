@@ -818,3 +818,7 @@ identity and rendered legibility. Include a compact sheet of all symbols
 in their standard and muted presentations at 12, 14 and 16 for 1× and 2×
 in both palettes through the real drawing route. Retain the current raw
 definition tests and include the actual shared stock selection path in both palettes.
+
+## Reusable command symbols (2026-12-31)
+
+**Status.** Binding scoped addition. Add four Action symbols to the existing built-in registry in this order after all current entries. REFRESH (30, refresh), FILTER (31, filter), PAUSE (32, pause), DUPLICATE (33, duplicate). Use a returning arrow, a funnel, a pair of solid bars and overlapping document outlines. Use the existing PLUS and TRASH for add and remove. Retain all earlier IDs, order, names, definitions, geometry, hashes and caller registries. Apply the shared desktop line-symbol contract to stroke content, including full inventory and actual standard-size ink proof. Use the normal icon owner and the same visual path in live controls and illustrations. No application-private names in the library, icon inference from labels, fabricated action projections, icon definition storage in a widget or alternate icon registry.

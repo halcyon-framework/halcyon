@@ -61,6 +61,7 @@ mod desktop_menu;
 #[cfg(test)]
 mod menu_tests;
 mod option_groups;
+pub(super) mod visual;
 use choice_menu::MenuProjection;
 pub use choice_menu::{ChoiceMenuError, ChoiceMenuRow};
 pub use choice_presentation::{ChoiceItemPresentation, ChoiceMark, ChoiceMarkPayload, ChoiceMarkPlacement, ChoicePresentationError};
@@ -1298,20 +1299,7 @@ impl ComboBox {
 
     /// Fit the passive leading icon while retaining text and disclosure space.
     fn leading_width_for(&self, available: Size, inset_y: f32, theme: &Theme) -> f32 {
-        if self.leading_icon.is_none() {
-            return 0.0;
-        }
-        let geom = theme.geometry.text_field;
-
-        let Some(size) = self.leading_icon_size else {
-            return theme.typography.input_font_size + geom.padding_x;
-        };
-
-        // The slot includes one gap. Keep both text insets and one caret's
-        // width available after the slot and the arrow compartment.
-        let icon_width = available.width - theme.geometry.combo_box.affordance_width - geom.padding_x * 3.0 - theme.typography.caret_thickness;
-        let size = size.min((available.height - inset_y * 2.0).max(0.0)).min(icon_width.max(0.0));
-        if size > 0.0 { size + geom.padding_x } else { 0.0 }
+        visual::leading_width(self.leading_icon, self.leading_icon_size, available, inset_y, theme)
     }
 
     /// Publish current local facts for the existing cell-editor presentation owner.
@@ -2997,456 +2985,50 @@ impl ComboBox {
 
     /// Paint the current shell using actual layout, editor observations and owner facts.
     fn paint_control(&self, cx: &mut PaintContext, rect: RectF, layer_offset: ZIndex) {
-        let t = cx.theme;
-        let aw = self.affordance_width;
-        let cell_integrated = cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
-        let selected = self.input_surface_appearance.as_ref().filter(|_| !cell_integrated);
-        let ordinary = !cell_integrated && selected.is_none() && self.frosted_glass.is_none();
-        let desktop = ordinary && t.desktop_input_colors();
-        let pointer_down = desktop && cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
-        let chrome_state = if !self.enabled {
-            ControlChromeState::Disabled
-        } else if cx.has_capture() {
-            ControlChromeState::Captured
-        } else if cx.has_focus_cue() {
-            ControlChromeState::Focused
-        } else if pointer_down {
-            ControlChromeState::Pressed
-        } else if desktop && self.cell_hovered {
-            ControlChromeState::Hovered
-        } else {
-            ControlChromeState::Idle
-        };
-
-        let style = if ordinary { t.ordinary_input_chrome(chrome_state) } else { t.input_chrome(chrome_state) };
-        let chrome = style.chrome;
-
-        // One shell owns the input face and its existing disclosure compartment.
-        // ComboBox keeps its semantic input-state fills as a documented
-        // RecessedEditable exception.
-        let input_background = self.input_background_state();
-        let selector_face = desktop && !(self.text_input_enabled && cx.has_capture());
         let popup_visible = self.popup_open.get() || self.popup_presentation.reveal > 0.0;
-        let row_hover_face = cell_integrated
-            && cx.cell_editor_row_hovered()
-            && self.enabled
-            && self.input_surface_appearance.is_none()
-            && input_background == InputBgState::Default
-            && !popup_visible;
-        let bg_color = match input_background {
-            InputBgState::Default if cell_integrated && self.text_input_enabled && chrome_state == ControlChromeState::Captured => {
-                t.integrated_editor_face(true, chrome.fill.unwrap_or(t.colors.surfaces.content))
-            }
-            InputBgState::Default if row_hover_face => t.colors.list.row_hover,
-            InputBgState::Default if pointer_down && self.enabled => t.input_chrome(ControlChromeState::Pressed).chrome.fill.unwrap(),
-            InputBgState::Default | InputBgState::Browsing if selector_face => style.affordance,
-            InputBgState::Default => chrome.fill.unwrap_or(t.colors.surfaces.content),
-            InputBgState::Browsing => style.browsing,
-            InputBgState::Custom => t.colors.combo_box_input.custom,
-            InputBgState::NoMatch => t.colors.combo_box_input.no_match,
-            InputBgState::Loading => t.colors.combo_box_input.loading,
-        };
-
-        let scale = cx.scale_factor;
-        let one_px = cx.one_px();
-
-        let bx = snap_to_physical(rect.x, scale);
-        let by = snap_to_physical(rect.y, scale);
-        let br = snap_to_physical(rect.x + rect.width, scale);
-        let bb = snap_to_physical(rect.y + rect.height, scale);
-        let bw = br - bx;
-        let bh = bb - by;
-        let snapped = RectF::new(bx, by, bw, bh);
-        let radius = selected.map_or_else(
-            || t.chrome_radius(ControlChromeCategory::RecessedEditable, t.geometry.combo_box.radius, false),
-            |value| value.radius().min(bw.max(0.0) * 0.5).min(bh.max(0.0) * 0.5),
-        );
-        let physical = desktop && t.ordinary_control_focus() && t.has_input_surface_recipe(&style);
-        let emphasized = matches!(chrome_state, ControlChromeState::Focused | ControlChromeState::Captured);
-        let edge_thick = if physical {
-            crate::widgets::text_field::graphite_input_edge(cx, bw.min(bh))
-        } else if cx.has_capture() || cx.has_focus_cue() {
-            (chrome.border_width * scale).round().max(1.0) / scale
-        } else {
-            one_px
-        };
-
         let joined = (popup_visible && !self.desktop_menu_layout)
             .then(|| {
                 let geometry = self.popup_geometry(cx, rect, self.paint_visible_rows(cx, rect));
-                if self.snapshot.groups.is_none() { geometry.snapped(scale) } else { geometry }
+                if self.snapshot.groups.is_none() { geometry.snapped(cx.scale_factor) } else { geometry }
             })
             .filter(|geometry| geometry.popup.height > 0.0);
-        let inset = if cell_integrated {
-            0.0
-        } else if physical {
-            edge_thick * if emphasized && joined.is_none() { 2.0 } else { 1.0 }
-        } else {
-            edge_thick + one_px
-        };
-        let surface_corners = joined.map_or(RoundedCorners::uniform(radius), |geometry| geometry.corners(snapped, radius, edge_thick));
-        let surface_recipe =
-            (!cell_integrated && selected.is_none() && joined.is_none() && self.frosted_glass.is_none() && input_background == InputBgState::Default)
-                .then(|| t.input_surface_recipe(&style))
-                .flatten()
-                .map(|mut recipe| {
-                    if desktop {
-                        for stop in &mut recipe.face.stops {
-                            stop.color = bg_color;
-                        }
-                    }
-                    recipe
-                });
-        let integrated_affordance = (cell_integrated
-            && chrome_state == ControlChromeState::Idle
-            && !cx.is_focused()
-            && cx.appearance_facts().is_none_or(|facts| !facts.pointer_captured())
-            && !row_hover_face
-            && !self.cell_hovered
-            && !popup_visible
-            && self.input_surface_appearance.is_none()
-            && self.frosted_glass.is_none()
-            && input_background == InputBgState::Default)
-            .then(|| t.integrated_input_affordance(&style))
-            .flatten();
-        // Browsing can omit the recipe while retaining the separate full-height
-        // shell. Its real paint branch, rather than popup admission, owns the
-        // caption's foreground layer in both the open and closed states.
-        let content_layer = layer_offset + LAYER_CONTENT + 2 + 4 * u32::from(surface_recipe.is_some() || (ordinary && joined.is_none()));
-        if cell_integrated {
-            cx.scene.push_rect(snapped, bg_color, layer_offset + 4, None);
-        } else if let Some(value) = selected {
-            let prefer_hover_surface = self.hover_surface_on_closed_focus
-                && self.cell_hovered
-                && !popup_visible
-                && chrome_state == ControlChromeState::Focused
-                && cx
-                    .appearance_facts()
-                    .is_some_and(|facts| facts.focused() && !facts.keyboard_captured() && !facts.pointer_captured());
-            let use_active_surface = matches!(chrome_state, ControlChromeState::Captured | ControlChromeState::Focused) && !prefer_hover_surface;
-            let surface = value.surface_for_interaction(self.cell_hovered, use_active_surface, popup_visible);
-            let border = selected_border(value, chrome_state, chrome.border_color);
-            let border_layer = if cx.has_capture() || cx.has_focus_cue() {
-                (layer_offset + LAYER_FOCUS) + 1
+        let facts = cx.appearance_facts();
+        visual::SelectorVisual {
+            affordance_width: self.affordance_width,
+            integrated: cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated,
+            selected: self.input_surface_appearance.as_ref(),
+            frosted: self.frosted_glass.is_some(),
+            enabled: self.enabled,
+            text_input_enabled: self.text_input_enabled,
+            cell_hovered: self.cell_hovered,
+            row_hovered: cx.cell_editor_row_hovered(),
+            pointer_captured: facts.is_some_and(|facts| facts.pointer_captured()),
+            captured: cx.has_capture(),
+            focus_cue: cx.has_focus_cue(),
+            focused: cx.is_focused(),
+            unadorned_focus: facts.is_some_and(|facts| facts.focused() && !facts.keyboard_captured() && !facts.pointer_captured()),
+            input_background: self.input_background_state(),
+            popup_open: self.popup_open.get(),
+            popup_reveal: self.popup_presentation.reveal > 0.0,
+            joined,
+            desktop_menu_layout: self.desktop_menu_layout,
+            hover_surface_on_closed_focus: self.hover_surface_on_closed_focus,
+            leading_width: self.leading_width,
+            control_text_padding: self.control_text_padding,
+            leading_icon: self.leading_icon,
+            leading_icon_size: self.leading_icon_size,
+            leading_inset_y: self.leading_inset_y,
+            leading_icon_y_offset: self.leading_icon_y_offset,
+            text: self.text_field.text(),
+            marks: if self.frosted_glass.is_none() && cx.cell_editor_presentation() != crate::core::appearance::CellEditorPresentation::CellIntegrated {
+                self.closed_marks()
             } else {
-                (layer_offset + LAYER_CONTENT) + 4
-            };
-            if surface.definition().stops.iter().any(|stop| stop.color.a > 0.0) {
-                let (clip_rect, clip_corners) = joined
-                    .and_then(|geometry| geometry.joined_surface_clip(radius, edge_thick))
-                    .unwrap_or((snapped, surface_corners));
-                cx.scene.begin_clip(clip_rect, Some(clip_corners));
-                if matches!(input_background, InputBgState::Default | InputBgState::Browsing) {
-                    cx.scene
-                        .push_gradient_rect(snapped, 0.0, surface.definition(), layer_offset + LAYER_CONTENT, cx.scene_key);
-                } else {
-                    // A present surface retains validation/loading feedback.
-                    cx.scene.push_rect(snapped, bg_color, layer_offset + LAYER_CONTENT, cx.scene_key);
-                }
-                cx.scene.end_clip();
-            }
-            if let Some(geometry) = joined {
-                cx.scene.begin_clip(snapped, None);
-                if value.inner_edge().a > 0.0 {
-                    cx.scene.push_stroked_path(
-                        geometry.outline(radius, edge_thick * 2.0 + one_px),
-                        StrokeParams {
-                            width: one_px.min(bh),
-                            ..Default::default()
-                        },
-                        value.inner_edge(),
-                        (layer_offset + LAYER_CONTENT) + 1,
-                        None,
-                    );
-
-                    if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
-                        cx.scene.push_rect(divider, value.inner_edge(), (layer_offset + LAYER_CONTENT) + 1, None);
-                    }
-                }
-                if border.a > 0.0 {
-                    cx.scene.push_stroked_path(
-                        geometry.outline(radius, edge_thick),
-                        StrokeParams {
-                            width: edge_thick.min(geometry.popup.height),
-                            ..Default::default()
-                        },
-                        border,
-                        border_layer,
-                        None,
-                    );
-                }
-                cx.scene.end_clip();
-            } else {
-                let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
-                if value.inner_edge().a > 0.0 {
-                    cx.scene.push_border_rounded_rect(
-                        inner,
-                        value.inner_edge(),
-                        one_px,
-                        RoundedCorners::uniform((radius - edge_thick).max(0.0)),
-                        (layer_offset + LAYER_CONTENT) + 1,
-                        None,
-                    );
-                }
-                if border.a > 0.0 {
-                    cx.scene
-                        .push_border_rounded_rect(snapped, border, edge_thick, RoundedCorners::uniform(radius), border_layer, None);
-                }
-            }
-        } else if let Some(geometry) = joined {
-            cx.scene.begin_clip(snapped, None);
-            cx.scene
-                .push_path(geometry.fill_outline(radius, edge_thick), bg_color, layer_offset + 2, cx.scene_key);
-            cx.scene.push_stroked_path(
-                geometry.outline(radius, edge_thick),
-                StrokeParams {
-                    width: edge_thick.min(geometry.popup.height),
-                    ..Default::default()
-                },
-                chrome.border_color,
-                layer_offset + 3,
-                None,
-            );
-            if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
-                let neutral = t.input_chrome(ControlChromeState::Idle).chrome.border_color;
-                let mut path = Path::new();
-                path.move_to(divider.x, divider.y);
-                path.line_to(divider.right(), divider.y);
-                path.line_to(divider.right(), divider.bottom());
-                path.line_to(divider.x, divider.bottom());
-                path.close();
-                cx.scene.push_path(path, neutral, (layer_offset + LAYER_CONTENT) + 1, None);
-            }
-            cx.scene.end_clip();
-        } else if physical {
-            let mut chrome = crate::core::theme::ControlChromeSpec {
-                fill: Some(bg_color),
-                ..chrome
-            };
-            if self.desktop_menu_layout && popup_visible && emphasized && t.ordinary_control_focus() {
-                // Browsing keeps the stock focus ink inside the independent
-                // Capture perimeter; neither focus nor Capture ownership moves.
-                chrome.focus_color = t.control_focus_color(false);
-            }
-            crate::widgets::text_field::paint_desktop_input_shell(cx, snapped, radius, chrome, emphasized, layer_offset);
-        } else if let Some(recipe) = &surface_recipe {
-            if let Some((offset, blur, color)) = t.control_contact_shadow() {
-                cx.paint_drop_shadow_spread(snapped, radius, offset, 0.0, blur, color, layer_offset + LAYER_CONTENT);
-            }
-            cx.scene
-                .push_rounded_rect(snapped, chrome.border_color, RoundedCorners::uniform(radius), layer_offset + LAYER_CONTENT + 1, None);
-            if edge_thick < inset {
-                let inner = RectF::new(bx + edge_thick, by + edge_thick, (bw - 2.0 * edge_thick).max(0.0), (bh - 2.0 * edge_thick).max(0.0));
-                cx.scene
-                    .push_gradient_rect(inner, (radius - edge_thick).max(0.0), &recipe.inner_edge, layer_offset + LAYER_CONTENT + 2, cx.scene_key);
-            }
-            let face = RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0));
-            cx.scene
-                .push_gradient_rect(face, (radius - inset).max(0.0), &recipe.face, layer_offset + LAYER_CONTENT + 3, None);
-        } else {
-            cx.scene
-                .push_rounded_rect(snapped, chrome.border_color, RoundedCorners::uniform(radius), layer_offset + 2, None);
-            let inset_rect = RectF::new(bx + edge_thick, by + edge_thick, (bw - edge_thick * 2.0).max(0.0), (bh - edge_thick * 2.0).max(0.0));
-            cx.scene
-                .push_rounded_rect(inset_rect, style.inner_edge, RoundedCorners::uniform((radius - edge_thick).max(0.0)), layer_offset + 3, cx.scene_key);
-            cx.scene.push_rounded_rect(
-                RectF::new(bx + inset, by + inset, (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0)),
-                bg_color,
-                RoundedCorners::uniform((radius - inset).max(0.0)),
-                layer_offset + 4,
-                None,
-            );
+                None
+            },
+            ghost_completion: self.ghost_completion.as_deref(),
+            chevron_half_extents: self.chevron_half_extents,
         }
-
-        let left = snap_to_physical(rect.right() - aw, scale);
-        let inner_radius = if cell_integrated { 0.0 } else { (radius - inset).max(0.0) };
-        let affordance = RectF::new(left, by + inset, (br - inset - left).max(0.0), (bh - 2.0 * inset).max(0.0));
-        if let Some(value) = selected {
-            if value.affordance().a > 0.0 {
-                let inner = RectF::new(bx + inset, by + inset, (bw - inset * 2.0).max(0.0), (bh - inset * 2.0).max(0.0));
-                let corners = RoundedCorners {
-                    tl: (surface_corners.tl - inset).max(0.0),
-                    tr: (surface_corners.tr - inset).max(0.0),
-                    bl: (surface_corners.bl - inset).max(0.0),
-                    br: (surface_corners.br - inset).max(0.0),
-                };
-                cx.scene.begin_clip(inner, Some(corners));
-                cx.scene.push_rect(affordance, value.affordance(), (layer_offset + LAYER_CONTENT) + 3, None);
-                cx.scene.end_clip();
-            }
-        } else if let Some(gradient) = surface_recipe.as_ref().map(|recipe| &recipe.affordance).or(integrated_affordance.as_ref()) {
-            cx.scene.begin_clip(affordance, None);
-            let rounded_affordance = RectF::new(left - inner_radius, by + inset, affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0));
-            let layer = layer_offset + LAYER_CONTENT + 3 + u32::from(!cell_integrated);
-            if !cell_integrated && self.enabled && self.cell_hovered {
-                let pressed = cx.appearance_facts().is_some_and(|facts| facts.pointer_captured());
-                let fill = if pressed { t.colors.controls.background_pressed } else { t.colors.controls.background_hover };
-                cx.scene
-                    .push_rounded_rect(rounded_affordance, fill, RoundedCorners::uniform(inner_radius), layer, None);
-            } else {
-                cx.scene.push_gradient_rect(rounded_affordance, inner_radius, gradient, layer, None);
-            }
-            cx.scene.end_clip();
-        } else {
-            // Clip the supported uniform rounding to keep the joined left seam flush.
-            cx.scene.begin_clip(affordance, None);
-            cx.scene.push_rounded_rect(
-                RectF::new(left - inner_radius, by + inset, affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0)),
-                if row_hover_face { t.colors.list.row_hover } else { style.affordance },
-                RoundedCorners::uniform(inner_radius),
-                (layer_offset + LAYER_CONTENT) + 3,
-                None,
-            );
-            cx.scene.end_clip();
-        }
-
-        // 2. Text area.
-        let leading_width = self.leading_width;
-        let text_padding = self.control_text_padding;
-        let mut text_rect = RectF::new(rect.x + leading_width, rect.y, (rect.width - aw - leading_width).max(0.0), rect.height);
-        if let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id)) {
-            let padding = text_padding;
-            let size = self
-                .leading_icon_size
-                .map_or(t.typography.input_font_size, |_| (leading_width - padding).max(0.0))
-                .min((rect.height - self.leading_inset_y * 2.0).max(0.0))
-                .min((rect.width - aw - padding * 2.0).max(0.0));
-            if size > 0.0 {
-                let centered_top = (rect.height - size) * 0.5;
-                let clearance = centered_top.max(0.0);
-                let offset = self.leading_icon_y_offset.clamp(-clearance, clearance);
-                let definition = cx.icon_registry.presentation(definition, size);
-                cx.scene.push_icon(
-                    definition,
-                    snap_to_physical(rect.x + padding, scale),
-                    snap_to_physical(rect.y + centered_top + offset, scale),
-                    size,
-                    chrome.content_color,
-                    content_layer,
-                );
-            }
-        }
-        let marks = if !cell_integrated && self.frosted_glass.is_none() { self.closed_marks() } else { None };
-        if let Some((presentation, measured, slots)) = marks {
-            let padding = text_padding;
-            let content = RectF::new(text_rect.x + padding, text_rect.y, (text_rect.width - 2.0 * padding).max(0.0), text_rect.height);
-            measured.paint(cx, presentation, content, slots, chrome.content_color, content_layer);
-            text_rect = slots.label_rect(text_rect);
-        }
-        if !self.text_input_enabled {
-            let padding_x = text_padding;
-            let text_viewport = RectF::new(text_rect.x + padding_x, text_rect.y, (text_rect.width - padding_x * 2.0).max(0.0), text_rect.height);
-            cx.scene.begin_clip(text_viewport, None);
-            let value = self.text_field.text();
-            if !value.is_empty() {
-                let run = t.ui_body(t.typography.font_size).shape(cx.text_engine, value);
-                let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, run.ascent, run.descent, t.typography.baseline_offset);
-                let text_y = baseline_y - run.ascent;
-                cx.text_engine
-                    .draw(&run, text_viewport.x, text_y, chrome.content_color, content_layer, cx.scene);
-            }
-            cx.scene.end_clip();
-        }
-
-        // 2b. Ghost completion (visual only — muted suffix after typed text, not part of value)
-        if self.popup_open.get() {
-            if let Some(ref ghost) = self.ghost_completion {
-                let font_size = if self.text_input_enabled { t.typography.input_font_size } else { t.typography.font_size };
-                let font = t.ui_body(font_size);
-                let input_run = font.shape(cx.text_engine, self.text_field.text());
-                let ghost_run = font.shape(cx.text_engine, ghost);
-                let ghost_x = text_rect.x + text_padding + input_run.width;
-                let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
-                if marks.is_some() {
-                    cx.scene.begin_clip(
-                        RectF::new(text_rect.x + text_padding, text_rect.y, (text_rect.width - text_padding * 2.0).max(0.0), text_rect.height),
-                        None,
-                    );
-                }
-                cx.scene
-                    .push_text_with_backgrounds(&ghost_run, ghost_x, ghost_y, t.colors.typography.muted, vec![], content_layer, None);
-                if marks.is_some() {
-                    cx.scene.end_clip();
-                }
-            }
-        }
-
-        // 3. Subtle separator between text area and affordance
-        // SPEC-HAL-093 v3: 1-physical-pixel thickness, snapped to physical pixel grid.
-        //
-        // Details remain above the face and its compartment across pipelines.
-        let affordance_layer = (layer_offset + LAYER_CONTENT) + 4 + 2 * u32::from(surface_recipe.is_some());
-        let sep_x = snap_to_physical(rect.x + rect.width - aw, scale);
-
-        // Keep the divider inside the editable body. When focused/captured,
-        // the outer shell thickens; a full-height separator would cut through
-        // that focus edge and make the control look unfinished.
-        let sep_inset = edge_thick + 2.0 * one_px;
-        let sep_top = by + sep_inset;
-        let sep_bottom = bb - sep_inset;
-        let separator = if physical {
-            t.desktop_separator()
-        } else {
-            selected.map_or(style.inner_edge, InputSurfaceAppearance::inner_edge)
-        };
-        if selected.is_none() || separator.a > 0.0 {
-            cx.scene.push_rounded_rect(
-                RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
-                separator,
-                RoundedCorners::uniform(0.5),
-                affordance_layer,
-                None,
-            );
-        }
-
-        // 4. Chevron centered in the existing affordance.
-        let aff_rect = RectF {
-            x:      rect.x + rect.width - aw,
-            y:      rect.y,
-            width:  aw,
-            height: rect.height,
-        };
-        let center_x = aff_rect.x + aff_rect.width * 0.5;
-        let center_y = aff_rect.y + aff_rect.height * 0.5;
-        let direction = if self.popup_open.get() { -1.0 } else { 1.0 };
-
-        // An explicitly absent perimeter uses the existing caret as the one
-        // current-owner cue. It never clears or mirrors framework authority.
-        let borderless_cue = !cell_integrated
-            && selected.is_some_and(|value| value.focus_colors().is_some() && selected_border(value, chrome_state, chrome.border_color).a == 0.0);
-        let indicator_width = if borderless_cue {
-            match chrome_state {
-                ControlChromeState::Focused => 1.875,
-                ControlChromeState::Captured => 2.5,
-                _ => 1.25,
-            }
-        } else {
-            1.25
-        };
-        let stroke = StrokeParams {
-            width: indicator_width,
-            ..Default::default()
-        };
-        let default_extents = Size::new(3.0, 1.5);
-        let extents = self.chevron_half_extents.map_or(default_extents, |requested| {
-            // Butt caps extend at most half a stroke horizontally. Only
-            // the vertical tip can extend as far as the miter limit.
-            let half_width = center_x - aff_rect.x.max(rect.x) - stroke.width * 0.5;
-            let half_height = aff_rect.height * 0.5 - stroke.width * stroke.miter_limit;
-            if half_width > 0.0 && half_height > 0.0 {
-                Size::new(requested.width.min(half_width), requested.height.min(half_height))
-            } else {
-                default_extents
-            }
-        });
-        let tip = direction * extents.height;
-        let mut arrow = Path::new();
-        arrow.move_to(center_x - extents.width, center_y - tip);
-        arrow.line_to(center_x, center_y + tip);
-        arrow.line_to(center_x + extents.width, center_y - tip);
-        cx.scene.push_stroked_path(arrow, stroke, chrome.content_color, affordance_layer, None);
-
-        // The selected perimeter or caret above is the complete owner cue.
+        .paint(cx.theme, cx, rect, layer_offset);
     }
 }
 
@@ -3470,9 +3052,8 @@ impl Widget for ComboBox {
         };
         self.prepare_menu_layout(cx, text_padding);
         let stock_fit = cx.theme.field_control_fit();
-        let metrics = cx.theme.ui_body(cx.theme.typography.input_font_size).metrics(cx.text_engine);
-        let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
-        let height = stock_fit.map_or(line_height + 2.0 * geom.padding_y, |fit| fit.natural_height(line_height));
+        let (_, _, line_height, height) =
+            super::text_field::visual::field_metrics(cx.theme, cx.text_engine, cx.theme.ui_body(cx.theme.typography.input_font_size));
         let inset = |height| stock_fit.map_or(geom.padding_y, |fit| fit.inset(height, line_height));
 
         if cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
@@ -3563,15 +3144,9 @@ impl Widget for ComboBox {
         // content width is used only when the available width is unbounded.
         // Filling also keeps the control width stable across popup open/close
         // and focus changes, instead of collapsing to content between states.
-        let text_area = content_width.max(MIN_TEXT_AREA);
         self.leading_inset_y = inset(result.size.height);
         let leading_width = self.leading_width_for(Size::new(f32::INFINITY, result.size.height), self.leading_inset_y, cx.theme);
-        let intrinsic_width = text_padding * 2.0 + text_area + affordance_width + leading_width;
-        let natural_width = if constraints.max_width.is_finite() {
-            constraints.max_width.max(constraints.min_width)
-        } else {
-            intrinsic_width.max(constraints.min_width)
-        };
+        let natural_width = visual::natural_width(content_width, text_padding, affordance_width, leading_width, constraints);
 
         let leading_width = self.leading_width_for(Size::new(natural_width, result.size.height), self.leading_inset_y, cx.theme);
         self.leading_width = leading_width;
