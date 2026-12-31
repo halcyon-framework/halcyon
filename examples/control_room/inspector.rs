@@ -184,7 +184,7 @@ pub(super) fn mount_body(tree: &mut WidgetTree, parent: NodeId, shared: &Shared,
 
         for &caption in captions {
             let slot = row_slot(tree, root, visible.clone(), specs.len(), true, &mut slots);
-            let height = if section == "General" || section == "Totaliser" { 28.0 } else { 34.0 };
+            let height = if section == "General" { 28.0 } else { 34.0 };
             let row = mount(
                 tree,
                 slot,

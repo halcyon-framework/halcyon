@@ -11,7 +11,7 @@ use super::super::{
 use halcyon::{
     core::{
         composition::{build, list_view, mount as install, toolbar_group, widget},
-        layout::{Alignment, FlexParams},
+        layout::{Alignment, Axis, FlexParams},
         widget_tree::{NodeId, WidgetTree},
     },
     widgets::{
@@ -73,10 +73,10 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
     .tabs(tree, pane, "workbench.tab", &["Equipment", "Alarms", "Trends", "History"], 0, Group::Session);
     let pages = ui.tabs(tree, pane, FieldKey("workbench.tab"), 4, selected);
     {
-        let pair = compose::flow(tree, pages[0], Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 1.0));
-        let equipment = compose::column(tree, pair, FlexParams::new(340.0, 1.0, 340.0), 0.0);
+        let (equipment, events) = ui
+            .panes
+            .split(tree, pages[0], compose::panes::Divider::WorkbenchEquipment, Axis::Horizontal, (340.0, 480.0), (180.0, 240.0));
         equipment::mount(tree, equipment, shared, actions, ui);
-        let events = compose::column(tree, pair, FlexParams::new(480.0, 1.0, 480.0), 0.0);
         super::super::data::mount_events(tree, events, shared);
     }
 

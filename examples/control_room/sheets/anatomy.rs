@@ -1,8 +1,11 @@
 //! Live controls beside explicit, noninteractive comparative state specimens.
 
 use halcyon::{
-    core::widget_tree::{NodeId, WidgetTree},
-    widgets::flex::{SurfaceEdge, SurfaceRole},
+    core::{
+        layout::Axis,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    widgets::flex::SurfaceRole,
 };
 
 mod cells;
@@ -34,15 +37,28 @@ use halcyon::{
 };
 
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let left = compose::column(tree, parent, FlexParams::new(1100.0, 1.0, 1100.0), 0.0);
-    controls(tree, left, shared, actions, ui);
-    let lower = compose::flow(tree, left, Flex::row().with_align_items(halcyon::core::layout::Alignment::Stretch), FlexParams::fixed(304.0));
-    cells::mount(tree, lower, shared, actions, ui);
-    variants(tree, lower, shared, actions, ui);
-    let right = compose::column(tree, parent, FlexParams::new(820.0, 1.0, 820.0), 0.0);
-    menus(tree, right, shared, actions, ui);
-    signals(tree, right, actions);
-    super::workbench::mount(tree, right, shared, actions, ui);
+    use compose::panes::Divider;
+    let (left, right) = ui
+        .panes
+        .split(tree, parent, Divider::AnatomyColumns, Axis::Horizontal, (1100.0, 820.0), (660.0, 480.0));
+    let (matrix, lower) = ui
+        .panes
+        .split(tree, left, Divider::AnatomyControls, Axis::Vertical, (712.0, 304.0), (420.0, 220.0));
+    let (table, variants_pane) = ui
+        .panes
+        .split(tree, lower, Divider::AnatomyCells, Axis::Horizontal, (660.0, 440.0), (360.0, 300.0));
+    controls(tree, matrix, shared, actions, ui);
+    cells::mount(tree, table, shared, actions, ui);
+    variants(tree, variants_pane, shared, actions, ui);
+    let (menus_pane, rest) = ui
+        .panes
+        .split(tree, right, Divider::AnatomyMenus, Axis::Vertical, (267.0, 749.0), (267.0, 410.0));
+    let (indicators, workbench) = ui
+        .panes
+        .split(tree, rest, Divider::AnatomyWorkbench, Axis::Vertical, (285.0, 464.0), (170.0, 240.0));
+    menus(tree, menus_pane, shared, actions, ui);
+    signals(tree, indicators, actions);
+    super::workbench::mount(tree, workbench, shared, actions, ui);
 }
 
 fn controls(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
@@ -53,7 +69,7 @@ fn controls(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
             label::{Label, LabelColorRole},
         },
     };
-    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 712.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Bottom));
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "Controls and states", "Each row shows one control across five states");
     let pane = compose::scroll(
         tree,
@@ -62,6 +78,7 @@ fn controls(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
         halcyon::core::math::Size::new(1100.0, 672.0),
         Flex::column().with_align_items(Alignment::Stretch),
     );
+    let pane = compose::column(tree, pane, FlexParams::new(0.0, 0.0, 0.0), 0.0);
     let rows = [
         (Kind::Button, "Button", "Acknowledge"),
         (Kind::Primary, "Primary button", "Execute"),
@@ -270,7 +287,7 @@ fn controls(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
 }
 
 fn variants(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let frame = compose::surface(tree, parent, FlexParams::new(440.0, 1.0, 440.0), SurfaceRole::WorkingSurface, None);
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "Variants", "");
     let body = compose::body(tree, frame);
     let mut rows = ui::FormRows::new(
@@ -394,7 +411,7 @@ fn variants(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
 
 fn menus(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     const SHORTCUTS: [&str; 6] = ["Enter", "Ctrl+T", "Ctrl+K", "", "Shift+I", ""];
-    let frame = compose::surface(tree, parent, FlexParams::fixed(267.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Bottom));
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "Menus and tooltips", "");
     let pane = compose::scroll(
         tree,
@@ -614,9 +631,10 @@ fn signals(tree: &mut WidgetTree, parent: NodeId, actions: &Actions) {
             readout::{Priority, PriorityBadge, StatusBadge},
         },
     };
-    let frame = compose::surface(tree, parent, FlexParams::fixed(285.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Bottom));
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "State and alarm indicators", "");
-    let pane = compose::padded(tree, frame, FlexParams::new(1.0, 1.0, 1.0), compose::inset(13.0, 13.0), 0.0);
+    let content = compose::body(tree, frame);
+    let pane = compose::padded(tree, content, FlexParams::default(), compose::inset(13.0, 13.0), 0.0);
     {
         let mut rows = ui::FormRows::styled(
             tree,

@@ -14,22 +14,36 @@ cargo run --locked --example control_room -- --page 1
 The normal launch opens **04 Complex composition**. The two-digit title opens the
 sheet chooser. The quiet caption at the right changes Light/Dark through the
 ordinary application Theme. The footer reports the current control, row, radius
-and text measurements. The preferred native client is 1920×1080. All five sheets
-fit a 1440×960 laptop client and use a larger viewport in both dimensions, retaining
-the same controls, input and selection. Tables and inspector bodies keep their
-ordinary inner scrolling; genuinely smaller windows can scroll the working board.
+and text measurements, alongside the actual screen updates/s. The reference native
+client is 1920×1080. Window resizing shares both axes among the functional panes
+while retaining the same controls, input and selection. Tables and inspector
+bodies keep their ordinary inner scrolling; smaller windows can scroll the working board.
 The five-state matrix and retained lists on 01, joined vector rows on 02, paired
 worksheet on 03 and grouping comparison on 05 keep readable natural widths inside
 ordinary horizontal viewports when their docked panes are narrower. Their controls
 remain mounted during resize.
 
-All five page layouts use ordinary Flex rows and columns, shared measured forms,
-frames and ScrollAreas. The public `viewport_content` recipe supplies the working
-board's explicit 1200×768 logical minimum while filling a larger viewport. Pane
-columns share excess width through ordinary weights; typography, icons and control
-heights do not scale with the window. Compound forms and comparisons retain their
-own reachable overflow, and real data views receive bounded viewports. There is
-no application widget, placement engine or custom page painter.
+All five page layouts use ordinary SplitPane, Flex, shared measured forms, frames
+and ScrollAreas. Thin themed dividers have the stock wider hit band; drag them
+to adjust adjacent functional panes. Ordinary keyboard resizing, cancellation and
+double-click reset remain with SplitPane. The default proportions reproduce the
+reference composition. Settled preferences survive sheet navigation in this running
+window, without disk persistence or changing the reset proportions.
+
+On 04, extra height grows both the upper asset/chart area and the point table.
+The asset list, details, telemetry and inspector have independent pane boundaries.
+01 also separates the matrix, cells, variants, menus, indicators and equipment/event
+workbench. The three form columns on 02 and 03 resize independently. On 05, the
+upper examples and lower density comparisons share height; Grouping and Depth
+also have an adjustable boundary. The three density samples keep equal widths.
+
+The public `viewport_content` recipe supplies the working board's explicit
+1200×768 logical minimum while filling a larger viewport. Typography, icons and
+control heights do not scale with the window. Narrow panes keep genuinely wide
+forms and examples reachable through their own scrollports. Telemetry shares its
+bounded height between four growing chart rows and the visible common axis,
+shrinking only the surrounding intervals under pressure. Real data views receive bounded viewports.
+There is no application widget, placement engine or custom page painter.
 
 Forms use public `FormRow` composition: one mounted Label and one separately
 mounted body, grouped by `ControlAlignmentGroup`. Immutable caption declarations

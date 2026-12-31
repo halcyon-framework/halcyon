@@ -12,6 +12,13 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.324.0-beta] - 2026-12-31
+
+- Make Control Room's functional panes user-resizable with stock compact SplitPane dividers across all five sheets, retaining settled proportions across sheet navigation in the current window.
+- Share available width and height between the real panes, including the upper charts and lower point table on 04, while keeping readable controls and inner scrolling for constrained content.
+- Preserve natural form heights inside width-limited pane viewports so later controls remain reachable when panes narrow or shorten.
+- Add opt-in ValueReadout::with_unit_column for aligned scalar rows with or without unit text; align the selected equipment readings and restore standard editable Totaliser row spacing in Control Room.
+
 ## [0.323.0-beta] - 2026-12-31
 
 - Add Flex::without_self_hit for passive container content while retaining ordinary child hits and existing layout behavior.

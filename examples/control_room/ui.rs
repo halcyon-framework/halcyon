@@ -120,6 +120,7 @@ pub(super) fn choice_policy() -> halcyon::core::popup::PopupInteractionPolicy {
 
 #[derive(Default)]
 pub(super) struct Ui {
+    pub panes:               super::compose::panes::Panes,
     pub projections:         Vec<Projection>,
     presentations:           Vec<Box<dyn FnMut(&mut WidgetTree)>>,
     tab_bindings:            Vec<tabs::TabBinding>,

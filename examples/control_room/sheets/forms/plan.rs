@@ -35,7 +35,7 @@ fn columns(tree: &mut WidgetTree, parent: NodeId) -> [NodeId; 2] {
 }
 
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let frame = compose::surface(tree, parent, FlexParams::new(820.0, 1.0, 820.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "Two-column form", "");
     let mut f = Fields {
         shared,
@@ -51,12 +51,18 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
         setup,
         FlexParams::new(1.0, 1.0, 1.0),
         halcyon::core::math::Size::new(820.0, 0.0),
+        Flex::column().with_align_items(Alignment::Stretch),
+    );
+    let body = compose::flow(
+        tree,
+        body,
         Flex::column().with_spacing(3.0).with_align_items(Alignment::Stretch).with_padding(EdgeInsets {
             left:   17.0,
             right:  18.0,
             top:    6.0,
             bottom: 0.0,
         }),
+        FlexParams::new(1.0, 0.0, 0.0),
     );
     const CAPTIONS: &[&str] = &[
         "Patient ID",

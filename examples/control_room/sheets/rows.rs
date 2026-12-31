@@ -10,20 +10,27 @@ use super::super::{
 use halcyon::{
     core::{
         appearance::ButtonTone,
-        layout::{Alignment, FlexParams},
+        layout::{Alignment, Axis, FlexParams},
         math::Size,
         widget_tree::{NodeId, WidgetTree},
     },
     widgets::{
-        flex::{Flex, SurfaceEdge, SurfaceRole},
+        flex::{Flex, SurfaceRole},
         range_slider::RangeSlider,
     },
 };
 
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    left(tree, parent, shared, actions, ui);
-    middle(tree, parent, shared, actions, ui);
-    right(tree, parent, shared, actions, ui);
+    use compose::panes::Divider;
+    let (parameters, rest) = ui
+        .panes
+        .split(tree, parent, Divider::RowsParameters, Axis::Horizontal, (560.0, 1360.0), (320.0, 640.0));
+    let (vectors, validation) = ui
+        .panes
+        .split(tree, rest, Divider::RowsValidation, Axis::Horizontal, (700.0, 660.0), (320.0, 320.0));
+    left(tree, parameters, shared, actions, ui);
+    middle(tree, vectors, shared, actions, ui);
+    right(tree, validation, shared, actions, ui);
 }
 
 fn left(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
@@ -39,9 +46,9 @@ fn left(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Action
             label::{Label, LabelColorRole},
         },
     };
-    let outer = compose::surface(tree, parent, FlexParams::new(560.0, 1.0, 560.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
-    let pane =
-        compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::zero(), Flex::column().with_spacing(9.0).with_align_items(Alignment::Stretch));
+    let outer = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
+    let pane = compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::new(420.0, 0.0), Flex::column().with_align_items(Alignment::Stretch));
+    let pane = compose::column(tree, pane, FlexParams::new(0.0, 0.0, 0.0), 9.0);
     let style = FormCaptionStyle::default();
     let reserve = FormCaptionReserve::new(
         [
@@ -178,9 +185,9 @@ fn middle(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Acti
             label::{Label, LabelColorRole},
         },
     };
-    let outer = compose::surface(tree, parent, FlexParams::new(700.0, 1.0, 700.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
-    let pane =
-        compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::zero(), Flex::column().with_spacing(9.0).with_align_items(Alignment::Stretch));
+    let outer = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
+    let pane = compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::new(700.0, 0.0), Flex::column().with_align_items(Alignment::Stretch));
+    let pane = compose::column(tree, pane, FlexParams::new(0.0, 0.0, 0.0), 9.0);
     let style = FormCaptionStyle::default();
     let reserve = FormCaptionReserve::new(
         [
@@ -407,9 +414,9 @@ fn middle(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Acti
 
 fn right(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     use super::super::model::{FieldKey, Rule, Value};
-    let outer = compose::surface(tree, parent, FlexParams::new(660.0, 1.0, 660.0), SurfaceRole::WorkingSurface, None);
-    let pane =
-        compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::zero(), Flex::column().with_spacing(9.0).with_align_items(Alignment::Stretch));
+    let outer = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
+    let pane = compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::new(500.0, 0.0), Flex::column().with_align_items(Alignment::Stretch));
+    let pane = compose::column(tree, pane, FlexParams::new(0.0, 0.0, 0.0), 9.0);
     ui::header(tree, pane, "Validation", "");
     let mut f = Fields {
         shared,

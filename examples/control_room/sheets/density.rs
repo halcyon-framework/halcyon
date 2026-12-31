@@ -9,7 +9,7 @@ use super::super::{
 use halcyon::{
     core::{
         composition::{group_box, mount as install, widget},
-        layout::{Alignment, EdgeInsets, FlexParams},
+        layout::{Alignment, Axis, EdgeInsets, FlexParams},
         math::Size,
         theme::{DensityMode, Theme},
         widget_tree::{NodeId, WidgetTree},
@@ -26,22 +26,34 @@ use halcyon::{
 };
 
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let page = compose::column(tree, parent, FlexParams::new(1.0, 1.0, 1.0), 0.0);
-    let top = compose::flow(tree, page, Flex::row().with_align_items(Alignment::Stretch), FlexParams::fixed(628.0));
-    grouping(tree, top, shared, actions, ui);
-    measurements(tree, top, shared, actions, ui);
-    nesting(tree, top, shared, actions, ui);
-    densities(tree, page, shared, actions, ui);
+    use compose::panes::Divider;
+    let (top, comparison) = ui
+        .panes
+        .split(tree, parent, Divider::DensityComparisons, Axis::Vertical, (628.0, 388.0), (440.0, 260.0));
+    let (groups, rest) = ui
+        .panes
+        .split(tree, top, Divider::DensityGrouping, Axis::Horizontal, (938.0, 982.0), (420.0, 560.0));
+    let (metrics, nested) = ui
+        .panes
+        .split(tree, rest, Divider::DensityMeasurements, Axis::Horizontal, (442.0, 540.0), (260.0, 300.0));
+    grouping(tree, groups, shared, actions, ui);
+    measurements(tree, metrics, shared, actions, ui);
+    nesting(tree, nested, shared, actions, ui);
+    densities(tree, comparison, shared, actions, ui);
 }
 
 fn grouping(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let frame = compose::surface(tree, parent, FlexParams::new(938.0, 1.0, 938.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
+    let (groups, depth) = ui
+        .panes
+        .split(tree, frame, compose::panes::Divider::GroupingDepth, Axis::Vertical, (332.0, 296.0), (240.0, 200.0));
+    let frame = groups;
     ui::header(tree, frame, "Grouping", "One shared structure, three grouping roles");
     let group = compose::scroll(
         tree,
         frame,
-        FlexParams::fixed(302.0),
-        Size::new(938.0, 302.0),
+        FlexParams::new(1.0, 1.0, 1.0),
+        Size::new(780.0, 302.0),
         Flex::row()
             .with_spacing(12.0)
             .with_align_items(Alignment::Start)
@@ -93,15 +105,16 @@ fn grouping(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
             },
         );
     }
-    ui::header(tree, frame, "Depth", "Six neutral roles");
-    let depth = compose::flow(
+    ui::header(tree, depth, "Depth", "Six neutral roles");
+    let depth = compose::scroll(
         tree,
-        frame,
+        depth,
+        FlexParams::new(1.0, 1.0, 1.0),
+        Size::new(780.0, 240.0),
         Flex::row()
             .with_spacing(12.0)
             .with_padding(compose::inset(12.0, 12.0))
             .with_align_items(Alignment::Stretch),
-        FlexParams::new(1.0, 1.0, 1.0),
     );
     let swatches = compose::column(tree, depth, FlexParams::new(404.0, 1.0, 404.0), 8.0);
     for (index, caption) in ["Workspace", "Data well", "Field", "Panel", "Band", "Button"].into_iter().enumerate() {
@@ -198,7 +211,7 @@ fn grouping(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
 
 fn measurements(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     use super::super::presentation::dimension;
-    let frame = compose::surface(tree, parent, FlexParams::new(442.0, 1.0, 442.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "Spacing scale", "Logical pixels");
     let panel = compose::body(tree, frame);
     let samples = [
@@ -321,7 +334,7 @@ fn measurements(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions:
 }
 
 fn nesting(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let frame = compose::surface(tree, parent, FlexParams::new(540.0, 1.0, 540.0), SurfaceRole::WorkingSurface, None);
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "Nesting", "");
     let panel = compose::body(tree, frame);
     let pair = compose::flow(
@@ -400,7 +413,7 @@ fn nesting(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Act
 }
 
 fn densities(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let bottom = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 388.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Top));
+    let bottom = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, bottom, "Density", "Same data · simultaneous comparisons");
     let columns = compose::flow(tree, bottom, Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 1.0));
     for (density, caption, visible) in [

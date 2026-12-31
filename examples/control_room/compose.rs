@@ -1,5 +1,7 @@
 //! Ordinary application recipes; all measurement and placement stay with stock owners.
 
+pub(super) mod panes;
+
 use halcyon::{
     core::{
         composition::{mount, scroll_area, underlay, viewport_content, widget},

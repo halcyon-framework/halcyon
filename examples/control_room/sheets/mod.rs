@@ -28,22 +28,34 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
         halcyon::widgets::flex::Flex::row().with_align_items(halcyon::core::layout::Alignment::Stretch),
         halcyon::core::layout::FlexParams::new(1.0, 1.0, 1.0),
     );
-    populate(tree, parent, shared, actions)
+    populate(tree, parent, shared, actions, Default::default())
 }
 
+#[cfg(test)]
 pub(super) fn mount_board(
     tree: &mut WidgetTree,
     board: halcyon::core::widget_tree::WidgetHandle<halcyon::widgets::flex::Flex>,
     shared: &Shared,
     actions: &Actions,
 ) -> Ui {
-    let parent = tree.resolve_widget(&board).expect("workspace content");
-    populate(tree, parent, shared, actions)
+    mount_board_with_preferences(tree, board, shared, actions, Default::default())
 }
 
-fn populate(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions) -> Ui {
+pub(super) fn mount_board_with_preferences(
+    tree: &mut WidgetTree,
+    board: halcyon::core::widget_tree::WidgetHandle<halcyon::widgets::flex::Flex>,
+    shared: &Shared,
+    actions: &Actions,
+    preferences: super::compose::panes::Preferences,
+) -> Ui {
+    let parent = tree.resolve_widget(&board).expect("workspace content");
+    populate(tree, parent, shared, actions, preferences)
+}
+
+fn populate(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, preferences: super::compose::panes::Preferences) -> Ui {
     let page = shared.lock().expect("sheet model").page;
     let mut ui = Ui::default();
+    ui.panes = super::compose::panes::Panes::new(preferences);
     match page {
         Page::Anatomy => anatomy::mount(tree, parent, shared, actions, &mut ui),
         Page::Rows => rows::mount(tree, parent, shared, actions, &mut ui),

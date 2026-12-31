@@ -17,12 +17,12 @@ use halcyon::{
 use std::{cell::Cell, rc::Rc};
 
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let right = compose::surface(tree, parent, FlexParams::new(540.0, 1.0, 540.0), SurfaceRole::DataWell, None);
+    let right = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::DataWell, None);
     let parent = compose::scroll(
         tree,
         right,
         FlexParams::new(1.0, 1.0, 1.0),
-        halcyon::core::math::Size::new(540.0, 1016.0),
+        halcyon::core::math::Size::new(420.0, 1016.0),
         Flex::column().with_align_items(Alignment::Stretch),
     );
     const EQUIPMENT: [(&str, &str, Option<(&str, DialogKind)>); 4] = [

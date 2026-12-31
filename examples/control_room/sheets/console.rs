@@ -11,34 +11,38 @@ use super::super::{
 };
 use halcyon::{
     core::{
-        layout::{Alignment, FlexParams},
+        layout::{Axis, FlexParams},
         widget_tree::{NodeId, WidgetTree},
     },
-    widgets::{
-        button::Button,
-        flex::{Flex, SurfaceEdge, SurfaceRole},
-        text_field::TextField,
-    },
+    widgets::{button::Button, flex::SurfaceRole, text_field::TextField},
 };
 
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let left = compose::column(tree, parent, FlexParams::new(1540.0, 1.0, 1540.0), 0.0);
-    let top = compose::flow(tree, left, Flex::row().with_align_items(Alignment::Stretch), FlexParams::fixed(552.0));
-    assets::mount(tree, top, shared, actions, ui);
-    telemetry(tree, top, shared, actions, ui);
-    table(tree, left, shared, actions, ui);
-    inspector(tree, parent, shared, actions, ui);
+    use compose::panes::Divider;
+    let (main, detail) = ui
+        .panes
+        .split(tree, parent, Divider::ConsoleInspector, Axis::Horizontal, (1540.0, 380.0), (900.0, 280.0));
+    let (top, points) = ui
+        .panes
+        .split(tree, main, Divider::ConsoleTable, Axis::Vertical, (552.0, 464.0), (380.0, 210.0));
+    let (assets, trends) = ui
+        .panes
+        .split(tree, top, Divider::ConsoleTelemetry, Axis::Horizontal, (888.0, 652.0), (568.0, 320.0));
+    assets::mount(tree, assets, shared, actions, ui);
+    telemetry(tree, trends, shared, actions, ui);
+    table(tree, points, shared, actions, ui);
+    inspector(tree, detail, shared, actions, ui);
 }
 
 fn telemetry(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let trend = compose::surface(tree, parent, FlexParams::new(652.0, 1.0, 652.0), SurfaceRole::DataWell, None);
+    let trend = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::DataWell, None);
     use halcyon::{
         core::{
             composition::{flex, mount, widget},
             layout::Alignment,
         },
         engines::cell_source::Severity,
-        widgets::{flex::Flex, readout::StatusMarker, tooltip_host::TooltipHost},
+        widgets::{fixed_spacer::FixedSpacer, flex::Flex, readout::StatusMarker, tooltip_host::TooltipHost},
     };
     let interval = |caption: &str, window| Button::with_text(caption).on_click(click(actions, Command::Window(window)));
     let (_, ((state, tip), five, thirty, two)) = ui::header_with_controls(
@@ -106,30 +110,8 @@ fn telemetry(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
         })
         .expect("live status square");
     }));
-    let data = compose::padded(
-        tree,
-        trend,
-        FlexParams::new(1.0, 1.0, 1.0),
-        halcyon::core::layout::EdgeInsets {
-            left:   0.0,
-            right:  0.0,
-            top:    0.0,
-            bottom: 40.0,
-        },
-        0.0,
-    );
-    let channels = compose::padded(
-        tree,
-        data,
-        FlexParams::new(1.0, 1.0, 1.0),
-        halcyon::core::layout::EdgeInsets {
-            left:   0.0,
-            right:  charts::TRAILING_INSET,
-            top:    13.0,
-            bottom: 27.0,
-        },
-        26.0,
-    );
+    let data = compose::column(tree, trend, FlexParams::new(1.0, 1.0, 1.0), 0.0);
+    compose::put(tree, data, FixedSpacer::vertical(13.0), FlexParams::new(0.0, 1.0, 13.0));
     for (channel, (caption, code, unit)) in [
         ("Bearing temp.", "TI-2102B · H85", "°C"),
         ("Discharge", "PT-2102 · 40–68", "bar"),
@@ -139,7 +121,22 @@ fn telemetry(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
     .into_iter()
     .enumerate()
     {
-        let line = compose::flow(tree, channels, Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 85.0));
+        if channel > 0 {
+            compose::put(tree, data, FixedSpacer::vertical(26.0), FlexParams::new(0.0, 1.0, 26.0));
+        }
+        let line = compose::flow(
+            tree,
+            data,
+            Flex::row()
+                .with_align_items(Alignment::Stretch)
+                .with_padding(halcyon::core::layout::EdgeInsets {
+                    left:   0.0,
+                    right:  charts::TRAILING_INSET,
+                    top:    0.0,
+                    bottom: 0.0,
+                }),
+            FlexParams::new(1.0, 0.0, 76.0),
+        );
         let readout = compose::padded(
             tree,
             line,
@@ -246,6 +243,7 @@ fn telemetry(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
         charts::bind(ui, chart, channel, |model| model.telemetry_visible());
     }
 
+    compose::put(tree, data, FixedSpacer::vertical(27.0), FlexParams::new(0.0, 1.0, 27.0));
     let captions = {
         let model = shared.lock().expect("axis model");
         charts::axis_captions(model.telemetry.samples.back().expect("seeded history").seconds, model.telemetry.window_seconds)
@@ -260,10 +258,11 @@ fn telemetry(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
         FlexParams::fixed(24.0),
     );
     charts::bind_axis(ui, axis);
+    compose::put(tree, data, FixedSpacer::vertical(40.0), FlexParams::new(0.0, 1.0, 40.0));
 }
 
 fn table(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let table = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Top));
+    let table = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     let descriptor = ui::header(tree, table, "Data table with inline editing", "");
     ui.theme.push(Box::new(move |tree, theme, _| {
         tree.set_label_text(&descriptor, if theme.is_dark() { "Darker cells are editable" } else { "Lighter cells are editable" })
@@ -409,7 +408,7 @@ fn table(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actio
 }
 
 fn inspector(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let pane = compose::surface(tree, parent, FlexParams::new(380.0, 1.0, 380.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Left));
+    let pane = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, pane, "Inspector", "");
     let caption = compose::padded(
         tree,

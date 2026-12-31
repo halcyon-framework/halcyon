@@ -9,9 +9,10 @@ use super::super::{
 use halcyon::{
     core::{
         appearance::ButtonTone,
+        layout::Axis,
         widget_tree::{NodeId, WidgetTree},
     },
-    widgets::flex::{SurfaceEdge, SurfaceRole},
+    widgets::flex::SurfaceRole,
 };
 
 pub(crate) mod backdrop;
@@ -23,17 +24,31 @@ mod plan;
 pub(crate) use numeric_rows::assert_sheet03_numeric_rows;
 
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    grouped(tree, parent, shared, actions, ui);
-    plan::mount(tree, parent, shared, actions, ui);
-    backdrop::mount(tree, parent, shared, actions, ui);
+    use compose::panes::Divider;
+    let (groups, rest) = ui
+        .panes
+        .split(tree, parent, Divider::FormsGrouped, Axis::Horizontal, (560.0, 1360.0), (320.0, 740.0));
+    let (worksheet, dialogs) = ui
+        .panes
+        .split(tree, rest, Divider::FormsDialogs, Axis::Horizontal, (820.0, 540.0), (420.0, 320.0));
+    grouped(tree, groups, shared, actions, ui);
+    plan::mount(tree, worksheet, shared, actions, ui);
+    backdrop::mount(tree, dialogs, shared, actions, ui);
 }
 
 fn grouped(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     use halcyon::core::{composition::widget, layout::FlexParams};
 
-    let frame = compose::surface(tree, parent, FlexParams::new(560.0, 1.0, 560.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "Grouped form", "");
-    let parent = compose::body(tree, frame);
+    let parent = compose::scroll(
+        tree,
+        frame,
+        FlexParams::new(1.0, 1.0, 1.0),
+        halcyon::core::math::Size::new(420.0, 0.0),
+        halcyon::widgets::flex::Flex::column().with_align_items(halcyon::core::layout::Alignment::Stretch),
+    );
+    let parent = compose::column(tree, parent, FlexParams::new(0.0, 0.0, 0.0), 0.0);
     let mut bodies = Vec::new();
     for (key, title, expanded) in [
         ("section.id", "Identification", true),

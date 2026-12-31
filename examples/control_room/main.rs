@@ -75,7 +75,14 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn mount(cx: &mut ScreenFrameContext<'_>, model: Shared, actions: &Actions, root: &WidgetHandle<halcyon::widgets::flex::Flex>, rate_text: &str) -> Self {
+    fn mount(
+        cx: &mut ScreenFrameContext<'_>,
+        model: Shared,
+        actions: &Actions,
+        root: &WidgetHandle<halcyon::widgets::flex::Flex>,
+        rate_text: &str,
+        panes: compose::panes::Preferences,
+    ) -> Self {
         let parent = cx.tree.resolve_widget(root).expect("new application root");
         let page = model.lock().expect("application model").page;
         let heading = heading::mount_workspace(cx.tree, parent, page, actions);
@@ -95,7 +102,7 @@ impl Workspace {
             .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 1.0)),
         )
         .expect("board viewport");
-        let ui = sheets::mount_board(cx.tree, content, &model, actions);
+        let ui = sheets::mount_board_with_preferences(cx.tree, content, &model, actions, panes);
         let (footer, rate_label, ()) = mount(
             cx.tree,
             parent,
@@ -235,6 +242,9 @@ impl Workspace {
         let result: Result<(), String> = match command {
             Command::Page(page) => {
                 if model.page != page {
+                    if let Some(tree) = cx.tree.as_deref() {
+                        self.ui.panes.remember(tree);
+                    }
                     model.page = page;
                     model.changed();
                     self.navigation = true;
@@ -371,6 +381,9 @@ impl Workspace {
             }
 
             Command::ShowTrends => {
+                if let Some(tree) = cx.tree.as_deref() {
+                    self.ui.panes.remember(tree);
+                }
                 model.register(model::FieldKey("workbench.tab"), model::Group::Session, model::Value::Choice(0), model::Rule::Choice(4));
                 model
                     .set_value(model::FieldKey("workbench.tab"), model::Value::Choice(2))
@@ -517,6 +530,7 @@ struct ControlRoom {
     workspace:   Option<Workspace>,
     rebuild:     bool,
     screen_rate: screen_rate::ScreenRate,
+    panes:       compose::panes::Preferences,
 }
 
 impl ControlRoom {
@@ -528,6 +542,7 @@ impl ControlRoom {
             workspace:   None,
             rebuild:     false,
             screen_rate: screen_rate::ScreenRate::new(),
+            panes:       Default::default(),
         }
     }
 }
@@ -574,7 +589,7 @@ impl Screen for ControlRoom {
         let root = cx.mount(widget(heading::workspace_column()).capture()).expect("Control Room root");
         let emitter = cx.bind_local_commands_to(&mut self.commands, &root).expect("Control Room local scope");
         let actions: Actions = Rc::new(move |command| emitter.emit(command));
-        self.workspace = Some(Workspace::mount(cx, self.model.clone(), &actions, &root, self.screen_rate.caption()));
+        self.workspace = Some(Workspace::mount(cx, self.model.clone(), &actions, &root, self.screen_rate.caption(), self.panes.clone()));
         self.actions = Some(actions);
     }
 

@@ -21,6 +21,18 @@ impl ValueReadout {
         self
     }
 
+    /// Reserve a trailing unit column in the row arrangement, even without a unit.
+    ///
+    /// The column is at least 44 logical pixels, expanding for actual unit text.
+    /// A present value keeps its six-pixel gap to that column. Empty units are
+    /// never shaped or painted. This option does not select row mode and has no
+    /// effect on non-row displays; use with [`Self::with_row`] or
+    /// [`Self::with_row_caption`]. Without it, an absent unit reserves no space.
+    pub fn with_unit_column(mut self) -> Self {
+        self.unit_column = true;
+        self
+    }
+
     /// Add a separately authored key and one bottom seam to the row treatment.
     pub fn with_row_caption(mut self, key: impl Into<String>) -> Result<Self, ReadoutContentError> {
         let key = key.into();
@@ -54,17 +66,25 @@ impl ValueReadout {
         self.presentation.direction()
     }
 
+    fn row_unit_slot(&self, runs: &ValueReadoutRuns, available_width: f32) -> (f32, f32) {
+        let present = self.unit_column || runs.unit.is_some();
+        let width = if present { runs.unit.as_ref().map_or(44.0, |run| run.run.width.max(44.0)) } else { 0.0 };
+        let width = width.min(available_width);
+        let gap = if present && runs.value.is_some() { 6.0_f32.min((available_width - width).max(0.0)) } else { 0.0 };
+        (width, gap)
+    }
+
     pub(super) fn layout_row(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> LayoutResult {
         let runs = self.runs(cx.theme, cx.text_engine);
         let (ascent, descent) = runs.common_metrics();
         let value = runs.value.as_ref().map_or(0.0, |run| run.run.width + 12.0);
-        let unit = runs.unit.as_ref().map_or(0.0, |run| run.run.width.max(44.0));
+        let (unit, gap) = self.row_unit_slot(&runs, f32::INFINITY);
         let key = runs.key.as_ref().map_or(0.0, |run| run.run.width + 6.0);
         let seam = if self.row_caption.is_some() { 1.0 } else { 0.0 };
         let height = (ascent + descent + 2.0 * cx.theme.typography.baseline_offset.abs() + seam).max((cx.theme.list_geom.row_height - 2.0).max(0.0));
         self.fixed = constraints.min_width == constraints.max_width && constraints.min_height == constraints.max_height;
         self.content_dirty = false;
-        LayoutResult::fit(constraints.constrain(Size::new(key + value + runs.gap() + unit, height)))
+        LayoutResult::fit(constraints.constrain(Size::new(key + value + gap + unit, height)))
     }
 
     pub(super) fn paint_row(&self, cx: &mut PaintContext, rect: RectF) {
@@ -73,8 +93,7 @@ impl ValueReadout {
         }
         let runs = self.runs(cx.theme, cx.text_engine);
         let (ascent, descent) = runs.common_metrics();
-        let unit_width = runs.unit.as_ref().map_or(0.0, |run| run.run.width.max(44.0).min(rect.width));
-        let gap = runs.gap().min((rect.width - unit_width).max(0.0));
+        let (unit_width, gap) = self.row_unit_slot(&runs, rect.width);
         let available = (rect.width - unit_width - gap).max(0.0);
         let width = if self.row_caption.is_some() {
             runs.value.as_ref().map_or(0.0, |run| (run.run.width + 12.0).min(available))

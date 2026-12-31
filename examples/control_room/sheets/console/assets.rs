@@ -22,13 +22,15 @@ pub(super) fn mount(
 ) {
     use super::super::super::compose;
     use halcyon::{
-        core::layout::{Alignment, EdgeInsets, FlexParams, Justification},
-        widgets::flex::{Flex, SurfaceEdge, SurfaceRole},
+        core::layout::{Alignment, Axis, EdgeInsets, FlexParams, Justification},
+        widgets::flex::{Flex, SurfaceRole},
     };
-    let frame = compose::surface(tree, parent, FlexParams::new(888.0, 1.0, 888.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, frame, "Master–detail", "");
-    let split = compose::flow(tree, frame, Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 1.0));
-    let master = compose::surface(tree, split, FlexParams::new(249.0, 1.0, 249.0), SurfaceRole::DataWell, Some(SurfaceEdge::Right));
+    let (master, detail) = ui
+        .panes
+        .split(tree, frame, compose::panes::Divider::ConsoleAssets, Axis::Horizontal, (249.0, 639.0), (168.0, 400.0));
+    let master = compose::surface(tree, master, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::DataWell, None);
     let sender = actions.clone();
     let mut search = TextField::new()
         .with_placeholder("Find asset")
@@ -38,13 +40,8 @@ pub(super) fn mount(
     compose::put(tree, search_row, search, FlexParams::fixed(26.0));
     super::super::super::master::mount_rows(tree, master, shared, actions, ui);
 
-    let detail = compose::scroll(
-        tree,
-        split,
-        FlexParams::new(639.0, 1.0, 639.0),
-        halcyon::core::math::Size::zero(),
-        Flex::column().with_align_items(Alignment::Stretch),
-    );
+    let detail =
+        compose::scroll(tree, detail, FlexParams::new(1.0, 1.0, 1.0), halcyon::core::math::Size::zero(), Flex::column().with_align_items(Alignment::Stretch));
     let parent = compose::flow(
         tree,
         detail,
@@ -224,7 +221,8 @@ pub(super) fn mount(
                 ValueReadout::new("", unit)
                     .expect("selected asset reading")
                     .with_row_caption(label)
-                    .expect("selected asset key"),
+                    .expect("selected asset key")
+                    .with_unit_column(),
                 FlexParams::fixed(22.0),
             );
             rows.push((handle, column, row, unit));

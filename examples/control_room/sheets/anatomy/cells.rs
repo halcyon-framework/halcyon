@@ -104,7 +104,7 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
             ]
         })
         .collect();
-    let panel = compose::surface(tree, parent, FlexParams::new(660.0, 1.0, 660.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    let panel = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
     ui::header(tree, panel, "Table cells", "");
     tables::mount_cells(
         tree,
