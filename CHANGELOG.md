@@ -12,6 +12,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.323.0-beta] - 2026-12-31
+
+- Add Flex::without_self_hit for passive container content while retaining ordinary child hits and existing layout behavior.
+- Restore Control Room's child-backed sheet and palette Button targets and repaint the retained point-table body directly when point data changes, without value-only relayout or a new clock.
+
 ## [0.322.0-beta] - 2026-12-31
 
 - Add checked viewport_content composition for an explicit minimum working extent inside an ordinary ScrollArea, retaining the body's exact typed output.

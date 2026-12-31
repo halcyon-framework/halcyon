@@ -98,7 +98,7 @@ pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page,
         page_parent,
         button(
             flex(
-                Flex::row().with_align_items(Alignment::Center).with_padding(EdgeInsets {
+                Flex::row().without_self_hit().with_align_items(Alignment::Center).with_padding(EdgeInsets {
                     left:   5.0,
                     right:  5.0,
                     top:    0.0,
@@ -138,7 +138,7 @@ pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page,
         palette_parent,
         button(
             flex(
-                Flex::row().with_align_items(Alignment::Center).with_padding(EdgeInsets {
+                Flex::row().without_self_hit().with_align_items(Alignment::Center).with_padding(EdgeInsets {
                     left:   5.0,
                     right:  7.0,
                     top:    0.0,

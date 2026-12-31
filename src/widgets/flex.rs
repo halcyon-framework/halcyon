@@ -38,6 +38,7 @@ pub struct Flex {
     justify_content:     Justification,
     background:          Option<Color>,
     wrap:                FlexWrap,
+    self_hit:            bool,
     toolbar:             bool,
     toolbar_dividers:    Vec<RectF>,
     treatment:           Option<FlexTreatment>,
@@ -87,6 +88,7 @@ impl Flex {
             justify_content:     Justification::Start,
             background:          None,
             wrap:                FlexWrap::NoWrap,
+            self_hit:            true,
             toolbar:             false,
             toolbar_dividers:    Vec::new(),
             treatment:           None,
@@ -113,6 +115,7 @@ impl Flex {
             justify_content:     Justification::Start,
             background:          None,
             wrap:                FlexWrap::NoWrap,
+            self_hit:            true,
             toolbar:             false,
             toolbar_dividers:    Vec::new(),
             treatment:           None,
@@ -120,6 +123,17 @@ impl Flex {
             band_layout_dirty:   false,
             band_size:           Size::zero(),
         }
+    }
+
+    /// Declines hits on this container without changing its children's eligibility.
+    ///
+    /// Use for passive layout content inside a Button so the Button remains the
+    /// target over that content. Independently interactive children still receive
+    /// their ordinary hits. Layout, clipping, focus and activation are unchanged.
+    /// Rows and columns admit their own hits by default; message bands never do.
+    pub fn without_self_hit(mut self) -> Self {
+        self.self_hit = false;
+        self
     }
 
     /// Sets the logical insets between the container edges and its contents.
@@ -1181,7 +1195,7 @@ impl WidgetDowncast for Flex {
 
 impl Widget for Flex {
     fn hit_testable(&self) -> bool {
-        self.message_band().is_none()
+        self.self_hit && self.message_band().is_none()
     }
 
     fn update(&mut self, _: f32, cx: &mut crate::core::widget::UpdateContext) {

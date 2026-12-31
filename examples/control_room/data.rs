@@ -93,11 +93,7 @@ pub(super) struct PointSource {
 impl PointSource {
     pub fn new(model: Shared) -> Self {
         let state = model.lock().expect("point model");
-        let rows: Vec<_> = state
-            .visible_points()
-            .into_iter()
-            .map(|id| RowId::from_raw(id.0))
-            .collect();
+        let rows: Vec<_> = state.visible_points().into_iter().map(|id| RowId::from_raw(id.0)).collect();
         let point_order: Vec<_> = state.points.iter().map(|point| point.id).collect();
         let point_indices: HashMap<_, _> = point_order.iter().enumerate().map(|(index, id)| (id.0, index)).collect();
         let indices = rows.iter().enumerate().map(|(index, id)| (*id, (index, point_indices[&id.raw()]))).collect();
@@ -211,9 +207,11 @@ impl DataSource for PointSource {
         let exists = model.data_revision == self.revision && point.is_some() && self.columns.contains_key(&column);
         let editable = exists
             && (self.columns.get(&column) == Some(&PointColumn::Selected)
-                || self.columns.get(&column).and_then(|column| column.field()).is_some_and(|field| {
-                    field != PointField::Value && (field != PointField::Setpoint || point.is_some_and(Point::has_setpoint))
-                }));
+                || self
+                    .columns
+                    .get(&column)
+                    .and_then(|column| column.field())
+                    .is_some_and(|field| field != PointField::Value && (field != PointField::Setpoint || point.is_some_and(Point::has_setpoint))));
         CellCapabilities {
             visible: exists,
             readable: exists,
@@ -347,7 +345,12 @@ pub(super) fn point_table(model: &Shared, actions: &Actions, ui: &mut super::ui:
     assert!(list.set_intent_policy(halcyon::widgets::tabular_view::intent_policy::TabularIntentPolicy::single()));
     for (column, title, width) in PointColumn::ALL {
         let id = if matches!(column, PointColumn::Selected | PointColumn::Tag) {
-            list.add_column_raw(title, Column::new(width).with_scroll_domain(ColumnScrollDomain::PinnedLeft).with_resizable(column != PointColumn::Selected))
+            list.add_column_raw(
+                title,
+                Column::new(width)
+                    .with_scroll_domain(ColumnScrollDomain::PinnedLeft)
+                    .with_resizable(column != PointColumn::Selected),
+            )
         } else if column == PointColumn::Trend {
             list.add_column_raw(title, Column::new(width).with_min_width(width).with_flex(1.0))
         } else {
@@ -402,12 +405,12 @@ pub(super) fn bind_point_table(ui: &mut super::ui::Ui, mount: halcyon::core::com
                     effects.invalidate_layout();
                     geometry = next;
                 }
-                effects.invalidate_paint();
                 layout
             })
             .expect("ordinary point ListView refresh");
+        let body = mount.body_node(tree).expect("current point ListView body");
+        tree.mark_paint_dirty(body);
         if layout {
-            let body = mount.body_node(tree).expect("current point ListView body");
             tree.mark_layout_dirty(body);
         }
         revision = Some(model.data_revision);
