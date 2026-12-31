@@ -1455,6 +1455,7 @@ impl Batcher {
 
     // Share the SDF payload for scalar and per-corner inputs.
     fn add_sdf_rect(&mut self, rect: RectF, fill_color: Color, border_color: Color, border_width: f32, radii: [f32; 4], z_index: ZIndex) {
+        // Skip below-cutoff fills when the border cannot contribute.
         if fill_color.a < 0.001 && (border_color.a < 0.001 || border_width <= 0.0) {
             return;
         }
@@ -1464,6 +1465,8 @@ impl Batcher {
         // Expand the quad by one logical unit for AA coverage.
         let expand = 1.0;
         let quad_rect = RectF::new(scrolled_rect.x - expand, scrolled_rect.y - expand, scrolled_rect.width + expand * 2.0, scrolled_rect.height + expand * 2.0);
+
+        // SDF center and half-size use the unexpanded projected rectangle.
         let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
         let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
         let hx = scrolled_rect.width / 2.0;
@@ -1521,6 +1524,7 @@ impl Batcher {
         binding: Option<crate::core::text_engine::TextBinding>,
     ) {
         let scrolled_position = self.apply_scroll_to_point(position);
+
         let clip_state = self.clip_state();
         // Text uses zero in the batch key's texture slot.
         let key = DrawBatchKey::text(clip_state.hash, 0, z_index);
@@ -1591,6 +1595,7 @@ impl Batcher {
     /// [`Self::add_path`] projects the draw with its straight linear color
     /// and current scene key.
     pub fn add_circle(&mut self, center: crate::core::math::Point, radius: f32, color: Color, z_index: ZIndex) {
+        // Skip below-cutoff fills and nonpositive radii before tessellation.
         if color.a < 0.001 || radius <= 0.0 {
             return;
         }
@@ -1598,6 +1603,7 @@ impl Batcher {
         let path = ellipse_path(center, radius, radius);
         let mesh = path.to_mesh();
 
+        // Only nonempty vertex and index buffers reach path intake.
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return;
         }
@@ -1614,6 +1620,7 @@ impl Batcher {
     /// [`Self::add_path`] projects the draw with its straight linear color
     /// and current scene key.
     pub fn add_ellipse(&mut self, center: crate::core::math::Point, radii: crate::core::math::Point, color: Color, z_index: ZIndex) {
+        // Skip below-cutoff fills or either nonpositive radius before tessellation.
         if color.a < 0.001 || radii.x <= 0.0 || radii.y <= 0.0 {
             return;
         }
@@ -1621,6 +1628,7 @@ impl Batcher {
         let path = ellipse_path(center, radii.x, radii.y);
         let mesh = path.to_mesh();
 
+        // Only nonempty vertex and index buffers reach path intake.
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return;
         }
@@ -1636,6 +1644,7 @@ impl Batcher {
     /// caps, and a miter limit of `4.0`. If expansion produces a mesh, the
     /// batcher records it as a filled path through [`Self::add_path`].
     pub fn add_line(&mut self, a: crate::core::math::Point, b: crate::core::math::Point, width: f32, color: Color, z_index: ZIndex) {
+        // Skip below-cutoff strokes and nonpositive widths before expansion.
         if color.a < 0.001 || width <= 0.0 {
             return;
         }
@@ -1652,6 +1661,7 @@ impl Batcher {
             miter_limit: 4.0,
         };
 
+        // Forward an expanded mesh through the existing path intake.
         if let Some(stroke_mesh) = path.build_stroke_mesh(stroke_params) {
             let path_mesh = PathMesh {
                 vertices: stroke_mesh.vertices,
@@ -1672,6 +1682,7 @@ impl Batcher {
     /// `4.0`. If expansion produces a mesh, the batcher records it as a filled
     /// path through [`Self::add_path`].
     pub fn add_polyline(&mut self, points: Vec<crate::core::math::Point>, width: f32, color: Color, z_index: ZIndex) {
+        // Skip below-cutoff strokes, nonpositive widths and fewer than two points.
         if color.a < 0.001 || width <= 0.0 || points.len() < 2 {
             return;
         }
@@ -1690,6 +1701,7 @@ impl Batcher {
             miter_limit: 4.0,
         };
 
+        // Forward an expanded mesh through the existing path intake.
         if let Some(stroke_mesh) = path.build_stroke_mesh(stroke_params) {
             let path_mesh = PathMesh {
                 vertices: stroke_mesh.vertices,
