@@ -120,11 +120,14 @@ pub fn insert_child<R: Mount>(
         if parent != parent_node || tree.children(parent).split_last() != Some((&child, order.as_slice())) {
             return Err(ChildEditError::NotAChild);
         }
+
         order.insert(index, child);
+
         if !tree.permute_direct_children(parent, &order).map_err(|()| ChildEditError::NotAChild)? {
             // The ordinary append already installed the links. Evict its allocated host grid too.
             tree.invalidate_hit_test_grid_for(parent);
         }
+
         Ok(root)
     })();
 
@@ -179,17 +182,21 @@ pub fn set_child_flex<W: Widget + ?Sized>(
     let parent = tree.resolve_widget_for_mutation(parent)?;
     let child = tree.resolve_widget(child)?;
     tree.qualify_composition_children(parent, &[child])?;
+
     if [params.grow, params.shrink, params.basis]
         .into_iter()
         .any(|value| !value.is_finite() || value < 0.0)
     {
         return Err(ChildEditError::InvalidFlex);
     }
+
     // SPEC-HAL-408 INV-408-ORDER: the ordinary setter's mutable lookup invalidates hit testing.
     if tree.get_flex(child) == params {
         return Ok(false);
     }
+
     tree.set_flex(child, params);
+
     Ok(true)
 }
 
@@ -226,5 +233,6 @@ pub fn clear_children(tree: &mut WidgetTree, parent: &WidgetHandle<Flex>) -> Res
     for &child in &children {
         tree.remove_node(child);
     }
+
     Ok(children.len())
 }
