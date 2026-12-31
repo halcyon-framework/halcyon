@@ -248,7 +248,7 @@ shader file was compiled and which texture generation was registered.
 
 Keep the recording function. In a real widget, let the existing
 application supply compatible GPU resources, the [target preparation
-step](../../src/renderer/custom_render_prepare.rs#L461-L469) supply
+step](https://github.com/halcyon-framework/halcyon/blob/16744cc7ecc744a5da053e101624b4beac06ad2e/src/renderer/custom_render_prepare.rs#L456-L469) supply
 current metrics, and the engine own registration processing and
 presentation. A widget must not create another headless renderer to
 sample its own output. See [the complete viewport integration](shared-depth-viewport.md#follow-one-frame-onto-the-gpu)

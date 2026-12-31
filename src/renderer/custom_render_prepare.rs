@@ -148,13 +148,17 @@ impl CustomRenderPreparationOutcome {
         debug_assert_eq!(publication.binding.texture_id(), prepared.texture_id);
         debug_assert!(!publication.binding.canonical_over_neutral());
         debug_assert_eq!(metrics.surface_id, prepared.metrics.surface_id);
+
+        // Reserve the retained CPU custody before attaching the companion.
         let bytes = std::mem::size_of::<PreparedCompanion>() + 2 * std::mem::size_of::<usize>() + std::mem::size_of::<CompanionRecord>();
         let charge = prepared.reserve_cpu(bytes as u64)?;
+
         publication.companion = Some(Arc::new(PreparedCompanion {
             prepared,
             metrics,
             _charge: charge,
         }));
+
         Ok(())
     }
 }
@@ -253,9 +257,13 @@ impl CustomRenderPresentationBindings {
     ) -> Result<(), CustomRenderPreparationError> {
         let publication = publication.into();
         let actual = publication.binding.presentation_id();
+
+        // The returned publication must belong to this participant.
         if actual != expected {
             return Err(CustomRenderPreparationError::PresentationIdentityMismatch { expected, actual });
         }
+
+        // Install at most one publication for this presentation and target pair.
         match self.entries.entry((expected, surface_id)) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(PresentationRecord {
@@ -362,11 +370,14 @@ impl<'frame> ImageOccurrenceRecorder<'frame> {
     pub(crate) fn freeze(self) -> FrozenPresentationBindings<'frame> {
         let bindings = &mut *self.frame.bindings;
         let mut pending = bindings.recorded_head.take();
+
+        // Reverse the recorded chain before freezing its traversal order.
         while let Some(key) = pending {
             let record = bindings.entries.get_mut(&key).unwrap().companion.as_mut().unwrap();
             pending = std::mem::replace(&mut record.next_recorded, bindings.recorded_head);
             bindings.recorded_head = Some(key);
         }
+
         FrozenPresentationBindings {
             frame:       self.frame,
             build_frame: self.build_frame,
@@ -387,12 +398,17 @@ impl ResolvedTargetImage<'_> {
     }
 
     pub(crate) fn record_inserted(self, scale_factor: f32, image: &FlatPrimitive) {
+        // Ordinary images without a prepared companion need no receipt.
         let Some(record) = self.record.companion.as_mut() else {
             return;
         };
+
+        // Only an inserted Image primitive can supply this receipt.
         let PrimitiveData::Image { rect, .. } = image.data else {
             unreachable!("only an inserted target-bound Image can have an occurrence receipt");
         };
+
+        // Retain one receipt; a second occurrence makes the companion ambiguous.
         if matches!(record.occurrence, ImageOccurrence::Unseen) {
             record.occurrence = ImageOccurrence::Unique(ImageOccurrenceReceipt {
                 order_key: image.order_key,
@@ -430,6 +446,7 @@ impl FrozenPresentationBindings<'_> {
     pub(crate) fn recorded(&self, build_frame: u64) -> impl Iterator<Item = RecordedCompanion<'_>> {
         let bindings = &*self.frame.bindings;
         let mut next = bindings.recorded_head.filter(|_| self.build_frame == build_frame);
+
         std::iter::from_fn(move || {
             let key = next?;
             let record = &bindings.entries[&key];
@@ -441,6 +458,8 @@ impl FrozenPresentationBindings<'_> {
             let ImageOccurrence::Unique(occurrence) = &companion.occurrence else {
                 return None;
             };
+
+            // Expose only companions prepared for this application frame attempt.
             let payload = &companion.payload;
             (payload.metrics.app_frame_attempt == self.attempt).then_some(RecordedCompanion {
                 surface,
@@ -478,14 +497,19 @@ pub(crate) struct CustomRenderTargetSnapshot {
 
 impl CustomRenderTargetSnapshot {
     pub(crate) fn new(surface_id: SurfaceId, physical_extent: PhysicalExtent, scale_factor: f32) -> Result<Self, PixelCoverageError> {
+        // Validate the target scale before deriving logical dimensions.
         if !scale_factor.is_finite() || scale_factor <= 0.0 {
             return Err(PixelCoverageError::InvalidScaleFactor);
         }
+
+        // The target must have a nonempty physical allocation.
         if physical_extent.is_empty() {
             return Err(PixelCoverageError::InvalidPhysicalTargetExtent);
         }
+
         let logical_extent = Size::new(physical_extent.width as f32 / scale_factor, physical_extent.height as f32 / scale_factor);
         let target = PhysicalTargetMetrics::new(logical_extent, physical_extent, scale_factor)?;
+
         Ok(Self {
             surface_id,
             target,
@@ -516,13 +540,19 @@ impl CustomRenderTargetSnapshot {
     ) -> Result<CustomRenderTargetMetrics, PixelCoverageError> {
         #[cfg(test)]
         audit::record_metrics_snapshot();
+
+        // The full authored size determines the offscreen render allocation.
         let render_extent = physical_render_extent(final_logical_rect.size(), self.target)?;
+
+        // Clip the visible footprint to the target before projecting coverage.
         let target_bounds = RectF::new(0.0, 0.0, self.target.logical_extent().width, self.target.logical_extent().height);
         let visible = visible.and_then(|rect| rect.intersection(&target_bounds));
         let coverage = match visible {
             Some(rect) => physical_composition_coverage(rect, self.target)?,
             None => None,
         };
+
+        // Activity requires both an allocation extent and visible pixel coverage.
         let activity = match (render_extent, coverage) {
             (Some(physical_render_extent), Some(physical_composition_coverage)) => CustomRenderActivity::Active {
                 physical_render_extent,

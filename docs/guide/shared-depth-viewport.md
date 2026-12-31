@@ -300,7 +300,7 @@ speed and the plane selection policy are example choices (authority
 | Binding contract | Implemented operation covered here |
 | --- | --- |
 | [HAL-357 sections 3–8](../specs/SPEC-HAL-357-Shared-3D-Spatial-Domain-Composition.md) | [Domain states and frames](../../src/three_d/domain.rs#L452-L490), [committed associations and rays](../../src/three_d/viewport.rs#L413-L455) |
-| [HAL-266A](../specs/SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md) | [Participant preparation](../../src/renderer/custom_render_prepare.rs#L461) |
+| [HAL-266A](../specs/SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md) | [Participant preparation](https://github.com/halcyon-framework/halcyon/blob/16744cc7ecc744a5da053e101624b4beac06ad2e/src/renderer/custom_render_prepare.rs#L456-L469) |
 | [HAL-295A](../specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md) | [Offscreen frame, submission and swap](../../src/renderer/custom_render_pass.rs#L683-L735) |
 
 For a different example of matching a result to the state it belongs to,
