@@ -45,8 +45,9 @@ impl Default for TreeNodeId {
 pub struct ProjectedNode {
     /// Adapter-owned stable node identity for this row.
     pub node_id: TreeNodeId,
+
     /// Visible hierarchy depth; explicit adapter roots have depth zero.
-    pub depth:   u16,
+    pub depth: u16,
 }
 
 /// Synchronous source of an acyclic forest, stable identities and ordered children.
@@ -86,12 +87,16 @@ pub trait TreeAdapter {
 pub enum TreeExpansionOp {
     /// Marks the target expanded only when the adapter reports children.
     Expand(TreeNodeId),
+
     /// Removes only the target's membership, retaining descendant expansion.
     Collapse(TreeNodeId),
+
     /// Removes an expanded target or adds it when expandable.
     Toggle(TreeNodeId),
+
     /// Marks expandable nodes reached through the target subtree.
     ExpandAll(TreeNodeId),
+
     /// Removes expansion from the target and all traversed descendants.
     CollapseAll(TreeNodeId),
 }
