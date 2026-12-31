@@ -18,6 +18,7 @@ pub(crate) struct CanonicalGeometryBytes {
 
 impl CanonicalGeometryBytes {
     pub(crate) fn pack(descriptor: &GeometrySourceDescriptor) -> Result<Self, Geometry3DError> {
+        // Reserve the complete canonical vertex stream before packing attributes.
         let vertex_capacity = usize::try_from(descriptor.canonical_vertex_bytes()).map_err(|_| Geometry3DError::SizeOverflow)?;
         let mut vertex_bytes = Vec::new();
         vertex_bytes.try_reserve_exact(vertex_capacity).map_err(|_| Geometry3DError::SizeOverflow)?;
@@ -25,6 +26,8 @@ impl CanonicalGeometryBytes {
         let normals = descriptor.normals();
         let uvs = descriptor.uvs();
         let colors = descriptor.colors();
+
+        // Missing optional attributes use the fixed defaults in every packed vertex.
         for (vertex, position) in descriptor.positions().iter().copied().enumerate() {
             push_f32(&mut vertex_bytes, position.x());
             push_f32(&mut vertex_bytes, position.y());
@@ -58,7 +61,9 @@ impl CanonicalGeometryBytes {
             vertex_bytes.extend_from_slice(&color.to_array());
         }
 
+        // Both the descriptor byte count and fixed vertex stride must match the packed stream.
         let actual_vertex_bytes = u64::try_from(vertex_bytes.len()).map_err(|_| Geometry3DError::SizeOverflow)?;
+
         if actual_vertex_bytes != descriptor.canonical_vertex_bytes()
             || actual_vertex_bytes
                 != descriptor
@@ -69,9 +74,11 @@ impl CanonicalGeometryBytes {
             return Err(Geometry3DError::SizeOverflow);
         }
 
+        // Preserve the source index width; unindexed geometry keeps an empty index stream.
         let index_capacity = usize::try_from(descriptor.canonical_index_bytes()).map_err(|_| Geometry3DError::SizeOverflow)?;
         let mut index_bytes = Vec::new();
         index_bytes.try_reserve_exact(index_capacity).map_err(|_| Geometry3DError::SizeOverflow)?;
+
         let index_format = match descriptor.indices() {
             GeometryIndices::Unindexed => CanonicalIndexFormat::Unindexed,
             GeometryIndices::U16(indices) => {
@@ -87,12 +94,15 @@ impl CanonicalGeometryBytes {
                 CanonicalIndexFormat::Uint32
             }
         };
+
         let actual_index_bytes = u64::try_from(index_bytes.len()).map_err(|_| Geometry3DError::SizeOverflow)?;
+
         if actual_index_bytes != descriptor.canonical_index_bytes() {
             return Err(Geometry3DError::SizeOverflow);
         }
 
         let index_buffer_size = aligned_buffer_size(actual_index_bytes)?;
+
         Ok(Self {
             vertex_bytes,
             index_bytes,
@@ -150,6 +160,7 @@ fn aligned_buffer_size(size: u64) -> Result<u64, Geometry3DError> {
     if size == 0 {
         return Ok(0);
     }
+
     let alignment = wgpu::COPY_BUFFER_ALIGNMENT;
     size.checked_add(alignment - 1)
         .map(|value| value / alignment * alignment)
