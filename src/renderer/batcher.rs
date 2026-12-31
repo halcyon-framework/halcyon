@@ -221,9 +221,16 @@ pub struct DrawBatchId(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum PipelineId {
+    /// Rectangle-family batching discriminator.
     Rect = 1,
+
+    /// Text batching discriminator for later text realization.
     Text = 2,
+
+    /// Line-pipeline tag; ordinary line intake lowers expanded strokes through paths.
     Line = 3,
+
+    /// Image-quad batching discriminator; binding generation is carried separately by the batch key.
     Image = 4,
 
     /// SPEC-R-003: Shape pipeline for GPU path rendering primitives
@@ -238,8 +245,10 @@ pub enum PipelineId {
     /// SPEC-R-012-v2: Gradient-filled rectangle pipeline
     Gradient = 8, // SPEC-R-012-v2
 
+    /// Saturation/value color-picker batches with a supplied hue.
     ColorPickerSv = 9, // SPEC-HAL-272
 
+    /// Radial-gauge batches carrying arc or needle parameters.
     RadialGauge = 10, // SPEC-HAL-278
 
     /// SPEC-R-022: SDF rounded rect pipeline
@@ -249,7 +258,10 @@ pub enum PipelineId {
     /// Image ingress selects this pipeline.
     CanonicalOverNeutral = 12,
 
+    /// Analytic-surface occurrences keyed by their intake ordinal.
     AnalyticSurface = 13,
+
+    /// Backdrop-glass markers with an occurrence ordinal.
     FrostedGlass = 14,
 }
 
@@ -512,25 +524,55 @@ pub struct FlatPrimitive {
 pub enum PrimitiveData {
     /// HAL385: an order barrier, not ordinary geometry or an Image binding.
     FrostedGlass {
-        rect:       RectF,
-        corners:    crate::core::paint::RoundedCorners,
+        /// Scroll- and paint-projected logical shape rectangle.
+        rect: RectF,
+
+        /// Corner geometry supplied by the source node.
+        corners: crate::core::paint::RoundedCorners,
+
+        /// Owned appearance snapshot cloned from the source node.
         appearance: crate::core::paint::FrostedGlassAppearance,
-        ancestor:   Option<(RectF, [f32; 4])>,
-        ordinal:    u64,
-        node_key:   Option<crate::core::scene_identity::SceneNodeKey>,
-    },
-    /// HAL386: one ordinal per actual occurrence, never an Image identity/hash.
-    AnalyticSurface {
-        rect:     RectF,
-        corners:  crate::core::paint::RoundedCorners,
-        material: crate::core::paint::SurfaceAnalytic,
+
+        /// Original projected rectangle and radii of the accepted rounded clip ancestor, when present.
         ancestor: Option<(RectF, [f32; 4])>,
-        ordinal:  u64,
+
+        /// Occurrence ordinal used as this marker's grouping token.
+        ordinal: u64,
+
+        /// Optional source scene-node key, separate from the occurrence ordinal.
         node_key: Option<crate::core::scene_identity::SceneNodeKey>,
     },
+
+    /// HAL386: one ordinal per actual occurrence, never an Image identity/hash.
+    AnalyticSurface {
+        /// Scroll- and paint-projected logical shape rectangle.
+        rect: RectF,
+
+        /// Corner geometry supplied by the source node.
+        corners: crate::core::paint::RoundedCorners,
+
+        /// Owned analytic material snapshot cloned from the source node.
+        material: crate::core::paint::SurfaceAnalytic,
+
+        /// Original projected rectangle and radii of the accepted rounded clip ancestor, when present.
+        ancestor: Option<(RectF, [f32; 4])>,
+
+        /// Occurrence ordinal used as this primitive's grouping token.
+        ordinal: u64,
+
+        /// Optional source scene-node key, separate from the occurrence ordinal.
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+    },
+
+    /// Local ambient-glow geometry and appearance for shape batching.
     LocalAmbientGlow {
-        rect:       RectF,
-        bounds:     RectF,
+        /// Projected logical shape rectangle.
+        rect: RectF,
+
+        /// Projected logical bounds supplied by the source glow node.
+        bounds: RectF,
+
+        /// Appearance value supplied by the source glow node.
         appearance: crate::core::paint::LocalAmbientGlowAppearance,
     },
 
