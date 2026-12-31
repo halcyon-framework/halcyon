@@ -1001,7 +1001,7 @@ Choose by the main task under HAL-404 §6.1. A hybrid application can use differ
 - NV-15. For the selected visible-navigation pattern, expose primary sections at its declared minimum size through a labelled rail, tree or small peer TabBar. A menu or shortcut can supplement it. This design target does not invalidate a conforming stock control or require every application to use that shell.
 - NV-16. A collapsible rail or tree needs a visible labelled way to restore it. Prefer visible primary navigation on first use. Below the supported layout size, keep an explicit reachable overflow route rather than silently dropping destinations.
 - NV-17. Use tabs for peer views and avoid nested strips or using one strip as a multilevel hierarchy. A small flat application's primary screens can be peers too. Preserve [TabBar's ownership](specs/SPEC-HAL-219-TabBar-Control-Invariants.md).
-- NV-18. A proposed W-23 example for Control Room is five visible tabs named 01 Widgets, 02 Fields, 03 Forms, 04 Composition and 05 Density. A 28 px strip can sit in the 40 px shell. The current [heading](../examples/control_room/heading.rs) still uses a title menu, with [Normal Ctrl+Shift+1–5 screen actions](../examples/control_room/navigation.rs) in the [application](../examples/control_room/main.rs). Those current actions remain unchanged. The tab example is not an implemented migration.
+- NV-18. Control Room's current 40 px [header](../examples/control_room/heading.rs) uses one visible stock TabBar with 01 Widgets, 02 Fields, 03 Forms, 04 Composition and 05 Density. Its intrinsic Regular strip is 28 px and vertically centered. Each entry's passive hint retains the full sheet title, description and actual shortcut. A compact supplementary all-sheets chooser and the [Normal Ctrl+Shift+1–5 screen actions](../examples/control_room/navigation.rs) remain available in the [application](../examples/control_room/main.rs). This records the implementation after this section's review baseline, not a universal shell.
 - NV-19. Make navigation legible at rest. Use familiar names on rail/tree rows and an accessible name plus tooltip for an icon-only action. Proposed domain crumbs use › separators. A navigation target should not become discoverable only on hover.
 - NV-20. Show the current primary section with the actual owner's neutral selection treatment. A proposed rail can use the W-24 leading bar. Tabs keep their own W-23 cue. Do not substitute focus cyan for current-location state.
 - NV-21. Name sections with the user's nouns, such as Alarms, Customers and Invoices. Framework names and internal IDs are not destination labels.
@@ -1160,7 +1160,7 @@ The cross-references in earlier sections preserve their existing meanings.
 
 | Existing rule | Section-specific relationship |
 |---|---|
-| W-23 | Peer tabs retain their owner. NV-18's five-tab Control Room shell is a proposal, not the current screen chooser. |
+| W-23 | Peer tabs retain their owner. NV-18 records Control Room's visible five tabs in its 40 px header, with the supplementary chooser and Normal screen shortcuts preserved. Entry hints use the adopted opt-in TabBar owner. |
 | Y-1 | NV-22 supplies one optional application-shell arrangement, not a universal replacement title. |
 | A-7 | NV-28 can project existing priority badges without changing alarm or navigation authority. |
 | K-7, K-8, K-9 | Current key routing, passive text and focus remain authoritative. New shortcut candidates need explicit app availability and an unclaimed route. |

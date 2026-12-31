@@ -25,7 +25,10 @@ use crate::{
             shared_surfaces::{Rects, TabsContact},
         },
     },
-    model::tab_bar::{TabBarSink, TabReorderRequest, TabReorderSink},
+    model::{
+        tab_bar::{TabBarSink, TabReorderRequest, TabReorderSink},
+        tooltip::TooltipPayload,
+    },
     utils::id::WidgetInternalId,
 };
 use std::cell::RefCell;
@@ -476,6 +479,9 @@ pub struct TabBar {
     /// Owned checked entry projection; order and document meaning remain caller-owned.
     tabs: Vec<TabEntry>,
 
+    /// Construction-time opt-in to publish nonblank descriptions as passive entry hints.
+    entry_hints: bool,
+
     /// Configured primary layout/navigation axis.
     axis: Axis,
 
@@ -533,6 +539,7 @@ impl TabBar {
             reorder_slides: Vec::new(),
             reorder_retired: Vec::new(),
             tabs: Vec::new(),
+            entry_hints: false,
             axis: Axis::Horizontal,
             composed: false,
             close_roles: Vec::new(),
@@ -554,6 +561,16 @@ impl TabBar {
     /// This creates neither a DocumentTabs composition nor Close controls.
     pub fn with_axis(mut self, axis: Axis) -> Self {
         self.axis = axis;
+        self
+    }
+
+    /// Use each offered entry's nonblank description as its passive plain-text tooltip.
+    ///
+    /// Disabled by default. Regions follow the current visible primary allocation,
+    /// excluding Close suffixes and reorder previews. This changes neither entry
+    /// semantics nor selection, focus, input, sizing or overflow behavior.
+    pub fn with_entry_hints(mut self, enabled: bool) -> Self {
+        self.entry_hints = enabled;
         self
     }
 
@@ -969,6 +986,34 @@ impl TabBar {
             .paint_entry(cx.theme, cx, rect, i, layer, recipe, contact);
     }
 
+    fn register_entry_hints(&self, cx: &mut PaintContext, rect: RectF) {
+        if !self.entry_hints || self.reorder_preview_active() {
+            return;
+        }
+        let Some(geometry) = cx.own_presentation_geometry() else {
+            return;
+        };
+        // Tooltip sidecars use paint coordinates; the existing presentation clip is displayed.
+        let Some(clip) = geometry
+            .clip
+            .translate(geometry.cumulative_scroll.0, geometry.cumulative_scroll.1)
+            .intersection(&rect)
+        else {
+            return;
+        };
+        for (entry, primary) in self.tabs.iter().zip(&self.primary_rects) {
+            let Some(description) = entry.description.as_deref().filter(|description| !description.trim().is_empty()) else {
+                continue;
+            };
+            if let Some(visible) = primary.translate(rect.x - self.scroll_x, rect.y - self.scroll_y).intersection(&clip)
+                && visible.width > 0.0
+                && visible.height > 0.0
+            {
+                cx.register_tooltip(visible, TooltipPayload::Text(description.to_owned()));
+            }
+        }
+    }
+
     /// Offers the current horizontal active face's contact span when no reorder preview is active.
     pub(crate) fn selected_contact_span(&self, rect: RectF, scale: f32, mechanical: bool) -> Option<RectF> {
         if self.axis != Axis::Horizontal || self.reorder_preview_active() {
@@ -1171,6 +1216,7 @@ impl Widget for TabBar {
             }
         }
 
+        self.register_entry_hints(cx, rect);
         cx.scene.end_clip();
     }
 
@@ -1464,6 +1510,9 @@ impl Widget for TabBar {
         "TabBar"
     }
 }
+
+#[cfg(test)]
+mod entry_hints_tests;
 
 #[cfg(test)]
 mod tests {

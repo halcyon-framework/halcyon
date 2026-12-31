@@ -63,7 +63,7 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
         let actions: Actions = Rc::new(|_| {});
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(heading::workspace_column()), None, 0);
-        compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(40.0), 0.0);
+        let header = heading::mount_workspace(&mut tree, root, page, &actions);
         let board = mount(
             &mut tree,
             root,
@@ -92,6 +92,7 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
         let board_node = tree.resolve_widget(&board).unwrap();
 
         for theme in [Theme::dark(), Theme::light()] {
+            tree.set_label_text(&header.palette, heading::palette_text(theme.is_dark())).unwrap();
             // An independent ordinary Button measurement supplies its actual
             // caption/padding minimum; it is not another mounted-sheet layout.
             let mut measurement = WidgetTree::new();
@@ -158,7 +159,8 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                         let content = tree.get_content_size(id).unwrap();
                         for child in tree.children(id) {
                             let widget = tree.node(child).unwrap().widget().as_any();
-                            let control = widget.is::<layout::Grid>()
+                            let control = widget.is::<Flex>()
+                                || widget.is::<halcyon::widgets::tab_bar::TabBar>()
                                 || widget.is::<halcyon::widgets::retained_slot::RetainedSlot>()
                                 || widget.is::<Button>()
                                 || widget.is::<TextField>()

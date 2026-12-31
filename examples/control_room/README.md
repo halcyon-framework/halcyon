@@ -11,8 +11,11 @@ cargo run --locked --example control_room
 cargo run --locked --example control_room -- --page 1
 ```
 
-The normal launch opens **04 Complex composition**. The two-digit title opens the
-sheet chooser. The quiet caption at the right changes Light/Dark through the
+The normal launch opens **04 Complex composition**. Five visible stock tabs in the
+40px header select **01 Widgets**, **02 Fields**, **03 Forms**, **04 Composition**
+and **05 Density**. Each tab's passive tooltip includes its full sheet title,
+description and actual Ctrl+Shift+1–5 shortcut. The compact chevron opens the
+supplementary all-sheets chooser. The quiet caption at the right changes Light/Dark through the
 ordinary application Theme. The footer reports the current control, row, radius
 and text measurements, alongside the actual screen updates/s. The reference native
 client is 1920×1080. Window resizing shares both axes among the functional panes
@@ -53,8 +56,11 @@ the same outer edges. Inspector columns remain stable while filtering or folding
 hidden rows preserve their real editors and drafts in `RetainedSlot`. Raw and
 Scaled ranges use equal fields, and point units update the existing numeric editors.
 
-Workspace and pane headings use ordinary `Flex` surfaces, mounted Labels and real
-Buttons with TooltipHosts. Optional explanatory text disappears as a complete run
+Workspace navigation uses one ordinary `TabBar` with opt-in entry-description hints,
+alongside the real chooser and theme Buttons with TooltipHosts. Its intrinsic strip
+is vertically centered at 28px in Regular. The descriptor yields first at narrower
+widths, then the stock strip scrolls while the chooser and theme action remain available.
+Pane headings use ordinary `Flex` surfaces and mounted Labels. Optional explanatory text disappears as a complete run
 when it does not fit. The selected equipment heading keeps its status and commands
 in the same measured flow. Inline confirmations use `inline_frame` with the same
 chrome and body as the real modal; their independent dismissal preserves the
@@ -93,7 +99,7 @@ Each set of radio choices is one horizontal `RadioGroup`: Left/Right moves its
 keyboard target and explicit activation chooses that member. Section bands use
 `DisclosureSectionHeader`; the application projects expansion into a public
 `RetainedSlot`, preserving child drafts while excluding hidden content from input
-and focus. The four `TabBar` strips deliver selection at normal command intake,
+and focus. The sheet and inner `TabBar` strips deliver selection at normal command intake,
 including the first action on a quiet sheet. Arrow navigation alone does not
 switch content. Search and filter fields use the stock leading search adornment.
 

@@ -2,11 +2,12 @@
 
 use super::model::Page;
 use halcyon::{
-    core::event::{BindingKey, PhysicalKeyCode},
+    core::event::{Modifiers, PhysicalKeyCode},
     runtime::{
-        actions::{ActionClaim, ActionDefinition, ActionFacts, ActionId, ActionKey, ActionRefusal, ActionRequest, ActionSubject},
+        actions::{ActionClaim, ActionDefinition, ActionFacts, ActionId, ActionKey, ActionRefusal, ActionRequest, ActionSubject, Shortcut},
         binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern},
     },
+    widgets::tab_bar::{TabEntries, TabEntry, TabId},
 };
 
 const KEYS: [ActionKey<()>; 5] = [
@@ -48,7 +49,7 @@ impl SheetMenu {
                 id:       candidate.number() as u32,
                 label:    format!("{:02} {}", candidate.number(), candidate.title()),
                 icon:     (candidate == page).then_some(halcyon::core::icon::IconId::CHECK),
-                shortcut: Some(format!("Ctrl+Shift+{}", candidate.number())),
+                shortcut: Some(shortcut_label(candidate)),
                 disabled: false,
                 submenu:  None,
             })
@@ -94,15 +95,53 @@ pub(super) fn install(app: &mut halcyon::core::app::AppContext) {
     }
 }
 
-fn sheet_pattern(index: usize) -> InputPattern {
+fn sheet_shortcut(index: usize) -> Shortcut {
     use PhysicalKeyCode::*;
-    InputPattern {
-        key:   BindingKey::Physical([Digit1, Digit2, Digit3, Digit4, Digit5][index]),
-        ctrl:  true,
-        shift: true,
-        alt:   false,
-        meta:  false,
-    }
+    Shortcut::from_physical_key_and_modifiers(
+        [Digit1, Digit2, Digit3, Digit4, Digit5][index],
+        Modifiers {
+            ctrl:  true,
+            shift: true,
+            alt:   false,
+            meta:  false,
+        },
+    )
+    .expect("known sheet shortcut")
+}
+
+fn sheet_pattern(index: usize) -> InputPattern {
+    InputPattern::from(&sheet_shortcut(index))
+}
+
+pub(super) fn shortcut_label(page: Page) -> String {
+    format!("Ctrl+Shift+{}", page.number())
+}
+
+pub(super) fn tab_id(page: Page) -> TabId {
+    TabId(page.number() as u32)
+}
+
+pub(super) fn page_from_tab(id: TabId) -> Option<Page> {
+    Page::from_number(id.0 as usize)
+}
+
+pub(super) fn take_tab_page(selection: &halcyon::model::tab_bar::TabBarSink) -> Option<Page> {
+    selection.take().and_then(page_from_tab)
+}
+
+pub(super) fn view_entries() -> TabEntries {
+    let labels = ["01 Widgets", "02 Fields", "03 Forms", "04 Composition", "05 Density"];
+    TabEntries::try_new(
+        Page::ALL
+            .into_iter()
+            .map(|page| {
+                let mut entry = TabEntry::new(tab_id(page), labels[page.index()]);
+                entry.description = Some(format!("{} · {} · {}", DEFINITIONS[page.index()].label, page.descriptor(), shortcut_label(page)));
+                entry
+            })
+            .collect(),
+    )
+    .expect("distinct authored sheet identities")
 }
 
 pub(super) fn page(request: &ActionRequest) -> Option<Page> {
@@ -124,6 +163,7 @@ mod tests {
     use halcyon::{
         core::{
             composition::{mount, widget},
+            event::BindingKey,
             math::RectF,
             widget_tree::WidgetTree,
         },

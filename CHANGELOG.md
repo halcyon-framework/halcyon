@@ -12,6 +12,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.328.0-beta] - 2026-12-31
+
+- Add opt-in passive TabBar entry hints and visible five-sheet navigation in Control Room, retaining shortcuts, the supplementary chooser and theme action.
+
 ## [0.327.0-beta] - 2026-12-31
 
 - Add retained-recipe forwarding for Button focus-cue modality and Panel corners and optional drop shadows, preserving flat Panel defaults.

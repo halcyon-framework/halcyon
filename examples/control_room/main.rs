@@ -65,6 +65,7 @@ struct Workspace {
     model:           Shared,
     ui:              ui::Ui,
     sheet_menu:      navigation::SheetMenu,
+    sheet_tabs:      halcyon::model::tab_bar::TabBarSink,
     palette_caption: WidgetHandle<Label>,
     footer:          WidgetHandle<Label>,
     rate_label:      WidgetHandle<Label>,
@@ -87,6 +88,7 @@ impl Workspace {
         let page = model.lock().expect("application model").page;
         let heading = heading::mount_workspace(cx.tree, parent, page, actions);
         let sheet_menu = navigation::SheetMenu::new(heading.trigger);
+        let sheet_tabs = heading.selection;
         let palette_caption = heading.palette;
         let content = mount(
             cx.tree,
@@ -146,6 +148,7 @@ impl Workspace {
             model,
             ui,
             sheet_menu,
+            sheet_tabs,
             palette_caption,
             footer,
             rate_label,
@@ -599,6 +602,10 @@ impl Screen for ControlRoom {
         let actions = self.actions.as_ref().expect("mounted local scope");
         if let Some(elapsed) = workspace.clock.as_mut().and_then(clock::Clock::take) {
             workspace.model.lock().expect("application model").tick(elapsed);
+        }
+
+        if let Some(page) = navigation::take_tab_page(&workspace.sheet_tabs) {
+            actions(Command::Page(page));
         }
 
         if let Some(page) = workspace.sheet_menu.take_page(workspace.model.lock().expect("current sheet context").page) {
