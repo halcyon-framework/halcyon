@@ -19,60 +19,129 @@ use super::{
     raster::GpuState3D,
 };
 
+/// Policy selection recorded by a 3D context after device-limit admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitProfile3D {
+    /// Implementation defaults with device-dependent dimensions and mesh limits clamped to the captured device.
     Conservative,
+
+    /// Application-supplied limits checked against the captured device without clamping.
     Custom,
 }
 
+/// Finite application-policy budgets for one 3D context.
+///
+/// SPEC-HAL-355 keeps these budgets local to their owning context.
+/// Every field must be nonzero. These limits bound context-owned resources and
+/// preparation work; they do not represent measured free GPU memory or a global
+/// budget shared by independent contexts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PolicyLimits3D {
-    pub max_live_views:                       u32,
-    pub max_active_target_pixels:             u64,
-    pub max_target_dimension_2d:              u32,
-    pub max_single_target_attachment_bytes:   u64,
-    pub max_total_attachment_bytes:           u64,
-    pub max_mesh_bytes:                       u64,
-    pub max_vertices_per_mesh:                u32,
-    pub max_indices_per_mesh:                 u32,
+    /// Maximum simultaneously live viewport leases.
+    pub max_live_views: u32,
+
+    /// Maximum aggregate pixel count charged to active viewport targets.
+    pub max_active_target_pixels: u64,
+
+    /// Maximum width or height of one viewport target, in physical pixels.
+    pub max_target_dimension_2d: u32,
+
+    /// Maximum attachment-allocation bytes charged to one viewport target.
+    pub max_single_target_attachment_bytes: u64,
+
+    /// Maximum aggregate attachment-allocation bytes charged to the context.
+    pub max_total_attachment_bytes: u64,
+
+    /// Maximum combined canonical vertex and index bytes for one geometry descriptor.
+    pub max_mesh_bytes: u64,
+
+    /// Maximum vertex count in one geometry descriptor.
+    pub max_vertices_per_mesh: u32,
+
+    /// Maximum index count in one geometry descriptor.
+    pub max_indices_per_mesh: u32,
+
     /// Actual vertex/index buffer allocation bytes retained by the GPU geometry cache.
-    pub max_resident_geometry_bytes:          u64,
-    pub max_texture_dimension_2d:             u32,
-    pub max_texture_bytes:                    u64,
-    pub max_resident_texture_bytes:           u64,
-    pub max_draw_packets_per_snapshot:        u32,
+    pub max_resident_geometry_bytes: u64,
+
+    /// Maximum width or height of one source texture, in texels.
+    pub max_texture_dimension_2d: u32,
+
+    /// Maximum texel-source bytes for one texture descriptor.
+    pub max_texture_bytes: u64,
+
+    /// Maximum aggregate GPU texture bytes retained by the texture cache.
+    pub max_resident_texture_bytes: u64,
+
+    /// Maximum draw-packet count in one render snapshot.
+    pub max_draw_packets_per_snapshot: u32,
+
     /// Canonical source bytes newly materialized during one preparation/frame budget scope.
-    pub max_upload_bytes_per_frame:           u64,
+    pub max_upload_bytes_per_frame: u64,
+
     /// Retained view/object uniform bytes for one live viewport target.
     pub max_dynamic_storage_bytes_per_target: u64,
+
     /// Aggregate retained view/object uniform bytes across this context.
-    pub max_total_dynamic_storage_bytes:      u64,
+    pub max_total_dynamic_storage_bytes: u64,
+
     /// Aggregate object slots retained by live dynamic-storage allocations.
-    pub max_total_dynamic_object_capacity:    u64,
+    pub max_total_dynamic_object_capacity: u64,
+
     /// Live or transactionally overlapping target-local dynamic-storage slots.
-    pub max_dynamic_storage_slots:            u32,
+    pub max_dynamic_storage_slots: u32,
+
     /// Aggregate logical CPU packing/staging bytes retained by dynamic-storage slots.
-    pub max_retained_dynamic_cpu_bytes:       u64,
+    pub max_retained_dynamic_cpu_bytes: u64,
+
     /// View/object uniform bytes written for one target preparation.
-    pub max_dynamic_upload_bytes_per_frame:   u64,
+    pub max_dynamic_upload_bytes_per_frame: u64,
+
     /// Distinct immutable model-state values simultaneously retained by the context.
-    pub max_retained_model_states:            u32,
-    pub max_resource_slots:                   u32,
-    pub max_retained_generations:             u32,
-    pub max_appearance_source_bytes:          u64,
-    pub max_appearance_functions:             u32,
-    pub max_appearance_nesting:               u32,
-    pub max_appearance_ir_nodes:              u64,
-    pub max_registered_appearances:           u32,
-    pub max_shader_modules:                   u32,
-    pub max_pipeline_variants:                u32,
-    pub max_pending_requests:                 u32,
-    pub max_pending_publications:             u32,
+    pub max_retained_model_states: u32,
+
+    /// Maximum resource slots admitted to the context registry.
+    pub max_resource_slots: u32,
+
+    /// Maximum resource generations simultaneously retained by the context.
+    pub max_retained_generations: u32,
+
+    /// Maximum WGSL source bytes for one appearance descriptor.
+    pub max_appearance_source_bytes: u64,
+
+    /// Maximum function count admitted by the appearance compiler.
+    pub max_appearance_functions: u32,
+
+    /// Maximum nesting depth admitted by the appearance compiler.
+    pub max_appearance_nesting: u32,
+
+    /// Maximum appearance-IR nodes admitted by the compiler.
+    pub max_appearance_ir_nodes: u64,
+
+    /// Maximum appearances registered in the context.
+    pub max_registered_appearances: u32,
+
+    /// Maximum shader modules admitted to the context.
+    pub max_shader_modules: u32,
+
+    /// Maximum pipeline variants retained in the context cache.
+    pub max_pipeline_variants: u32,
+
+    /// Maximum requests simultaneously holding a pending-request reservation.
+    pub max_pending_requests: u32,
+
+    /// Maximum publications simultaneously holding a pending-publication reservation.
+    pub max_pending_publications: u32,
+
     /// Retained CPU descriptor/source bytes; GPU geometry has its distinct residency budget.
-    pub max_cache_residency_bytes:            u64,
+    pub max_cache_residency_bytes: u64,
 }
 
 impl PolicyLimits3D {
+    /// Return the implementation's finite default budgets without querying a device.
+    ///
+    /// `Default` returns the same values. A live conservative context applies its
+    /// existing device-dependent clamping before admitting these budgets.
     pub const fn conservative() -> Self {
         Self {
             max_live_views:                       16,
@@ -147,9 +216,11 @@ impl PolicyLimits3D {
             ("max_pending_publications", u64::from(self.max_pending_publications)),
             ("max_cache_residency_bytes", self.max_cache_residency_bytes),
         ];
+
         if let Some((field, _)) = values.into_iter().find(|(_, value)| *value == 0) {
             return Err(Context3DError::InvalidConfiguration { field });
         }
+
         Ok(())
     }
 
@@ -171,19 +242,44 @@ impl Default for PolicyLimits3D {
     }
 }
 
+/// Hard constraints copied from the device captured by a live 3D context.
+///
+/// These are device limits rather than application-policy budgets. Offset
+/// alignment is an alignment requirement; the other fields describe maxima.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceLimits3D {
-    pub max_texture_dimension_2d:              u32,
-    pub max_bind_groups:                       u32,
+    /// Maximum width or height of a two-dimensional texture, in texels.
+    pub max_texture_dimension_2d: u32,
+
+    /// Maximum bind groups in a pipeline layout.
+    pub max_bind_groups: u32,
+
+    /// Maximum sampled textures available to one shader stage.
     pub max_sampled_textures_per_shader_stage: u32,
-    pub max_samplers_per_shader_stage:         u32,
-    pub max_uniform_buffer_binding_size:       u64,
-    pub max_vertex_buffers:                    u32,
-    pub max_buffer_size:                       u64,
-    pub max_vertex_attributes:                 u32,
-    pub max_vertex_buffer_array_stride:        u32,
-    pub min_uniform_buffer_offset_alignment:   u32,
-    pub max_inter_stage_shader_variables:      u32,
+
+    /// Maximum samplers available to one shader stage.
+    pub max_samplers_per_shader_stage: u32,
+
+    /// Maximum byte size of one uniform-buffer binding.
+    pub max_uniform_buffer_binding_size: u64,
+
+    /// Maximum vertex-buffer bindings in a render pipeline.
+    pub max_vertex_buffers: u32,
+
+    /// Maximum byte size of one buffer allocation.
+    pub max_buffer_size: u64,
+
+    /// Maximum vertex attributes in a render pipeline.
+    pub max_vertex_attributes: u32,
+
+    /// Maximum vertex-buffer array stride, in bytes.
+    pub max_vertex_buffer_array_stride: u32,
+
+    /// Required byte alignment for dynamic uniform-buffer offsets.
+    pub min_uniform_buffer_offset_alignment: u32,
+
+    /// Maximum inter-stage shader variables.
+    pub max_inter_stage_shader_variables: u32,
 }
 
 impl DeviceLimits3D {
@@ -222,59 +318,147 @@ impl DeviceLimits3D {
     }
 }
 
+/// The selected policy profile, captured device constraints, and admitted policy budgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EffectiveLimits3D {
+    /// Whether policy came from device-clamped defaults or explicit application limits.
     pub profile: LimitProfile3D,
-    pub hard:    DeviceLimits3D,
-    pub policy:  PolicyLimits3D,
+
+    /// Hard constraints of the context's captured device.
+    pub hard: DeviceLimits3D,
+
+    /// Application-policy budgets admitted for this context.
+    pub policy: PolicyLimits3D,
 }
 
+/// Device-constraint category reported by [`Context3DError::HardDeviceLimitExceeded`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HardLimit3D {
+    /// Two-dimensional texture extent.
     TextureDimension2D,
+
+    /// Bind groups per pipeline layout.
     BindGroups,
+
+    /// Sampled textures per shader stage.
     SampledTexturesPerShaderStage,
+
+    /// Samplers per shader stage.
     SamplersPerShaderStage,
+
+    /// Uniform-buffer binding size in bytes.
     UniformBufferBindingSize,
+
+    /// Vertex-buffer bindings per render pipeline.
     VertexBuffers,
+
+    /// Buffer allocation size in bytes.
     BufferSize,
+
+    /// Vertex attributes per render pipeline.
     VertexAttributes,
+
+    /// Vertex-buffer array stride in bytes.
     VertexBufferArrayStride,
+
+    /// Dynamic uniform-buffer offset alignment in bytes.
     UniformBufferOffsetAlignment,
+
+    /// Inter-stage shader variables.
     InterStageShaderVariables,
 }
 
+/// Policy-budget category reported by [`Context3DError::PolicyBudgetExceeded`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyBudget3D {
+    /// Live viewport leases; see [`PolicyLimits3D::max_live_views`].
     LiveViews,
+
+    /// One viewport target's width or height; see [`PolicyLimits3D::max_target_dimension_2d`].
     TargetDimension2D,
+
+    /// Aggregate active-target pixels; see [`PolicyLimits3D::max_active_target_pixels`].
     ActiveTargetPixels,
+
+    /// One target's attachment allocations; see [`PolicyLimits3D::max_single_target_attachment_bytes`].
     SingleTargetAttachmentBytes,
+
+    /// Aggregate target-attachment allocations; see [`PolicyLimits3D::max_total_attachment_bytes`].
     TotalAttachmentBytes,
+
+    /// One geometry descriptor's canonical vertex and index bytes; see [`PolicyLimits3D::max_mesh_bytes`].
     MeshBytes,
+
+    /// Vertices in one geometry descriptor; see [`PolicyLimits3D::max_vertices_per_mesh`].
     MeshVertices,
+
+    /// Indices in one geometry descriptor; see [`PolicyLimits3D::max_indices_per_mesh`].
     MeshIndices,
+
+    /// Retained GPU geometry allocations; see [`PolicyLimits3D::max_resident_geometry_bytes`].
     ResidentGeometryBytes,
+
+    /// Draw packets in one snapshot; see [`PolicyLimits3D::max_draw_packets_per_snapshot`].
     DrawPacketsPerSnapshot,
+
+    /// Newly materialized source bytes in one preparation scope; see [`PolicyLimits3D::max_upload_bytes_per_frame`].
     UploadBytesPerFrame,
+
+    /// One target's retained dynamic uniforms; see [`PolicyLimits3D::max_dynamic_storage_bytes_per_target`].
     DynamicStorageBytesPerTarget,
+
+    /// Aggregate retained dynamic uniforms; see [`PolicyLimits3D::max_total_dynamic_storage_bytes`].
     TotalDynamicStorageBytes,
+
+    /// Aggregate retained dynamic object slots; see [`PolicyLimits3D::max_total_dynamic_object_capacity`].
     TotalDynamicObjectCapacity,
+
+    /// Live or overlapping dynamic-storage slots; see [`PolicyLimits3D::max_dynamic_storage_slots`].
     DynamicStorageSlots,
+
+    /// Retained dynamic CPU packing and staging bytes; see [`PolicyLimits3D::max_retained_dynamic_cpu_bytes`].
     RetainedDynamicCpuBytes,
+
+    /// Uniform-upload bytes for one target preparation; see [`PolicyLimits3D::max_dynamic_upload_bytes_per_frame`].
     DynamicUploadBytesPerFrame,
+
+    /// Simultaneously retained immutable model-state values; see [`PolicyLimits3D::max_retained_model_states`].
     RetainedModelStates,
+
+    /// Context-registry resource slots; see [`PolicyLimits3D::max_resource_slots`].
     ResourceSlots,
+
+    /// Simultaneously retained resource generations; see [`PolicyLimits3D::max_retained_generations`].
     RetainedGenerations,
+
+    /// One appearance descriptor's WGSL source bytes; see [`PolicyLimits3D::max_appearance_source_bytes`].
     AppearanceSourceBytes,
+
+    /// Registered appearances; see [`PolicyLimits3D::max_registered_appearances`].
     RegisteredAppearances,
+
+    /// Admitted shader modules; see [`PolicyLimits3D::max_shader_modules`].
     ShaderModules,
+
+    /// Retained pipeline variants; see [`PolicyLimits3D::max_pipeline_variants`].
     PipelineVariants,
+
+    /// Pending-request reservations; see [`PolicyLimits3D::max_pending_requests`].
     PendingRequests,
+
+    /// Pending-publication reservations; see [`PolicyLimits3D::max_pending_publications`].
     PendingPublications,
+
+    /// One source texture's width or height; see [`PolicyLimits3D::max_texture_dimension_2d`].
     TextureDimension2D,
+
+    /// One texture descriptor's texel-source bytes; see [`PolicyLimits3D::max_texture_bytes`].
     TextureBytes,
+
+    /// Retained GPU texture allocations; see [`PolicyLimits3D::max_resident_texture_bytes`].
     ResidentTextureBytes,
+
+    /// Retained CPU descriptor and source bytes; see [`PolicyLimits3D::max_cache_residency_bytes`].
     CacheResidencyBytes,
 }
 
