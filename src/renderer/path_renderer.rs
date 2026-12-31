@@ -75,16 +75,20 @@ impl PathRenderer {
     /// The zero slot is shared by all solid paths.
     pub(crate) fn prepare_gradients(&mut self, device: &wgpu::Device, paths: &[PathDraw]) -> Result<Option<PathGradientUpload>, RendererSurfaceError> {
         self.gradient_offsets.clear();
+
+        // Count only the current drawable paths that carry gradient paint.
         let gradients = paths
             .iter()
             .filter(|path| path.is_drawable())
             .enumerate()
             .filter_map(|(index, path)| Some((index, path, path.gradient.as_ref()?)));
         let count = gradients.clone().count() as u64;
+
         if count == 0 {
             return Ok(None);
         }
 
+        // Bound aligned records by the device capacity and dynamic-offset range.
         let limits = device.limits();
         let alignment = u64::from(limits.min_uniform_buffer_offset_alignment);
         let stride = PathGradientUniform::SIZE.div_ceil(alignment) * alignment;
@@ -95,16 +99,22 @@ impl PathRenderer {
             .filter(|&size| size <= maximum)
             .and_then(|size| usize::try_from(size).ok())
             .ok_or(RendererSurfaceError::OutOfMemory)?;
+
+        // Reserve both CPU collections before filling the material records.
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(size).map_err(|_| RendererSurfaceError::OutOfMemory)?;
         self.gradient_offsets
             .try_reserve_exact(count as usize)
             .map_err(|_| RendererSurfaceError::OutOfMemory)?;
         bytes.resize(size, 0);
+
+        // Slot zero stays zeroed for solid paths; gradients start at slot one.
         for (slot, (draw_index, path, gradient)) in gradients.enumerate() {
+            // Gradient paint is admitted only for ordinary stroked paths.
             if path.stroke_flag != crate::renderer::pipelines::path_pipeline::STROKE_FILL_FLAG_STROKE {
                 return Err(RendererSurfaceError::Validation);
             }
+
             let offset = (slot + 1) * stride as usize;
             let uniform = PathGradientUniform::new(gradient);
             let source = bytemuck::bytes_of(&uniform);
@@ -112,8 +122,10 @@ impl PathRenderer {
             self.gradient_offsets.push((draw_index, offset as u32));
         }
 
+        // Keep the existing GPU allocation while all aligned records still fit.
         let previous = self.gradient_buffer.as_ref().map_or(0, wgpu::Buffer::size);
         let binding_changed = previous < size as u64;
+
         if binding_changed {
             self.gradient_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label:              Some("Path Gradient Parameters"),
@@ -122,7 +134,9 @@ impl PathRenderer {
                 mapped_at_creation: false,
             }));
         }
+
         let buffer = self.gradient_buffer.as_ref().expect("gradient upload has its sized buffer").clone();
+
         Ok(Some(PathGradientUpload {
             buffer,
             bytes,
@@ -230,14 +244,19 @@ impl PathRenderer {
         clips_offset: u32,
         range: std::ops::Range<usize>,
     ) {
+        // An empty scheduled interval leaves the pass untouched.
         if range.is_empty() {
             return;
         }
+
+        // Use the exact command interval selected by Compile.
         let start = range.start;
         let Some(commands) = self.batch.draw_commands.get(range) else {
             debug_assert!(false, "SPEC-HAL-359: scheduled path range is out of bounds");
             return;
         };
+
+        // Qualify all geometry buffers before setting any pass state.
         let (Some(vertex_buffer), Some(index_buffer), Some(instance_buffer)) =
             (self.pipeline.vertex_buffer(), self.pipeline.index_buffer(), self.pipeline.instance_buffer())
         else {
@@ -253,16 +272,19 @@ impl PathRenderer {
         let offset_start = self.gradient_offsets.partition_point(|&(index, _)| index < start);
         let mut offsets = self.gradient_offsets[offset_start..].iter().peekable();
         let mut bound_offset = None;
+
         for (index, command) in (start..).zip(commands) {
             let offset = if offsets.peek().is_some_and(|&&(gradient_index, _)| gradient_index == index) {
                 offsets.next().expect("matching draw slot").1
             } else {
                 0
             };
+
             if bound_offset != Some(offset) {
                 pass.set_bind_group(1, clips_bg, &[clips_offset, offset]);
                 bound_offset = Some(offset);
             }
+
             pass.draw_indexed(command.start_index..(command.start_index + command.index_count), 0, command.instance_id..(command.instance_id + 1));
         }
     }
