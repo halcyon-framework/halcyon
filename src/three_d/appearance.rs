@@ -13,10 +13,19 @@ use thiserror::Error;
 
 use super::{AppearanceMode, AppearanceSourceDescriptor, GeometrySemantics};
 
+/// wgpu release targeted by the pinned SPEC-HAL-355 compiler adapter.
 pub const WGPU_ADAPTER_VERSION: &str = "30.0.2";
+
+/// Naga release targeted by the pinned SPEC-HAL-355 compiler adapter.
 pub const NAGA_ADAPTER_VERSION: &str = "30.0.2";
+
+/// Unpadded view-uniform block size in bytes.
 pub const VIEW_BLOCK_SIZE: u64 = 80;
+
+/// Unpadded object-uniform block size in bytes.
 pub const OBJECT_BLOCK_SIZE: u64 = 112;
+
+/// Unpadded appearance-uniform block size in bytes.
 pub const APPEARANCE_BLOCK_SIZE: u64 = 16;
 
 const SYNTHETIC_PREFIX: &str = "__halcyon355_";
@@ -106,6 +115,10 @@ const _: [(); VIEW_BLOCK_SIZE as usize] = [(); std::mem::size_of::<ViewBlockByte
 const _: [(); OBJECT_BLOCK_SIZE as usize] = [(); std::mem::size_of::<ObjectBlockBytes>()];
 const _: [(); APPEARANCE_BLOCK_SIZE as usize] = [(); std::mem::size_of::<AppearanceBlockBytes>()];
 
+/// Immutable uniform-block sizes and device-aligned dynamic strides for SPEC-HAL-355.
+///
+/// Block sizes describe the encoded payload. Dynamic strides include the padding
+/// required by the captured device's uniform-buffer offset alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiLayout3D {
     view_block_size:                     u64,
@@ -118,30 +131,37 @@ pub struct AbiLayout3D {
 }
 
 impl AbiLayout3D {
+    /// Return the encoded view-uniform payload size in bytes.
     pub const fn view_block_size(self) -> u64 {
         self.view_block_size
     }
 
+    /// Return the encoded object-uniform payload size in bytes.
     pub const fn object_block_size(self) -> u64 {
         self.object_block_size
     }
 
+    /// Return the encoded appearance-uniform payload size in bytes.
     pub const fn appearance_block_size(self) -> u64 {
         self.appearance_block_size
     }
 
+    /// Return the device-aligned byte stride between dynamic view-uniform records.
     pub const fn view_dynamic_stride(self) -> u64 {
         self.view_dynamic_stride
     }
 
+    /// Return the device-aligned byte stride between dynamic object-uniform records.
     pub const fn object_dynamic_stride(self) -> u64 {
         self.object_dynamic_stride
     }
 
+    /// Return the device-aligned byte stride between dynamic appearance-uniform records.
     pub const fn appearance_dynamic_stride(self) -> u64 {
         self.appearance_dynamic_stride
     }
 
+    /// Return the captured device's required dynamic uniform-offset alignment in bytes.
     pub const fn min_uniform_buffer_offset_alignment(self) -> u32 {
         self.min_uniform_buffer_offset_alignment
     }
@@ -153,7 +173,9 @@ impl AbiLayout3D {
                 detail: Arc::from("uniform-buffer offset alignment is zero"),
             });
         }
+
         let alignment = u64::from(min_uniform_buffer_offset_alignment);
+
         Ok(Self {
             view_block_size: VIEW_BLOCK_SIZE,
             object_block_size: OBJECT_BLOCK_SIZE,
@@ -166,6 +188,7 @@ impl AbiLayout3D {
     }
 }
 
+/// The fixed texture/sampler contract for an appearance without explicit texture bindings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceFallbackBindingContract {
     extent:              [u32; 2],
@@ -175,6 +198,7 @@ pub struct AppearanceFallbackBindingContract {
 }
 
 impl AppearanceFallbackBindingContract {
+    /// A single opaque-white linear RGBA8 texel with a filterable 2D texture and filtering sampler.
     pub const OPAQUE_WHITE: Self = Self {
         extent:              [1, 1],
         linear_rgba8:        [255, 255, 255, 255],
@@ -182,23 +206,31 @@ impl AppearanceFallbackBindingContract {
         filtering_sampler:   true,
     };
 
+    /// Return fallback texture width and height in texels.
     pub const fn extent(self) -> [u32; 2] {
         self.extent
     }
 
+    /// Return the fallback texel's linear red, green, blue and alpha channels.
     pub const fn linear_rgba8(self) -> [u8; 4] {
         self.linear_rgba8
     }
 
+    /// Return whether the fallback texture satisfies the filterable floating-point 2D binding contract.
     pub const fn is_filterable_float_2d(self) -> bool {
         self.filterable_float_2d
     }
 
+    /// Return whether the fallback sampler satisfies a filtering-sampler binding.
     pub const fn uses_filtering_sampler(self) -> bool {
         self.filtering_sampler
     }
 }
 
+/// A diagnostic span in the original application WGSL source.
+///
+/// Line and byte-column positions are one-based; byte offsets are zero-based.
+/// Columns, offsets and lengths use UTF-8 bytes, matching the pinned Naga adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceSourceLocation {
     line_number:   u32,
@@ -208,23 +240,28 @@ pub struct AppearanceSourceLocation {
 }
 
 impl AppearanceSourceLocation {
+    /// Return the one-based source line containing the span start.
     pub const fn line_number(self) -> u32 {
         self.line_number
     }
 
+    /// Return the one-based UTF-8 byte column of the span start.
     pub const fn line_position(self) -> u32 {
         self.line_position
     }
 
+    /// Return the zero-based UTF-8 byte offset of the span start.
     pub const fn offset(self) -> u32 {
         self.offset
     }
 
+    /// Return the span length in UTF-8 bytes.
     pub const fn length(self) -> u32 {
         self.length
     }
 }
 
+/// An owned diagnostic label attached to a defined original-source span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppearanceSourceDiagnosticLabel {
     location: AppearanceSourceLocation,
@@ -232,15 +269,18 @@ pub struct AppearanceSourceDiagnosticLabel {
 }
 
 impl AppearanceSourceDiagnosticLabel {
+    /// Return this label's location in the original WGSL source.
     pub const fn location(&self) -> AppearanceSourceLocation {
         self.location
     }
 
+    /// Borrow the source diagnostic's explanation of this labeled span.
     pub fn message(&self) -> &str {
         &self.message
     }
 }
 
+/// An owned application-source diagnostic and its ordered, located labels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppearanceSourceDiagnostic {
     message: Arc<str>,
@@ -248,66 +288,139 @@ pub struct AppearanceSourceDiagnostic {
 }
 
 impl AppearanceSourceDiagnostic {
+    /// Borrow the parser or validator's diagnostic message.
     pub fn message(&self) -> &str {
         &self.message
     }
 
+    /// Borrow every retained label with a defined original-source span, in reported order.
     pub fn labels(&self) -> &[AppearanceSourceDiagnosticLabel] {
         &self.labels
     }
 
+    /// Return the first retained label's location, or `None` when no located label is available.
     pub fn primary_location(&self) -> Option<AppearanceSourceLocation> {
         self.labels.first().map(AppearanceSourceDiagnosticLabel::location)
     }
 }
 
+/// Finite compiler-admission counters, separate from context resource-residency budgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceAdmissionBudget {
+    /// Function count, checked for source and composed modules; the final check includes generated entry points.
     Functions,
+
+    /// Maximum statement-block nesting depth measured by the adapter.
     Nesting,
+
+    /// IR-node count checked before and after controlled wrapper composition.
     IrNodes,
 }
 
+/// The source-subset rule violated while admitting an application appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceSourceRule {
+    /// Application source declares a shader entry point.
     EntryPoint,
+
+    /// Application source declares a module-scope variable.
     ModuleScopeVariable,
+
+    /// Application source declares a pipeline override.
     Override,
+
+    /// Application source uses an identifier reserved by the compiler adapter.
     ReservedIdentifier,
+
+    /// Application source does not define exactly one `halcyon_appearance` function.
     RequiredFunction,
+
+    /// The appearance function does not match the fixed SPEC-HAL-355 section 9.3 signature.
     RequiredFunctionSignature,
+
+    /// Application source contains an `enable` or `requires` directive.
     OptionalExtension,
+
+    /// Application source uses a type outside the admitted appearance subset.
     ForbiddenType,
+
+    /// Application source uses an expression outside the admitted appearance subset.
     ForbiddenExpression,
+
+    /// Application source uses a statement outside the admitted appearance subset.
     ForbiddenStatement,
 }
 
+/// Typed failure of appearance parsing, source admission, compiler budgets or controlled ABI construction.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Appearance3DAdmissionError {
+    /// The WGSL parser rejected the application source.
     #[error("appearance WGSL parsing failed: {diagnostic:?}")]
-    SourceParse { diagnostic: AppearanceSourceDiagnostic },
+    SourceParse {
+        /// Parser message and every retained original-source label.
+        diagnostic: AppearanceSourceDiagnostic,
+    },
+
+    /// Naga validation rejected the parsed application module.
     #[error("appearance WGSL validation failed: {diagnostic:?}")]
-    SourceValidation { diagnostic: AppearanceSourceDiagnostic },
+    SourceValidation {
+        /// Validator message and every retained original-source label.
+        diagnostic: AppearanceSourceDiagnostic,
+    },
+
+    /// The parsed source violates an admitted appearance-subset rule.
     #[error("appearance source violates {rule:?}: {detail}")]
     SourceRejected {
-        rule:     AppearanceSourceRule,
-        detail:   Arc<str>,
+        /// The appearance-subset rule that rejected the source.
+        rule: AppearanceSourceRule,
+
+        /// Owned explanation of the rejected construct.
+        detail: Arc<str>,
+
+        /// Original-source location, or `None` when the construct has no defined source span.
         location: Option<AppearanceSourceLocation>,
     },
+
+    /// The appearance reads geometry semantics absent from its descriptor's declared mask.
     #[error("appearance reads undeclared geometry semantics: used {used:?}, declared {declared:?}")]
-    UndeclaredSemanticRead { used: GeometrySemantics, declared: GeometrySemantics },
+    UndeclaredSemanticRead {
+        /// Semantic reads detected in the validated appearance function.
+        used: GeometrySemantics,
+
+        /// Source-semantic mask declared by the appearance descriptor.
+        declared: GeometrySemantics,
+    },
+
+    /// An opaque appearance can execute fragment discard.
     #[error("opaque appearance source may not execute discard")]
     OpaqueModeDiscards,
+
+    /// Source or controlled-module composition exceeds a finite compiler budget.
     #[error("appearance admission budget {budget:?} exceeded: requested {requested}, maximum {maximum}")]
     BudgetExceeded {
-        budget:    AppearanceAdmissionBudget,
+        /// Compiler counter that would exceed its ceiling.
+        budget: AppearanceAdmissionBudget,
+
+        /// Required count in the units of the identified compiler budget.
         requested: u64,
-        maximum:   u64,
+
+        /// Configured maximum for that compiler budget.
+        maximum: u64,
     },
+
+    /// Checked arithmetic in the compiler adapter overflowed.
     #[error("checked arithmetic overflow in the appearance compiler adapter")]
     ArithmeticOverflow,
+
+    /// Controlled adapter construction or validation failed at an internal stage.
     #[error("internal appearance compiler adapter failure during {stage}: {detail}")]
-    InternalCompilerAdapter { stage: &'static str, detail: Arc<str> },
+    InternalCompilerAdapter {
+        /// Adapter phase that reported the internal failure.
+        stage: &'static str,
+
+        /// Owned explanation of the adapter failure.
+        detail: Arc<str>,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -355,7 +468,10 @@ pub(crate) fn compile_fragment_appearance(
     if descriptor.mode() == AppearanceMode::Opaque && source_info[appearance].may_kill {
         return Err(Appearance3DAdmissionError::OpaqueModeDiscards);
     }
+
     let used_semantics = appearance_semantic_reads(&module.functions[appearance], &source_info[appearance]);
+
+    // The descriptor's source mask must cover every semantic read.
     if !descriptor.required_semantics().contains(used_semantics) {
         return Err(Appearance3DAdmissionError::UndeclaredSemanticRead {
             used:     used_semantics,
@@ -370,11 +486,17 @@ pub(crate) fn compile_fragment_appearance(
     let _final_info = validate_synthetic_module(&module, "fragment validation")?;
     validate_fragment_structure(&module, appearance)?;
     validate_fragment_layout(&module, synthetic.view_block, synthetic.appearance_block)?;
+
     let source_spans_preserved = source_spans.matches(&module);
+
+    // Controlled composition must preserve original application-source spans.
     if !source_spans_preserved {
         return Err(internal_structure("controlled composition changed an application-source span"));
     }
+
     let synthetic_spans_are_undefined = synthetic.spans_are_undefined(&module);
+
+    // Synthetic wrapper nodes keep undefined application-source provenance.
     if !synthetic_spans_are_undefined {
         return Err(internal_structure("controlled composition assigned an application-source span to a synthetic node"));
     }
@@ -397,10 +519,14 @@ pub(crate) fn compile_canonical_vertex(limits: AppearanceCompilerLimits) -> Resu
     let _info = validate_synthetic_module(&module, "vertex validation")?;
     validate_vertex_structure(&module)?;
     validate_vertex_layout(&module, synthetic.view_block, synthetic.object_block)?;
+
     let synthetic_spans_are_undefined = synthetic.spans_are_undefined(&module);
+
+    // Canonical vertex construction must not attribute generated nodes to application source.
     if !synthetic_spans_are_undefined {
         return Err(internal_structure("canonical vertex construction assigned a source span to a synthetic node"));
     }
+
     Ok(CompiledCanonicalVertex {
         ir_nodes: module_ir_nodes(&module)?,
         synthetic_spans_are_undefined,
@@ -511,6 +637,7 @@ fn inspect_source_directives(source: &str) -> Result<(), Appearance3DAdmissionEr
     let mut index = 0_usize;
     let mut block_comment_depth = 0_usize;
     while index < bytes.len() {
+        // Consume nested block comments before interpreting source tokens.
         if block_comment_depth != 0 {
             if bytes.get(index..index + 2) == Some(b"/*") {
                 block_comment_depth += 1;
@@ -523,6 +650,8 @@ fn inspect_source_directives(source: &str) -> Result<(), Appearance3DAdmissionEr
             }
             continue;
         }
+
+        // Directive words inside line comments do not belong to source code.
         if bytes.get(index..index + 2) == Some(b"//") {
             index += 2;
             while index < bytes.len() && bytes[index] != b'\n' {
@@ -530,11 +659,14 @@ fn inspect_source_directives(source: &str) -> Result<(), Appearance3DAdmissionEr
             }
             continue;
         }
+
         if bytes.get(index..index + 2) == Some(b"/*") {
             block_comment_depth = 1;
             index += 2;
             continue;
         }
+
+        // Only identifier tokens can trigger the directive restriction.
         if bytes[index].is_ascii_alphabetic() || bytes[index] == b'_' {
             let start = index;
             index += 1;
@@ -554,8 +686,10 @@ fn inspect_source_directives(source: &str) -> Result<(), Appearance3DAdmissionEr
             }
             continue;
         }
+
         index += 1;
     }
+
     Ok(())
 }
 
@@ -597,9 +731,12 @@ fn validate_budget(budget: AppearanceAdmissionBudget, requested: u64, maximum: u
 }
 
 fn inspect_source_module(module: &Module, source: &str) -> Result<Handle<Function>, Appearance3DAdmissionError> {
+    // Controlled composition installs the shader entry point.
     if let Some(entry) = module.entry_points.first() {
         return Err(source_rejected(AppearanceSourceRule::EntryPoint, format!("source entry point `{}` is forbidden", entry.name), Span::UNDEFINED, source));
     }
+
+    // Application functions cannot introduce module-scope resource ownership.
     if let Some((handle, global)) = module.global_variables.iter().next() {
         return Err(source_rejected(
             AppearanceSourceRule::ModuleScopeVariable,
@@ -608,6 +745,8 @@ fn inspect_source_module(module: &Module, source: &str) -> Result<Handle<Functio
             source,
         ));
     }
+
+    // Pipeline overrides are outside the fixed application-source contract.
     if let Some((handle, pipeline_override)) = module.overrides.iter().next() {
         return Err(source_rejected(
             AppearanceSourceRule::Override,
@@ -634,10 +773,13 @@ fn inspect_source_module(module: &Module, source: &str) -> Result<Handle<Functio
             }
         }
     }
+
     let appearance = appearance.ok_or_else(|| {
         source_rejected(AppearanceSourceRule::RequiredFunction, "exactly one halcyon_appearance function is required", Span::UNDEFINED, source)
     })?;
+
     validate_appearance_signature(module, appearance, source)?;
+
     Ok(appearance)
 }
 
