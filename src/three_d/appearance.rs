@@ -338,10 +338,10 @@ pub enum AppearanceSourceRule {
     /// The appearance function does not match the fixed SPEC-HAL-355 section 9.3 signature.
     RequiredFunctionSignature,
 
-    /// Application source contains an `enable` or `requires` directive.
+    /// Application source requests an optional WGSL extension or uses an optional IR type.
     OptionalExtension,
 
-    /// Application source uses a type outside the admitted appearance subset.
+    /// Application source violates the admitted type or function-interface binding contract.
     ForbiddenType,
 
     /// Application source uses an expression outside the admitted appearance subset.
@@ -785,6 +785,7 @@ fn inspect_source_module(module: &Module, source: &str) -> Result<Handle<Functio
 
 fn inspect_source_identifiers(module: &Module, source: &str) -> Result<(), Appearance3DAdmissionError> {
     for (handle, ty) in module.types.iter() {
+        // Application type names must leave the generated adapter namespace free.
         if let Some(name) = ty.name.as_deref().filter(|name| name.starts_with(SYNTHETIC_PREFIX)) {
             return Err(source_rejected(
                 AppearanceSourceRule::ReservedIdentifier,
@@ -793,6 +794,8 @@ fn inspect_source_identifiers(module: &Module, source: &str) -> Result<(), Appea
                 source,
             ));
         }
+
+        // Struct members obey the same reserved-prefix boundary.
         if let TypeInner::Struct { members, .. } = &ty.inner {
             if let Some(name) = members
                 .iter()
@@ -808,6 +811,8 @@ fn inspect_source_identifiers(module: &Module, source: &str) -> Result<(), Appea
             }
         }
     }
+
+    // Constants cannot occupy the generated namespace either.
     for (handle, constant) in module.constants.iter() {
         if let Some(name) = constant.name.as_deref().filter(|name| name.starts_with(SYNTHETIC_PREFIX)) {
             return Err(source_rejected(
@@ -818,6 +823,9 @@ fn inspect_source_identifiers(module: &Module, source: &str) -> Result<(), Appea
             ));
         }
     }
+
+    // Reserve the prefix across function names, arguments and locals together.
+    // These checks protect controlled composition within the complete function scope.
     for (handle, function) in module.functions.iter() {
         if let Some(name) = function.name.as_deref().filter(|name| name.starts_with(SYNTHETIC_PREFIX)) {
             return Err(source_rejected(
@@ -827,6 +835,7 @@ fn inspect_source_identifiers(module: &Module, source: &str) -> Result<(), Appea
                 source,
             ));
         }
+
         if let Some(name) = function
             .arguments
             .iter()
@@ -840,6 +849,7 @@ fn inspect_source_identifiers(module: &Module, source: &str) -> Result<(), Appea
                 source,
             ));
         }
+
         if let Some((local_handle, name)) = function
             .local_variables
             .iter()
@@ -854,6 +864,7 @@ fn inspect_source_identifiers(module: &Module, source: &str) -> Result<(), Appea
             ));
         }
     }
+
     Ok(())
 }
 
@@ -885,12 +896,15 @@ fn inspect_source_types(module: &Module, source: &str) -> Result<(), Appearance3
             | TypeInner::CooperativeMatrix { .. }
             | TypeInner::BindingArray { .. } => true,
         };
+
+        // Distinguish optional scalar-width requirements from the baseline type contract.
         if forbidden {
             let rule = if type_uses_optional_extension(&ty.inner) {
                 AppearanceSourceRule::OptionalExtension
             } else {
                 AppearanceSourceRule::ForbiddenType
             };
+
             return Err(source_rejected(
                 rule,
                 format!("type `{}` is outside the appearance allowlist", ty.name.as_deref().unwrap_or("<unnamed>")),
@@ -899,11 +913,13 @@ fn inspect_source_types(module: &Module, source: &str) -> Result<(), Appearance3
             ));
         }
     }
+
     Ok(())
 }
 
 fn inspect_source_functions(module: &Module, source: &str) -> Result<(), Appearance3DAdmissionError> {
     for (function_handle, function) in module.functions.iter() {
+        // Entry-point interface bindings belong to controlled composition, not source helpers.
         if function.arguments.iter().any(|argument| argument.binding.is_some()) || function.result.as_ref().is_some_and(|result| result.binding.is_some()) {
             return Err(source_rejected(
                 AppearanceSourceRule::ForbiddenType,
@@ -912,6 +928,7 @@ fn inspect_source_functions(module: &Module, source: &str) -> Result<(), Appeara
                 source,
             ));
         }
+
         for (expression_handle, expression) in function.expressions.iter() {
             let detail = match expression {
                 Expression::Override(_) => Some("override expression"),
@@ -930,12 +947,16 @@ fn inspect_source_functions(module: &Module, source: &str) -> Result<(), Appeara
                 Expression::SubgroupBallotResult | Expression::SubgroupOperationResult { .. } => Some("subgroup operation"),
                 _ => None,
             };
+
+            // Preserve this expression's original source attribution when rejecting the subset.
             if let Some(detail) = detail {
                 return Err(source_rejected(AppearanceSourceRule::ForbiddenExpression, detail, function.expressions.get_span(expression_handle), source));
             }
         }
+
         inspect_source_block(&function.body, function, module.functions.get_span(function_handle), source)?;
     }
+
     Ok(())
 }
 
