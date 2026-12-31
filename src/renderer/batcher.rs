@@ -2275,15 +2275,21 @@ impl Batcher {
         let rect = self.apply_scroll_to_rect(rect);
 
         let clip_hash = self.clip_state().hash;
+        // Hash the existing grouping inputs; geometry and tick data remain payload.
         let param_hash = {
             let mut h = fill.to_bits() as u64;
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(thickness.to_bits() as u64);
+
+            // Fold track channels before fill channels in the existing hash sequence.
             for &c in &track_color {
                 h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(c.to_bits() as u64);
             }
+
             for &c in &fill_color {
                 h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(c.to_bits() as u64);
             }
+
+            // Finish with angular, origin, mode, style and zone-count inputs.
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(start_angle.to_bits() as u64);
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(sweep_angle.to_bits() as u64);
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(origin_fill.to_bits() as u64);
@@ -2328,14 +2334,17 @@ impl Batcher {
     fn get_or_create_path_clip_id(&mut self) -> u32 {
         let clip_state = self.clip_state();
 
+        // The no-clip marker uses ID zero without touching the registry.
         if clip_state.is_none() {
             return 0;
         }
 
+        // Reuse an existing index for this clip hash.
         if let Some(&clip_id) = self.path_clip_registry.get(&clip_state.hash) {
             return clip_id;
         }
 
+        // New IDs address the next rectangle using one-based indexing.
         let clip_id = (self.path_clip_rects.len() + 1) as u32;
         self.path_clip_registry.insert(clip_state.hash, clip_id);
         self.path_clip_rects.push(clip_state.rect);
@@ -2376,6 +2385,7 @@ impl Batcher {
 
         // Match the scroll projection already applied to the clip rectangles.
         let (scroll_x, scroll_y) = self.current_scroll_offset;
+
         if scroll_x != 0.0 || scroll_y != 0.0 {
             path_draw.transform[2] -= scroll_x;
             path_draw.transform[5] -= scroll_y;
