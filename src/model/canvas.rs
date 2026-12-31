@@ -10,8 +10,10 @@ use crate::{core::paint::Color, model::node_graph::PortDirection, renderer::path
 
 /// Default minimum configured zoom, 0.1.
 pub const DEFAULT_MIN_ZOOM: f64 = 0.1;
+
 /// Default maximum configured zoom, 10.0.
 pub const DEFAULT_MAX_ZOOM: f64 = 10.0;
+
 /// Per-edge local viewport padding used by fit, 32 units.
 pub const DEFAULT_ZOOM_TO_FIT_PADDING: f64 = 32.0;
 
@@ -20,6 +22,7 @@ pub const DEFAULT_ZOOM_TO_FIT_PADDING: f64 = 32.0;
 pub struct WorldPoint {
     /// Raw world x coordinate.
     pub x: f64,
+
     /// Raw world y coordinate.
     pub y: f64,
 }
@@ -31,11 +34,14 @@ pub struct WorldPoint {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldRect {
     /// Raw horizontal origin.
-    pub x:      f64,
+    pub x: f64,
+
     /// Raw vertical origin.
-    pub y:      f64,
+    pub y: f64,
+
     /// Raw horizontal extent; no nonnegative constraint is enforced.
-    pub width:  f64,
+    pub width: f64,
+
     /// Raw vertical extent; no nonnegative constraint is enforced.
     pub height: f64,
 }
@@ -49,10 +55,12 @@ pub struct WorldRect {
 pub struct CanvasTransform {
     /// World x coordinate mapped to the local horizontal origin.
     pub offset_x: f64,
+
     /// World y coordinate mapped to the local vertical origin.
     pub offset_y: f64,
+
     /// Raw uniform scale; positive finite nonzero usability is a caller obligation.
-    pub zoom:     f64,
+    pub zoom: f64,
 }
 
 /// Caller-owned viewport state, separate from the disposable projected content.
@@ -68,17 +76,22 @@ pub struct CanvasViewportState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanvasGrid {
     /// Whether a consumer should display the grid.
-    pub enabled:      bool,
+    pub enabled: bool,
+
     /// Raw world-space base spacing used by adaptive spacing.
     pub base_spacing: f64,
+
     /// Raw subdivision factor; adaptive spacing uses at least two.
     pub subdivisions: u32,
+
     /// Requested snapping configuration; storing it does not snap geometry.
     pub snap_enabled: bool,
+
     /// Requested major-grid color.
-    pub color_major:  Color,
+    pub color_major: Color,
+
     /// Requested minor-grid color.
-    pub color_minor:  Color,
+    pub color_minor: Color,
 }
 
 /// A passive background-style choice; this model paints none of the styles itself.
@@ -86,10 +99,13 @@ pub struct CanvasGrid {
 pub enum CanvasBackground {
     /// Selects solid background styling.
     Solid,
+
     /// Selects dot styling.
     Dots,
+
     /// Selects line-grid styling.
     Lines,
+
     /// Selects cross-dot styling.
     CrossDots,
 }
@@ -117,21 +133,28 @@ pub struct InfiniteCanvas {
 pub enum CanvasEntityId {
     /// A node namespace value.
     Node(u64),
+
     /// A port identity combining its node, port value and actual direction.
     Port {
         /// Source node value participating in port identity.
-        node_id:   u64,
+        node_id: u64,
+
         /// Raw port value within that node.
-        port_id:   u32,
+        port_id: u32,
+
         /// Input/output direction participating in identity.
         direction: PortDirection,
     },
+
     /// A wire namespace value.
     Wire(u64),
+
     /// A frame namespace value.
     Frame(u64),
+
     /// An annotation namespace value.
     Annotation(u64),
+
     /// A consumer-defined namespace value.
     Custom(u64),
 }
@@ -197,15 +220,19 @@ impl CanvasEntityId {
 #[derive(Debug, Clone)]
 pub struct ProjectedCanvasItem {
     /// Source-owned stable item identity; uniqueness is a supplier obligation.
-    pub id:          CanvasEntityId,
+    pub id: CanvasEntityId,
+
     /// Raw world bounds used for region queries, union and fit.
-    pub bounds:      WorldRect,
+    pub bounds: WorldRect,
+
     /// Item draw order and the secondary hit ordering key.
-    pub z_order:     i32,
+    pub z_order: i32,
+
     /// Owned regions whose returned IDs may differ from this containing item ID.
     pub hit_regions: Vec<CanvasHitRegion>,
+
     /// Consumer paint-dispatch data, without executing a painter.
-    pub paint:       CanvasPaintDescriptor,
+    pub paint: CanvasPaintDescriptor,
 }
 
 /// World-space hit geometry with an independent returned entity ID and priority.
@@ -217,23 +244,30 @@ pub enum CanvasHitRegion {
     /// Uses the rectangle's inclusive containment comparisons.
     Rect {
         /// Identity returned when this region wins.
-        id:       CanvasEntityId,
+        id: CanvasEntityId,
+
         /// Raw world rectangle.
-        rect:     WorldRect,
+        rect: WorldRect,
+
         /// Hit priority for this rectangle.
         priority: HitPriority,
     },
+
     /// Uses squared distance at most raw radius squared, without a nonnegative-radius check.
     Circle {
         /// Identity returned when this region wins.
-        id:       CanvasEntityId,
+        id: CanvasEntityId,
+
         /// Raw world center.
-        center:   WorldPoint,
+        center: WorldPoint,
+
         /// Raw world radius; no nonnegative/finite check runs.
-        radius:   f64,
+        radius: f64,
+
         /// Hit priority for this circle.
         priority: HitPriority,
     },
+
     /// Uses current Path flattening and consecutive polyline-segment distances.
     ///
     /// It is not a fill-area, analytic-curve, isolated-subpath or exact-stroke test. Flattening
@@ -241,13 +275,16 @@ pub enum CanvasHitRegion {
     /// cannot hit.
     Path {
         /// Identity returned when this region wins.
-        id:        CanvasEntityId,
+        id: CanvasEntityId,
+
         /// Owned path flattened by the existing backend.
-        path:      Path,
+        path: Path,
+
         /// Raw world-space distance tolerance, without normalization.
         tolerance: f64,
+
         /// Hit priority for this polyline test.
-        priority:  HitPriority,
+        priority: HitPriority,
     },
 }
 
@@ -259,14 +296,19 @@ pub enum CanvasHitRegion {
 pub enum HitPriority {
     /// Lowest background hit category.
     Background,
+
     /// Frame hit category above Background.
     Frame,
+
     /// Wire hit category above Frame.
     Wire,
+
     /// Node hit category above Wire.
     Node,
+
     /// Port hit category above Node.
     Port,
+
     /// Highest hit category, without conferring overlay/input ownership.
     Overlay,
 }
@@ -278,14 +320,19 @@ pub enum HitPriority {
 pub enum CanvasPaintDescriptor {
     /// No item paint dispatch is requested; the item still participates in model bounds.
     None,
+
     /// Node paint-dispatch data by raw ID.
     Node(u64),
+
     /// Wire paint-dispatch data by raw ID.
     Wire(u64),
+
     /// Frame paint-dispatch data by raw ID.
     Frame(u64),
+
     /// Annotation paint-dispatch data by raw ID.
     Annotation(u64),
+
     /// Consumer-defined paint-dispatch data by raw ID.
     Custom(u64),
 }
@@ -315,11 +362,13 @@ pub struct CanvasProjection {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CanvasHit {
     /// Returned region ID, which can differ from its containing item ID.
-    pub id:       CanvasEntityId,
+    pub id: CanvasEntityId,
+
     /// Winning region's hit category.
     pub priority: HitPriority,
+
     /// Winning region's containing-item z order.
-    pub z_order:  i32,
+    pub z_order: i32,
 }
 
 /// Raw buffered hit/viewport/rubber-band data for external owner interpretation.
@@ -329,14 +378,19 @@ pub struct CanvasHit {
 pub enum CanvasIntent {
     /// A supplied hit result; hit-test methods do not enqueue it automatically.
     Hit(CanvasHit),
+
     /// A caller-reported empty-canvas world point, without an emptiness proof.
     EmptyClick(WorldPoint),
+
     /// A caller-reported context-menu world point, without input admission.
     EmptyContextMenu(WorldPoint),
+
     /// A raw intermediate world rectangle.
     RubberBandChanged(WorldRect),
+
     /// A raw final world rectangle; domain selection effects remain external.
     RubberBandCommitted(WorldRect),
+
     /// A raw transform notification; equal values are not automatically coalesced.
     ViewportChanged(CanvasTransform),
 }
