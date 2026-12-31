@@ -1105,10 +1105,13 @@ fn appearance_semantic_reads(function: &Function, info: &naga::valid::FunctionIn
     let mut normal = false;
     let mut uv = false;
     let mut color = false;
+
     for (handle, expression) in function.expressions.iter() {
+        // Only expressions with a recorded use contribute required source semantics.
         if info[handle].ref_count == 0 {
             continue;
         }
+
         match expression {
             Expression::FunctionArgument(1) => normal = true,
             Expression::FunctionArgument(3) => uv = true,
@@ -1116,6 +1119,7 @@ fn appearance_semantic_reads(function: &Function, info: &naga::valid::FunctionIn
             _ => {}
         }
     }
+
     GeometrySemantics::new(normal, uv, color)
 }
 
