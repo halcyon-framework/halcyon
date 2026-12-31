@@ -220,11 +220,19 @@ impl ScrollContainer {
         self.scroll_offset_target = (self.scroll_offset_target.0.clamp(0.0, max.0), self.scroll_offset_target.1.clamp(0.0, max.1));
     }
 
+    fn settle_visual_axis(previous: f32, next: f32, target: f32) -> f32 {
+        // INV-SCROLL-FINITE-CONVERGENCE: a rounded-away step must reach its finite target.
+        let stalled = previous.is_finite() && target.is_finite() && previous != target && next == previous;
+        if (next - target).abs() < 0.5 || stalled { target } else { next }
+    }
+
     /// Clamps the target and advances the visual offset by a fixed per-call factor.
     ///
     /// Normal mode uses 0.25 and Drag uses 0.5 of each remaining axis difference.
     /// After interpolation, an axis snaps to its target when the absolute
-    /// difference is strictly below 0.5. Neither `_dt` nor
+    /// difference is strictly below 0.5. A finite axis whose step rounds back to its
+    /// different previous value settles to the clamped target under HAL-086 section 17.
+    /// Neither `_dt` nor
     /// [`smoothing_factor`](Self::smoothing_factor) affects the calculation;
     /// pending drag samples and their alpha are not read here.
     ///
@@ -246,15 +254,8 @@ impl ScrollContainer {
                 self.scroll_offset_visual.0 = vx + (tx - vx) * DRAG_LERP;
                 self.scroll_offset_visual.1 = vy + (ty - vy) * DRAG_LERP;
 
-                // Settle X once its interpolated difference is strictly below 0.5.
-                if (self.scroll_offset_visual.0 - tx).abs() < 0.5 {
-                    self.scroll_offset_visual.0 = tx;
-                }
-
-                // Settle Y independently using the same strict threshold.
-                if (self.scroll_offset_visual.1 - ty).abs() < 0.5 {
-                    self.scroll_offset_visual.1 = ty;
-                }
+                self.scroll_offset_visual.0 = Self::settle_visual_axis(vx, self.scroll_offset_visual.0, tx);
+                self.scroll_offset_visual.1 = Self::settle_visual_axis(vy, self.scroll_offset_visual.1, ty);
             }
             ScrollInputMode::Normal => {
                 self.clamp_target();
@@ -265,15 +266,8 @@ impl ScrollContainer {
                 self.scroll_offset_visual.0 = vx + (tx - vx) * NORMAL_LERP;
                 self.scroll_offset_visual.1 = vy + (ty - vy) * NORMAL_LERP;
 
-                // Settle X once its interpolated difference is strictly below 0.5.
-                if (self.scroll_offset_visual.0 - tx).abs() < 0.5 {
-                    self.scroll_offset_visual.0 = tx;
-                }
-
-                // Settle Y independently using the same strict threshold.
-                if (self.scroll_offset_visual.1 - ty).abs() < 0.5 {
-                    self.scroll_offset_visual.1 = ty;
-                }
+                self.scroll_offset_visual.0 = Self::settle_visual_axis(vx, self.scroll_offset_visual.0, tx);
+                self.scroll_offset_visual.1 = Self::settle_visual_axis(vy, self.scroll_offset_visual.1, ty);
             }
         }
     }
@@ -674,6 +668,57 @@ mod tests {
         sc.update_visual(1.0);
         // 25 + (100 - 25) * 0.25 = 25 + 18.75 = 43.75
         assert_eq!(sc.visual_offset(), (43.75, 87.5));
+    }
+
+    #[test]
+    fn test_finite_large_offsets_converge_independently_and_preserve_demand() {
+        let _guard = UpdateAuthorityGuard::enter();
+        let low = 65_999_304.0;
+        let high = 65_999_368.0;
+        for mode in [ScrollInputMode::Normal, ScrollInputMode::Drag] {
+            let factor = if mode == ScrollInputMode::Normal { NORMAL_LERP } else { DRAG_LERP };
+            for (start, request, target) in [((low, high), (66_000_000.0, low), (high, low)), ((high, low), (low, 66_000_000.0), (low, high))] {
+                let mut sc = ScrollContainer::new();
+                sc.set_content_size(Size::new(66_000_000.0, 66_000_000.0));
+                sc.set_viewport_size(Size::new(632.0, 632.0));
+                sc.jump_to_offset(start);
+                if mode == ScrollInputMode::Drag {
+                    sc.begin_drag();
+                }
+                sc.set_target_offset(request);
+                assert_eq!(sc.target_offset(), target);
+
+                sc.update_visual(1.0 / 60.0);
+                assert_eq!(sc.visual_offset(), (start.0 + (target.0 - start.0) * factor, start.1 + (target.1 - start.1) * factor));
+                assert_ne!(sc.visual_offset(), target, "ordinary interpolation must remain gradual");
+                for _ in 0..120 {
+                    sc.update_visual(1.0 / 60.0);
+                }
+                assert_eq!(sc.visual_offset(), target);
+                assert_eq!(sc.input_mode(), mode);
+                assert_eq!(sc.needs_animation(), mode == ScrollInputMode::Drag);
+
+                sc.set_force_animate(true);
+                assert!(sc.needs_animation());
+                sc.set_force_animate(false);
+                assert_eq!(sc.needs_animation(), mode == ScrollInputMode::Drag);
+                if mode == ScrollInputMode::Drag {
+                    sc.end_drag();
+                    assert!(!sc.needs_animation());
+                }
+            }
+
+            let mut sc = ScrollContainer::new();
+            sc.set_content_size(Size::new(66_000_000.0, 66_000_000.0));
+            sc.set_viewport_size(Size::new(632.0, 632.0));
+            sc.jump_to_offset((low, 0.0));
+            if mode == ScrollInputMode::Drag {
+                sc.begin_drag();
+            }
+            sc.set_target_offset((low + 4.0, 1_000.0));
+            sc.update_visual(1.0 / 60.0);
+            assert_eq!(sc.visual_offset(), (low + 4.0, 1_000.0 * factor), "settling X must not jump Y");
+        }
     }
 
     #[test]

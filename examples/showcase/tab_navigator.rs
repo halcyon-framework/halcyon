@@ -3,7 +3,6 @@
 use halcyon::{
     core::{
         app::ScreenFrameContext,
-        composition::{mount, scroll_area, widget},
         layout::FlexParams,
         math::RectF,
         paint::{Color, LAYER_CONTENT},
@@ -15,6 +14,7 @@ use halcyon::{
             item_painter::ItemPainter,
             navigator::{Navigator, NavigatorConfig, NavigatorPolicy, NavigatorViewMode},
         },
+        scroll_area::ScrollArea,
         tabular_view::{
             ColumnId, RowId,
             data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
@@ -124,7 +124,18 @@ impl ShowcaseScreen {
         let navigator_id = cx.tree.add_child(parent, Box::new(navigator), None, 0);
         cx.tree.set_flex(navigator_id, FlexParams::flexible(1.0));
 
-        mount(cx.tree, navigator_id, scroll_area(widget(body))).expect("Showcase Navigator scroll area");
+        let scroll = cx
+            .tree
+            .add_child(navigator_id, Box::new(ScrollArea::new_unwired().with_content_owned_vertical_translation()), None, 0);
+        let body = cx.tree.add_child(scroll, Box::new(body), None, 0);
+        cx.tree
+            .node_mut(scroll)
+            .expect("mounted Showcase Navigator ScrollArea")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .expect("Showcase Navigator ScrollArea type")
+            .wire_content(body);
     }
 }
 

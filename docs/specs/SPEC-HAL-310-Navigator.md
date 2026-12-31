@@ -1081,3 +1081,39 @@ remain valid, plus:
 | `Breadcrumbs` (SPEC-220) | **Consumer composes.** Projects NavigationHost path. |
 | `TreeView` (SPEC-262) | **Consumer composes.** Sidebar projection/sink bound to the same navigation context. |
 | `SegmentedControl` (SPEC-274) | **Consumer composes.** View mode switcher. |
+
+## 22. Adopted navigation migration — 2026-12-31
+
+**Binding within this section's scope.** This section adopts the semantic location, explicit sink, pending projection, shared source and bounded-order migration described in sections 7–8, 10–12 and their related invariants and acceptance criteria. The other Draft facilities retain their declared status. In particular, the current Details and List identifiers retain their existing grid realization in this migration. Constructing new ListView/List presentation subtrees is a separate scope. Every current mode must use the same migrated source binding and bounded order mechanism.
+
+### 22.1 Projection and command ownership
+
+The application provides a complete coherent NavigationControlProjection from the explicitly bound host together with the DataLayer-resolved NavigatorDataSourceHandle. NavigatorLocationProjection::new accepts those two values. This replaces the current-only constructor sketch in section 8.1. The projected current entry retains its complete parameters and restoration key. The projected can_navigate_up value preserves root-level Escape behavior without a host query. History availability remains host testimony and does not become widget policy.
+
+NavigatorNavigation::new accepts one NavigatorLocationProjection and one dedicated NavigatorNavigationSink. The sink contains NavigationIntent values and belongs to that binding instance. with_navigation accepts this binding, never a NavigationHost. NavigatorDataSource::navigation_entry maps RowId to an optional complete NavigationEntry. The node-only navigation_node and location-enumerating items_at hooks are replaced. NavigatorEvent has no Navigated result. Ordinary observational activation events remain observations and cannot be translated into a duplicate navigation command.
+
+The caller executes the drained intent through the existing guarded context route. Only a final committed outcome authorizes a changed location/source projection. Denied, unavailable, retry and no-op outcomes leave content, selection and drafts intact. Initial binding, every committed location change, and source resolution use the same serialized application mutation boundary. A total source handle is available before commit becomes observable, or the candidate must not commit.
+
+### 22.2 Source lifetime and projection installation
+
+One stable shared source binding is observed by the container, every current body/mode and its provider adapter. A changed complete current entry or source handle synchronously closes its content gate before the projection setter returns. The new source is installed once by update, while the gate is closed. Installation retires old prepared rows, revision/window caches, all selection and transaction/range state, item focus/anchors, hover/press/double-click/drag/reveal state and scroll. Preserve configured policies. Invalidation makes the changed projection visible in the next admitted frame without incidental input.
+
+A coherent availability/path update for the same current entry and source updates that testimony without discarding selection. Initial binding and explicit whole-context binding replacement always force installation even when values compare equal. Replacement and clear discard every undrained old-sink intent. Clearing a pending binding discards its uninstalled source and reopens only the last completely installed source as flat content. No old rows may paint or accept row-targeted input while the gate is closed. Paint and Layout neither install a projection nor mutate selection.
+
+### 22.3 Bounded order and selection
+
+The Navigator-local provider adapter obtains revision-scoped bounded order windows and identity locations through the delivered DataSource contract. The normal viewport, layout, invalidation, movement, reveal and activation paths never copy or accumulate the whole provider order. Keep presentation memory proportional to viewport windows and interaction state. Source replacement invalidates the entire prior binding even when numeric revisions or raw RowIds are equal.
+
+RowId remains the semantic selection and focus identity. Ordinals exist only for current revision-scoped window and geometry work. A movement or range operation first obtains all required current testimony, then applies its existing reducer once. Pending, denied, error, missing, mismatched-window and stale-revision results accept no partial selection, focus, anchor, reveal or scroll mutation. Returning to a scrolled-out item preserves selection. Provider-confirmed removal remains distinct from mere absence in the viewport.
+
+Home resolves ordinal zero only when ready. End requires a nonempty Exact extent. Unknown and Streaming data may discover subsequent bounded windows without inventing a final row. Ctrl+A requires an explicit finite enumerable selection oracle. A legacy finite source may supply that oracle for this explicit selection operation, while viewport transport remains windowed. Windowed sources without that oracle expose Select All as unavailable. User-requested range/selected identity storage is distinct from a full presentation-order cache.
+
+### 22.4 Compatibility and proof
+
+Preserve the current flat constructor, real ItemPainter, allowed-mode policy, item geometry, fluid width, selection cardinality/transactions, pointer behavior, scroll ownership and keyboard semantics except for the explicitly replaced navigation APIs. Keep every current mode available. The migration does not add sorting, data mutation, domain hierarchy discovery, global shortcuts, reorder or another authority.
+
+Qualify one emitted semantic intent per navigable Enter/double-click, structural Up distinct from history, denial and final guard replacement, initial equal-value hydration, synchronous gate closure, complete state retirement, same-value context replacement and clear while pending. Prove normal selection and mode changes on both legacy finite and bounded providers. A source with one million rows must render and navigate through bounded requests with no full RowId snapshot. Pending and stale data must neither paint prior-location rows nor cause partial user-state changes. Source and runtime observations in section 8.6 remain historical until this exact migration is independently qualified.
+
+### 22.5 Large-coordinate boundary
+
+Navigator's own content positions, extents and retained offsets follow PM-017's f64 arithmetic. Its body converts content to viewport coordinates once before passing f32 geometry to the existing painter and input machinery. The normal composition declares the existing ScrollArea content-owned vertical translation contract, consistently for scene, hit and realization. A content-magnitude compensating scene transform is forbidden. Reuse the same boundary already implemented by TreeViewBody. The existing parent's f32 sync/request/extent transport remains its documented independent rung-3 limitation; this migration neither replaces that parent authority nor claims completion of its f64 public interface.

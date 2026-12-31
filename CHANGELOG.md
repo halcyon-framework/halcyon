@@ -13,6 +13,14 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.331.0-beta] - 2026-12-31
+
+- Replace Navigator host references and node-only hooks with complete location/source projections and dedicated semantic intent sinks.
+- Install committed Navigator sources behind a synchronous content gate and retire prior selection, interaction, window and scroll state on replacement.
+- Consume revision-scoped provider windows in every current Navigator mode, including the native million-row example, with atomic readiness checks for movement and range selection.
+- Project Navigator rows from f64 document coordinates into stock ScrollArea viewports so deep painting and hit testing agree.
+- Settle finite ScrollContainer interpolation when rounding prevents progress, fully revealing the million-row Navigator's final card while preserving smoothing factors and native direct-input behavior.
+
 ## [0.330.0-beta] - 2026-12-31
 
 - Add explicit passive hint placement against typed mounted targets within a declared workspace, using current clipped geometry and the existing TooltipSurface material.

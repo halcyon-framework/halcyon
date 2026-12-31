@@ -1,76 +1,170 @@
-// Navigator Demo — 1M mock items in a content browser
+// Navigator Demo — bounded browsing over one million provider-owned identities.
 
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        composition::{flex, widget},
         event::FusedInputEvent,
+        layout::{Alignment, EdgeInsets, FlexParams},
         math::RectF,
         paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode},
-        widget::{PaintContext, Widget},
+        widget::PaintContext,
+        widget_tree::{WidgetHandle, WidgetTree},
     },
-    prelude::*,
+    model::navigation_host::{
+        GuardDecision, NavigationControlProjection, NavigationEntry, NavigationGuard, NavigationHost, NavigationIntent, NavigationNodeId, NavigationOutcome,
+        NavigationState,
+    },
+    prelude::{LocalCommandEmitter, LocalCommandProjection, LocalCommandWork, LocalCommands},
     widgets::{
+        button::Button,
+        flex::Flex,
+        label::Label,
         navigator::{
-            data_source::NavigatorDataSource,
-            item_painter::ItemPainter,
-            navigator::{Navigator, NavigatorConfig, NavigatorPolicy, NavigatorViewMode},
+            ItemPainter, Navigator, NavigatorConfig, NavigatorDataSource, NavigatorDataSourceHandle, NavigatorLocationProjection, NavigatorNavigation,
+            NavigatorNavigationSink, NavigatorPolicy, NavigatorViewMode, navigator_navigation_sink,
         },
         scroll_area::ScrollArea,
         tabular_view::{
             ColumnId, RowId,
-            data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
+            data_adapter::{
+                CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest,
+                UniverseMode, ValueState,
+            },
         },
     },
 };
-use std::rc::Rc;
+use std::{
+    any::Any,
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
 fn main() {
     tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
-
-    let app = App::new(AppConfig::new("Navigator Demo").with_size(900.0, 700.0));
-    app.run(NavigatorScreen::new());
+    App::new(AppConfig::new("Navigator Demo").with_size(900.0, 700.0)).run(NavigatorScreen::new());
 }
 
-// ─── Mock DataSource ────────────────────────────────────────────────────────
+fn location(id: u32) -> NavigationEntry {
+    NavigationEntry::new(NavigationNodeId(id))
+        .with_parameter("collection", if id == 1 { "all" } else { "study" })
+        .with_restoration_key(format!("cards-{id}"))
+}
 
+#[derive(Clone)]
 struct MockGridSource {
-    row_ids:  Vec<RowId>,
-    name_col: ColumnId,
+    start:           u64,
+    count:           usize,
+    name_col:        ColumnId,
+    selection_order: OnceCell<Vec<RowId>>,
 }
 
 impl DataSource for MockGridSource {
-    fn row_ids(&self) -> &[RowId] {
-        &self.row_ids
+    fn order_access(&self) -> OrderAccess {
+        OrderAccess::Windowed
     }
-
+    fn order_revision(&self) -> OrderRevision {
+        OrderRevision(1)
+    }
     fn extent(&self) -> Extent {
-        Extent::Exact(self.row_ids.len())
+        Extent::Exact(self.count)
     }
-
     fn mode(&self) -> UniverseMode {
         UniverseMode::Snapshot
     }
 
-    fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
-        if column == self.name_col {
-            ValueState::Ready(CellValue::String(format!("Card {}", row.raw())))
-        } else {
-            ValueState::Missing
+    fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow> {
+        if request.revision != self.order_revision() {
+            return ValueState::Missing;
         }
+        let start = request.start.min(self.count);
+        let end = start.saturating_add(request.length).min(self.count);
+
+        ValueState::Ready(OrderWindow {
+            revision: request.revision,
+            start,
+            row_ids: (start..end).map(|index| RowId::from_raw(self.start + index as u64)).collect(),
+        })
+    }
+
+    fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>> {
+        if revision != self.order_revision() {
+            return ValueState::Missing;
+        }
+        ValueState::Ready(
+            row.raw()
+                .checked_sub(self.start)
+                .filter(|index| *index < self.count as u64)
+                .map(|index| index as usize),
+        )
+    }
+
+    fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
+        if column != self.name_col || !matches!(self.locate_row(self.order_revision(), row), ValueState::Ready(Some(_))) {
+            return ValueState::Missing;
+        }
+        let name = match row.raw() {
+            1 => "Open collection".into(),
+            2 => "Restricted".into(),
+            _ => format!("Card {}", row.raw()),
+        };
+        ValueState::Ready(CellValue::String(name))
     }
 
     fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
         CellCapabilities::default()
     }
-
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
         Vec::new()
     }
 }
 
-impl NavigatorDataSource for MockGridSource {}
+impl NavigatorDataSource for MockGridSource {
+    fn navigation_entry(&self, row: RowId) -> Option<NavigationEntry> {
+        match row.raw() {
+            1 if self.start == 1 => Some(location(2)),
+            2 if self.start == 1 => Some(location(3)),
+            _ => None,
+        }
+    }
 
-// ─── Mock ItemPainter ───────────────────────────────────────────────────────
+    fn selection_order(&self) -> Option<&[RowId]> {
+        // This fixed Snapshot enumerates its finite order only for explicit Select All.
+        Some(
+            self.selection_order
+                .get_or_init(|| (0..self.count).map(|index| RowId::from_raw(self.start + index as u64)).collect())
+                .as_slice(),
+        )
+    }
+}
+
+struct AvailableLocations;
+
+impl NavigationGuard for AvailableLocations {
+    fn evaluate(&self, _: &NavigationIntent, _: &NavigationIntent, _: &NavigationState, to: &NavigationState, _: Option<&dyn Any>) -> GuardDecision {
+        if to.current() == &location(1) || to.current() == &location(2) {
+            GuardDecision::Allow
+        } else {
+            GuardDecision::Deny
+        }
+    }
+}
+
+struct Sources {
+    root:       NavigatorDataSourceHandle,
+    collection: NavigatorDataSourceHandle,
+}
+
+impl Sources {
+    fn resolve(&self, entry: &NavigationEntry) -> NavigatorDataSourceHandle {
+        if entry == &location(1) {
+            self.root.clone()
+        } else {
+            assert_eq!(entry, &location(2), "the guard admits only fully resolved sources");
+            self.collection.clone()
+        }
+    }
+}
 
 struct MockPainter {
     name_col: ColumnId,
@@ -126,89 +220,264 @@ impl ItemPainter for MockPainter {
     }
 }
 
-// ─── Screen ─────────────────────────────────────────────────────────────────
+#[derive(Clone)]
+enum Command {
+    Navigate(NavigationIntent),
+    Mode(NavigatorViewMode),
+    Palette,
+}
+
+fn click(emitter: &LocalCommandEmitter<Command>, command: Command) -> impl FnMut() + 'static {
+    let emitter = emitter.clone();
+    move || emitter.emit(command.clone())
+}
+
+struct View {
+    navigator: WidgetHandle<Navigator<MockGridSource>>,
+    title:     WidgetHandle<Label>,
+    feedback:  WidgetHandle<Label>,
+    back:      WidgetHandle<Button>,
+    forward:   WidgetHandle<Button>,
+    up:        WidgetHandle<Button>,
+}
+
+impl View {
+    fn project(&self, tree: &mut WidgetTree, projection: NavigationControlProjection, source: NavigatorDataSourceHandle) -> bool {
+        let title = if projection.current == location(1) {
+            "All cards · 1,000,000 items"
+        } else {
+            "Study collection · 128 items"
+        };
+        let availability = (projection.can_history_back, projection.can_history_forward, projection.can_navigate_up);
+        if tree
+            .update_widget(&self.navigator, |navigator, effects| {
+                navigator.set_navigation_projection(NavigatorLocationProjection::new(projection, source));
+                effects.invalidate_layout();
+            })
+            .is_err()
+        {
+            return false;
+        }
+
+        tree.set_label_text(&self.title, title).is_ok()
+            && tree.request_widget_enabled_handle(&self.back, availability.0).is_ok()
+            && tree.request_widget_enabled_handle(&self.forward, availability.1).is_ok()
+            && tree.request_widget_enabled_handle(&self.up, availability.2).is_ok()
+    }
+}
 
 struct NavigatorScreen {
-    built:         bool,
-    needs_rebuild: bool,
-    placeholder:   Label,
-    view_mode:     NavigatorViewMode,
+    host:       NavigationHost,
+    sources:    Sources,
+    name_col:   ColumnId,
+    navigation: NavigatorNavigationSink,
+    commands:   LocalCommands<Command>,
+    emitter:    Option<LocalCommandEmitter<Command>>,
+    view:       Option<View>,
 }
 
 impl NavigatorScreen {
     fn new() -> Self {
+        let name_col = ColumnId::new();
+        let mut host = NavigationHost::new(location(1));
+        host.set_guard(Box::new(AvailableLocations));
         Self {
-            built:         false,
-            needs_rebuild: true,
-            placeholder:   Label::new(""),
-            view_mode:     NavigatorViewMode::Icon,
+            host,
+            sources: Sources {
+                root:       Rc::new(RefCell::new(MockGridSource {
+                    start: 1,
+                    count: 1_000_000,
+                    name_col,
+                    selection_order: OnceCell::new(),
+                })),
+                collection: Rc::new(RefCell::new(MockGridSource {
+                    start: 1_000_001,
+                    count: 128,
+                    name_col,
+                    selection_order: OnceCell::new(),
+                })),
+            },
+            name_col,
+            navigation: navigator_navigation_sink(),
+            commands: LocalCommands::with_payload_cost(Default::default(), |command| match command {
+                // Only location()'s fixed entries are emitted here. Reserve their owned
+                // parameter/restoration storage; this example never queues a path vector.
+                Command::Navigate(NavigationIntent::NavigateTo(_)) => Some(1_024),
+                Command::Navigate(NavigationIntent::NavigatePath(_)) => None,
+                _ => Some(0),
+            }),
+            emitter: None,
+            view: None,
         }
     }
 }
 
 impl Screen for NavigatorScreen {
-    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let name_col = ColumnId::new();
-        let source = MockGridSource {
-            row_ids: (0..1_000_000).map(|_| RowId::new()).collect(),
-            name_col,
-        };
-        let painter: Rc<dyn ItemPainter> = Rc::new(MockPainter { name_col });
-
-        let config = NavigatorConfig::for_mode(self.view_mode);
-
-        let navigator = Navigator::new(source, painter).with_policy(NavigatorPolicy::multi_select()).with_config(config);
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let emitter = cx.bind_local_commands(&mut self.commands).expect("Navigator commands");
+        let projection = self.host.control_projection();
+        let binding =
+            NavigatorNavigation::new(NavigatorLocationProjection::new(projection.clone(), self.sources.resolve(&projection.current)), self.navigation.clone());
+        let navigator = Navigator::new(
+            MockGridSource {
+                start:           1,
+                count:           1_000_000,
+                name_col:        self.name_col,
+                selection_order: OnceCell::new(),
+            },
+            Rc::new(MockPainter { name_col: self.name_col }),
+        )
+        .with_policy(NavigatorPolicy::file_browser())
+        .with_config(NavigatorConfig::icon())
+        .with_navigation(binding);
         let body = navigator.create_body();
-
-        // Wire tree: Navigator -> ScrollArea -> NavigatorBody
-        let gv_id = cx.mount_child(Box::new(navigator));
-
-        let scroll_area = ScrollArea::new_unwired().with_scrollbars(true);
-        let sa_id = cx.tree.add_child(gv_id, Box::new(scroll_area), None, 0);
-
-        let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);
-
-        // Wire ScrollArea content
-        if let Some(node) = cx.tree.node_mut(sa_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(body_id);
-            }
-        }
-
-        &mut self.placeholder
+        let ((back, forward, up, title, ()), navigator, feedback) = cx
+            .mount(flex(
+                Flex::column().with_align_items(Alignment::Stretch),
+                (
+                    flex(
+                        Flex::row().with_spacing(8.0).with_align_items(Alignment::Center).with_padding(EdgeInsets {
+                            left:   12.0,
+                            right:  12.0,
+                            top:    0.0,
+                            bottom: 0.0,
+                        }),
+                        (
+                            widget(
+                                Button::with_text("Back")
+                                    .with_enabled(projection.can_history_back)
+                                    .on_click(click(&emitter, Command::Navigate(NavigationIntent::HistoryBack))),
+                            )
+                            .capture(),
+                            widget(
+                                Button::with_text("Forward")
+                                    .with_enabled(projection.can_history_forward)
+                                    .on_click(click(&emitter, Command::Navigate(NavigationIntent::HistoryForward))),
+                            )
+                            .capture(),
+                            widget(
+                                Button::with_text("Up")
+                                    .with_enabled(projection.can_navigate_up)
+                                    .on_click(click(&emitter, Command::Navigate(NavigationIntent::NavigateUp))),
+                            )
+                            .capture(),
+                            widget(Label::new("All cards · 1,000,000 items"))
+                                .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                                .capture(),
+                            widget(Button::with_text("Light / Dark").on_click(click(&emitter, Command::Palette))),
+                        ),
+                    )
+                    .with_flex(FlexParams::fixed(40.0)),
+                    widget(navigator).with_flex(FlexParams::new(1.0, 1.0, 1.0)).capture(),
+                    widget(Label::new("Open collection · Enter or double-click. 1–6 change the view. Restricted collection demonstrates guard denial."))
+                        .with_flex(FlexParams::fixed(28.0))
+                        .capture(),
+                ),
+            ))
+            .expect("Navigator example");
+        let parent = cx.tree.resolve_widget(&navigator).expect("mounted Navigator");
+        let scroll = cx
+            .tree
+            .add_child(parent, Box::new(ScrollArea::new_unwired().with_content_owned_vertical_translation()), None, 0);
+        let body = cx.tree.add_child(scroll, Box::new(body), None, 0);
+        cx.tree
+            .node_mut(scroll)
+            .expect("mounted Navigator ScrollArea")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .expect("Navigator ScrollArea type")
+            .wire_content(body);
+        self.view = Some(View {
+            navigator,
+            title,
+            feedback,
+            back,
+            forward,
+            up,
+        });
+        self.emitter = Some(emitter);
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        // View mode switching via number keys (1-6)
-        if let FusedInputEvent::TextInput { text, .. } = event {
-            let new_mode = match text.as_str() {
-                "1" => Some(NavigatorViewMode::SmallIcon),
-                "2" => Some(NavigatorViewMode::Icon),
-                "3" => Some(NavigatorViewMode::LargeIcon),
-                "4" => Some(NavigatorViewMode::ExtraLargeIcon),
-                "5" => Some(NavigatorViewMode::Tile),
-                "6" => Some(NavigatorViewMode::Content),
-                _ => None,
-            };
-            if let Some(mode) = new_mode {
-                if mode != self.view_mode {
-                    self.view_mode = mode;
-                    self.built = false;
-                    self.needs_rebuild = true;
-                    return true;
-                }
-            }
+        let FusedInputEvent::TextInput { text, .. } = event else { return false };
+        let mode = match text.as_str() {
+            "1" => NavigatorViewMode::SmallIcon,
+            "2" => NavigatorViewMode::Icon,
+            "3" => NavigatorViewMode::LargeIcon,
+            "4" => NavigatorViewMode::ExtraLargeIcon,
+            "5" => NavigatorViewMode::Tile,
+            "6" => NavigatorViewMode::Content,
+            _ => return false,
+        };
+        if let Some(emitter) = &self.emitter {
+            emitter.emit(Command::Mode(mode));
+            return true;
         }
         false
     }
 
-    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
-
-    fn mark_rebuild(&mut self) {
-        self.needs_rebuild = true;
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let (Some(view), Some(emitter)) = (&self.view, &self.emitter) else { return };
+        while let Some(intent) = self.navigation.borrow_mut().pop_front() {
+            emitter.emit(Command::Navigate(intent));
+        }
+        let host = &self.host;
+        let sources = &self.sources;
+        let report = self.commands.settle(cx, |work, cx| {
+            let Some(tree) = cx.tree.as_deref_mut() else {
+                return LocalCommandProjection::Refused;
+            };
+            if tree.read_widget(&view.navigator, |_| ()).is_err() {
+                return LocalCommandProjection::Refused;
+            }
+            let (project, message) = match work {
+                LocalCommandWork::ProjectOnly => (true, "Current collection is committed."),
+                LocalCommandWork::Command(Command::Palette) => {
+                    cx.toggle_theme();
+                    return LocalCommandProjection::Complete;
+                }
+                LocalCommandWork::Command(Command::Mode(mode)) => {
+                    return if tree
+                        .update_widget(&view.navigator, |navigator, effects| {
+                            navigator.set_view_mode(mode);
+                            effects.invalidate_layout();
+                        })
+                        .is_ok()
+                    {
+                        LocalCommandProjection::Complete
+                    } else {
+                        LocalCommandProjection::Refused
+                    };
+                }
+                LocalCommandWork::Command(Command::Navigate(intent)) => match host.execute(intent.clone(), None, None) {
+                    Ok(NavigationOutcome::Committed { .. }) => (true, "Collection opened."),
+                    Ok(NavigationOutcome::Denied) => (false, "The guard refused this collection. Your selection is retained."),
+                    Ok(NavigationOutcome::Unavailable) => (false, "Navigation is unavailable here."),
+                    Ok(NavigationOutcome::NoOp) => (false, "Already at this collection."),
+                    Err(_) => (false, "Navigation could not complete. Try again."),
+                },
+            };
+            let projection = host.control_projection();
+            if project && !view.project(tree, projection.clone(), sources.resolve(&projection.current)) {
+                return LocalCommandProjection::Refused;
+            }
+            if tree.set_label_text(&view.feedback, message).is_ok() {
+                LocalCommandProjection::Complete
+            } else {
+                LocalCommandProjection::Refused
+            }
+        });
+        if let Err(error) = report {
+            tracing::error!(?error, "Navigator command settlement refused");
+        }
     }
 
     fn take_rebuild_flag(&mut self) -> bool {
-        std::mem::take(&mut self.needs_rebuild)
+        false
     }
 }
+
+#[cfg(test)]
+#[path = "navigator/tests.rs"]
+mod tests;

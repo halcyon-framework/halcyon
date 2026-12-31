@@ -1,28 +1,35 @@
 //! Configuration, interaction policy, observations and the retained [`Navigator`] container.
 //!
-//! The existing HAL310 grid implementation caches full source RowIds, keeps selection
-//! locally and can bind a caller-supplied navigation host. Mode presets change grid
-//! geometry; they do not install another widget implementation.
+//! HAL310 §22 uses a projected location, a dedicated intent sink and one shared source
+//! binding. Provider order is consumed through bounded revisioned windows in every mode.
+//! Mode presets keep the current grid presentation.
 
 use crate::{
     core::{
         event::{Event, EventPhase, KeyCode},
         layout::{Constraints, LayoutResult},
         math::{RectF, Size},
-        ordered_selection::{OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionInteractionModel, SelectionMode, reduce_ordered_selection},
+        ordered_selection::{OrderedSelectionAction, OrderedSelectionState, SelectionInteractionModel, SelectionMode, reduce_ordered_selection},
         paint::LAYER_CONTENT,
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
-    model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId},
+    model::navigation_host::NavigationIntent,
     utils::id::WidgetInternalId,
     widgets::tabular_view::{
+        data_adapter::{DataInvalidationEvent, Extent, OrderRevision},
         intent_policy::{ActivationMode, RangePolicy},
         row::RowId,
     },
 };
 
-use super::{body::NavigatorBody, data_source::NavigatorDataSource, item_painter::ItemPainter};
+use super::{
+    body::NavigatorBody,
+    data_source::NavigatorDataSource,
+    item_painter::ItemPainter,
+    navigation::{NavigatorLocationProjection, NavigatorNavigation},
+    source::SourceBinding,
+};
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -131,8 +138,8 @@ pub struct NavigatorPolicy {
     /// without consulting this field.
     pub range_selection: RangePolicy,
 
-    /// Enables direct bound-host actions for navigable item activation and empty-selection
-    /// Escape. Bound-host location observation in Update is independent of this flag.
+    /// Enables semantic intent emission for navigable activation and empty-selection Escape.
+    /// Content projection installation is independent of this input policy.
     pub navigation_enabled: bool,
 }
 
@@ -196,7 +203,7 @@ impl NavigatorPolicy {
     /// Returns all eight modes with Details default, Multi/Immediate selection,
     /// OnDoubleClick and ShiftRange declarations, and navigation enabled.
     ///
-    /// A caller-supplied source/painter and optional host still define the actual content
+    /// A caller-supplied source/painter and optional projection still define the actual content
     /// and hierarchy; this preset supplies no storage or navigation binding.
     pub fn file_browser() -> Self {
         Self {
@@ -373,154 +380,194 @@ impl NavigatorConfig {
     }
 }
 
-// ─── Events ─────────────────────────────────────────────────────────────────
-
-/// Queued local observations taken explicitly through [`Navigator::take_events`].
+/// Observations from item interaction and mode changes, drained by the consumer.
 ///
-/// They are not autonomous callbacks or navigation commands. In particular Navigated
-/// records a direct host call, not its acceptance or completed domain work.
+/// Navigation commands use only the binding's dedicated NavigatorNavigationSink.
 #[derive(Debug, Clone)]
 pub enum NavigatorEvent {
-    /// A normal primary Down hit a row and ran its selection path; not a pointer-Up activation.
+    /// A primary Down selected or toggled an item.
     ItemClicked(RowId),
 
-    /// A second primary Down hit the same cached ordinal within 400 ms.
-    ///
-    /// That path does not generically also emit ItemActivated.
+    /// A second primary Down qualified for the same current item.
     ItemDoubleClicked(RowId),
 
-    /// Enter or text i/I without Ctrl/Meta/Alt requested activation without taking the
-    /// mapped bound-host path.
-    ///
-    /// This observation does not itself mutate selection or prove successful domain execution.
+    /// The focused item was activated. This is not a navigation result.
     ItemActivated(RowId),
 
-    /// A selection-update observation. Some paths queue it unconditionally; it does not
-    /// prove that the selected set differed or that a transaction committed.
+    /// The selected identity set changed.
     SelectionChanged,
 
-    /// An allowed, different mode was installed with its preset and a zero-scroll request.
+    /// A different allowed mode was installed.
     ViewModeChanged(NavigatorViewMode),
-
-    /// The contained node was passed to direct host application before this observation.
-    ///
-    /// The host call's returned current state is not an acceptance result; this event
-    /// does not certify that the requested navigation committed.
-    Navigated(NavigationNodeId),
 }
-
-// The reducer oracle borrows one stable full-row snapshot for this operation.
-
-pub(crate) struct RowIdOracle<'a> {
-    pub row_ids: &'a [RowId],
-}
-
-impl<'a> OrderedIndex<RowId> for RowIdOracle<'a> {
-    fn len(&self) -> usize {
-        self.row_ids.len()
-    }
-
-    fn key_at(&self, index: usize) -> RowId {
-        self.row_ids[index]
-    }
-
-    fn index_of(&self, key: RowId) -> Option<usize> {
-        self.row_ids.iter().position(|r| *r == key)
-    }
-}
-
-// Retained drag bookkeeping; ordinary input keeps reorder arming disabled.
-
-pub(crate) struct DragState {
-    // Full dragged IDs and ascending source ordinals; pointer/grab offsets are body-local.
-    pub dragged_items:  Vec<RowId>,
-    pub source_indices: Vec<usize>,
-    pub pointer:        (f32, f32),
-    pub insert_index:   usize,
-    pub grab_offset:    (f32, f32),
-}
-
-// ─── Navigation ────────────────────────────────────────────────────────────
-
-// The caller's host and last observed location. Initial equality skips an immediate query.
-pub(crate) struct NavigatorNavigation {
-    pub host:              Rc<RefCell<NavigationHost>>,
-    pub observed_location: NavigationNodeId,
-}
-
-// ─── State ──────────────────────────────────────────────────────────────────
 
 pub(crate) struct NavigatorState {
-    // Configuration/policy values are local; no reactive application binding is installed.
-    pub config:    NavigatorConfig,
-    pub policy:    NavigatorPolicy,
-    pub view_mode: NavigatorViewMode,
-
-    // Full source order and current grid/viewport geometry; the body observes actual scroll Y.
-    pub row_ids:         Vec<RowId>,
-    pub columns:         usize,
-    pub hovered_index:   Option<usize>,
-    pub available_width: f32,
-    pub viewport_height: f32,
-    pub scroll_y:        f32,
-
-    // Container and body share the painter, local selection, observations and focus/click facts.
-    pub painter:        Rc<dyn ItemPainter>,
-    pub selection:      OrderedSelectionState<RowId>,
-    pub pending_events: Vec<NavigatorEvent>,
-    pub focused:        bool,
-    pub last_click:     Option<(usize, web_time::Instant)>,
-
-    // Dormant reorder state is retained without enabling its input path.
-    pub drag:          Option<DragState>,
-    pub drag_arm:      Option<(usize, (f32, f32))>,
-    pub shift_offsets: Vec<f32>,
-
-    // The one-shot scroll request is distinct from the reveal target kept until convergence.
-    pub pending_scroll_to: Option<f32>,
-    pub scroll_target:     Option<f32>,
-    pub navigation:        Option<NavigatorNavigation>,
+    pub config:              NavigatorConfig,
+    pub policy:              NavigatorPolicy,
+    pub view_mode:           NavigatorViewMode,
+    pub source:              SourceBinding,
+    pub columns:             usize,
+    pub available_width:     f32,
+    pub viewport_height:     f32,
+    pub scroll_y:            f64,
+    pub painter:             Rc<dyn ItemPainter>,
+    pub selection:           OrderedSelectionState<RowId>,
+    pub pending_events:      Vec<NavigatorEvent>,
+    pub focused:             bool,
+    pub hovered:             Option<RowId>,
+    pub last_click:          Option<(RowId, OrderRevision, web_time::Instant)>,
+    pub pending_scroll_to:   Option<f64>,
+    pub scroll_target:       Option<f64>,
+    pub navigation:          Option<NavigatorNavigation>,
+    pub paint_changed:       bool,
+    pub layout_changed:      bool,
+    pub body_layout_changed: bool,
 }
 
-// ─── Navigator ───────────────────────────────────────────────────────────────
+impl NavigatorState {
+    fn retire_content(&mut self) {
+        let mut selection = OrderedSelectionState::new(self.selection.selection_mode);
+        selection.set_interaction_model(self.selection.interaction_model);
+        selection.disabled = self.selection.disabled;
+        if self.selection.is_interaction_model_locked() {
+            selection.lock_interaction_model();
+        }
 
-/// Retained container for a caller-supplied item source, painter and local selection.
+        self.selection = selection;
+        self.pending_events.clear();
+        self.hovered = None;
+        self.last_click = None;
+        self.scroll_y = 0.0;
+        self.scroll_target = None;
+        self.pending_scroll_to = Some(0.0);
+    }
+
+    pub fn select(&mut self, row: RowId, toggle: bool, extend: bool) -> bool {
+        let Some(oracle) = self.source.selection_oracle(&self.selection, row, extend && !toggle) else {
+            return false;
+        };
+        let action = if toggle {
+            OrderedSelectionAction::Toggle { key: row }
+        } else if extend {
+            OrderedSelectionAction::ExtendTo { key: row }
+        } else {
+            OrderedSelectionAction::Select { key: row }
+        };
+        // The prepared range already resolved the reducer's no-anchor fallback.
+        if let Some(anchor) = oracle.fallback_anchor {
+            self.selection.anchor_key = Some(anchor);
+        }
+        let result = reduce_ordered_selection(&mut self.selection, action, &oracle);
+        if oracle.fallback_anchor.is_some() {
+            self.selection.anchor_key = None;
+        }
+
+        if result.selection_changed {
+            self.pending_events.push(NavigatorEvent::SelectionChanged);
+        }
+        self.paint_changed |= result.selection_changed || result.focus_changed;
+
+        true
+    }
+
+    pub fn activate(&mut self, row: RowId, observation: NavigatorEvent) -> bool {
+        if self.source.locate(row).is_none() {
+            return false;
+        }
+
+        let destination = if self.policy.navigation_enabled && self.navigation.is_some() {
+            self.source.entry(row)
+        } else {
+            None
+        };
+        if !self.source.current() {
+            return false;
+        }
+
+        if let (Some(binding), Some(entry)) = (&self.navigation, destination) {
+            binding.sink.borrow_mut().push_back(NavigationIntent::NavigateTo(entry));
+        }
+        self.pending_events.push(observation);
+
+        true
+    }
+
+    fn move_to(&mut self, ordinal: usize, extend: bool) -> bool {
+        let Some(row) = self.source.row_at(ordinal) else {
+            return false;
+        };
+        if !self.select(row, false, extend) {
+            return false;
+        }
+
+        self.layout_changed |= self.source.confirm_ordinal(ordinal);
+
+        // All provider testimony is complete before either the reducer or reveal changes.
+        let height = f64::from(self.item_height());
+        let top = (ordinal / self.columns.max(1)) as f64 * self.row_stride();
+        let bottom = top + height;
+        let scroll = self.scroll_target.unwrap_or(self.scroll_y);
+        let viewport_height = f64::from(self.viewport_height);
+        let gap = f64::from(self.config.gap_y);
+        let target = if bottom > scroll + viewport_height {
+            Some((bottom + gap - viewport_height).max(0.0))
+        } else if top < scroll {
+            Some((top - gap).max(0.0))
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            self.pending_scroll_to = Some(target);
+            self.scroll_target = Some(target);
+        }
+
+        true
+    }
+
+    pub fn item_height(&self) -> f32 {
+        if self.config.item_height > 0.0 { self.config.item_height } else { 24.0 }
+    }
+
+    pub fn row_stride(&self) -> f64 {
+        (f64::from(self.item_height()) + f64::from(self.config.gap_y)).max(1.0)
+    }
+
+    pub fn clear_selected_keys(&mut self) {
+        // Clearing working keys does not end a range or selection transaction.
+        if !self.selection.selected_keys.is_empty() {
+            self.selection.selected_keys.clear();
+            self.pending_events.push(NavigatorEvent::SelectionChanged);
+            self.paint_changed = true;
+        }
+    }
+}
+
+/// Retained item browser with one identity-based selection and a shared source binding.
 ///
-/// Owns shared source/state handles used by [`NavigatorBody`]; WidgetTree retains the
-/// mounted widget values. Ordinary composition places ScrollArea between container
-/// and body. Items are painted delegates, not item widget children.
-///
-/// Source order is cached as full RowId vectors during Layout/invalidation. Selection
-/// supplied through [`Self::with_selection`] is copied, not bound reactively. Optional
-/// navigation uses the caller's explicitly supplied host; no host is discovered.
+/// Compose its body under an ordinary ScrollArea with content-owned vertical
+/// translation. Every mode consumes bounded provider order windows, while
+/// ItemPainter retains all item visual ownership.
+/// Optional navigation receives committed testimony and emits intents under HAL310 §22.
 pub struct Navigator<S: NavigatorDataSource> {
-    id:     WidgetInternalId,
-    state:  Rc<RefCell<NavigatorState>>,
-    source: Rc<RefCell<S>>,
-
-    // The last maximum viewport height supplies page and drag-edge calculations.
-    last_body_h: f32,
+    id:               WidgetInternalId,
+    pub(crate) state: Rc<RefCell<NavigatorState>>,
+    marker:           std::marker::PhantomData<S>,
 }
 
-impl<S: NavigatorDataSource> Navigator<S> {
-    /// Owns `source` in a shared local handle and retains `painter` with fresh widget identity.
-    ///
-    /// Starts with empty cached IDs/events, one column, no hover/drag/navigation/scroll
-    /// request and zero observed geometry. Uses the single-select policy's Details mode
-    /// but raw default 100-by-96 grid config. Source enumeration begins in Layout; this
-    /// constructor neither mounts nor hydrates a bound location.
+impl<S: NavigatorDataSource + 'static> Navigator<S> {
+    /// Starts a flat browser over the supplied source without copying its row universe.
     pub fn new(source: S, painter: Rc<dyn ItemPainter>) -> Self {
         let policy = NavigatorPolicy::default();
+        let source = SourceBinding::new(Rc::new(RefCell::new(source)));
 
         Self {
-            id:          WidgetInternalId::new(),
-            state:       Rc::new(RefCell::new(NavigatorState {
+            id:     WidgetInternalId::new(),
+            state:  Rc::new(RefCell::new(NavigatorState {
                 config: NavigatorConfig::default(),
                 policy: policy.clone(),
                 view_mode: policy.default_mode,
-                row_ids: Vec::new(),
+                source,
                 columns: 1,
-                hovered_index: None,
                 available_width: 0.0,
                 viewport_height: 0.0,
                 scroll_y: 0.0,
@@ -528,592 +575,368 @@ impl<S: NavigatorDataSource> Navigator<S> {
                 selection: OrderedSelectionState::new(policy.selection_mode),
                 pending_events: Vec::new(),
                 focused: false,
+                hovered: None,
                 last_click: None,
-                drag: None,
-                drag_arm: None,
-                shift_offsets: Vec::new(),
                 pending_scroll_to: None,
                 scroll_target: None,
                 navigation: None,
+                paint_changed: false,
+                layout_changed: false,
+                body_layout_changed: true,
             })),
-            source:      Rc::new(RefCell::new(source)),
-            last_body_h: 0.0,
+            marker: std::marker::PhantomData,
         }
     }
 
-    /// Stores raw geometry without validation, normalization or tree invalidation.
-    ///
-    /// Callers supply usable dimensions/gaps and retain lawful scheduling ownership.
+    /// Supplies logical item geometry before mounting.
     pub fn with_config(self, config: NavigatorConfig) -> Self {
         self.state.borrow_mut().config = config;
         self
     }
 
-    /// Assigns selection cardinality/interaction model, default mode, its preset and policy.
-    ///
-    /// Does not validate default-mode membership, clear existing selection or create a
-    /// transaction. It replaces any previously supplied custom geometry.
+    /// Installs the existing selection, navigation and allowed-mode policies.
     pub fn with_policy(self, policy: NavigatorPolicy) -> Self {
         let mut state = self.state.borrow_mut();
-
         state.selection.selection_mode = policy.selection_mode;
         state.selection.interaction_model = policy.interaction_model;
         state.view_mode = policy.default_mode;
         state.config = NavigatorConfig::for_mode(policy.default_mode);
         state.policy = policy;
-
         drop(state);
         self
     }
 
-    /// Ignores unlisted or equal modes; otherwise installs `mode` and its grid preset.
+    /// Changes to a different allowed mode, preserving selection and source identity.
     ///
-    /// Resets local observed scroll to zero, queues a zero-scroll request and ViewModeChanged.
-    /// Retains selection/focus and the current committed reveal target. It does not rebuild
-    /// a child or itself request Layout/invalidation.
+    /// The next Update invalidates the existing body layout and paint. Every current
+    /// mode retains the grid realization. Scroll and item-local pointer state reset.
     pub fn set_view_mode(&self, mode: NavigatorViewMode) {
         let mut state = self.state.borrow_mut();
-
-        // Mode membership is checked before any configuration or scroll mutation.
-        if !state.policy.allowed_modes.contains(&mode) {
-            return; // INV-310-12: mode not allowed
-        }
-
-        // An equal mode preserves custom geometry and pending state.
-        if state.view_mode == mode {
-            return; // no-op
+        if !state.policy.allowed_modes.contains(&mode) || state.view_mode == mode {
+            return;
         }
 
         state.view_mode = mode;
         state.config = NavigatorConfig::for_mode(mode);
-
-        // Reset observed scroll/request; the committed reveal target is retained.
-        // SPEC-HAL-310 INV-310-9 (draft) resets scroll on a mode change without replacing selection.
         state.scroll_y = 0.0;
         state.pending_scroll_to = Some(0.0);
-
-        // Queue the mode observation after installing its geometry and scroll request.
+        state.scroll_target = None;
+        state.hovered = None;
+        state.last_click = None;
+        state.source.invalidate();
+        state.layout_changed = true;
         state.pending_events.push(NavigatorEvent::ViewModeChanged(mode));
     }
 
-    /// Stores the caller's host and its current location as the initial observation.
-    ///
-    /// Does not force an initial `items_at` query. Update observes later location changes
-    /// even when navigation actions are disabled; that flag gates input-driven host calls.
-    pub fn with_navigation(self, host: Rc<RefCell<NavigationHost>>) -> Self {
-        let current = host.borrow().current();
-        self.state.borrow_mut().navigation = Some(NavigatorNavigation {
-            host,
-            observed_location: current,
-        });
+    /// Binds caller-projected navigation and a dedicated sink, forcing initial hydration.
+    pub fn with_navigation(self, binding: NavigatorNavigation) -> Self {
+        self.replace_navigation_binding(binding);
         self
     }
 
-    /// Copies the complete supplied ordered-selection value, including session/transaction data.
+    /// Updates testimony within the current context after a final host commit.
     ///
-    /// Later mutations of the caller's value are independent. The container/body still
-    /// share their own internal local state; this is not a live selection binding.
+    /// A changed complete current entry or source closes the shared content gate
+    /// synchronously. Update installs the new source and invalidates the body before
+    /// the next scene. Equal current/source testimony preserves selection. For a new
+    /// context use replace_navigation_binding, which also retires the old sink.
+    pub fn set_navigation_projection(&self, projection: NavigatorLocationProjection) {
+        let mut state = self.state.borrow_mut();
+        let Some(binding) = &state.navigation else {
+            return;
+        };
+        let changed = binding.projection.navigation.current != projection.navigation.current || !Rc::ptr_eq(&binding.projection.source, &projection.source);
+        if changed {
+            state.source.open = false;
+        }
+        let binding = state.navigation.as_mut().expect("binding retained under the same borrow");
+        binding.projection = projection;
+        binding.pending |= changed;
+        state.layout_changed |= changed;
+    }
+
+    /// Replaces the entire context binding and discards undrained old intents.
+    ///
+    /// Always closes the gate and hydrates once in Update, including equal values.
+    pub fn replace_navigation_binding(&self, mut binding: NavigatorNavigation) {
+        let mut state = self.state.borrow_mut();
+        if let Some(old) = &state.navigation {
+            old.sink.borrow_mut().clear();
+        }
+        state.source.open = false;
+        binding.pending = true;
+        state.navigation = Some(binding);
+        state.layout_changed = true;
+    }
+
+    /// Retires navigation and pending intents, resuming the last installed source flat.
+    ///
+    /// A pending source is discarded without being installed. Existing row state from
+    /// the last completed installation survives, and the next Update dirties its output.
+    pub fn clear_navigation_binding(&self) {
+        let mut state = self.state.borrow_mut();
+        if let Some(old) = state.navigation.take() {
+            old.sink.borrow_mut().clear();
+            state.source.open = true;
+            state.layout_changed = true;
+        }
+    }
+
+    /// Copies the supplied selection value, including its transaction and range state.
     pub fn with_selection(self, selection: &OrderedSelectionState<RowId>) -> Self {
         self.state.borrow_mut().selection = selection.clone();
         self
     }
 
-    /// Returns a fresh [`NavigatorBody`] identity sharing this container's state and source.
-    ///
-    /// Does not mount or wire a scroll owner; ordinary composition supplies the existing
-    /// container → ScrollArea → body relationship.
+    /// Creates a body sharing this browser's exact source, gate and selection.
+    /// Its ScrollArea must declare `with_content_owned_vertical_translation()`.
     pub fn create_body(&self) -> NavigatorBody<S> {
-        NavigatorBody::new(self.state.clone(), self.source.clone())
+        NavigatorBody::new(self.state.clone())
     }
 
-    /// Takes and clears the whole current local event vector for explicit consumer polling.
-    ///
-    /// Reading events schedules no work and dispatches no domain or navigation command.
+    /// Drains observations, without executing or duplicating navigation commands.
     pub fn take_events(&self) -> Vec<NavigatorEvent> {
         std::mem::take(&mut self.state.borrow_mut().pending_events)
     }
 }
 
-// Applies focus/selection movement and queues reveal only when the target is off-screen.
-// A separate function keeps the reducer work inside one explicit shared-state borrow.
-fn navigate_to_index(state: &mut NavigatorState, new_index: usize, extend: bool) {
-    let count = state.row_ids.len();
-    let cols = state.columns.max(1);
-
-    if new_index >= count {
-        return;
-    }
-
-    // Auto-reveal: if target item is not fully visible, scroll to show it.
-    let cfg = &state.config;
-    let item_row = new_index / cols;
-    let row_stride = cfg.item_height + cfg.gap_y;
-    let item_top = item_row as f32 * row_stride;
-    let item_bottom = item_top + cfg.item_height;
-    let reveal_margin = cfg.gap_y;
-    let scroll_y = state.scroll_target.unwrap_or(state.scroll_y);
-    let viewport_h = state.viewport_height;
-
-    if item_bottom > scroll_y + viewport_h {
-        let target = (item_bottom + reveal_margin - viewport_h).max(0.0);
-        state.pending_scroll_to = Some(target);
-        state.scroll_target = Some(target);
-    } else if item_top < scroll_y {
-        let target = (item_top - reveal_margin).max(0.0);
-        state.pending_scroll_to = Some(target);
-        state.scroll_target = Some(target);
-    }
-
-    // The reducer sees a stable full-order snapshot; emit only its reported selection change.
-    let row_id = state.row_ids[new_index];
-    let row_ids_snapshot = state.row_ids.clone();
-    let oracle = RowIdOracle { row_ids: &row_ids_snapshot };
-
-    let action = if extend {
-        OrderedSelectionAction::ExtendTo { key: row_id }
-    } else {
-        OrderedSelectionAction::Select { key: row_id }
-    };
-
-    let result = reduce_ordered_selection(&mut state.selection, action, &oracle);
-
-    if result.selection_changed {
-        state.pending_events.push(NavigatorEvent::SelectionChanged);
-    }
-}
-
 impl<S: NavigatorDataSource + 'static> WidgetDowncast for Navigator<S> {
-    /// Borrows the concrete container for checked immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-
-    /// Borrows the concrete container for checked mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
+impl<S: NavigatorDataSource> Drop for Navigator<S> {
+    fn drop(&mut self) {
+        let mut state = self.state.borrow_mut();
+        if let Some(binding) = state.navigation.take() {
+            binding.sink.borrow_mut().clear();
+        }
+        state.source.open = false;
+    }
+}
+
 impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
-    /// Caches the supplied maximum width/height and computes at least one grid column.
-    ///
-    /// Refreshes complete source IDs unless dragging, then lays out only the first child
-    /// at the full viewport bounds. Returns the maximum-sized allocation. Configuration
-    /// and finite usable constraints remain caller obligations; ScrollArea owns scrolling.
-    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
-
-        self.last_body_h = h;
-
         {
             let mut state = self.state.borrow_mut();
             state.available_width = w;
             state.viewport_height = h;
-
-            // SPEC-HAL-310 INV-310-6 (draft) keeps grid geometry with Navigator.
-            // Columns use raw configured width/stride and never fall below one.
             let cfg = &state.config;
-            // SPEC-HAL-310 INV-310-3 (draft) derives the grid column count from available width.
-            let cols = if cfg.item_width > 0.0 {
+            state.columns = if cfg.item_width > 0.0 {
                 ((w + cfg.gap_x) / (cfg.item_width + cfg.gap_x)).floor().max(1.0) as usize
             } else {
-                1 // Full-width mode (Content, Details, List)
+                1
             };
-            state.columns = cols;
-
-            // Refresh full source order except while retained drag geometry is in use.
-            if state.drag.is_none() {
-                let source = self.source.borrow();
-                state.row_ids = source.row_ids().to_vec();
-            }
         }
 
-        // The existing first-child ScrollArea receives the entire viewport.
-        if !children.is_empty() {
-            _cx.layout_child(children[0], Constraints::new(w, w, h, h));
-            _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
+        if let Some(child) = children.first() {
+            cx.layout_child(*child, Constraints::tight(Size::new(w, h)));
+            cx.set_child_rect(*child, RectF::new(0.0, 0.0, w, h));
         }
 
         LayoutResult::fit(Size::new(w, h))
     }
 
-    /// Fills the container's content surface; item visuals remain owned by [`ItemPainter`].
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         cx.scene.push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
     }
 
-    /// Observes bound-host location changes, drains source invalidation and advances existing drag state.
-    ///
-    /// A different observed location queries `items_at`, clears selected keys/focus/anchor
-    /// and queues scroll zero even when navigation actions are disabled. Invalidation
-    /// replaces IDs from full `row_ids`; ordinary Layout does likewise. Existing dt-based
-    /// shift/edge-scroll calculations remain local; this callback creates no reactive binding.
-    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
-        // Observe the explicitly bound host even when input-driven navigation is disabled.
-        {
-            let mut state = self.state.borrow_mut();
-            let location_changed = if let Some(ref mut nav) = state.navigation {
-                let host = nav.host.borrow();
-                if host.current() != nav.observed_location {
-                    nav.observed_location = host.current();
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
-            if location_changed {
-                let location = state.navigation.as_ref().unwrap().observed_location;
-                let source = self.source.borrow();
-                state.row_ids = source.items_at(location);
-
-                // Location changes clear these local selection fields, without replacing the whole reducer state.
-                state.selection.selected_keys.clear();
-                state.selection.focus_key = None;
-                state.selection.anchor_key = None;
-
-                // Queue a zero-scroll request for the changed observed location.
-                state.pending_scroll_to = Some(0.0);
-            }
-        }
-
-        // Drain invalidation events from DataSource
-        let events = self.source.borrow_mut().drain_invalidation_events();
-        if !events.is_empty() {
-            let source = self.source.borrow();
-            let mut state = self.state.borrow_mut();
-            state.row_ids = source.row_ids().to_vec();
-        }
-
-        // Advance retained shift/edge-scroll state; ordinary input does not arm a new reorder.
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         let mut state = self.state.borrow_mut();
-        if let Some(ref drag) = state.drag {
-            let insert = drag.insert_index;
-            let group_size = drag.dragged_items.len();
-            let source_indices = drag.source_indices.clone();
-            let py = drag.pointer.1;
-
-            let alpha = 1.0 - (-12.0 * dt).exp();
-            let len = state.shift_offsets.len();
-            for i in 0..len {
-                let target = if source_indices.contains(&i) {
-                    0.0
-                } else if i >= insert {
-                    group_size as f32
-                } else {
-                    0.0
-                };
-                state.shift_offsets[i] += (target - state.shift_offsets[i]) * alpha;
-            }
-
-            // Auto-scroll near edges during drag
-            let margin = 40.0;
-            let speed = 200.0;
-            let viewport_h = self.last_body_h;
-            let scroll_y = state.scroll_y;
-            let drag_scroll = if py < margin && py > 0.0 {
-                let intensity = 1.0 - py / margin;
-                let delta = -speed * intensity * dt;
-                Some((scroll_y + delta).max(0.0))
-            } else if py > viewport_h - margin && viewport_h > 0.0 {
-                let intensity = 1.0 - (viewport_h - py) / margin;
-                let delta = speed * intensity * dt;
-                Some(scroll_y + delta)
+        let install = state.navigation.as_mut().and_then(|binding| {
+            if binding.pending {
+                binding.pending = false;
+                Some(binding.projection.source.clone())
             } else {
                 None
-            };
-
-            drop(state);
-
-            if let Some(y) = drag_scroll {
-                self.state.borrow_mut().pending_scroll_to = Some(y);
             }
+        });
+        if let Some(source) = install {
+            state.source.install(source);
+            state.retire_content();
+            state.source.open = true;
+            state.layout_changed = true;
+        }
+
+        let changed_order = state.source.refresh();
+        let events = state.source.poll();
+        if changed_order || !events.is_empty() {
+            // Absence from the current order is not semantic death.
+            let removed = events
+                .iter()
+                .filter_map(|event| match event {
+                    DataInvalidationEvent::RowsRemoved { rows } => Some(rows),
+                    _ => None,
+                })
+                .flatten()
+                .copied()
+                .collect();
+            state.selection.retire_confirmed(&removed);
+            state.hovered = None;
+            state.last_click = None;
+            state.layout_changed = true;
+        }
+
+        if std::mem::take(&mut state.layout_changed) {
+            state.body_layout_changed = true;
+            cx.invalidate_layout();
+            cx.invalidate_paint_subtree();
+            state.paint_changed = false;
+        } else if std::mem::take(&mut state.paint_changed) {
+            cx.invalidate_paint_subtree();
         }
     }
 
-    /// Records container focus and initializes missing row focus/anchor from the first cached ID.
-    ///
-    /// Does not select that row or acquire framework focus itself.
     fn on_focus(&mut self, _cx: &mut EventContext) {
         let mut state = self.state.borrow_mut();
         state.focused = true;
-
-        // Seed missing row focus/anchor without selecting the first cached item.
-        if state.selection.focus_key.is_none() && !state.row_ids.is_empty() {
-            let first = state.row_ids[0];
-            state.selection.focus_key = Some(first);
-            state.selection.anchor_key = Some(first);
+        state.paint_changed = true;
+        if state.selection.focus_key.is_none() {
+            if let Some(row) = state.source.row_at(0) {
+                if let Some(oracle) = state.source.selection_oracle(&state.selection, row, false) {
+                    reduce_ordered_selection(&mut state.selection, OrderedSelectionAction::FocusTo { key: row }, &oracle);
+                }
+            }
         }
     }
 
-    /// Clears only the container's focused flag; it does not clear the selection.
     fn on_blur(&mut self, _cx: &mut EventContext) {
-        self.state.borrow_mut().focused = false;
+        let mut state = self.state.borrow_mut();
+        state.focused = false;
+        state.paint_changed = true;
     }
 
-    /// Handles only Target-phase input using the current cached row order.
-    ///
-    /// Key Down Escape first cancels a present drag, then clears nonempty selection while
-    /// keeping row focus, then may apply structural Up to a bound host. Other controls
-    /// require selection enabled and nonempty IDs: Enter activates/navigates, Space toggles,
-    /// and arrows/Home/End/Page use bounded reducer movement with Shift extension.
-    /// Text handles Ctrl/Meta+A, i/I without Ctrl/Meta/Alt, and h/j/k/l movement.
-    ///
-    /// Mapped navigation calls the supplied host directly; fallback activation and local
-    /// selection changes queue observations. Stored activation/range declarations are not
-    /// consulted. Framework routing retains focus/capture and event-delivery authority.
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
-
-        match event {
-            Event::Key(ke) if ke.is_down => {
-                // Escape precedes the ordinary selection-mode and empty-row gates.
-                if ke.key_code == KeyCode::Escape {
-                    let mut state = self.state.borrow_mut();
-                    // Retire an existing drag before selection clearing or structural navigation.
-                    if state.drag.is_some() {
-                        state.drag = None;
-                        state.drag_arm = None;
-                        state.shift_offsets.clear();
-                        drop(state);
-                        _cx.release_pointer();
-                        return true;
-                    }
-
-                    // Clear selection if non-empty (keep focus_key for arrow continuity)
-                    if !state.selection.selected_keys.is_empty() {
-                        state.selection.selected_keys.clear();
-                        state.pending_events.push(NavigatorEvent::SelectionChanged);
-                        return true;
-                    }
-
-                    // Navigate back if selection already empty and nav enabled
-                    if state.policy.navigation_enabled {
-                        if let Some(ref nav) = state.navigation {
-                            let host_rc = nav.host.clone();
-                            let path_len = host_rc.borrow().path().len();
-                            if path_len > 1 {
-                                drop(state);
-                                host_rc.borrow_mut().apply(NavigationIntent::NavigateUp);
-                                return true;
-                            }
-                        }
-                    }
-
-                    // Nothing to do — let framework handle Escape (e.g. clear focus).
-                    return false;
-                }
-
-                let mut state = self.state.borrow_mut();
-
-                // Ordinary control handling requires an enabled selection policy.
-                if state.policy.selection_mode == SelectionMode::None {
-                    return false;
-                }
-
-                let cols = state.columns.max(1);
-                let count = state.row_ids.len();
-
-                // Without cached rows there is no control-navigation target.
-                if count == 0 {
-                    return false;
-                }
-
-                let current = state.selection.focus_key.and_then(|k| state.row_ids.iter().position(|r| *r == k)).unwrap_or(0);
-
-                let page_rows = {
-                    let cfg = &state.config;
-                    let row_stride = cfg.item_height + cfg.gap_y;
-                    (self.last_body_h / row_stride).floor().max(1.0) as usize
-                };
-
-                // Early-return actions (control keys only — Event::Key path)
-                match ke.key_code {
-                    KeyCode::Enter => {
-                        if current < count {
-                            let row_id = state.row_ids[current];
-
-                            // Check if item is navigable and navigation enabled
-                            if state.policy.navigation_enabled {
-                                if let Some(ref nav) = state.navigation {
-                                    let host_rc = nav.host.clone();
-                                    let source = self.source.borrow();
-                                    if let Some(node_id) = source.navigation_node(row_id) {
-                                        drop(source);
-                                        drop(state);
-
-                                        host_rc.borrow_mut().apply(NavigationIntent::NavigateTo(node_id.into()));
-
-                                        // Queue the requested-node observation after the host call, without deciding its outcome.
-                                        let mut state = self.state.borrow_mut();
-                                        state.pending_events.push(NavigatorEvent::Navigated(node_id));
-                                        return true;
-                                    }
-                                }
-                            }
-
-                            // Non-navigable or navigation disabled: activate
-                            state.pending_events.push(NavigatorEvent::ItemActivated(row_id));
-                        }
-
-                        return true;
-                    }
-                    KeyCode::Space => {
-                        let row_ids_snapshot = state.row_ids.clone();
-                        let oracle = RowIdOracle { row_ids: &row_ids_snapshot };
-                        let result = reduce_ordered_selection(&mut state.selection, OrderedSelectionAction::ToggleFocused, &oracle);
-
-                        if result.selection_changed {
-                            state.pending_events.push(NavigatorEvent::SelectionChanged);
-                        }
-                        return true;
-                    }
-                    _ => {}
-                }
-
-                // Arrow/Home/End/Page navigation (control keys — Event::Key path)
-                let new_index = match ke.key_code {
-                    KeyCode::Left => current.saturating_sub(1),
-                    KeyCode::Right => (current + 1).min(count.saturating_sub(1)),
-                    KeyCode::Up => current.saturating_sub(cols),
-                    KeyCode::Down => (current + cols).min(count.saturating_sub(1)),
-                    KeyCode::Home => 0,
-                    KeyCode::End => count.saturating_sub(1),
-                    KeyCode::PageUp => current.saturating_sub(cols * page_rows),
-                    KeyCode::PageDown => (current + cols * page_rows).min(count.saturating_sub(1)),
-                    _ => return false,
-                };
-                let new_index = new_index.min(count.saturating_sub(1));
-
-                if new_index != current {
-                    navigate_to_index(&mut state, new_index, ke.modifiers.shift);
-                }
-
-                true
-            }
-
-            // Text shortcuts consume the delivered text payload directly;
-            // this branch does not reconstruct or suppress paired Key delivery.
-            Event::Text(te) => {
-                let mut state = self.state.borrow_mut();
-
-                // Ordinary text shortcuts require an enabled selection policy.
-                if state.policy.selection_mode == SelectionMode::None {
-                    return false;
-                }
-
-                let cols = state.columns.max(1);
-                let count = state.row_ids.len();
-
-                // Without cached rows there is no text-navigation target.
-                if count == 0 {
-                    return false;
-                }
-
-                let shortcut_mod = te.modifiers.ctrl || te.modifiers.meta;
-
-                // Ctrl+A / Cmd+A: select all
-                if shortcut_mod && (te.text == "a" || te.text == "A") {
-                    if state.policy.selection_mode == SelectionMode::Multi {
-                        let row_ids_snapshot = state.row_ids.clone();
-                        let oracle = RowIdOracle { row_ids: &row_ids_snapshot };
-                        reduce_ordered_selection(&mut state.selection, OrderedSelectionAction::SelectAll, &oracle);
-                        state.pending_events.push(NavigatorEvent::SelectionChanged);
-                    }
-                    return true;
-                }
-
-                // Don't handle character keys when modifiers are held
-                if shortcut_mod || te.modifiers.alt {
-                    return false;
-                }
-
-                // `i` = interact: activate focused item (same as Enter)
-                if te.text == "i" || te.text == "I" {
-                    let current = state.selection.focus_key.and_then(|k| state.row_ids.iter().position(|r| *r == k)).unwrap_or(0);
-                    let count = state.row_ids.len();
-                    if current < count {
-                        let row_id = state.row_ids[current];
-
-                        if state.policy.navigation_enabled {
-                            if let Some(ref nav) = state.navigation {
-                                let host_rc = nav.host.clone();
-                                let source = self.source.borrow();
-                                if let Some(node_id) = source.navigation_node(row_id) {
-                                    drop(source);
-                                    drop(state);
-
-                                    host_rc.borrow_mut().apply(NavigationIntent::NavigateTo(node_id.into()));
-
-                                    // Queue the requested-node observation after the host call, without deciding its outcome.
-                                    let mut state = self.state.borrow_mut();
-                                    state.pending_events.push(NavigatorEvent::Navigated(node_id));
-                                    return true;
-                                }
-                            }
-                        }
-
-                        state.pending_events.push(NavigatorEvent::ItemActivated(row_id));
-                    }
-
-                    return true;
-                }
-
-                let current = state.selection.focus_key.and_then(|k| state.row_ids.iter().position(|r| *r == k)).unwrap_or(0);
-
-                // hjkl vim navigation
-                let new_index = match te.text.as_str() {
-                    "h" | "H" => current.saturating_sub(1),
-                    "l" | "L" => (current + 1).min(count.saturating_sub(1)),
-                    "k" | "K" => current.saturating_sub(cols),
-                    "j" | "J" => (current + cols).min(count.saturating_sub(1)),
-                    _ => return false,
-                };
-                let new_index = new_index.min(count.saturating_sub(1));
-
-                if new_index != current {
-                    navigate_to_index(&mut state, new_index, te.modifiers.shift);
-                }
-
-                true
-            }
-
-            _ => false,
+        let mut state = self.state.borrow_mut();
+        if !state.source.current() {
+            return false;
         }
+
+        if matches!(event, Event::Key(key) if key.is_down && key.key_code == KeyCode::Escape) {
+            if !state.selection.is_selection_empty() {
+                state.clear_selected_keys();
+                return true;
+            }
+
+            if state.policy.navigation_enabled {
+                if let Some(binding) = &state.navigation {
+                    if binding.projection.navigation.can_navigate_up {
+                        binding.sink.borrow_mut().push_back(NavigationIntent::NavigateUp);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        if state.policy.selection_mode == SelectionMode::None {
+            return false;
+        }
+
+        let (key, shift) = match event {
+            Event::Key(key) if key.is_down => (key.key_code, key.modifiers.shift),
+            Event::Text(text) => {
+                let shortcut = text.modifiers.ctrl || text.modifiers.meta;
+                if shortcut && matches!(text.text.as_str(), "a" | "A") {
+                    if state.policy.selection_mode != SelectionMode::Multi {
+                        return false;
+                    }
+                    let Some(oracle) = state.source.select_all_oracle() else {
+                        return false;
+                    };
+                    let result = reduce_ordered_selection(&mut state.selection, OrderedSelectionAction::SelectAll, &oracle);
+                    if result.selection_changed {
+                        state.pending_events.push(NavigatorEvent::SelectionChanged);
+                        state.paint_changed = true;
+                    }
+                    return true;
+                }
+
+                if shortcut || text.modifiers.alt {
+                    return false;
+                }
+                let key = match text.text.as_str() {
+                    "i" | "I" => KeyCode::Enter,
+                    "h" | "H" => KeyCode::Left,
+                    "j" | "J" => KeyCode::Down,
+                    "k" | "K" => KeyCode::Up,
+                    "l" | "L" => KeyCode::Right,
+                    _ => return false,
+                };
+                (key, text.modifiers.shift)
+            }
+            _ => return false,
+        };
+
+        if key == KeyCode::Space {
+            let Some(row) = state.selection.focus_key else {
+                return true;
+            };
+            return state.select(row, true, false);
+        }
+
+        let current = match state.selection.focus_key {
+            Some(row) => match state.source.locate(row) {
+                Some(ordinal) => ordinal,
+                None => return false,
+            },
+            None => 0,
+        };
+        if key == KeyCode::Enter {
+            let Some(row) = state.source.row_at(current) else {
+                return false;
+            };
+            return state.activate(row, NavigatorEvent::ItemActivated(row));
+        }
+
+        let columns = state.columns.max(1);
+        let page = ((f64::from(state.viewport_height) / state.row_stride()).floor().max(1.0) as usize).saturating_mul(columns);
+        let target = match key {
+            KeyCode::Left => current.saturating_sub(1),
+            KeyCode::Right => current.saturating_add(1),
+            KeyCode::Up => current.saturating_sub(columns),
+            KeyCode::Down => current.saturating_add(columns),
+            KeyCode::Home => 0,
+            KeyCode::End => match state.source.extent {
+                Extent::Exact(count) if count > 0 => count - 1,
+                _ => return false,
+            },
+            KeyCode::PageUp => current.saturating_sub(page),
+            KeyCode::PageDown => current.saturating_add(page),
+            _ => return false,
+        };
+        let target = match state.source.extent {
+            Extent::Exact(count) => target.min(count.saturating_sub(1)),
+            _ => target,
+        };
+        if target == current {
+            return true;
+        }
+
+        state.move_to(target, shift)
     }
 
-    /// Offers container hit testing; does not assign framework focus or capture.
     fn hit_testable(&self) -> bool {
         true
     }
-
-    /// Requests animation while a drag exists or any shift offset exceeds 0.01 in magnitude.
-    fn needs_animation(&self) -> bool {
-        let state = self.state.borrow();
-        state.drag.is_some() || state.shift_offsets.iter().any(|s| s.abs() > 0.01)
-    }
-
-    /// Declares scroll interest for the existing framework routing owner.
     fn wants_scroll(&self) -> bool {
         true
     }
-
-    /// Offers container focus eligibility independently of the selection policy.
     fn focusable(&self) -> bool {
         true
     }
-
-    /// Returns the container's stable internal widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
-
-    /// Returns `Navigator` for widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "Navigator"
     }

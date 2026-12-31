@@ -8,8 +8,14 @@
 pub mod body;
 pub mod data_source;
 pub mod item_painter;
+mod navigation;
 pub mod navigator;
+mod source;
 
-pub use data_source::NavigatorDataSource;
+#[cfg(test)]
+mod tests;
+
+pub use data_source::{NavigatorDataSource, NavigatorDataSourceHandle};
 pub use item_painter::ItemPainter;
+pub use navigation::{NavigatorLocationProjection, NavigatorNavigation, NavigatorNavigationSink, navigator_navigation_sink};
 pub use navigator::{GridAlignment, Navigator, NavigatorConfig, NavigatorEvent, NavigatorPolicy, NavigatorViewMode};
