@@ -438,12 +438,17 @@ impl UnadmittedSubmission {
     fn register(&mut self, queue: &Arc<wgpu::Queue>) {
         for (index, work) in self.work.iter().enumerate() {
             let Some(work) = work else { continue };
+
+            // The two handoff slots may refer to the same producer record.
             if index == 1 && self.work[0].as_ref().is_some_and(|first| Arc::ptr_eq(first, work)) {
                 continue;
             }
+
+            // A queue mismatch leaves this producer uncertified.
             if !Arc::ptr_eq(&work.queue, queue) {
                 work.uncertified.store(true, Ordering::Release);
             }
+
             let completion = Arc::new(AtomicBool::new(false));
             let mut last = work.last_submission.lock().unwrap_or_else(|error| {
                 work.uncertified.store(true, Ordering::Release);
@@ -456,6 +461,7 @@ impl UnadmittedSubmission {
                 completion.store(true, Ordering::Release);
             });
         }
+
         self.registered = true;
     }
 }
@@ -521,9 +527,12 @@ impl CustomRenderPass {
         if !gpu.private_hdr_owner_live() {
             return Err("renderer retired");
         }
+
+        // Create the pair before reserving its existing HDR custody.
         let mut pass =
             Self::new_with_format(texture_id, gpu, rect, false, false, wgpu::TextureFormat::Rgba16Float).map_err(|_| "invalid private HDR final extent")?;
         let textures = [pass.front_texture.as_ref().unwrap().clone(), pass.back_texture.as_ref().unwrap().clone()];
+
         match pass.gpu.reserve_hdr_final_custody(texture_id, charge, textures) {
             Ok(custody) => {
                 pass.hdr_custody = Some(custody);
@@ -545,6 +554,8 @@ impl CustomRenderPass {
         format: wgpu::TextureFormat,
     ) -> CustomRenderPassResult<Self> {
         Self::validate_rect(rect)?;
+
+        // Check the renderer/device association before allocating textures.
         if !gpu.renderer_device_matches() {
             return Err(CustomRenderPassError::Destroyed);
         }
@@ -552,6 +563,7 @@ impl CustomRenderPass {
         let front_texture = Some(Self::create_offscreen_texture(&gpu, rect, format, "CustomRenderPass Front Texture"));
         let back_texture = Some(Self::create_offscreen_texture(&gpu, rect, format, "CustomRenderPass Back Texture"));
 
+        // Unpublished producers retain their own submission tracking.
         let unadmitted_preparation = (!publish_initial_front).then(|| {
             Arc::new(UnadmittedPreparation {
                 queue:                         gpu.queue.clone(),
@@ -561,6 +573,7 @@ impl CustomRenderPass {
                 observation_held:              Arc::new(AtomicBool::new(false)),
             })
         });
+
         let pass = Self {
             texture_id,
             gpu,
@@ -578,9 +591,11 @@ impl CustomRenderPass {
         };
         #[cfg(test)]
         audit::record_custom_render_pass();
+
         if publish_initial_front {
             pass.queue_front_registration()?;
         }
+
         Ok(pass)
     }
 
@@ -646,8 +661,11 @@ impl CustomRenderPass {
         if self.destroyed {
             return Err(CustomRenderPassError::Destroyed);
         }
+
+        // Discard queued publications before recording removal.
         self.discard_pending_registrations();
         let mut pending = self.gpu.pending_unregistrations.lock().unwrap_or_else(|e| e.into_inner());
+
         if let Some(custody) = &self.hdr_custody {
             self.gpu.queue_hdr_final_removal(&mut pending, custody, retained_textures);
         } else {
@@ -656,8 +674,10 @@ impl CustomRenderPass {
                 retained_textures,
             });
         }
+
         #[cfg(test)]
         audit::record_unregistration();
+
         Ok(())
     }
 
@@ -718,20 +738,28 @@ impl CustomRenderPass {
 
     pub(crate) fn submit_and_swap_deferred_registration(&mut self, frame: CustomRenderFrame) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
+
+        // Keep the handoff guard alive through submit and observer registration.
         let mut preparation = UnadmittedSubmission {
             work:       [self.unadmitted_preparation.clone(), frame.unadmitted_preparation.clone()],
             registered: false,
         };
         let submission = self.gpu.queue.submit(std::iter::once(frame.finish()));
+
+        // Native rejection must not advance the front texture.
         if !cfg!(target_arch = "wasm32") && submission.is_none() {
             return Err(CustomRenderPassError::SubmissionRejected);
         }
+
         preparation.register(&self.gpu.queue);
         #[cfg(test)]
         audit::record_submission();
+
+        // Swap after the submission handoff; GPU completion remains asynchronous.
         std::mem::swap(&mut self.front_texture, &mut self.back_texture);
         std::mem::swap(&mut self.front_content, &mut self.back_content);
         self.swap_count += 1;
+
         Ok(())
     }
 
@@ -853,13 +881,19 @@ impl CustomRenderPass {
     fn take_textures(&mut self) -> Vec<wgpu::Texture> {
         self.front_content = None;
         self.back_content = None;
+
         let mut textures = Vec::with_capacity(2);
+
+        // Retain the front allocation when present.
         if let Some(texture) = self.front_texture.take() {
             textures.push(texture);
         }
+
+        // Retain the back allocation when present.
         if let Some(texture) = self.back_texture.take() {
             textures.push(texture);
         }
+
         textures
     }
 
@@ -876,16 +910,22 @@ impl CustomRenderPass {
     /// outstanding producer frame is terminal. This performs no device poll.
     pub(super) fn submitted_preparation_ready(&self) -> Result<bool, UnadmittedPreparationError> {
         let work = self.unadmitted_preparation.as_ref().ok_or(UnadmittedPreparationError::NotTracked)?;
+
+        // Submission evidence must still belong to this live producer and queue.
         if work.uncertified.load(Ordering::Acquire) || self.destroyed || !Arc::ptr_eq(&work.queue, &self.gpu.queue) {
             return Err(UnadmittedPreparationError::Uncertified);
         }
+
+        // Outstanding producer frames still hold this shared record.
         if Arc::strong_count(work) != 1 {
             return Ok(false);
         }
+
         let last = work.last_submission.lock().map_err(|_| {
             work.uncertified.store(true, Ordering::Release);
             UnadmittedPreparationError::Uncertified
         })?;
+
         Ok(self.swap_count > 0 && last.is_some())
     }
 
@@ -899,25 +939,33 @@ impl CustomRenderPass {
     /// The same tracked writer completion survives admission; sampling custody is independent.
     pub(super) fn unadmitted_preparation_complete(&self) -> Result<bool, UnadmittedPreparationError> {
         let work = self.unadmitted_preparation.as_ref().ok_or(UnadmittedPreparationError::NotTracked)?;
+
+        // Uncertified or destroyed producers cannot supply completion evidence.
         if work.uncertified.load(Ordering::Acquire) || self.destroyed {
             return Err(UnadmittedPreparationError::Uncertified);
         }
+
         // Each outstanding frame owns a clone until submission or cancellation.
         if Arc::strong_count(work) != 1 {
             return Ok(false);
         }
+
+        // Poll without waiting before inspecting the completion certificate.
         if self.gpu.device.poll(wgpu::PollType::Poll).is_err() {
             work.uncertified.store(true, Ordering::Release);
             return Err(UnadmittedPreparationError::PollFailed);
         }
+
         #[cfg(test)]
         if work.observation_held.load(Ordering::Acquire) {
             return Ok(false);
         }
+
         let last = work.last_submission.lock().map_err(|_| {
             work.uncertified.store(true, Ordering::Release);
             UnadmittedPreparationError::Uncertified
         })?;
+
         Ok(last.as_ref().is_none_or(|completion| completion.load(Ordering::Acquire)))
     }
 
@@ -943,11 +991,13 @@ impl CustomRenderPass {
 
     pub(crate) fn pin_hdr_front(&mut self) -> CustomRenderPassResult<HdrFrontPin> {
         self.ensure_live()?;
+
         if self.unadmitted_preparation.as_ref().is_some_and(|work| Arc::strong_count(work) != 1) {
             // An encoder already handed to a producer may still submit later.
             // Registration metadata cannot revoke that writer capability.
             return Err(CustomRenderPassError::ContentPinned);
         }
+
         let custody = self
             .hdr_custody
             .as_ref()
@@ -955,11 +1005,15 @@ impl CustomRenderPass {
             .ok_or(CustomRenderPassError::Destroyed)?
             .clone();
         let texture = self.front_texture.as_ref().ok_or(CustomRenderPassError::Destroyed)?.clone();
+
+        // Cache the exact front view used by the retained read lease.
         if self.front_content.is_none() {
             self.front_content = Some(Arc::new(HdrContentView {
                 view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             }));
         }
+
+        // Track the back view as well so later swaps retain write exclusion.
         if self.back_content.is_none() {
             self.back_content = Some(Arc::new(HdrContentView {
                 view: self
@@ -969,6 +1023,7 @@ impl CustomRenderPass {
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             }));
         }
+
         let content = self.front_content.as_ref().unwrap().clone();
         let lease = Arc::new(HdrFrontReadLease {
             content,
@@ -977,6 +1032,7 @@ impl CustomRenderPass {
             queue: Arc::downgrade(&self.gpu.queue),
             wake: self.gpu.image_admission.clone(),
         });
+
         // This exact cached view must actually survive renderer registration;
         // merely finding an entry with the same texture_id is not sufficient.
         self.queue_front_registration()?;
@@ -984,6 +1040,7 @@ impl CustomRenderPass {
             .gpu
             .image_admission
             .request_exact_view(self.texture_id, Some(lease.content.view.clone()), Some(lease.clone()));
+
         Ok(HdrFrontPin {
             lease,
             registration,

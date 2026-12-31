@@ -133,13 +133,13 @@ ray in that case.
 ### Where does a custom renderer fit?
 
 Read the [viewport's recording code](../../src/three_d/viewport.rs#L3332-L3411).
-It uses [`CustomRenderPass`](../../src/renderer/custom_render_pass.rs#L683-L735)
+It uses [`CustomRenderPass`](https://github.com/halcyon-framework/halcyon/blob/c20ed51eb13e789db5087a7d47970740800a6e9e/src/renderer/custom_render_pass.rs#L682-L736)
 as an offscreen producer. The device creates resources and an encoder.
 The encoder records commands. The queue receives the finished commands.
 
 1. `begin_frame` acquires the back texture's view and a command encoder.
    A live consumer of the back content can prevent reuse with `ContentPinned`.
-2. [`encoder_and_view`](../../src/renderer/custom_render_pass.rs#L1056-L1071)
+2. [`encoder_and_view`](https://github.com/halcyon-framework/halcyon/blob/c20ed51eb13e789db5087a7d47970740800a6e9e/src/renderer/custom_render_pass.rs#L1056-L1071)
    lends both to the producer. This is where rendering code can record
    work for that image. The viewport supplies its depth attachment and,
    when needed, a multisample attachment.
@@ -301,7 +301,7 @@ speed and the plane selection policy are example choices (authority
 | --- | --- |
 | [HAL-357 sections 3–8](../specs/SPEC-HAL-357-Shared-3D-Spatial-Domain-Composition.md) | [Domain states and frames](../../src/three_d/domain.rs#L452-L490), [committed associations and rays](../../src/three_d/viewport.rs#L413-L455) |
 | [HAL-266A](../specs/SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md) | [Participant preparation](https://github.com/halcyon-framework/halcyon/blob/16744cc7ecc744a5da053e101624b4beac06ad2e/src/renderer/custom_render_prepare.rs#L456-L469) |
-| [HAL-295A](../specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md) | [Offscreen frame, submission and swap](../../src/renderer/custom_render_pass.rs#L683-L735) |
+| [HAL-295A](../specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md) | [Offscreen frame, submission and swap](https://github.com/halcyon-framework/halcyon/blob/c20ed51eb13e789db5087a7d47970740800a6e9e/src/renderer/custom_render_pass.rs#L682-L736) |
 
 For a different example of matching a result to the state it belongs to,
 try [background analysis](background-jobs.md). For the larger rendering

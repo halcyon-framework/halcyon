@@ -264,7 +264,7 @@ color calibration, physical presentation, window input or frame rate.
 
 Both shader variants were compiled and executed on macOS arm64 with a
 headless GPU. Both color pairs and the two typed refusals matched.
-The public [producer](../../src/renderer/custom_render_pass.rs#L684-L736)
+The public [producer](https://github.com/halcyon-framework/halcyon/blob/c20ed51eb13e789db5087a7d47970740800a6e9e/src/renderer/custom_render_pass.rs#L682-L736)
 and [diagnostic](../../src/renderer/wgpu_renderer.rs#L5235-L5300)
 are implemented. HAL-263A, HAL-266A and HAL-295A govern the respective
 image, preparation and publication boundaries. The test layout and
