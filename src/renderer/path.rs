@@ -807,6 +807,7 @@ pub struct StrokeMesh {
 
 // Subdivide at the midpoint until the controls fit within the chord tolerance.
 fn adaptive_flatten<const N: usize>(output: &mut Vec<[f32; 2]>, curve: [[f32; 2]; N], depth: u32) -> Result<(), PathFillError> {
+    // Reject invalid controls before distance or subdivision arithmetic.
     if !curve.iter().copied().all(finite_point) {
         return Err(PathFillError::InvalidSource);
     }
@@ -814,6 +815,7 @@ fn adaptive_flatten<const N: usize>(output: &mut Vec<[f32; 2]>, curve: [[f32; 2]
     let start = curve[0];
     let end = curve[N - 1];
     let mut deviation = 0.0_f32;
+
     for &control in &curve[1..N - 1] {
         deviation = deviation.max(point_line_distance(control, start, end)?);
     }
@@ -832,6 +834,7 @@ fn adaptive_flatten<const N: usize>(output: &mut Vec<[f32; 2]>, curve: [[f32; 2]
     let mut left = curve;
     let mut right = curve;
     let mut controls = curve;
+
     for level in 1..N {
         for i in 0..N - level {
             controls[i] = midpoint(controls[i], controls[i + 1]);
@@ -839,6 +842,7 @@ fn adaptive_flatten<const N: usize>(output: &mut Vec<[f32; 2]>, curve: [[f32; 2]
                 return Err(PathFillError::InvalidSource);
             }
         }
+
         left[level] = controls[0];
         right[N - level - 1] = controls[N - level - 1];
     }
@@ -896,29 +900,37 @@ fn finite_point([x, y]: [f32; 2]) -> bool {
 /// Returns no indices for nonfinite, degenerate, or nonsimple input, or if a
 /// complete triangulation cannot be established.
 pub fn triangulate_monotone(poly: &[[f32; 2]]) -> Vec<u32> {
+    // Qualify finite input and the index range before collecting source indices.
     if poly.len() < 3 || u32::try_from(poly.len()).is_err() || !poly.iter().copied().all(finite_point) {
         return Vec::new();
     }
 
+    // Preserve source indices while removing duplicate endpoints and redundant corners.
     let mut remaining: Vec<usize> = (0..poly.len()).collect();
     remaining.dedup_by(|a, b| poly[*a] == poly[*b]);
+
     if remaining.len() > 1 && poly[remaining[0]] == poly[*remaining.last().unwrap()] {
         remaining.pop();
     }
+
     loop {
         if remaining.len() < 3 {
             return Vec::new();
         }
+
         let redundant = (0..remaining.len()).find(|&i| {
             let [a, b, c] = polygon_corner(&remaining, i).map(|index| poly[index]);
             orientation(a, b, c) == 0.0 && within_segment_bounds(a, c, b)
         });
+
         let Some(redundant) = redundant else {
             break;
         };
+
         remaining.remove(redundant);
     }
 
+    // Confirm simple-polygon admission before selecting its winding.
     if !is_simple_polygon(poly, &remaining) {
         return Vec::new();
     }
@@ -933,28 +945,37 @@ pub fn triangulate_monotone(poly: &[[f32; 2]]) -> Vec<u32> {
         })
         .expect("at least three remaining corners");
     let [a, b, c] = polygon_corner(&remaining, leftmost).map(|index| poly[index]);
+
     if orientation(a, b, c) < 0.0 {
         remaining.reverse();
     }
 
     let mut indices = Vec::with_capacity((remaining.len() - 2) * 3);
+
+    // Emit admitted ears; a failed search discards the incomplete index list.
     while remaining.len() > 3 {
         let ear = (0..remaining.len()).find_map(|i| {
             let triangle = polygon_corner(&remaining, i);
             is_ear(poly, &remaining, triangle).then_some((i, triangle))
         });
+
         let Some((i, triangle)) = ear else {
             return Vec::new();
         };
+
         indices.extend(triangle.map(|index| index as u32));
         remaining.remove(i);
     }
 
+    // Qualify the final triangle before publishing its indices.
     let [a, b, c] = [remaining[0], remaining[1], remaining[2]];
+
     if orientation(poly[a], poly[b], poly[c]) <= 0.0 {
         return Vec::new();
     }
+
     indices.extend([a as u32, b as u32, c as u32]);
+
     indices
 }
 
@@ -979,10 +1000,12 @@ fn is_ear(poly: &[[f32; 2]], remaining: &[usize], triangle: [usize; 3]) -> bool 
 
 fn is_simple_polygon(poly: &[[f32; 2]], order: &[usize]) -> bool {
     let len = order.len();
+
     for i in 0..len {
         let a = poly[order[i]];
         let b = poly[order[(i + 1) % len]];
         let next = poly[order[(i + 2) % len]];
+
         // Reject collinear triples left after the caller's cleanup.
         if orientation(a, b, next) == 0.0 {
             return false;
@@ -996,6 +1019,7 @@ fn is_simple_polygon(poly: &[[f32; 2]], order: &[usize]) -> bool {
 
             let c = poly[order[j]];
             let d = poly[order[(j + 1) % len]];
+
             if segments_intersect(a, b, c, d) {
                 return false;
             }
