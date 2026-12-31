@@ -12,6 +12,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.326.2-beta] - 2026-12-31
+
+- Keep direct pointer focus scroll-neutral and reveal viewport-relative focus allocations correctly in content-owned ScrollAreas, preserving keyboard navigation and explicit content-space reveals.
+
 ## [0.326.1-beta] - 2026-12-31
 
 - Keep Control Room 01 Table cells checkboxes independent per tag, preserving any checked subset and ordinary multi-row selection without row-click writes.

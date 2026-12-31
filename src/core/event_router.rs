@@ -240,6 +240,12 @@ impl ProjectedKeyboardTarget {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FocusRequestOrigin {
+    Requested,
+    PointerHit,
+}
+
 /// Routes input through a widget tree using the supplied window's interaction domain.
 ///
 /// The window's `InteractionDomainState` holds focus, capture, gesture sessions,
@@ -3871,7 +3877,18 @@ impl EventRouter {
         tree: &mut WidgetTree,
         widget_id: TreeWidgetId,
         domain_state: &mut InteractionDomainState,
+        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+    ) {
+        self.request_focus_from(tree, widget_id, domain_state, text_engine, FocusRequestOrigin::Requested);
+    }
+
+    fn request_focus_from(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        domain_state: &mut InteractionDomainState,
         mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+        origin: FocusRequestOrigin,
     ) {
         if tree.find_node_by_widget_id(widget_id).is_some_and(|node| {
             if !tree.focus_branch_visible(node) {
@@ -3894,7 +3911,20 @@ impl EventRouter {
         }
 
         self.continuous_frames_requested |= domain_state.focus_manager.restore_navigation_cue(tree.concrete_mount(widget_id));
+        let previous_focus = domain_state.focus_manager.focused();
         let (old_focus, new_focus) = domain_state.focus_manager.request_focus(widget_id);
+
+        // Only an accepted direct hit retires the former/current focus reveal.
+        // Do this before lifecycle delivery so explicit redirects and scroll
+        // requests produced by those callbacks retain their ordinary authority.
+        if origin == FocusRequestOrigin::PointerHit
+            && domain_state.focus_manager.focused() == Some(widget_id)
+            && self
+                .pending_focus_reveal
+                .is_some_and(|pending| Some(pending) == previous_focus || pending == widget_id)
+        {
+            self.pending_focus_reveal = None;
+        }
 
         // If no change, nothing to do
         if old_focus.is_none() && new_focus.is_none() {
@@ -3972,7 +4002,7 @@ impl EventRouter {
             //
             // Only schedule reveal when CHANGING focus (old_focus.is_some()),
             // not when establishing focus for the first time.
-            if old_focus.is_some() && domain_state.touch_scroll_source().is_none() {
+            if origin == FocusRequestOrigin::Requested && old_focus.is_some() && domain_state.touch_scroll_source().is_none() {
                 self.pending_focus_reveal = Some(new_id);
             }
 
@@ -6260,7 +6290,7 @@ impl EventRouter {
                         self.find_focusable_ancestor(tree, target_id)
                     };
                     if let Some(widget_id) = focus_target {
-                        self.request_focus_with_text_engine(tree, widget_id, domain_state, Some(text_engine));
+                        self.request_focus_from(tree, widget_id, domain_state, Some(text_engine), FocusRequestOrigin::PointerHit);
                         if domain_state.focus_manager.is_focused(widget_id) {
                             self.continuous_frames_requested |= domain_state.focus_manager.clear_keyboard_focus_cue();
                         }
@@ -6508,7 +6538,7 @@ impl EventRouter {
                             && Self::touch_tap_at(tree, hit, *origin, pos, root).as_ref() == Some(&pending)
                         {
                             if self.is_widget_focusable(tree, hit.widget_id) {
-                                self.request_focus_with_text_engine(tree, hit.widget_id, domain_state, Some(text_engine));
+                                self.request_focus_from(tree, hit.widget_id, domain_state, Some(text_engine), FocusRequestOrigin::PointerHit);
                             }
                             #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
                             let host_choice = self.request_host_choice(tree, root, domain_state, &pending, motion, text_engine);

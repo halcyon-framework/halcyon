@@ -1739,9 +1739,9 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
 ///
 /// A missing target, geometry or ancestor scroll area ends the request.
 /// Drag mode and a dirty ordinary anchor take precedence. The nearest
-/// owner receives the rectangle in content coordinates and uses
-/// [`ScrollArea::resolve_reveal_rect`] with `Nearest` alignment. Its reveal
-/// and competing-scroll rules determine whether to move.
+/// owner receives the allocation relative to its origin, interpreting content-owned
+/// Y as viewport-local. Its shared `Nearest` reveal and competing-scroll rules
+/// determine whether to move; explicit content-rectangle reveal remains separate.
 ///
 /// A composed TabBar requires navigation to be enabled. It uses the current
 /// enabled roving tab's primary rectangle, excluding its Close suffix.
@@ -1753,45 +1753,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         return;
     };
 
-    let Some(mut focus_rect) = tree.get_absolute_paint_rect(focus_node_id) else {
-        return;
-    };
-    if let Some(bar) = tree
-        .node(focus_node_id)
-        .and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>())
-        .filter(|bar| bar.is_composed())
-    {
-        // SPEC-HAL-420 uses the current primary region for the bar. A real Close has its own widget allocation.
-        if !bar.navigation_enabled() {
-            return;
-        }
-        let Some(primary) = bar.roving_target().and_then(|id| bar.primary_rect(id)) else {
-            return;
-        };
-        focus_rect = primary.translate(focus_rect.x, focus_rect.y);
-    }
-
-    // The nearest scroll owner supplies the content coordinate basis.
-    let mut current_id = tree.parent(focus_node_id);
-    let mut scroll_area_id: Option<NodeId> = None;
-
-    while let Some(node_id) = current_id {
-        if let Some(node) = tree.node(node_id) {
-            if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
-                scroll_area_id = Some(node_id);
-                break;
-            }
-            current_id = node.parent;
-        } else {
-            break;
-        }
-    }
-
-    let Some(scroll_node_id) = scroll_area_id else {
-        return;
-    };
-
-    let Some(scroll_abs_rect) = tree.get_absolute_paint_rect(scroll_node_id) else {
+    let Some((scroll_node_id, allocation)) = focus_scroll_allocation(tree, focus_node_id) else {
         return;
     };
     let (in_drag_mode, has_pending_anchor) = {
@@ -1822,15 +1784,38 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         return;
     }
 
-    // The allocations are unscrolled under SPEC-HAL-141 INV-RECT-SCROLL-NO-LAYOUT-MUTATION.
-    // Subtract the owner's origin. The owner evaluates the resulting content rectangle with its own offset.
-    let content_rect = RectF::new(focus_rect.x - scroll_abs_rect.x, focus_rect.y - scroll_abs_rect.y, focus_rect.width, focus_rect.height);
-
     if let Some(scroll_node) = tree.node_mut(scroll_node_id) {
         if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.resolve_reveal_rect(content_rect, ScrollAlign::Nearest);
+            scroll.resolve_focus_allocation(allocation, ScrollAlign::Nearest);
         }
     }
+}
+
+// Application and prediction use the same focused region and nearest owner.
+// ScrollArea alone interprets the allocation's vertical translation contract.
+fn focus_scroll_allocation(tree: &WidgetTree, focus: NodeId) -> Option<(NodeId, RectF)> {
+    let mut rect = tree.get_absolute_paint_rect(focus)?;
+    if let Some(bar) = tree
+        .node(focus)
+        .and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>())
+        .filter(|bar| bar.is_composed())
+    {
+        if !bar.navigation_enabled() {
+            return None;
+        }
+        let primary = bar.roving_target().and_then(|id| bar.primary_rect(id))?;
+        rect = primary.translate(rect.x, rect.y);
+    }
+    let mut current = tree.parent(focus);
+    while let Some(id) = current {
+        let node = tree.node(id)?;
+        if node.widget.as_any().is::<ScrollArea>() {
+            let origin = tree.get_absolute_paint_rect(id)?;
+            return Some((id, RectF::new(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height)));
+        }
+        current = node.parent;
+    }
+    None
 }
 
 struct TabStripRevealContext<'a> {
@@ -3822,26 +3807,21 @@ fn geometry_effect_checkpoint(
             }
         }
     }
-    if let Some(focus) = pending_focus.and_then(|owner| tree.find_node_by_widget_id(owner)) {
-        let mut current = tree.parent(focus);
-        while let Some(id) = current {
-            let Some(node) = tree.node(id) else { break };
+    if let Some((id, allocation)) = pending_focus
+        .and_then(|owner| tree.find_node_by_widget_id(owner))
+        .and_then(|focus| focus_scroll_allocation(tree, focus))
+    {
+        if let Some(node) = tree.node(id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                 let in_drag = node
                     .widget
                     .scroll_container()
                     .is_some_and(|container| container.input_mode() == crate::core::scroll_container::ScrollInputMode::Drag);
-                if !in_drag && !scroll.is_anchor_dirty() {
-                    if let (Some(rect), Some(origin)) = (tree.get_absolute_paint_rect(focus), tree.get_absolute_paint_rect(id)) {
-                        let relative = RectF::new(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height);
-                        if scroll.reveal_would_change_geometry(relative, crate::core::event::ScrollAlign::Nearest) {
-                            effects.insert(id);
-                        }
-                    }
+                if !in_drag && !scroll.is_anchor_dirty() && scroll.focus_allocation_would_change_geometry(allocation, crate::core::event::ScrollAlign::Nearest)
+                {
+                    effects.insert(id);
                 }
-                break;
             }
-            current = node.parent;
         }
     }
     for id in effects {

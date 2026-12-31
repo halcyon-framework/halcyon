@@ -1731,11 +1731,27 @@ impl ScrollArea {
     /// intent is retired and the resulting presentation target is synchronized; this
     /// is not an unconditional visual jump or a guarantee of change on every request.
     pub fn resolve_reveal_rect(&mut self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign) {
-        let target_y = self.reveal_scroll_target_on_axis(rect, align, false);
-        let target_x = (self.toolbar_axis.is_some() || self.document_strip_axis.is_some())
-            .then(|| self.reveal_scroll_target_on_axis(rect, align, true))
-            .flatten();
+        let targets = self.reveal_targets(rect, align, false);
+        self.apply_reveal_targets(targets);
+    }
 
+    /// Reveal a focus allocation relative to this nearest scroll owner's origin.
+    /// Content-owned Y is already viewport-local; explicit content reveals keep
+    /// their separate public contract above.
+    pub(crate) fn resolve_focus_allocation(&mut self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign) {
+        let targets = self.reveal_targets(rect, align, true);
+        self.apply_reveal_targets(targets);
+    }
+
+    fn reveal_targets(&self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign, focus_allocation: bool) -> (Option<f32>, Option<f32>) {
+        let target_y = self.reveal_scroll_target_on_axis(rect, align, false, focus_allocation && self.content_owns_vertical_translation);
+        let target_x = (self.toolbar_axis.is_some() || self.document_strip_axis.is_some())
+            .then(|| self.reveal_scroll_target_on_axis(rect, align, true, false))
+            .flatten();
+        (target_x, target_y)
+    }
+
+    fn apply_reveal_targets(&mut self, (target_x, target_y): (Option<f32>, Option<f32>)) {
         // No candidate on either admitted axis means no intent retirement.
         if target_x.is_none() && target_y.is_none() {
             return;
@@ -1767,22 +1783,23 @@ impl ScrollArea {
             || self.smooth.visual_offset() != self.smooth.target_offset()
     }
 
-    /// Predicts a reveal coordinate change only; does not promise absence of other reveal side effects.
-    pub(crate) fn reveal_would_change_geometry(&self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign) -> bool {
-        self.reveal_scroll_target_on_axis(rect, align, false)
-            .is_some_and(|target| target != self.effective_visual_scroll_y())
-            || self
-                .toolbar_axis
-                .or(self.document_strip_axis)
-                .and_then(|_| self.reveal_scroll_target_on_axis(rect, align, true))
-                .is_some_and(|target| target != self.smooth.visual_offset().0)
+    /// Predict the same allocated-focus target used by resolve_focus_allocation.
+    pub(crate) fn focus_allocation_would_change_geometry(&self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign) -> bool {
+        let (target_x, target_y) = self.reveal_targets(rect, align, true);
+        target_y.is_some_and(|target| target != self.effective_visual_scroll_y()) || target_x.is_some_and(|target| target != self.smooth.visual_offset().0)
     }
 
     /// Computes one admitted reveal target from current visible/domain geometry.
     ///
     /// Preserves empty/large-target refusal, nearest margin, profile axis selection
     /// and final range clamp; it performs no mutation.
-    fn reveal_scroll_target_on_axis(&self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign, horizontal: bool) -> Option<f32> {
+    fn reveal_scroll_target_on_axis(
+        &self,
+        rect: crate::core::math::RectF,
+        align: crate::core::event::ScrollAlign,
+        horizontal: bool,
+        viewport_relative: bool,
+    ) -> Option<f32> {
         // Do not compute a competing reveal while the current scroll owner blocks it.
         if self.scroll_intent_admission.blocks_competing_scroll() {
             return None;
@@ -1824,12 +1841,14 @@ impl ScrollArea {
                 // sit flush against the viewport edge after auto-scroll.
                 let reveal_margin = 4.0;
 
-                let view_top = current_scroll;
-                let view_bottom = current_scroll + visible_viewport_height;
+                // Decide visibility locally for content-owned allocations. Do
+                // not reconstruct a deep content Y only to subtract it again.
+                let view_top = if viewport_relative { 0.0 } else { current_scroll };
+                let view_bottom = view_top + visible_viewport_height;
 
                 if start < view_top {
                     // Rect is above viewport: align top with margin
-                    (start - reveal_margin).max(0.0)
+                    start - reveal_margin
                 } else if start + extent > view_bottom {
                     // Rect is below viewport: align bottom with margin
                     start + extent - visible_viewport_height + reveal_margin
@@ -1853,7 +1872,13 @@ impl ScrollArea {
         };
 
         // Clamp against the scroll domain, which is distinct from the visible reveal span.
-        let clamped_scroll = target_scroll.clamp(0.0, max_scroll);
+        let clamped_scroll = if viewport_relative {
+            // Only a necessary local delta becomes a target, against current
+            // effective visual Y rather than an unfinished smooth-scroll target.
+            (f64::from(current_scroll) + f64::from(target_scroll)).clamp(0.0, f64::from(max_scroll)) as f32
+        } else {
+            target_scroll.clamp(0.0, max_scroll)
+        };
         Some(clamped_scroll)
     }
 
