@@ -765,6 +765,7 @@ pub struct WidgetTree {
     /// A sequence preserves each intermediate lifecycle boundary instead of
     /// collapsing a requested cancellation-and-entry transition to its endpoint.
     deferred_focus_sequence:                   Vec<NodeId>,
+    pub(crate) hint_placements:                crate::widgets::tooltip_surface::HintPlacements,
     pub(crate) presentation_inbox:             Option<Box<crate::core::presentation::PresentationInbox>>,
 }
 
@@ -2086,6 +2087,7 @@ impl WidgetTree {
             structure_generation:                          0,
             deferred_focus:                                None,
             deferred_focus_sequence:                       Vec::new(),
+            hint_placements:                              Default::default(),
             presentation_inbox:                            None,
         }
     }

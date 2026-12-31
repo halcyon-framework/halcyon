@@ -166,6 +166,48 @@ fn tooltip_fits_viewport(x: f32, y: f32, tooltip_size: Size, viewport: RectF) ->
     x >= viewport.x && y >= viewport.y && x + tooltip_size.width <= viewport.x + viewport.width && y + tooltip_size.height <= viewport.y + viewport.height
 }
 
+pub(crate) fn passive_hint_rect(trigger: RectF, size: Size, workspace: RectF, protected: &[RectF]) -> Option<RectF> {
+    let finite = |rect: RectF| {
+        [rect.x, rect.y, rect.width, rect.height, rect.right(), rect.bottom()]
+            .into_iter()
+            .all(f32::is_finite)
+            && rect.width > 0.0
+            && rect.height > 0.0
+    };
+    if !finite(trigger)
+        || !finite(workspace)
+        || !protected.iter().all(|rect| finite(*rect))
+        || !size.width.is_finite()
+        || !size.height.is_finite()
+        || size.width <= 0.0
+        || size.height <= 0.0
+    {
+        return None;
+    }
+    let safe = workspace.expand(-12.0);
+    if size.width > safe.width || size.height > safe.height {
+        return None;
+    }
+    let overlaps = |a: RectF, b: RectF| a.intersection(&b).is_some_and(|r| r.width > 0.0 && r.height > 0.0);
+    for side in [
+        TooltipPlacement::Below,
+        TooltipPlacement::Above,
+        TooltipPlacement::Right,
+        TooltipPlacement::Left,
+    ] {
+        let (mut x, mut y) = tooltip_anchor_for_placement(side, trigger, size, 8.0);
+        match side {
+            TooltipPlacement::Above | TooltipPlacement::Below => x = x.clamp(safe.x, (safe.right() - size.width).max(safe.x)),
+            _ => y = y.clamp(safe.y, (safe.bottom() - size.height).max(safe.y)),
+        }
+        let rect = RectF::new(x, y, size.width, size.height);
+        if tooltip_fits_viewport(x, y, size, safe) && !overlaps(rect, trigger) && !protected.iter().any(|area| overlaps(rect, *area)) {
+            return Some(rect);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

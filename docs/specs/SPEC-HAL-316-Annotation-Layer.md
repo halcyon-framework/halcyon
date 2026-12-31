@@ -1,6 +1,6 @@
 # SPEC-HAL-316: **Annotation Layer**
 
-### *Framework-Level Visual Annotations, Connectors, and Guided Overlays*
+### *Framework-Level Visual Annotations and Connectors*
 
 **Author:** JC
 **Status:** Draft
@@ -10,31 +10,14 @@
 * SPEC-HAL-002 (Constitution)
 * SPEC-HAL-081C (Overlay Surface Integration)
 * SPEC-HAL-226 (Tooltip / Hint / Help Surfaces)
+* SPEC-HAL-227 sections 7–8 (Existing guided procedures and passive placement)
 * SPEC-HAL-296 (Plot — coordinate-authority rendering)
 
 ---
 
 # 1. Purpose
 
-This SPEC defines a **framework-level annotation system** for Halcyon.
-
-Annotations are visual overlays — labels, connectors, arrows,
-highlights, bubbles — attached to widgets or coordinates, rendered
-above all normal content, with automatic positioning and optional
-obstacle-avoiding routing.
-
-This system unifies several ad-hoc patterns that exist today:
-
-| Current Pattern | Problem |
-|----------------|---------|
-| Tooltip (SPEC-HAL-226) | Hover-only, no connectors, no sequencing |
-| Validation error (PropertyEditor) | Hand-positioned, z-order fights, widget-specific |
-| Plot markers (PriceLevel, PlotTag, PlotCircle) | Plot-specific, no widget awareness |
-| ComboBox popup overlay | Widget-specific paint_overlay |
-
-Each of these reinvents "render something above normal content,
-positioned relative to a widget." The annotation layer provides
-a single, general mechanism.
+This draft proposes optional visual labels, connectors, arrows and highlights. Applications supply their intended meaning and qualified targets. Existing menu, validation, tooltip, procedure and navigation owners keep their behavior. A passive projection neither competes with them nor obscures active controls, keyboard cues or alarms. No annotation API is adopted here.
 
 ---
 
@@ -169,8 +152,7 @@ pub enum RouteStrategy {
 
 ## 3.4 Highlight
 
-A visual emphasis on a widget — border glow, dimming of surroundings,
-pulsing outline.
+A stationary outline may identify a declared target without covering its contents or surrounding controls.
 
 ```rust
 pub struct AnnotationHighlight {
@@ -186,17 +168,10 @@ pub struct HighlightStyle {
     pub corner_radius: f32,
     /// Padding between widget bounds and highlight border.
     pub padding: f32,
-    /// If true, dim all content outside the highlight.
-    pub spotlight: bool,
-    /// Spotlight dimming color (typically black at 50-70% alpha).
-    pub spotlight_color: Color,
-    /// Optional pulse animation.
-    pub pulse: bool,
 }
 ```
 
-Spotlight mode dims the entire UI except the highlighted widget.
-Used for tutorial focus steps.
+For task guidance, prefer a neutral dotted outline distinct from focus and pending feedback. Omit emphasis when its clearance is unavailable.
 
 ## 3.5 Circle Marker
 
@@ -264,10 +239,6 @@ impl AnnotationContext {
     pub fn add_circle(&mut self, circle: AnnotationCircle);
     pub fn add_composite(&mut self, composite: CompositeAnnotation);
 
-    /// Activate a tutorial sequence.
-    pub fn start_guide(&mut self, guide: AnnotationGuide);
-    pub fn advance_guide(&mut self);
-    pub fn dismiss_guide(&mut self);
 }
 ```
 
@@ -367,9 +338,7 @@ triggers cache clear.
 
 ## 7.1 Render Phase
 
-Annotations render in a dedicated phase AFTER all widget paint
-and paint_overlay passes. This ensures annotations appear above
-all widget content including popups and tooltips.
+Position annotations within the qualified presentation layer. Existing modals, popups, focus cues and urgent feedback retain precedence.
 
 The annotation render uses the same PaintSink interface as widgets.
 Available primitives:
@@ -380,7 +349,7 @@ Available primitives:
 - Overlay vertex buffer — connector lines, arrows, highlights
 - Circle shader — annotation circles (SDF, same as Plot)
 
-Z-index range: `LAYER_ANNOTATION = 2000` (above `LAYER_OVERLAY = 1000`).
+Any numerical layer assignment requires the rendering owner's separate decision.
 
 ## 7.2 Connector Rendering
 
@@ -401,76 +370,17 @@ connector direction. 3 vertices.
 Bezier connectors: evaluate curve at n intervals (n = length / 4px),
 emit quad strip along the evaluated polyline.
 
-## 7.3 Spotlight Rendering
+## 7.3 Target emphasis
 
-A fullscreen rect at `LAYER_ANNOTATION - 1` with the spotlight
-color (e.g., rgba(0, 0, 0, 0.6)). Then a cutout rect matching
-the highlighted widget's padded bounds — rendered with the
-background color (effectively punching a hole).
-
-Implementation: two rects per spotlight region (above and below
-the cutout), or a stencil-based approach.
-
-Simpler approach: render the dimming rect fullscreen, then render
-the highlighted widget's area again (re-paint from cache or just
-clear the spotlight rect at that location). Given Halcyon's
-overlay architecture, the simplest correct approach is:
-
-1. Fullscreen dim rect at z=1999
-2. Clear rect (background color) at highlighted widget bounds at z=1999
-3. Highlight border at z=2000
+Draw only where the declared target and its surrounding clearance are current. Do not cover another interactive region or cue. No dimming, spotlight, pulse or hit surface.
 
 ---
 
-# 8. Tutorial / Guide System
+# 8. Relationship to guided procedures
 
-## 8.1 AnnotationGuide
+[HAL-227](SPEC-HAL-227-Tutorial-Coachmark-Guided-Hint-Sequencing.md) owns the existing linear sequence. The application maps a step to a real target, owns task actions and reports confirmed results. It can independently request a visual annotation. Removing every annotation leaves task behavior and progression intact. A hidden target yields no stale projection. The instruction remains in ordinary visible content.
 
-A sequential series of steps, each a `CompositeAnnotation`.
-
-```rust
-pub struct AnnotationGuide {
-    pub id: u64,
-    pub steps: Vec<GuideStep>,
-}
-
-pub struct GuideStep {
-    /// Composited annotation for this step.
-    pub annotation: CompositeAnnotation,
-    /// Advance trigger.
-    pub advance: AdvanceTrigger,
-}
-
-pub enum AdvanceTrigger {
-    /// Advance when the user clicks the highlighted widget.
-    ClickTarget(WidgetId),
-    /// Advance when the user clicks a "Next" button in the label.
-    ClickNext,
-    /// Advance after a duration.
-    Timeout(std::time::Duration),
-    /// Advance on any click.
-    AnyClick,
-    /// Manual advance only (consumer calls advance_guide).
-    Manual,
-}
-```
-
-## 8.2 Guide Lifecycle
-
-1. `start_guide(guide)` — activates step 0.
-2. Current step's annotations are rendered.
-3. On advance trigger → deactivate current step, activate next.
-4. After last step → guide complete, all annotations removed.
-5. `dismiss_guide()` — cancel at any point.
-
-## 8.3 Interaction During Guide
-
-When a guide step has `spotlight: true`, input outside the
-highlighted region is blocked. Pointer events on the dimmed
-area are consumed (return true) but not forwarded.
-
-When `spotlight: false`, all normal interaction continues.
-Annotations are passive overlays.
+This draft defines no second guide, input route, trigger, timer, progress store or automatic navigation. Keep interactive controls in the ordinary application surface. Any semantic navigation is governed by HAL-232.
 
 ---
 
@@ -511,20 +421,15 @@ from the WidgetTree at render time.
 **INV-316-3:** Route resolution runs at most once per layout cycle.
 Results are cached and reused across frames until layout invalidates.
 
-**INV-316-4:** Annotations render at z >= LAYER_ANNOTATION (2000).
-They appear above all widget content, overlays, tooltips, and popups.
+**INV-316-4:** Existing overlay order and urgent feedback retain precedence. Omit an annotation whose safe placement is unavailable.
 
-**INV-316-5:** Spotlight mode blocks input outside the highlighted
-region. Non-spotlight annotations are passive (do not affect input
-routing).
+**INV-316-5:** Annotations are passive and never intercept or block input.
 
 **INV-316-6:** The annotation store is owned by the App. Annotations
 do not create tree nodes, do not have WidgetIds, and do not
 participate in the widget lifecycle.
 
-**INV-316-7:** Guide steps are sequential. Only one step is active
-at a time. Advancing deactivates the current step before activating
-the next.
+**INV-316-7:** Annotations have no procedure state, trigger or timing authority.
 
 ---
 
@@ -534,11 +439,7 @@ the next.
 They are projection-only. No adding children, no reparenting,
 no modifying widget state.
 
-**FORBID-316-2:** Annotations MUST NOT participate in focus or
-capture. They are not focusable widgets. If an annotation label
-has interactive content (e.g., a "Next" button in a guide step),
-it is handled via a dedicated annotation event path, not the
-widget focus system.
+**FORBID-316-2:** Annotations MUST NOT participate in focus, Capture or hit testing. Interactive controls belong to the ordinary application surface.
 
 **FORBID-316-3:** The RouteResolver MUST NOT run per-frame.
 It runs on layout invalidation only. If a consumer forces
@@ -555,8 +456,9 @@ Constitutional compliance (SPEC-HAL-002 §3.9).
 
 | System | Relationship |
 |--------|-------------|
-| Tooltip (SPEC-HAL-226) | Tooltip becomes a specialized AnnotationLabel with hover trigger. Existing tooltip API remains as convenience. |
-| Validation errors | Become AnnotationLabels with error style, anchored below editing widget. |
+| Tooltip (SPEC-HAL-226) | Existing presentation and timing remain independent. |
+| Validation errors | The validation owner retains messages, placement and feedback. |
+| Guided procedures (HAL-227) | Optional emphasis only. Sequence and action ownership stay external. |
 | Plot markers | Remain Plot-internal for GPU performance. Annotation layer bridges via World anchors. |
 | ComboBox popup | Remains widget-level paint_overlay. Not an annotation — it's a structural part of the widget. |
 | Modal overlays | Remain compositor-level. Annotations are visual only, modals are structural. |
@@ -575,8 +477,7 @@ routing. Arrow rendering. Polyline quad-strip renderer.
 AvoidWidgets and BezierAvoid. Obstacle map from WidgetTree.
 Cache with layout-driven invalidation.
 
-**Phase 4:** Guide system — AnnotationGuide, sequential steps,
-advance triggers, spotlight mode with input blocking.
+**Phase 4:** Passive emphasis and safe omission under clipping or competing visuals.
 
 **Phase 5:** Plot integration — World anchor resolution, cross-widget
 connectors (chart ↔ dashboard).
@@ -593,9 +494,9 @@ connectors (chart ↔ dashboard).
 6. Bezier connector renders smooth curve between anchors
 7. AvoidWidgets routing produces obstacle-free path
 8. AnnotationHighlight draws border around target widget bounds
-9. Spotlight dims all content except highlighted widget
-10. Guide system advances through steps on trigger
-11. Spotlight blocks input outside highlighted region
+9. Emphasis preserves visibility of adjacent controls, focus cues and alarms
+10. Changing or withdrawing an annotation has no effect on a procedure or application result
+11. Pointer, focus, Capture and keyboard routing are identical with annotations present or absent
 12. Route cache invalidates on layout change
 13. Annotations do not affect layout (INV-316-1)
 14. Widget deletion removes annotations anchored to it

@@ -12,6 +12,12 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.330.0-beta] - 2026-12-31
+
+- Add explicit passive hint placement against typed mounted targets within a declared workspace, using current clipped geometry and the existing TooltipSurface material.
+- Recompose the native tutorial with ordinary procedure controls, retained counter actions and advancement only after the intended counter change commits.
+- Refine the Draft annotation proposal so visual emphasis cannot own procedure sequencing, timing or input.
+
 ## [0.329.0-beta] - 2026-12-31
 
 - Present explicitly resolved Breadcrumbs locations with flat stock chrome in both palettes and measured hidden-level overflow through the ordinary menu owner.

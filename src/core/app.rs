@@ -4510,6 +4510,7 @@ fn finish_scene_preparation(
 ) -> SceneBuildContinuation {
     retained_cache.qualify_sdf_requests_after_layout(widget_tree, root, custom_render_target);
     widget_tree.prepare_menu_surface_projections(root, theme, text_engine, &interpolated_rects);
+    widget_tree.prepare_passive_hints(root, theme, text_engine, scale_factor, &interpolated_rects);
     widget_tree.prepare_cell_edges(root, appearance.as_ref());
     widget_tree.prepare_shared_surfaces(root, theme, scale_factor, timeline, &interpolated_rects);
     let custom_render_outcome = custom_render_target

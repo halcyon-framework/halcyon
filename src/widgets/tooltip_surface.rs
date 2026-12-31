@@ -1,8 +1,10 @@
 //! Shared passive tooltip painting with caller-supplied visibility, content and anchor.
 //! Timing/placement remain external; the widget contributes zero layout size.
 
+mod anchored;
 mod inline;
 mod presentation;
+pub(crate) use anchored::HintPlacements;
 pub use inline::InlineHint;
 pub(crate) use presentation::measure_text;
 
