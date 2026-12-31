@@ -373,9 +373,11 @@ impl TreeView {
     /// to the current body. No focus, selection or application action is emitted.
     pub fn set_node_checks_visible(&mut self, visible: bool) {
         let mut core = self.core.borrow_mut();
+
         if core.node_checks.visible == visible {
             return;
         }
+
         core.node_checks.visible = visible;
         core.node_checks.dirty = true;
         core.node_checks.geometry_dirty = true;
@@ -408,15 +410,19 @@ impl TreeView {
     pub fn set_node_checked(&mut self, node_id: u64, checked: bool) -> bool {
         let mut core = self.core.borrow_mut();
         core.reconcile_node_checks();
+
+        // Silent projection still requires a current topology member.
         if core.cms.hts().topology().index_for_id(node_id).is_none() {
             return false;
         }
+
         let changed = if checked {
             core.node_checks.checked.insert(node_id)
         } else {
             core.node_checks.checked.remove(&node_id)
         };
         core.node_checks.dirty |= changed;
+
         changed
     }
 
@@ -426,8 +432,10 @@ impl TreeView {
         let mut core = self.core.borrow_mut();
         core.reconcile_node_checks();
         let changed = !core.node_checks.checked.is_empty();
+
         core.node_checks.checked.clear();
         core.node_checks.dirty |= changed;
+
         changed
     }
 
