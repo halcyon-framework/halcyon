@@ -4,21 +4,26 @@ mod equipment;
 
 use super::super::{
     commands::{Actions, Command, click},
-    layout::{Fit, GridBuilder, Surface},
+    compose,
     model::{FieldKey, Group, Shared},
-    ui::{self, Fields, Ui, rect},
+    ui::{self, Fields, Ui},
 };
 use halcyon::{
     core::{
         composition::{build, list_view, mount as install, toolbar_group, widget},
-        layout::FlexParams,
+        layout::{Alignment, FlexParams},
+        widget_tree::{NodeId, WidgetTree},
     },
-    widgets::{button::Button, text_field::TextField},
+    widgets::{
+        button::Button,
+        flex::{Flex, SurfaceRole},
+        text_field::TextField,
+    },
 };
 
-pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut pane = super::pane(grid, rect(1100.0, 552.0, 820.0, 464.0), Surface::Pane);
-    ui::header(&mut pane, 0.0, 820.0, "Toolbar, tabs, tree and list", "");
+pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let pane = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
+    ui::header(tree, pane, "Toolbar, tabs, tree and list", "");
     let commands = [
         ("New", Command::AddPoint(false)),
         ("Duplicate", Command::AddPoint(true)),
@@ -42,8 +47,8 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         .with_text(&shared.lock().expect("equipment query").fields[&search_key].raw);
     search.set_on_change(move |text| search_actions(Command::Text(search_key, text.into())));
     ui::toolbar(
-        &mut pane,
-        rect(0.0, 30.0, 820.0, 36.0),
+        tree,
+        pane,
         build(move |toolbar| {
             toolbar.mount(toolbar_group(
                 halcyon::widgets::toolbar::ToolbarGroup::new(),
@@ -65,48 +70,44 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         ui,
         group: Group::Session,
     }
-    .tabs(&mut pane, rect(0.0, 66.0, 820.0, 28.0), "workbench.tab", &["Equipment", "Alarms", "Trends", "History"], 0, Group::Session);
-    let pages = ui.tabs(&mut pane, rect(0.0, 94.0, 820.0, 370.0), FieldKey("workbench.tab"), 4, selected);
+    .tabs(tree, pane, "workbench.tab", &["Equipment", "Alarms", "Trends", "History"], 0, Group::Session);
+    let pages = ui.tabs(tree, pane, FieldKey("workbench.tab"), 4, selected);
     {
-        let mut equipment = GridBuilder::new(pane.tree, pages[0], 820.0, 370.0, Surface::Pane);
-        equipment::mount(&mut equipment, shared, actions, ui);
-        super::super::data::mount_events(&mut equipment, rect(340.0, 0.0, 480.0, 370.0), shared);
-        equipment.seam(340.0, 0.0, 1.0, 370.0);
-        equipment.finish();
+        let pair = compose::flow(tree, pages[0], Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 1.0));
+        let equipment = compose::column(tree, pair, FlexParams::new(340.0, 1.0, 340.0), 0.0);
+        equipment::mount(tree, equipment, shared, actions, ui);
+        let events = compose::column(tree, pair, FlexParams::new(480.0, 1.0, 480.0), 0.0);
+        super::super::data::mount_events(tree, events, shared);
     }
 
     {
         let list = super::super::data::point_table(shared, actions, ui);
-        let table = halcyon::core::composition::mount(
-            pane.tree,
-            pages[1],
-            list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture(),
-        )
-        .expect("live alarm point table");
+        let table =
+            halcyon::core::composition::mount(tree, pages[1], list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture())
+                .expect("live alarm point table");
         super::super::data::bind_point_table(ui, table);
     }
 
     {
-        let mut trends = GridBuilder::new(pane.tree, pages[2], 820.0, 370.0, Surface::Well);
+        let trends = compose::scroll(
+            tree,
+            pages[2],
+            FlexParams::new(1.0, 1.0, 1.0),
+            halcyon::core::math::Size::zero(),
+            Flex::column().with_spacing(12.0).with_align_items(Alignment::Stretch),
+        );
         for (channel, caption) in [(0, "Bearing temperature · °C"), (1, "Discharge pressure · bar")] {
             let presentation = {
                 let model = shared.lock().expect("trend data");
                 super::super::charts::presentation(&model, channel, model.telemetry.window_seconds)
             };
-            ui::muted(&mut trends, rect(12.0, channel as f32 * 180.0, 796.0, 26.0), caption);
-            let handle =
-                trends.add(rect(12.0, 30.0 + channel as f32 * 180.0, 796.0, 135.0), Fit::Fill, halcyon::widgets::sparkline::LineChart::new(presentation));
+            ui::muted(tree, trends, caption);
+            let handle = compose::put(tree, trends, halcyon::widgets::sparkline::LineChart::new(presentation), FlexParams::fixed(135.0));
             super::super::charts::bind(ui, handle, channel, |model| model.telemetry_visible());
         }
-
-        trends.finish();
     }
 
     {
-        let mut history = GridBuilder::new(pane.tree, pages[3], 820.0, 370.0, Surface::Well);
-        super::super::data::mount_events(&mut history, rect(0.0, 0.0, 820.0, 370.0), shared);
-        history.finish();
+        super::super::data::mount_events(tree, pages[3], shared);
     }
-
-    pane.finish();
 }

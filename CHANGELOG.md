@@ -12,6 +12,15 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.322.0-beta] - 2026-12-31
+
+- Add checked viewport_content composition for an explicit minimum working extent inside an ordinary ScrollArea, retaining the body's exact typed output.
+- Replace Control Room's application layout engine with stock responsive Flex, aligned form, frame and viewport compositions across all five pages and nested panes.
+- Retain the real lists, tables, traced tree, charts, controls and command bindings without application placement or painting.
+- Deliver definite stretched non-wrapping Flex slots through their final tight allocation without provisional branch descents, preserving natural measurement and scroll extents elsewhere.
+- Preserve non-wrapping Flex justification at final delivered positions, adding distributed shares to configured gaps without enlarging intrinsic measurements.
+- Show actual measured screen updates/s in the permanent Control Room footer, retained across sheet changes without a new timer.
+
 ## [0.321.0-beta] - 2026-12-31
 
 - Add named stock Flex surfaces with one optional seam and complete-run omission for passive explanatory Labels.

@@ -1,26 +1,32 @@
 //! Aligned parameter rows, validation and linked real numeric/slider inputs.
 
-use super::{
-    super::{
-        commands::{Actions, Command},
-        layout::{Fit, GridBuilder, Surface},
-        model::{Group, Shared},
-        presentation::{self, Tone},
-        ui::{self, Fields, Ui, rect},
-    },
-    pane,
+use super::super::{
+    commands::{Actions, Command},
+    compose,
+    model::{Group, Shared},
+    presentation::{self, Tone},
+    ui::{self, Fields, Ui},
 };
-use halcyon::{core::appearance::ButtonTone, widgets::range_slider::RangeSlider};
+use halcyon::{
+    core::{
+        appearance::ButtonTone,
+        layout::{Alignment, FlexParams},
+        math::Size,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    widgets::{
+        flex::{Flex, SurfaceEdge, SurfaceRole},
+        range_slider::RangeSlider,
+    },
+};
 
-pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    left(grid, shared, actions, ui);
-    middle(grid, shared, actions, ui);
-    right(grid, shared, actions, ui);
-    grid.seam(560.0, 0.0, 1.0, 1016.0);
-    grid.seam(1260.0, 0.0, 1.0, 1016.0);
+pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    left(tree, parent, shared, actions, ui);
+    middle(tree, parent, shared, actions, ui);
+    right(tree, parent, shared, actions, ui);
 }
 
-fn left(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+fn left(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     use halcyon::{
         core::{
             composition::widget,
@@ -33,7 +39,9 @@ fn left(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut
             label::{Label, LabelColorRole},
         },
     };
-    let mut pane = pane(grid, rect(0.0, 0.0, 560.0, 1016.0), Surface::Pane);
+    let outer = compose::surface(tree, parent, FlexParams::new(560.0, 1.0, 560.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    let pane =
+        compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::zero(), Flex::column().with_spacing(9.0).with_align_items(Alignment::Stretch));
     let style = FormCaptionStyle::default();
     let reserve = FormCaptionReserve::new(
         [
@@ -63,7 +71,7 @@ fn left(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut
         style.clone(),
     )
     .expect("parameter captions");
-    ui::header(&mut pane, 0.0, 560.0, "Label and control alignment", "");
+    ui::header(tree, pane, "Label and control alignment", "");
     let mut f = Fields {
         shared,
         actions,
@@ -71,16 +79,16 @@ fn left(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut
         group: Group::Parameters,
     };
     {
-        let mut rows = ui::FormRows::in_reserved(&mut pane, rect(0.0, 39.0, 560.0, 160.0), reserve.clone(), style.clone(), 12.0);
+        let mut rows = ui::FormRows::reserved(tree, pane, reserve.clone(), style.clone(), 12.0);
         rows.text(&mut f, "Loop tag", "rows.loop", "FIC-3310", true);
         rows.text(&mut f, "Description", "rows.description", "Boiler feedwater flow", false);
         rows.choice(&mut f, "Controller mode", "rows.mode", &["Automatic", "Manual", "Cascade"], 0);
         rows.segments(&mut f, "Action", "rows.action", &["Direct", "Reverse"], 0);
         rows.check(&mut f, "", "rows.track", "Track PV in manual", true);
     }
-    ui::header(&mut pane, 209.0, 560.0, "Numeric values and units", "");
+    ui::header(tree, pane, "Numeric values and units", "");
     {
-        let mut rows = ui::FormRows::in_reserved(&mut pane, rect(0.0, 248.0, 560.0, 224.0), reserve.clone(), style.clone(), 12.0);
+        let mut rows = ui::FormRows::reserved(tree, pane, reserve.clone(), style.clone(), 12.0);
         for (caption, key, initial, unit, decimals) in [
             ("Setpoint", "rows.setpoint", 248.0, "m³/h", 1),
             ("Ramp", "rows.ramp", 12.5, "%/min", 1),
@@ -109,9 +117,9 @@ fn left(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut
         );
         ui::put_control(rows.tree, body, Label::new("0.50 % steps").with_size(12.0).with_color_role(LabelColorRole::Secondary), FlexParams::new(1.0, 1.0, 1.0));
     }
-    ui::header(&mut pane, 481.0, 560.0, "Slider with numeric entry", "");
+    ui::header(tree, pane, "Slider with numeric entry", "");
     {
-        let mut rows = ui::FormRows::in_reserved(&mut pane, rect(0.0, 520.0, 560.0, 160.0), reserve.clone(), style.clone(), 12.0);
+        let mut rows = ui::FormRows::reserved(tree, pane, reserve.clone(), style.clone(), 12.0);
         for (index, (caption, key, value, max, unit, decimals)) in [
             ("Valve output", "rows.output", 48.0, 100.0, "%", 1),
             ("Kp", "rows.kp", 1.5, 10.0, "", 2),
@@ -133,16 +141,14 @@ fn left(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut
             }
         }
     }
-    ui::header(&mut pane, 691.0, 560.0, "Required fields and hints", "");
+    ui::header(tree, pane, "Required fields and hints", "");
     f.group = Group::Permit;
     {
-        let mut rows = ui::FormRows::in_reserved(&mut pane, rect(0.0, 730.0, 560.0, 234.0), reserve, style, 12.0);
+        let mut rows = ui::FormRows::reserved(tree, pane, reserve, style, 12.0);
         rows.text(&mut f, "Work order *", "permit.order", "WO-88213", true);
+        f.feedback_with("permit.order", "Required before saving. Local sample only.", |label| rows.add_sized("", 20.0, widget(label).capture()));
         rows.choice(&mut f, "Operator role", "permit.operator", &["Operator 1", "Shift lead", "Maintenance"], 0);
-        let body = rows.add_sized("Permit note", 52.0, widget(Flex::column().with_spacing(2.0).with_align_items(Alignment::Stretch)).capture());
-        let body = rows.tree.resolve_widget(&body).expect("permit note body");
-        f.text_with("permit.note", "", false, |field| ui::put_control(rows.tree, body, field, FlexParams::fixed(26.0)));
-        f.feedback_with("permit.order", "Required before saving. Local sample only.", |label| ui::put_control(rows.tree, body, label, FlexParams::default()));
+        rows.text(&mut f, "Permit note", "permit.note", "", false);
         rows.choice(&mut f, "Shift", "permit.shift", &["Day 06:00–18:00", "Night 18:00–06:00"], 0);
         let body = rows.flow("Isolation point");
         f.text_in(rows.tree, body, "permit.isolation", "XV-30", false);
@@ -159,12 +165,12 @@ fn left(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut
             rows.add_sized("Remarks", 54.0, widget(area).capture())
         });
     }
-    ui::button(&mut pane, rect(302.0, 977.0, 100.0, 26.0), "Cancel", actions, Command::Revert(Group::Permit));
-    ui::tone(&mut pane, rect(410.0, 977.0, 138.0, 26.0), "Save permit", ButtonTone::Primary, actions, Command::Apply(Group::Permit));
-    pane.finish();
+    let footer = compose::commands(tree, outer);
+    ui::button(tree, footer, "Cancel", actions, Command::Revert(Group::Permit));
+    ui::tone(tree, footer, "Save permit", ButtonTone::Primary, actions, Command::Apply(Group::Permit));
 }
 
-fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+fn middle(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     use halcyon::{
         core::{composition::widget, layout::FlexParams},
         widgets::{
@@ -172,7 +178,9 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
             label::{Label, LabelColorRole},
         },
     };
-    let mut pane = grid.scrolling(rect(560.0, 0.0, 700.0, 1016.0), 700.0, Surface::Pane);
+    let outer = compose::surface(tree, parent, FlexParams::new(700.0, 1.0, 700.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    let pane =
+        compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::zero(), Flex::column().with_spacing(9.0).with_align_items(Alignment::Stretch));
     let style = FormCaptionStyle::default();
     let reserve = FormCaptionReserve::new(
         [
@@ -198,7 +206,7 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
         style.clone(),
     )
     .expect("compound parameter captions");
-    ui::header(&mut pane, 0.0, 700.0, "Vector fields", "");
+    ui::header(tree, pane, "Vector fields", "");
     let mut f = Fields {
         shared,
         actions,
@@ -206,7 +214,7 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
         group: Group::Parameters,
     };
     {
-        let mut rows = ui::FormRows::in_reserved(&mut pane, rect(0.0, 39.0, 700.0, 192.0), reserve.clone(), style.clone(), 12.0).with_body_minimum(552.0);
+        let mut rows = ui::FormRows::reserved(tree, pane, reserve.clone(), style.clone(), 12.0).with_body_minimum(552.0);
         for (row, (caption, keys, values, prefixes, units, decimals)) in [
             ("Position", ["vector.px", "vector.py", "vector.pz"], [1250.4, -318.25, 86.0], ["X", "Y", "Z"], ["m"; 3], 2),
             ("Attitude", ["vector.ax", "vector.ay", "vector.az"], [-2.4, 11.8, 274.6], ["R", "P", "Y"], ["°"; 3], 1),
@@ -261,9 +269,9 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
         }
     }
 
-    ui::header(&mut pane, 240.0, 700.0, "Ranges and limits", "");
+    ui::header(tree, pane, "Ranges and limits", "");
     {
-        let mut rows = ui::FormRows::in_reserved(&mut pane, rect(0.0, 279.0, 700.0, 160.0), reserve.clone(), style.clone(), 12.0).with_body_minimum(552.0);
+        let mut rows = ui::FormRows::reserved(tree, pane, reserve.clone(), style.clone(), 12.0).with_body_minimum(552.0);
         let body = rows.flow("Pressure range");
         f.number_in(rows.tree, body, "limits.min", 40.0, 0.0, 100.0, 1, "Min", "bar");
         f.number_in(rows.tree, body, "limits.max", 65.0, 0.0, 100.0, 1, "Max", "bar");
@@ -325,9 +333,9 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
         ui::put_control(rows.tree, body, Label::new("h : min : s").with_size(12.0).with_color_role(LabelColorRole::Secondary), FlexParams::default());
     }
 
-    ui::header(&mut pane, 446.0, 700.0, "Multi-control rows", "");
+    ui::header(tree, pane, "Multi-control rows", "");
     {
-        let mut rows = ui::FormRows::in_reserved(&mut pane, rect(0.0, 485.0, 700.0, 128.0), reserve.clone(), style.clone(), 12.0).with_body_minimum(552.0);
+        let mut rows = ui::FormRows::reserved(tree, pane, reserve.clone(), style.clone(), 12.0).with_body_minimum(552.0);
         let body = rows.flow("Dose");
         f.number_in(rows.tree, body, "multi.dose", 60.0, 0.0, 1000.0, 1, "", "Gy");
         ui::put_control(rows.tree, body, Label::new("in").with_size(12.0).with_color_role(LabelColorRole::Secondary), FlexParams::default());
@@ -365,15 +373,17 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
             f.check_in(rows.tree, body, key, caption, index < 3);
         }
     }
-    ui::header(&mut pane, 623.0, 700.0, "Choice rows", "");
+    ui::header(tree, pane, "Choice rows", "");
     {
-        let mut rows = ui::FormRows::in_reserved(&mut pane, rect(0.0, 662.0, 700.0, 128.0), reserve, style, 12.0).with_body_minimum(552.0);
+        let mut rows = ui::FormRows::reserved(tree, pane, reserve, style, 12.0).with_body_minimum(552.0);
         f.radios_with("choice.priority", &["Routine", "Urgent", "STAT"], 0, |control| rows.add("Priority", widget(control).capture()));
         rows.segments(&mut f, "Time in force", "choice.tif", &["DAY", "GTC", "IOC", "FOK"], 0);
         f.switch_with("choice.notify", "Enable redundant channel", true, |control| rows.add("Redundancy", widget(control).capture()));
         f.recipients_with(|control| rows.add("Recipients", widget(control).capture()));
     }
-    ui::header(&mut pane, 800.0, 700.0, "Stacked labels", "");
+    ui::header(tree, pane, "Stacked labels", "");
+    let stacked = compose::padded(tree, pane, FlexParams::default(), compose::inset(12.0, 0.0), 10.0);
+    let mut line = None;
     for (index, (caption, key, initial)) in [
         ("Vessel ID", "vessel.id", "V-3001"),
         ("Design pressure", "vessel.pressure", "100 bar"),
@@ -388,18 +398,19 @@ fn middle(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &m
     .into_iter()
     .enumerate()
     {
-        let x = 12.0 + (index % 3) as f32 * 229.0;
-        let y = 840.0 + (index / 3) as f32 * 56.0;
-        f.stacked_text(&mut pane, rect(x, y, 217.0, 46.0), caption, key, initial);
+        if index % 3 == 0 {
+            line = Some(compose::row(tree, stacked, FlexParams::fixed(46.0), 12.0));
+        }
+        f.stacked_text(tree, line.expect("stacked form row"), caption, key, initial);
     }
-
-    pane.finish();
 }
 
-fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+fn right(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     use super::super::model::{FieldKey, Rule, Value};
-    let mut pane = pane(grid, rect(1260.0, 0.0, 660.0, 1016.0), Surface::Pane);
-    ui::header(&mut pane, 0.0, 660.0, "Validation", "");
+    let outer = compose::surface(tree, parent, FlexParams::new(660.0, 1.0, 660.0), SurfaceRole::WorkingSurface, None);
+    let pane =
+        compose::scroll(tree, outer, FlexParams::new(1.0, 1.0, 1.0), Size::zero(), Flex::column().with_spacing(9.0).with_align_items(Alignment::Stretch));
+    ui::header(tree, pane, "Validation", "");
     let mut f = Fields {
         shared,
         actions,
@@ -418,25 +429,17 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
                 label::{Label, LabelColorRole},
             },
         };
-        let mut rows = ui::FormRows::in_pane(&mut pane, rect(0.0, 39.0, 660.0, 232.0), &["Discharge limit", "Hold time", "Gateway", "Setpoint"]);
-        let mut feedback_body = |caption: &str| {
-            let body = rows.add_sized(caption, 58.0, widget(Flex::column().with_spacing(2.0).with_align_items(Alignment::Stretch)).capture());
-            rows.tree.resolve_widget(&body).expect("validation body")
+        let mut rows = ui::FormRows::new(tree, pane, &["Discharge limit", "Hold time", "Gateway", "Setpoint"]);
+        let mut feedback_pair = |caption: &str| {
+            let line = rows.add(caption, widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture());
+            let help = rows.add_sized("", 26.0, widget(Label::new("").with_size(12.0)).capture());
+            (rows.tree.resolve_widget(&line).expect("validation editor line"), help)
         };
-        let high_body = feedback_body("Discharge limit");
-        let timeout_body = feedback_body("Hold time");
-        let gateway_body = feedback_body("Gateway");
-        let target_body = feedback_body("Setpoint");
-        drop(feedback_body);
-        let mut line = |parent| {
-            let line = ui::put_control(rows.tree, parent, Flex::row().with_spacing(8.0).with_align_items(Alignment::Center), FlexParams::fixed(26.0));
-            rows.tree.resolve_widget(&line).expect("validation editor line")
-        };
-        let high_line = line(high_body);
-        let timeout_line = line(timeout_body);
-        let gateway_line = line(gateway_body);
-        let target_line = line(target_body);
-        drop(line);
+        let (high_line, error) = feedback_pair("Discharge limit");
+        let (timeout_line, warning) = feedback_pair("Hold time");
+        let (gateway_line, status) = feedback_pair("Gateway");
+        let (target_line, changed) = feedback_pair("Setpoint");
+        drop(feedback_pair);
         let high = f
             .unit_number_with("validation.high", 96.0, 0.0, 85.0, 1, "", "bar", |field| ui::put_control(rows.tree, high_line, field, FlexParams::fixed(166.0)));
         presentation::field_tone(f.ui, high, |model| model.fields[&FieldKey("validation.high")].error.as_ref().map(|_| Tone::Error));
@@ -446,7 +449,6 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             Label::new("▲  Design maximum 85.0").with_size(12.0).with_color_role(LabelColorRole::Secondary),
             FlexParams::new(1.0, 1.0, 1.0),
         );
-        let error = ui::put_control(rows.tree, high_body, Label::new("").with_size(12.0), FlexParams::fixed(20.0));
         f.ui.dynamic(error.clone(), |model| {
             if model.fields[&FieldKey("validation.high")].error.is_some() {
                 "▲ Exceeds vessel design pressure of 85.0 bar".into()
@@ -466,7 +468,6 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             Label::new("▲  Recommended ≤ 600").with_size(12.0).with_color_role(LabelColorRole::Secondary),
             FlexParams::new(1.0, 1.0, 1.0),
         );
-        let warning = ui::put_control(rows.tree, timeout_body, Label::new("").with_size(12.0), FlexParams::fixed(20.0));
         f.ui.dynamic(warning.clone(), |model| {
             if model.fields[&FieldKey("validation.timeout")].value.number() > 600.0 {
                 "▲ Above 600 s the batch may need re-qualification".into()
@@ -490,7 +491,6 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             halcyon::widgets::button::Button::with_text("Test").on_click(super::super::commands::click(actions, Command::TestGateway)),
             FlexParams::new(0.0, 0.0, 0.0),
         );
-        let status = ui::put_control(rows.tree, gateway_body, Label::new("").with_size(12.0), FlexParams::fixed(20.0));
         f.ui.dynamic(status.clone(), |model| {
             if model.fields[&FieldKey("validation.gateway")].raw.parse::<std::net::IpAddr>().is_ok() {
                 "✓ Local address syntax valid · offline, no network call".into()
@@ -516,14 +516,13 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         });
         let committed =
             ui::put_control(rows.tree, target_line, Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary), FlexParams::new(1.0, 1.0, 1.0));
-        f.ui.dynamic(committed, |model| format!("bar · committed {:.1}", model.fields[&FieldKey("validation.target")].committed.number()));
+        f.ui.dynamic(committed, |model| format!("committed {:.1}", model.fields[&FieldKey("validation.target")].committed.number()));
         ui::put_control(
             rows.tree,
             target_line,
             halcyon::widgets::button::Button::with_text("Revert").on_click(super::super::commands::click(actions, Command::Revert(Group::Parameters))),
             FlexParams::new(0.0, 0.0, 0.0),
         );
-        let changed = ui::put_control(rows.tree, target_body, Label::new("").with_size(12.0), FlexParams::fixed(20.0));
         f.ui.dynamic(changed.clone(), |model| {
             let field = &model.fields[&FieldKey("validation.target")];
             if field.value != field.committed {
@@ -535,8 +534,9 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         presentation::line_tone(f.ui, changed, |_| Tone::Pending);
     }
 
-    ui::header(&mut pane, 264.0, 660.0, "Live values and alarm states", "");
-    for (index, (caption, value, unit, reading, domain, interval, limit, priority, direction)) in [
+    ui::header(tree, pane, "Live values and alarm states", "");
+    let readings = compose::padded(tree, pane, FlexParams::default(), compose::inset(12.0, 0.0), 6.0);
+    for (caption, value, unit, reading, domain, interval, limit, priority, direction) in [
         ("Suction pressure", "12.40", "bar", Some(12.40), (0.0, 20.0), (10.0, 16.0), "10–16", 0, halcyon::widgets::readout::ValueDirection::None),
         ("Discharge pressure", "72.60", "bar", Some(72.60), (0.0, 80.0), (40.0, 68.0), "H 68", 1, halcyon::widgets::readout::ValueDirection::Above),
         ("Bearing temp.", "86.4", "°C", Some(86.4), (0.0, 100.0), (0.0, 85.0), "H 85", 2, halcyon::widgets::readout::ValueDirection::Above),
@@ -546,9 +546,7 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         ("Vibration DE", "—", "mm/s", None, (0.0, 6.0), (0.0, 4.5), "stale", 0, halcyon::widgets::readout::ValueDirection::None),
     ]
     .into_iter()
-    .enumerate()
     {
-        let y = 306.0 + index as f32 * 32.0;
         let emphasis = match priority {
             1 => halcyon::widgets::readout::ValueEmphasis::Critical,
             2 => halcyon::widgets::readout::ValueEmphasis::Warning,
@@ -579,7 +577,7 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
                 readout::{Priority, PriorityBadge},
             },
         };
-        let parent = pane.reserve(rect(12.0, y, 642.0, 26.0), Fit::Fill);
+        let parent = readings;
         let row = Flex::row().with_spacing(8.0).with_align_items(Alignment::Center);
         let caption_text = caption;
         let (range, limit, number) = (
@@ -594,15 +592,15 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
                 (mark, widget(Label::new(caption_text).with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::new(1.0, 1.0, 1.0))),
             )
             .with_flex(FlexParams::new(1.0, 1.0, 164.0));
-            mount(pane.tree, parent, flex(row, (caption, range, limit, number))).expect("ordinary marked scalar row");
+            mount(tree, parent, flex(row, (caption, range, limit, number)).with_flex(FlexParams::fixed(26.0))).expect("ordinary marked scalar row");
         } else {
             let caption =
                 widget(Label::new(caption_text).with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::new(1.0, 1.0, 164.0));
-            mount(pane.tree, parent, flex(row, (caption, range, limit, number))).expect("ordinary scalar row");
+            mount(tree, parent, flex(row, (caption, range, limit, number))).expect("ordinary scalar row");
         }
     }
 
-    ui::header(&mut pane, 549.0, 660.0, "Read-only, locked and dependent", "");
+    ui::header(tree, pane, "Read-only, locked and dependent", "");
     {
         use halcyon::{
             core::{
@@ -611,7 +609,7 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             },
             widgets::{button::Button, label::Label},
         };
-        let mut rows = ui::FormRows::in_pane(&mut pane, rect(0.0, 588.0, 660.0, 128.0), &["Serial number", "Firmware", "Safety trip", "Manual override"]);
+        let mut rows = ui::FormRows::new(tree, pane, &["Serial number", "Firmware", "Safety trip", "Manual override"]);
         rows.add("Serial number", widget(Label::new("K21-004417-B")));
         rows.add("Firmware", widget(Label::new("4.12.3")));
         shared
@@ -648,8 +646,17 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         }));
     }
 
-    ui::header(&mut pane, 759.0, 660.0, "Key–value readouts", "");
-    for (column, (heading, data)) in [
+    ui::header(tree, pane, "Key–value readouts", "");
+    let paired = compose::flow(
+        tree,
+        pane,
+        Flex::row()
+            .with_spacing(12.0)
+            .with_align_items(Alignment::Center)
+            .with_padding(compose::inset(12.0, 0.0)),
+        FlexParams::default(),
+    );
+    for (heading, data) in [
         (
             "PATIENT MONITOR",
             [
@@ -678,22 +685,19 @@ fn right(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         ),
     ]
     .into_iter()
-    .enumerate()
     {
-        let x = 12.0 + column as f32 * 324.0;
-        ui::muted(&mut pane, rect(x, 797.0, 312.0, 18.0), heading);
-        for (row, (caption, value, unit)) in data.into_iter().enumerate() {
-            let y = 819.0 + row as f32 * 24.0;
-            pane.add(
-                rect(x, y, 312.0, 24.0),
-                Fit::Fill,
+        let column = compose::column(tree, paired, FlexParams::new(1.0, 1.0, 1.0), 0.0);
+        ui::muted(tree, column, heading);
+        for (caption, value, unit) in data {
+            compose::put(
+                tree,
+                column,
                 halcyon::widgets::readout::ValueReadout::new(value, unit)
                     .expect("authored reading")
                     .with_row_caption(caption)
                     .expect("authored key"),
+                FlexParams::fixed(24.0),
             );
         }
     }
-
-    pane.finish();
 }

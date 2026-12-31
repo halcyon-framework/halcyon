@@ -2,36 +2,36 @@
 
 mod assets;
 
-use super::{
-    super::{
-        charts::{self},
-        commands::{Actions, Command, DialogKind, click},
-        layout::{Fit, GridBuilder, Surface},
-        model::{CHANNEL_POINTS, Filter, Group, Shared},
-        ui::{self, Fields, Ui, rect},
-    },
-    pane,
+use super::super::{
+    charts::{self},
+    commands::{Actions, Command, DialogKind, click},
+    compose,
+    model::{CHANNEL_POINTS, Filter, Group, Shared},
+    ui::{self, Fields, Ui},
 };
 use halcyon::{
-    core::layout::FlexParams,
-    widgets::{button::Button, text_field::TextField},
+    core::{
+        layout::{Alignment, FlexParams},
+        widget_tree::{NodeId, WidgetTree},
+    },
+    widgets::{
+        button::Button,
+        flex::{Flex, SurfaceEdge, SurfaceRole},
+        text_field::TextField,
+    },
 };
 
-pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    assets::mount(grid, shared, actions, ui);
-    telemetry(grid, shared, actions, ui);
-    table(grid, shared, actions, ui);
-    inspector(grid, shared, actions, ui);
-    for x in [249.0, 888.0, 1540.0] {
-        let y = if x == 249.0 { 30.0 } else { 0.0 };
-        grid.seam(x, y, 1.0, if x == 1540.0 { 1016.0 } else { 552.0 - y });
-    }
-
-    grid.seam(0.0, 552.0, 1540.0, 1.0);
+pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let left = compose::column(tree, parent, FlexParams::new(1540.0, 1.0, 1540.0), 0.0);
+    let top = compose::flow(tree, left, Flex::row().with_align_items(Alignment::Stretch), FlexParams::fixed(552.0));
+    assets::mount(tree, top, shared, actions, ui);
+    telemetry(tree, top, shared, actions, ui);
+    table(tree, left, shared, actions, ui);
+    inspector(tree, parent, shared, actions, ui);
 }
 
-fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut trend = pane(grid, rect(888.0, 0.0, 652.0, 552.0), Surface::Well);
+fn telemetry(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let trend = compose::surface(tree, parent, FlexParams::new(652.0, 1.0, 652.0), SurfaceRole::DataWell, None);
     use halcyon::{
         core::{
             composition::{flex, mount, widget},
@@ -42,9 +42,8 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
     };
     let interval = |caption: &str, window| Button::with_text(caption).on_click(click(actions, Command::Window(window)));
     let (_, ((state, tip), five, thirty, two)) = ui::header_with_controls(
-        &mut trend,
-        0.0,
-        652.0,
+        tree,
+        trend,
         "Live telemetry",
         "",
         (
@@ -63,9 +62,9 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             widget(interval("2h", 7200.0)).with_flex(FlexParams::fixed(50.0)).capture(),
         ),
     );
-    let tip = trend.tree.resolve_widget(&tip).expect("telemetry toggle tooltip");
+    let tip = tree.resolve_widget(&tip).expect("telemetry toggle tooltip");
     let pause = mount(
-        trend.tree,
+        tree,
         tip,
         widget(
             Button::with_text("Live")
@@ -107,6 +106,30 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         })
         .expect("live status square");
     }));
+    let data = compose::padded(
+        tree,
+        trend,
+        FlexParams::new(1.0, 1.0, 1.0),
+        halcyon::core::layout::EdgeInsets {
+            left:   0.0,
+            right:  0.0,
+            top:    0.0,
+            bottom: 40.0,
+        },
+        0.0,
+    );
+    let channels = compose::padded(
+        tree,
+        data,
+        FlexParams::new(1.0, 1.0, 1.0),
+        halcyon::core::layout::EdgeInsets {
+            left:   0.0,
+            right:  charts::TRAILING_INSET,
+            top:    13.0,
+            bottom: 27.0,
+        },
+        26.0,
+    );
     for (channel, (caption, code, unit)) in [
         ("Bearing temp.", "TI-2102B · H85", "°C"),
         ("Discharge", "PT-2102 · 40–68", "bar"),
@@ -116,30 +139,30 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
     .into_iter()
     .enumerate()
     {
-        let y = 43.0 + channel as f32 * 111.0;
-        let row_parent = trend.reserve(rect(0.0, y, 652.0, 85.0), Fit::Fill);
-        let columns = halcyon::core::composition::mount(
-            trend.tree,
-            row_parent,
-            halcyon::core::composition::widget(
-                halcyon::widgets::flex::Flex::row()
-                    .with_spacing(0.0)
-                    .with_align_items(halcyon::core::layout::Alignment::Stretch),
-            )
-            .capture(),
-        )
-        .expect("shared telemetry columns");
-        let columns_node = trend.tree.resolve_widget(&columns).expect("telemetry column identity");
-        let mut readout = GridBuilder::new(trend.tree, columns_node, charts::READOUT_WIDTH, 85.0, Surface::Well);
-        let heading = ui::muted(&mut readout, rect(25.0, 0.0, 160.0, 18.0), caption);
-        readout.add(
-            rect(12.0, 0.0 + 6.0, 6.0, 6.0),
-            Fit::Fill,
-            halcyon::widgets::readout::StatusMarker::for_series(charts::series_ink(channel)).expect("authored series ink"),
+        let line = compose::flow(tree, channels, Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 85.0));
+        let readout = compose::padded(
+            tree,
+            line,
+            FlexParams::fixed(charts::READOUT_WIDTH),
+            halcyon::core::layout::EdgeInsets {
+                left:   12.0,
+                right:  12.0,
+                top:    0.0,
+                bottom: 0.0,
+            },
+            0.0,
         );
+        let caption_line = compose::row(tree, readout, FlexParams::fixed(18.0), 7.0);
+        compose::put(
+            tree,
+            caption_line,
+            halcyon::widgets::readout::StatusMarker::for_series(charts::series_ink(channel)).expect("authored series ink"),
+            FlexParams::fixed(6.0),
+        );
+        let heading = compose::put(tree, caption_line, halcyon::widgets::label::Label::new(caption).with_size(12.0), FlexParams::new(1.0, 1.0, 1.0));
         ui.theme.push(Box::new(move |tree, theme, _| {
             tree.update_widget(&heading, |label, effects| {
-                let ink = super::super::charts::series_color(theme, channel);
+                let ink = charts::series_color(theme, channel);
                 if label.color != Some(ink) {
                     label.color = Some(ink);
                     effects.invalidate_paint();
@@ -147,7 +170,33 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             })
             .expect("series label ink");
         }));
-        let code_label = ui::muted(&mut readout, rect(12.0, 0.0 + 18.0, 173.0, 18.0), code);
+        if channel == 0 {
+            let present = std::rc::Rc::new(std::cell::Cell::new(true));
+            let read = present.clone();
+            let slot = compose::put(
+                tree,
+                caption_line,
+                halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || read.get()),
+                FlexParams::fixed(16.0),
+            );
+            let slot_node = tree.resolve_widget(&slot).expect("priority slot");
+            compose::put(tree, slot_node, halcyon::widgets::readout::PriorityBadge::new(halcyon::widgets::readout::Priority::Warning), FlexParams::default());
+            ui.projections.push(Box::new(move |tree, model| {
+                let next = model.point(CHANNEL_POINTS[0]).is_some_and(|point| point.alarm());
+                if present.replace(next) != next {
+                    tree.update_widget(&slot, |_, effects| effects.invalidate_layout())
+                        .expect("live warning priority");
+                }
+            }));
+        }
+        let code_label = compose::put(
+            tree,
+            readout,
+            halcyon::widgets::label::Label::new(code)
+                .with_size(12.0)
+                .with_color_role(halcyon::widgets::label::LabelColorRole::Secondary),
+            FlexParams::fixed(18.0),
+        );
         ui.dynamic(code_label, move |model| {
             model
                 .point(CHANNEL_POINTS[channel])
@@ -157,12 +206,13 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 })
                 .unwrap_or_else(|| "Removed point".into())
         });
-        let value = readout.add(
-            rect(12.0, 0.0 + 39.0, 173.0, 40.0),
-            Fit::Fill,
+        let value = compose::put(
+            tree,
+            readout,
             halcyon::widgets::readout::ValueReadout::new("", unit)
                 .expect("channel text")
                 .with_size(halcyon::widgets::readout::ValueReadoutSize::Large),
+            FlexParams::fixed(40.0),
         );
         ui.projections.push(Box::new(move |tree, model| {
             let point = model.point(CHANNEL_POINTS[channel]);
@@ -187,44 +237,12 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
             })
             .expect("live channel value");
         }));
-        if channel == 0 {
-            let mut badge = pane(&mut readout, rect(157.0, 0.0 + 1.0, 22.0, 22.0), Surface::None);
-            badge.add(rect(0.0, 0.0, 22.0, 22.0), Fit::Fill, halcyon::widgets::readout::PriorityBadge::new(halcyon::widgets::readout::Priority::Warning));
-            let badge = badge.finish();
-            ui.projections.push(Box::new(move |tree, model| {
-                let visible = model.point(CHANNEL_POINTS[0]).is_some_and(|point| point.alarm());
-                tree.update_widget(&badge, |badge, effects| {
-                    if badge.visible != visible {
-                        badge.visible = visible;
-                        effects.invalidate_layout();
-                    }
-                })
-                .expect("live warning priority");
-            }));
-        }
 
-        let readout = readout.finish();
-        let readout_node = trend.tree.resolve_widget(&readout).expect("shared readout column");
-        trend.tree.set_flex(readout_node, FlexParams::fixed(charts::READOUT_WIDTH));
         let presentation = {
             let model = shared.lock().expect("telemetry model");
             charts::presentation(&model, channel, model.telemetry.window_seconds)
         };
-        let chart = halcyon::core::composition::mount(
-            trend.tree,
-            columns_node,
-            halcyon::core::composition::widget(halcyon::widgets::sparkline::LineChart::new(presentation))
-                .with_flex(FlexParams::flexible(1.0))
-                .capture(),
-        )
-        .expect("stock telemetry chart");
-        halcyon::core::composition::mount(
-            trend.tree,
-            columns_node,
-            halcyon::core::composition::widget(halcyon::widgets::fixed_spacer::FixedSpacer::new(charts::TRAILING_INSET, 0.0))
-                .with_flex(FlexParams::fixed(charts::TRAILING_INSET)),
-        )
-        .expect("telemetry trailing inset");
+        let chart = compose::put(tree, line, halcyon::widgets::sparkline::LineChart::new(presentation), FlexParams::new(1.0, 1.0, 1.0));
         charts::bind(ui, chart, channel, |model| model.telemetry_visible());
     }
 
@@ -232,22 +250,21 @@ fn telemetry(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         let model = shared.lock().expect("axis model");
         charts::axis_captions(model.telemetry.samples.back().expect("seeded history").seconds, model.telemetry.window_seconds)
     };
-    let axis = trend.add(
-        rect(0.0, 488.0, 652.0, 24.0),
-        Fit::Fill,
+    let axis = compose::put(
+        tree,
+        data,
         halcyon::widgets::sparkline::AxisLabels::new(captions)
             .expect("local axis captions")
             .with_span_insets(charts::READOUT_WIDTH, charts::TRAILING_INSET)
             .expect("shared chart column bounds"),
+        FlexParams::fixed(24.0),
     );
     charts::bind_axis(ui, axis);
-
-    trend.finish();
 }
 
-fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut table = pane(grid, rect(0.0, 552.0, 1540.0, 464.0), Surface::Pane);
-    let descriptor = ui::header(&mut table, 0.0, 1540.0, "Data table with inline editing", "");
+fn table(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let table = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Top));
+    let descriptor = ui::header(tree, table, "Data table with inline editing", "");
     ui.theme.push(Box::new(move |tree, theme, _| {
         tree.set_label_text(&descriptor, if theme.is_dark() { "Darker cells are editable" } else { "Lighter cells are editable" })
             .expect("palette-specific editing hint");
@@ -266,18 +283,7 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         .with_max_len(Some(4096));
     let sender = actions.clone();
     filter.set_on_change(move |text| sender(Command::PointSearch(text.to_owned())));
-    let parent = table.reserve(rect(0.0, 66.0, 1540.0, 358.0), Fit::Fill);
     let list = super::super::data::point_table(shared, actions, ui);
-    let handle = halcyon::core::composition::mount(
-        table.tree,
-        parent,
-        halcyon::core::composition::list_view(list)
-            .with_horizontal_scrollbar(true)
-            .with_flex(FlexParams::flexible(1.0))
-            .capture(),
-    )
-    .expect("ordinary virtualized point table");
-    super::super::data::bind_point_table(ui, handle);
     let (controller, sink) = halcyon::model::dropdown_menu::dropdown_menu_handle();
     let mut column_menu = halcyon::widgets::dropdown_menu::DropdownMenu::new(controller, "Columns");
     column_menu.set_actions(
@@ -296,8 +302,8 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     );
     ui.menus.push((sink, ui.columns.iter().map(|(id, _)| Command::ToggleColumn(*id)).collect()));
     let (columns, selectors) = ui::toolbar(
-        &mut table,
-        rect(0.0, 30.0, 1540.0, 36.0),
+        tree,
+        table,
         build(|scope| {
             scope.mount(toolbar_group(
                 ToolbarGroup::new(),
@@ -348,6 +354,16 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     );
 
     ui.column_menu = Some(columns);
+    let handle = halcyon::core::composition::mount(
+        tree,
+        table,
+        halcyon::core::composition::list_view(list)
+            .with_horizontal_scrollbar(true)
+            .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+            .capture(),
+    )
+    .expect("ordinary virtualized point table");
+    super::super::data::bind_point_table(ui, handle);
     ui.projections.push(Box::new(move |tree, model| {
         for (index, (filter, caption, count)) in [
             (Filter::All, "All", model.points.len()),
@@ -377,7 +393,8 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             .expect("live point filter count");
         }
     }));
-    let pending = ui::muted(&mut table, rect(12.0, 428.0, 940.0, 30.0), "");
+    let footer = compose::commands(tree, table);
+    let pending = compose::put(tree, footer, halcyon::widgets::label::Label::new("").with_size(12.0), FlexParams::new(1.0, 1.0, 1.0));
     ui.dynamic(pending, |model| {
         format!(
             "{} of {} selected       {} pending{}",
@@ -387,15 +404,26 @@ fn table(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             model.error.as_ref().map(|error| format!(" · {error}")).unwrap_or_default()
         )
     });
-    ui::button(&mut table, rect(1240.0, 431.0, 110.0, 26.0), "Revert", actions, Command::RevertPoints);
-    ui::tone(&mut table, rect(1360.0, 431.0, 168.0, 26.0), "Apply changes", halcyon::core::appearance::ButtonTone::Primary, actions, Command::ApplyPoints);
-    table.finish();
+    ui::button(tree, footer, "Revert", actions, Command::RevertPoints);
+    ui::tone(tree, footer, "Apply changes", halcyon::core::appearance::ButtonTone::Primary, actions, Command::ApplyPoints);
 }
 
-fn inspector(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut pane = pane(grid, rect(1540.0, 0.0, 380.0, 1016.0), Surface::Pane);
-    ui::header(&mut pane, 0.0, 380.0, "Inspector", "");
-    let title = ui::label(&mut pane, rect(12.0, 36.0, 356.0, 28.0), "");
+fn inspector(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let pane = compose::surface(tree, parent, FlexParams::new(380.0, 1.0, 380.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Left));
+    ui::header(tree, pane, "Inspector", "");
+    let caption = compose::padded(
+        tree,
+        pane,
+        FlexParams::fixed(46.0),
+        halcyon::core::layout::EdgeInsets {
+            left:   12.0,
+            right:  12.0,
+            top:    6.0,
+            bottom: 12.0,
+        },
+        0.0,
+    );
+    let title = compose::put(tree, caption, halcyon::widgets::label::Label::new(""), FlexParams::fixed(28.0));
     ui.dynamic(title, |model| {
         model
             .selected_point
@@ -409,16 +437,27 @@ fn inspector(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
         ui,
         group: Group::Console,
     };
-    fields.tabs(&mut pane, rect(0.0, 76.0, 380.0, 28.0), "inspector.tab", &["Properties", "Alarms", "History"], 0, Group::Session);
-    let filter = fields.search(&mut pane, rect(12.0, 110.0, 356.0, 26.0), "inspector.filter", "");
-    pane.tree
-        .update_widget(&filter, |field, effects| {
-            field.set_placeholder("Filter properties");
-            effects.invalidate_paint();
-        })
-        .expect("inspector filter hint");
-    super::super::inspector::mount_body(&mut pane, shared, actions, fields.ui);
-    ui::button(&mut pane, rect(12.0, 982.0, 100.0, 26.0), "Reset", actions, Command::RevertPoints);
-    ui::tone(&mut pane, rect(250.0, 982.0, 118.0, 26.0), "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::ApplyPoints);
-    pane.finish();
+    fields.tabs(tree, pane, "inspector.tab", &["Properties", "Alarms", "History"], 0, Group::Session);
+    let filter_line = compose::padded(
+        tree,
+        pane,
+        FlexParams::fixed(34.0),
+        halcyon::core::layout::EdgeInsets {
+            left:   12.0,
+            right:  12.0,
+            top:    6.0,
+            bottom: 2.0,
+        },
+        0.0,
+    );
+    let filter = fields.search(tree, filter_line, "inspector.filter", "");
+    tree.update_widget(&filter, |field, effects| {
+        field.set_placeholder("Filter properties");
+        effects.invalidate_paint();
+    })
+    .expect("inspector filter hint");
+    super::super::inspector::mount_body(tree, pane, shared, actions, fields.ui);
+    let footer = compose::commands(tree, pane);
+    ui::button(tree, footer, "Reset", actions, Command::RevertPoints);
+    ui::tone(tree, footer, "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::ApplyPoints);
 }

@@ -1,172 +1,186 @@
-//! Shared live values with three simultaneous, explicitly sized density comparisons.
-
-use super::{
-    super::{
-        commands::{Actions, Command},
-        layout::{Fit, GridBuilder, Surface},
-        model::{Group, Shared},
-        specimens,
-        ui::{self, Fields, Ui, rect},
-    },
-    pane,
+//! Responsive stock grouping, measured references and simultaneous density comparisons.
+use super::super::{
+    commands::{Actions, Command},
+    compose,
+    model::{Group, Shared},
+    specimens,
+    ui::{self, Fields, Ui},
 };
 use halcyon::{
     core::{
-        composition::{mount as install, widget},
+        composition::{group_box, mount as install, widget},
+        layout::{Alignment, EdgeInsets, FlexParams},
+        math::Size,
         theme::{DensityMode, Theme},
+        widget_tree::{NodeId, WidgetTree},
     },
     widgets::{
         button::Button,
-        control_preview::{PreviewContent, PreviewState, TextPreview},
-        label::Label,
+        container::Container,
+        control_preview::{ButtonPreview, ControlPreview, PreviewContent, PreviewState, TextPreview},
+        flex::{Flex, SurfaceEdge, SurfaceRole, SurfaceTreatment},
+        form_row::{FormCaptionReserve, FormCaptionStyle},
+        label::{Label, LabelColorRole},
+        readout::{ReadoutCell, ReadoutColumn, ReadoutTable, ValueDirection, ValuePresentation, ValueTone},
     },
 };
 
-pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    grouping(grid, shared, actions, ui);
-    measurements(grid, shared, actions, ui);
-    nesting(grid, shared, actions, ui);
-    densities(grid, shared, actions, ui);
-    grid.seam(938.0, 0.0, 1.0, 628.0);
-    grid.seam(1380.0, 0.0, 1.0, 628.0);
-    grid.seam(0.0, 628.0, 1920.0, 1.0);
+pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let page = compose::column(tree, parent, FlexParams::new(1.0, 1.0, 1.0), 0.0);
+    let top = compose::flow(tree, page, Flex::row().with_align_items(Alignment::Stretch), FlexParams::fixed(628.0));
+    grouping(tree, top, shared, actions, ui);
+    measurements(tree, top, shared, actions, ui);
+    nesting(tree, top, shared, actions, ui);
+    densities(tree, page, shared, actions, ui);
 }
 
-fn grouping(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut frame = pane(grid, rect(0.0, 0.0, 938.0, 628.0), Surface::Pane);
-    ui::header(&mut frame, 0.0, 938.0, "Grouping", "One shared structure, three grouping roles");
-    let mut group = frame.scrolling(rect(0.0, 30.0, 938.0, 302.0), 938.0, Surface::Pane).with_offset(0.0, -30.0);
-    use halcyon::{
-        core::layout::Padding,
-        widgets::{
-            form_row::{FormCaptionReserve, FormCaptionStyle},
-            groupbox::GroupBox,
-        },
-    };
+fn grouping(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let frame = compose::surface(tree, parent, FlexParams::new(938.0, 1.0, 938.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    ui::header(tree, frame, "Grouping", "One shared structure, three grouping roles");
+    let group = compose::scroll(
+        tree,
+        frame,
+        FlexParams::fixed(302.0),
+        Size::new(938.0, 302.0),
+        Flex::row()
+            .with_spacing(12.0)
+            .with_align_items(Alignment::Start)
+            .with_padding(compose::inset(12.0, 10.0)),
+    );
     let style = FormCaptionStyle::default();
     let reserve = FormCaptionReserve::new(["Setpoint", "Mode", "High", "Low"], style.clone()).expect("grouping captions");
-    for (index, caption) in ["Header band", "Title and rule", "Thin frame"].iter().enumerate() {
-        let x = 12.0 + index as f32 * 308.0;
-        ui::muted(&mut group, rect(x, 40.0, 296.0, 24.0), *caption);
+    for (index, caption) in ["Header band", "Title and rule", "Thin frame"].into_iter().enumerate() {
+        let sample = compose::column(tree, group, FlexParams::new(1.0, 1.0, 296.0), 12.0);
+        ui::muted(tree, sample, caption);
         let mut fields = Fields {
             shared,
             actions,
             ui,
             group: Group::Density,
         };
-        if index == 2 {
-            for (y, title, first) in [(95.0, "CONTROL", true), (191.0, "LIMITS", false)] {
-                let parent = group.reserve(rect(632.0, y, 294.0, 81.0), Fit::FixedHeight);
-                let frame = install(
-                    group.tree,
-                    parent,
-                    widget(GroupBox::empty(title).with_edge_padding(Padding {
-                        left:   12.0,
-                        right:  12.0,
-                        top:    0.0,
-                        bottom: 3.0,
-                    }))
-                    .capture(),
-                )
-                .expect("ordinary thin frame");
-                let parent = group.tree.resolve_widget(&frame).expect("thin frame content");
-                let local = reserve.clone().with_spacing(0.0, 10.0).expect("framed caption spacing");
-                let mut rows = ui::FormRows::reserved(group.tree, parent, local, style.clone(), 0.0);
-                if first {
-                    rows.number(&mut fields, "Setpoint", "density.setpoint", 58.5, 0.0, 100.0, 1, "", "");
-                    rows.choice(&mut fields, "Mode", "density.mode", &["Automatic", "Manual"], 0);
+        for (title, first) in [("CONTROL", true), ("LIMITS", false)] {
+            let parent = if index == 2 {
+                let body = install(tree, sample, group_box(title, widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).with_padding(12.0))
+                    .expect("ordinary thin grouping");
+                tree.resolve_widget(&body).expect("framed group")
+            } else {
+                let body = compose::column(tree, sample, FlexParams::default(), 7.0);
+                if index == 0 {
+                    ui::band(tree, body, title);
                 } else {
-                    rows.number(&mut fields, "High", "density.high", 68.0, 0.0, 100.0, 1, "", "");
-                    rows.number(&mut fields, "Low", "density.low", 38.0, 0.0, 100.0, 1, "", "");
+                    ui::rule(tree, body, title);
                 }
+                body
+            };
+            let mut rows = ui::FormRows::reserved(tree, parent, reserve.clone(), style.clone(), if index == 2 { 0.0 } else { 12.0 });
+            if first {
+                rows.number(&mut fields, "Setpoint", "density.setpoint", 58.5, 0.0, 100.0, 1, "", "");
+                rows.choice(&mut fields, "Mode", "density.mode", &["Automatic", "Manual"], 0);
+            } else {
+                rows.number(&mut fields, "High", "density.high", 68.0, 0.0, 100.0, 1, "", "");
+                rows.number(&mut fields, "Low", "density.low", 38.0, 0.0, 100.0, 1, "", "");
             }
-            ui::muted(&mut group, rect(632.0, 286.0, 294.0, 24.0), "Unfilled outline · related settings");
-            continue;
         }
-        let parent = group.reserve(rect(x, 72.0, 296.0, 230.0), Fit::FixedHeight);
-        let mut sample = GridBuilder::new(group.tree, parent, 296.0, 230.0, Surface::None);
-        if index == 0 {
-            ui::band(&mut sample, 0.0, 296.0, "CONTROL");
-            ui::band(&mut sample, 120.0, 296.0, "LIMITS");
-        } else {
-            ui::rule(&mut sample, 0.0, 296.0, "CONTROL");
-            ui::rule(&mut sample, 120.0, 296.0, "LIMITS");
-        }
-        {
-            let mut rows = ui::FormRows::in_reserved(&mut sample, rect(0.0, 31.0, 296.0, 64.0), reserve.clone(), style.clone(), 12.0);
-            rows.number(&mut fields, "Setpoint", "density.setpoint", 58.5, 0.0, 100.0, 1, "", "");
-            rows.choice(&mut fields, "Mode", "density.mode", &["Automatic", "Manual"], 0);
-        }
-        {
-            let mut rows = ui::FormRows::in_reserved(&mut sample, rect(0.0, 151.0, 296.0, 64.0), reserve.clone(), style.clone(), 12.0);
-            rows.number(&mut fields, "High", "density.high", 68.0, 0.0, 100.0, 1, "", "");
-            rows.number(&mut fields, "Low", "density.low", 38.0, 0.0, 100.0, 1, "", "");
-        }
-        sample.finish();
+        ui::muted(
+            tree,
+            sample,
+            if index == 0 {
+                "Neutral band · related settings"
+            } else if index == 1 {
+                "Title and rule · related settings"
+            } else {
+                "Unfilled outline · related settings"
+            },
+        );
     }
-
-    group.finish();
-    let mut group = frame;
-    ui::header(&mut group, 332.0, 938.0, "Depth", "Six neutral roles");
-    for (index, (surface, caption)) in [
-        (Surface::Workspace, "Workspace"),
-        (Surface::Well, "Data well"),
-        (Surface::Field, "Field"),
-        (Surface::Pane, "Panel"),
-        (Surface::Band, "Band"),
-        (Surface::Button, "Button"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if matches!(surface, Surface::Field) {
-            group.add(rect(12.0, 374.0 + index as f32 * 36.0, 78.0, 28.0), Fit::Fill, halcyon::widgets::text_field::TextField::new());
-        } else {
-            let mut swatch = pane(&mut group, rect(12.0, 374.0 + index as f32 * 36.0, 78.0, 28.0), surface);
-            swatch.seam(0.0, 0.0, 78.0, 1.0);
-            swatch.finish();
+    ui::header(tree, frame, "Depth", "Six neutral roles");
+    let depth = compose::flow(
+        tree,
+        frame,
+        Flex::row()
+            .with_spacing(12.0)
+            .with_padding(compose::inset(12.0, 12.0))
+            .with_align_items(Alignment::Stretch),
+        FlexParams::new(1.0, 1.0, 1.0),
+    );
+    let swatches = compose::column(tree, depth, FlexParams::new(404.0, 1.0, 404.0), 8.0);
+    for (index, caption) in ["Workspace", "Data well", "Field", "Panel", "Band", "Button"].into_iter().enumerate() {
+        let line = compose::row(tree, swatches, FlexParams::fixed(28.0), 12.0);
+        match index {
+            2 => {
+                compose::put(tree, line, halcyon::widgets::text_field::TextField::new(), FlexParams::fixed(78.0));
+            }
+            5 => {
+                compose::put(
+                    tree,
+                    line,
+                    ControlPreview::new(PreviewContent::Button(ButtonPreview::new("Button")), PreviewState::Rest).expect("stock face sample"),
+                    FlexParams::fixed(78.0),
+                );
+            }
+            _ => {
+                let role = match index {
+                    0 => SurfaceRole::Workspace,
+                    1 => SurfaceRole::DataWell,
+                    3 => SurfaceRole::WorkingSurface,
+                    _ => SurfaceRole::SectionBand,
+                };
+                let well = compose::put(tree, line, Container::empty().with_height(28.0), FlexParams::fixed(78.0));
+                let node = tree.resolve_widget(&well).expect("swatch extent");
+                compose::put(tree, node, Flex::column().with_surface(SurfaceTreatment::new(role).with_seam(SurfaceEdge::Top)), FlexParams::default());
+            }
         }
-
-        let label = ui::muted(&mut group, rect(102.0, 374.0 + index as f32 * 36.0, 210.0, 28.0), caption);
+        let label = compose::put(tree, line, Label::new(caption).with_size(12.0).with_color_role(LabelColorRole::Secondary), FlexParams::new(1.0, 1.0, 1.0));
         let mut previous = None;
         ui.theme.push(Box::new(move |tree, theme, _| {
-            let color = surface.color(theme);
+            let color = match index {
+                0 => Some(theme.colors.surfaces.base0),
+                1 => Some(theme.colors.surfaces.content),
+                2 => theme.text_field_base_color(),
+                3 => Some(theme.colors.surfaces.level1),
+                4 => Some(theme.colors.surfaces.level2),
+                _ => Some(theme.colors.controls.background),
+            };
             if previous != Some(color) {
                 let encode = |value| (halcyon::core::scene::linear_to_srgb(value) * 255.0).round().clamp(0.0, 255.0) as u8;
-                let text = color.map_or_else(
-                    || format!("{caption}  no fill"),
-                    |color| format!("{caption}  #{:02x}{:02x}{:02x}", encode(color.r), encode(color.g), encode(color.b)),
-                );
+                let text =
+                    color.map_or_else(|| format!("{caption}  no fill"), |c| format!("{caption}  #{:02x}{:02x}{:02x}", encode(c.r), encode(c.g), encode(c.b)));
                 tree.set_label_text(&label, text).expect("ordinary depth caption");
                 previous = Some(color);
             }
         }));
     }
-
-    let mut assembly = pane(&mut group, rect(428.0, 375.0, 499.0, 240.0), Surface::Workspace);
-    ui::muted(&mut assembly, rect(12.0, 4.0, 475.0, 18.0), "WORKSPACE");
-    let mut panel = pane(&mut assembly, rect(12.0, 28.0, 475.0, 200.0), Surface::Pane);
-    ui::header(&mut panel, 0.0, 475.0, "Pressure controller", "");
-    let mut plot = pane(&mut panel, rect(12.0, 42.0, 185.0, 146.0), Surface::Well);
-    plot.add(
-        rect(10.0, 4.0, 165.0, 36.0),
-        Fit::Fill,
+    let assembly = compose::surface(tree, depth, FlexParams::new(498.0, 1.0, 498.0), SurfaceRole::Workspace, None);
+    let assembly = compose::padded(tree, assembly, FlexParams::new(1.0, 1.0, 1.0), compose::inset(12.0, 4.0), 6.0);
+    ui::muted(tree, assembly, "WORKSPACE");
+    let panel = compose::surface(tree, assembly, FlexParams::new(1.0, 1.0, 1.0), SurfaceRole::WorkingSurface, None);
+    ui::header(tree, panel, "Pressure controller", "");
+    let body = compose::flow(
+        tree,
+        panel,
+        Flex::row()
+            .with_spacing(12.0)
+            .with_padding(compose::inset(12.0, 12.0))
+            .with_align_items(Alignment::Stretch),
+        FlexParams::new(1.0, 1.0, 1.0),
+    );
+    let plot = compose::surface(tree, body, FlexParams::new(185.0, 1.0, 185.0), SurfaceRole::DataWell, None);
+    let plot = compose::padded(tree, plot, FlexParams::new(1.0, 1.0, 1.0), compose::inset(10.0, 4.0), 12.0);
+    compose::put(
+        tree,
+        plot,
         halcyon::widgets::readout::ValueReadout::new("64.3", "bar")
-            .expect("density readout text")
+            .expect("density readout")
             .with_size(halcyon::widgets::readout::ValueReadoutSize::Intermediate),
+        FlexParams::fixed(36.0),
     );
     let history = {
         let model = shared.lock().expect("depth plot sample");
         super::super::charts::presentation(&model, 1, 1800.0)
     };
-    plot.add(rect(8.0, 52.0, 169.0, 80.0), Fit::Fill, halcyon::widgets::sparkline::LineChart::new(history));
-    for y in [46.0, 86.0, 126.0] {
-        plot.seam(8.0, y, 169.0, 1.0);
-    }
-
-    plot.finish();
-    let mut controls = pane(&mut panel, rect(209.0, 42.0, 254.0, 146.0), Surface::Pane);
-    ui::band(&mut controls, 0.0, 254.0, "CONTROL");
+    compose::put(tree, plot, halcyon::widgets::sparkline::LineChart::new(history), FlexParams::new(1.0, 1.0, 80.0));
+    let controls = compose::column(tree, body, FlexParams::new(254.0, 1.0, 254.0), 0.0);
+    ui::band(tree, controls, "CONTROL");
     let mut fields = Fields {
         shared,
         actions,
@@ -174,41 +188,59 @@ fn grouping(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
         group: Group::Density,
     };
     {
-        let mut rows = ui::FormRows::in_pane(&mut controls, rect(0.0, 31.0, 254.0, 64.0), &["Target", "Rate"]);
+        let mut rows = ui::FormRows::new(tree, controls, &["Target", "Rate"]);
         rows.number(&mut fields, "Target", "density.target", 58.5, 0.0, 100.0, 1, "", "bar");
         rows.number(&mut fields, "Rate", "density.rate", 2.0, 0.1, 10.0, 1, "", "bar/min");
     }
-    ui::tone(&mut controls, rect(124.0, 106.0, 118.0, 26.0), "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
-    controls.finish();
-    panel.finish();
-    assembly.finish();
-    group.finish();
+    let commands = compose::commands(tree, controls);
+    ui::tone(tree, commands, "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
 }
 
-fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+fn measurements(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     use super::super::presentation::dimension;
-    let mut panel = pane(grid, rect(938.0, 0.0, 442.0, 628.0), Surface::Pane);
-    ui::header(&mut panel, 0.0, 442.0, "Spacing scale", "Logical pixels");
-    for (index, (width, caption)) in [
+    let frame = compose::surface(tree, parent, FlexParams::new(442.0, 1.0, 442.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    ui::header(tree, frame, "Spacing scale", "Logical pixels");
+    let panel = compose::body(tree, frame);
+    let samples = [
         (2.0, "Joined parts"),
         (4.0, "Stacked label"),
         (6.0, "Row gap"),
         (8.0, "Toolbar gap"),
         (12.0, "Pane padding"),
         (16.0, "Form padding"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = 12.0 + (index % 2) as f32 * 216.0;
-        let y = 52.0 + (index / 2) as f32 * 28.0;
-        dimension(&mut panel, rect(x, y + 3.0, width, 14.0), false);
-        ui::muted(&mut panel, rect(x + 24.0, y, 184.0, 22.0), format!("{width:.0}  {caption}"));
+    ];
+    let scale = compose::padded(tree, panel, FlexParams::default(), compose::inset(12.0, 12.0), 6.0);
+    for pair in samples.chunks(2) {
+        let line = compose::row(tree, scale, FlexParams::fixed(22.0), 12.0);
+        for &(span, caption) in pair {
+            let item = compose::row(tree, line, FlexParams::new(1.0, 1.0, 1.0), 8.0);
+            dimension(tree, item, span, 14.0, false);
+            ui::muted(tree, item, format!("{span:.0}  {caption}"));
+        }
     }
-
-    let mut pump = pane(&mut panel, rect(12.0, 144.0, 340.0, 160.0), Surface::Pane);
-    pump.frame();
-    ui::header(&mut pump, 0.0, 340.0, "Pump P-2150A", "");
+    let measured = compose::flow(
+        tree,
+        panel,
+        Flex::row()
+            .with_spacing(8.0)
+            .with_padding(compose::inset(12.0, 4.0))
+            .with_align_items(Alignment::Start),
+        FlexParams::fixed(168.0),
+    );
+    let pump = compose::surface(tree, measured, FlexParams::new(1.0, 1.0, 340.0), SurfaceRole::WorkingSurface, None);
+    ui::header(tree, pump, "Pump P-2150A", "");
+    let content = compose::padded(
+        tree,
+        pump,
+        FlexParams::default(),
+        EdgeInsets {
+            left:   0.0,
+            right:  0.0,
+            top:    9.0,
+            bottom: 0.0,
+        },
+        0.0,
+    );
     let mut fields = Fields {
         shared,
         actions,
@@ -216,27 +248,41 @@ fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, 
         group: Group::Density,
     };
     {
-        let mut rows = ui::FormRows::in_pane(&mut pump, rect(0.0, 39.0, 340.0, 64.0), &["Target", "Rate"]);
+        let mut rows = ui::FormRows::new(tree, content, &["Target", "Rate"]);
         rows.number(&mut fields, "Target", "density.target", 58.5, 0.0, 100.0, 1, "", "bar");
         rows.number(&mut fields, "Rate", "density.rate", 2.0, 0.1, 10.0, 1, "", "bar/min");
     }
-    ui::tone(&mut pump, rect(210.0, 118.0, 118.0, 26.0), "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
-    pump.finish();
-
-    for (bounds, vertical, label_bounds, text) in [
-        (rect(360.0, 144.0, 8.0, 30.0), true, rect(376.0, 148.0, 54.0, 22.0), "30"),
-        (rect(12.0, 178.0, 12.0, 6.0), false, rect(28.0, 168.0, 40.0, 18.0), "12"),
-        (rect(124.0, 178.0, 10.0, 6.0), false, rect(108.0, 160.0, 42.0, 18.0), "10"),
-        (rect(360.0, 186.0, 8.0, 26.0), true, rect(376.0, 188.0, 54.0, 22.0), "26"),
-        (rect(360.0, 212.0, 8.0, 6.0), true, rect(376.0, 210.0, 54.0, 18.0), "6"),
-    ] {
-        dimension(&mut panel, bounds, vertical);
-        ui::muted(&mut panel, label_bounds, text);
+    let footer = compose::commands(tree, pump);
+    ui::tone(tree, footer, "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
+    let ruler = compose::column(tree, measured, FlexParams::fixed(70.0), 0.0);
+    let line = compose::row(tree, ruler, FlexParams::fixed(30.0), 8.0);
+    dimension(tree, line, 30.0, 8.0, true);
+    ui::muted(tree, line, "30");
+    let content = compose::padded(
+        tree,
+        ruler,
+        FlexParams::default(),
+        EdgeInsets {
+            left:   0.0,
+            right:  0.0,
+            top:    12.0,
+            bottom: 0.0,
+        },
+        0.0,
+    );
+    let line = compose::row(tree, content, FlexParams::fixed(26.0), 8.0);
+    dimension(tree, line, 26.0, 8.0, true);
+    ui::muted(tree, line, "26");
+    let line = compose::row(tree, content, FlexParams::fixed(6.0), 8.0);
+    dimension(tree, line, 6.0, 8.0, true);
+    ui::muted(tree, line, "6");
+    let insets = compose::row(tree, panel, FlexParams::fixed(22.0), 12.0);
+    for (span, label) in [(12.0, "12"), (10.0, "10")] {
+        dimension(tree, insets, span, 6.0, false);
+        ui::muted(tree, insets, label);
     }
-
-    ui::muted(&mut panel, rect(12.0, 307.0, 418.0, 20.0), "10 label-to-control · shared parameter start");
-    ui::header(&mut panel, 327.0, 442.0, "Fixed metrics", "Regular");
-    use halcyon::widgets::readout::{ReadoutCell, ReadoutColumn, ReadoutTable, ValueDirection, ValuePresentation, ValueTone};
+    ui::muted(tree, panel, "10 label-to-control · shared parameter start");
+    ui::header(tree, panel, "Fixed metrics", "Regular");
     let rows = [
         ("Pane header", "30", "0"),
         ("Section header", "24", "0"),
@@ -258,9 +304,9 @@ fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, 
         ]
     })
     .collect();
-    panel.add(
-        rect(12.0, 357.0, 418.0, 264.0),
-        Fit::FixedHeight,
+    compose::put(
+        tree,
+        panel,
         ReadoutTable::new(
             vec![
                 ReadoutColumn::new("Element", 246.0),
@@ -270,119 +316,130 @@ fn measurements(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, 
             rows,
         )
         .with_density(DensityMode::Regular),
+        FlexParams::fixed(264.0),
     );
-    panel.finish();
 }
 
-fn nesting(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut panel = pane(grid, rect(1380.0, 0.0, 540.0, 628.0), Surface::Pane);
-    ui::header(&mut panel, 0.0, 540.0, "Nesting", "");
-    ui::label(&mut panel, rect(12.0, 44.0, 246.0, 26.0), "✓ Flat hierarchy");
-    ui::label(&mut panel, rect(282.0, 44.0, 246.0, 26.0), "× Nested cards");
+fn nesting(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let frame = compose::surface(tree, parent, FlexParams::new(540.0, 1.0, 540.0), SurfaceRole::WorkingSurface, None);
+    ui::header(tree, frame, "Nesting", "");
+    let panel = compose::body(tree, frame);
+    let pair = compose::flow(
+        tree,
+        panel,
+        Flex::row()
+            .with_spacing(24.0)
+            .with_padding(compose::inset(12.0, 10.0))
+            .with_align_items(Alignment::Start),
+        FlexParams::default(),
+    );
+    let flat = compose::column(tree, pair, FlexParams::new(1.0, 1.0, 246.0), 12.0);
+    ui::label(tree, flat, "✓ Flat hierarchy");
+    let content = install(tree, flat, group_box("", widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).with_padding(0.0))
+        .expect("ordinary flat frame");
+    let content = tree.resolve_widget(&content).expect("flat content");
+    ui::header(tree, content, "Ventilation", "");
+    ui::rule(tree, content, "CONTROL");
     let mut fields = Fields {
         shared,
         actions,
         ui,
         group: Group::Density,
     };
-
-    let mut flat = pane(&mut panel, rect(12.0, 82.0, 246.0, 178.0), Surface::Pane);
-    flat.frame();
-    ui::header(&mut flat, 0.0, 246.0, "Ventilation", "");
-    ui::rule(&mut flat, 34.0, 246.0, "CONTROL");
     {
-        let mut rows = ui::FormRows::in_pane(&mut flat, rect(0.0, 53.0, 246.0, 64.0), &["FiO₂", "Rate", "PEEP"]);
+        let mut rows = ui::FormRows::new(tree, content, &["FiO₂", "Rate", "PEEP"]);
         rows.number(&mut fields, "FiO₂", "nest.fio2", 40.0, 21.0, 100.0, 0, "", "%");
         rows.number(&mut fields, "Rate", "nest.rate", 16.0, 1.0, 60.0, 0, "", "/min");
     }
-    ui::rule(&mut flat, 120.0, 246.0, "LIMITS");
+    ui::rule(tree, content, "LIMITS");
     {
-        let mut rows = ui::FormRows::in_pane(&mut flat, rect(0.0, 139.0, 246.0, 32.0), &["FiO₂", "Rate", "PEEP"]);
+        let mut rows = ui::FormRows::new(tree, content, &["FiO₂", "Rate", "PEEP"]);
         rows.number(&mut fields, "PEEP", "nest.peep", 5.0, 0.0, 30.0, 1, "", "");
     }
-    flat.finish();
-
-    // This is the explicitly rejected comparative illustration, not app chrome.
-    let mut rejected = pane(&mut panel, rect(282.0, 82.0, 246.0, 178.0), Surface::Workspace);
-    rejected.frame();
-    ui::muted(&mut rejected, rect(10.0, 4.0, 226.0, 22.0), "Ventilation");
-    let mut control = pane(&mut rejected, rect(10.0, 30.0, 226.0, 138.0), Surface::Band);
-    control.frame();
-    ui::muted(&mut control, rect(10.0, 4.0, 206.0, 20.0), "Control");
-    let mut inner = pane(&mut control, rect(12.0, 28.0, 202.0, 98.0), Surface::Pane);
-    inner.frame();
-    ui::muted(&mut inner, rect(10.0, 4.0, 182.0, 18.0), "Limits");
+    let rejected = compose::column(tree, pair, FlexParams::new(1.0, 1.0, 246.0), 12.0);
+    ui::label(tree, rejected, "× Nested cards");
+    let outer = install(tree, rejected, group_box("Ventilation", widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).with_padding(10.0))
+        .expect("comparative outer frame");
+    let outer = tree.resolve_widget(&outer).expect("nested outer");
+    let control = install(tree, outer, group_box("Control", widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).with_padding(10.0))
+        .expect("comparative control frame");
+    let control = tree.resolve_widget(&control).expect("nested control");
+    let inner = install(tree, control, group_box("Limits", widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).with_padding(10.0))
+        .expect("comparative limits frame");
+    let inner = tree.resolve_widget(&inner).expect("nested limits");
     {
-        let mut rows = ui::FormRows::in_pane(&mut inner, rect(0.0, 25.0, 202.0, 32.0), &["FiO₂"]);
+        let mut rows = ui::FormRows::new(tree, inner, &["FiO₂"]);
         rows.number(&mut fields, "FiO₂", "nest.fio2", 40.0, 21.0, 100.0, 0, "", "%");
     }
-    ui::muted(&mut inner, rect(10.0, 62.0, 182.0, 22.0), "Rate 16 /min · PEEP 5.0");
-    inner.finish();
-    control.finish();
-    rejected.finish();
-
-    ui::header(&mut panel, 264.0, 540.0, "Docking", "");
+    ui::muted(tree, inner, "Rate 16 /min · PEEP 5.0");
+    ui::header(tree, panel, "Docking", "");
+    let dock = compose::flow(tree, panel, Flex::row().with_padding(compose::inset(12.0, 0.0)).with_align_items(Alignment::Stretch), FlexParams::fixed(64.0));
     for (index, caption) in ["Tree", "Data", "Inspector"].into_iter().enumerate() {
-        let mut sample = pane(&mut panel, rect(12.0 + index as f32 * 172.0, 294.0, 172.0, 64.0), if index == 1 { Surface::Well } else { Surface::Band });
-        ui::label(&mut sample, rect(12.0, 18.0, 148.0, 26.0), caption);
-        sample.seam(171.0, 0.0, 1.0, 64.0);
-        sample.finish();
+        let cell = compose::surface(
+            tree,
+            dock,
+            FlexParams::new(1.0, 1.0, 1.0),
+            if index == 1 { SurfaceRole::DataWell } else { SurfaceRole::SectionBand },
+            (index != 2).then_some(SurfaceEdge::Right),
+        );
+        let content = compose::padded(tree, cell, FlexParams::new(1.0, 1.0, 1.0), compose::inset(12.0, 18.0), 0.0);
+        ui::label(tree, content, caption);
     }
-
-    for (index, (title, explanation)) in [
+    let hints = compose::padded(tree, panel, FlexParams::default(), compose::inset(12.0, 12.0), 4.0);
+    for (title, explanation) in [
         ("Dock, don't float", "Shared edges keep the working space continuous."),
         ("Two levels of grouping", "Use a band, then a rule; avoid another card."),
         ("One label column per pane", "Align parameter starts across related rows."),
         ("Indent only in trees", "Reserve depth for a real parent–child hierarchy."),
         ("Color carries meaning", "Neutral chrome; color identifies actual state and data."),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let y = 380.0 + index as f32 * 44.0;
-        ui::label(&mut panel, rect(12.0, y, 516.0, 18.0), format!("✓ {title}"));
-        ui::muted(&mut panel, rect(32.0, y + 19.0, 496.0, 22.0), explanation);
+    ] {
+        let item = compose::column(tree, hints, FlexParams::fixed(40.0), 1.0);
+        ui::label(tree, item, format!("✓ {title}"));
+        ui::muted(tree, item, explanation);
     }
-
-    panel.finish();
 }
 
-fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut bottom = pane(grid, rect(0.0, 628.0, 1920.0, 388.0), Surface::Pane);
-    ui::header(&mut bottom, 0.0, 1920.0, "Density", "Same data · simultaneous comparisons");
-    for (index, (density, caption, visible)) in [
+fn densities(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let bottom = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 388.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Top));
+    ui::header(tree, bottom, "Density", "Same data · simultaneous comparisons");
+    let columns = compose::flow(tree, bottom, Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 1.0));
+    for (density, caption, visible) in [
         (DensityMode::Compact, "Compact", 8),
         (DensityMode::Regular, "Standard", 6),
         (DensityMode::Comfortable, "Relaxed", 4),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = index as f32 * 638.0;
-        let mut sample = super::pane(&mut bottom, rect(x, 40.0, 638.0, 348.0), Surface::Pane);
+    ] {
+        let outer = compose::surface(
+            tree,
+            columns,
+            FlexParams::new(1.0, 1.0, 1.0),
+            SurfaceRole::WorkingSurface,
+            (density != DensityMode::Comfortable).then_some(SurfaceEdge::Right),
+        );
+        let sample = compose::body(tree, outer);
         let theme = Theme::dark_with_density(density);
         let height = theme.geometry.text_field.height;
         let text_size = theme.typography.font_size;
-        let control_y = if density == DensityMode::Compact { 63.0 } else { 67.0 };
-        let table_y = [142.0, 167.0, 182.0][index];
-        let mut outline = pane(&mut sample, rect(12.0, 51.0, 614.0, 284.0), Surface::None);
-        outline.frame();
-        outline.finish();
-        sample.add(
-            rect(12.0, 0.0, 330.0, 30.0),
-            Fit::Fill,
+        let heading = compose::row(tree, sample, FlexParams::fixed(30.0), 8.0);
+        compose::put(
+            tree,
+            heading,
             Button::with_text(caption)
                 .with_inline_chrome()
                 .on_click(super::super::commands::click(actions, Command::Density(density))),
+            FlexParams::new(1.0, 1.0, 1.0),
         );
         ui::muted(
-            &mut sample,
-            rect(352.0, 0.0, 274.0, 30.0),
+            tree,
+            heading,
             format!(
                 "{visible} rows visible · {height:.0} / {:.0} / {text_size:.0} / {:.0} / {:.0}",
                 theme.list_geom.row_height, theme.spacing.s, theme.padding.m
             ),
         );
+        let frame =
+            install(tree, sample, group_box("", widget(Flex::column().with_spacing(12.0).with_align_items(Alignment::Stretch)).capture()).with_padding(12.0))
+                .expect("ordinary density frame");
+        let sample = tree.resolve_widget(&frame).expect("density frame content");
         let mut fields = Fields {
             shared,
             actions,
@@ -395,8 +452,8 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 widgets::{flex::Flex, form_row::FormCaptionStyle, label::LabelColorRole},
             };
             let caption_style = FormCaptionStyle::default().with_size(text_size - 1.0).expect("density caption size");
-            let parent = sample.reserve(rect(12.0, control_y - theme.spacing.s * 0.5, 614.0, 3.0 * (height + theme.spacing.s)), Fit::FixedHeight);
-            let mut rows = ui::FormRows::styled(sample.tree, parent, &["Patient", "Profile", "Volume"], caption_style, 12.0)
+            let parent = sample;
+            let mut rows = ui::FormRows::styled(tree, parent, &["Patient", "Profile", "Volume"], caption_style, 12.0)
                 .with_row_height(height + theme.spacing.s, theme.spacing.s * 0.5);
             let patient = rows.flow("Patient");
             let patient_pair = specimens::density_pair_in(rows.tree, patient, density, fields.ui, FlexParams::new(1.0, 1.0, 26.0));
@@ -409,6 +466,7 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 Some(density),
                 fields.ui,
                 |previous, model| specimens::text_projection(previous, &model.fields[&super::super::model::FieldKey("density.patient")].raw),
+                FlexParams::new(1.0, 1.0, 26.0),
             );
 
             let profile = rows.add("Profile", widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture());
@@ -423,6 +481,7 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 Some(density),
                 fields.ui,
                 |previous, model| specimens::selector_projection(previous, model.fields[&super::super::model::FieldKey("density.profile")].value.choice()),
+                FlexParams::new(1.0, 1.0, 26.0),
             );
             ui::put_control(
                 rows.tree,
@@ -476,6 +535,7 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 Some(density),
                 fields.ui,
                 move |previous, model| specimens::text_projection(previous, &model.fields[&volume_key].raw),
+                FlexParams::new(1.0, 1.0, 26.0),
             );
             ui::put_control(
                 rows.tree,
@@ -484,6 +544,7 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 FlexParams::new(0.0, 0.0, 0.0),
             );
         }
+
         let entries = [
             ("HR", "Heart rate", 72.0, "bpm", 50.0, 100.0),
             ("RR", "Respiratory rate", 22.0, "/min", 8.0, 20.0),
@@ -536,15 +597,12 @@ fn densities(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui:
                 ]
             })
             .collect();
-        sample.add(
-            rect(12.0, table_y, 614.0, theme.list_geom.row_height * (visible + 1) as f32),
-            Fit::FixedHeight,
+
+        compose::put(
+            tree,
+            sample,
             ReadoutTable::new(columns, rows).with_density(density),
+            FlexParams::fixed(theme.list_geom.row_height * (visible + 1) as f32),
         );
-
-        sample.finish();
-        bottom.seam(x + 637.0, 40.0, 1.0, 348.0);
     }
-
-    bottom.finish();
 }

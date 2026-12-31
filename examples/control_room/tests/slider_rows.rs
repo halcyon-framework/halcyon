@@ -46,17 +46,23 @@ impl Fixture {
         let actions: Actions = Rc::new(move |command| sink.borrow_mut().push(command));
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(heading::workspace_column()), None, 0);
-        layout::GridBuilder::new(&mut tree, root, 1920.0, 40.0, layout::Surface::Chrome).finish();
+        compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(40.0), 0.0);
         let board = mount(
             &mut tree,
             root,
-            scroll_area(widget(layout::Grid::board()).capture())
-                .with_horizontal_scrollbar(true)
-                .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
+            scroll_area(
+                halcyon::core::composition::viewport_content(
+                    Size::new(1200.0, 768.0),
+                    widget(Flex::row().with_align_items(halcyon::core::layout::Alignment::Stretch)).capture(),
+                )
+                .unwrap(),
+            )
+            .with_horizontal_scrollbar(true)
+            .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
         )
         .unwrap();
         let ui = sheets::mount_board(&mut tree, board, &shared, &actions);
-        layout::GridBuilder::new(&mut tree, root, 1920.0, 24.0, layout::Surface::Chrome).finish();
+        compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(24.0), 0.0);
         let mut registry = halcyon::runtime::actions::ActionRegistry::new();
         halcyon::runtime::builtins::register_builtin_actions(&mut registry);
         Self {
@@ -308,7 +314,7 @@ fn control_room_slider_row_full_offers_fixed_editors_and_retained_resize() {
                     current.push((row.width, slider.width));
                     if page == Page::Console && index == 0 {
                         let mut pane = pair.row;
-                        while !f.tree.node(pane).unwrap().widget().as_any().is::<layout::Grid>() {
+                        while !f.tree.node(pane).unwrap().widget().as_any().is::<halcyon::widgets::scroll_area::ScrollArea>() {
                             pane = f.tree.parent(pane).unwrap();
                         }
                         let within = |id| {
@@ -326,7 +332,7 @@ fn control_room_slider_row_full_offers_fixed_editors_and_retained_resize() {
                             .iter_nodes()
                             .filter_map(|(id, node)| (within(id) && node.widget().as_any().is::<SegmentedControl>()).then_some(id))
                             .collect();
-                        assert_eq!(strategies.len(), 1, "the detail grid's actual Strategy control");
+                        assert_eq!(strategies.len(), 1, "the detail pane's actual Strategy control");
                         let strategy = f.rect(strategies[0]);
                         close(row.x, strategy.x);
                         close(row.right(), strategy.right());

@@ -4,7 +4,6 @@
 pub(super) mod tests;
 
 use super::{
-    layout::{Fit, GridBuilder},
     model::{FieldKey, Model},
     ui::{self, Ui},
 };
@@ -14,7 +13,6 @@ use halcyon::{
         composition::{mount, widget},
         icon::{IconId, IconSize},
         layout::{Alignment, FlexParams},
-        math::RectF,
         theme::DensityMode,
         widget_tree::{NodeId, WidgetHandle, WidgetTree},
     },
@@ -67,19 +65,6 @@ pub(super) fn selector(labels: &[&str], selected: usize) -> SelectorPreview {
 }
 
 /// The example owns only content and ordinary retained projection.
-pub(super) fn install(
-    grid: &mut GridBuilder<'_>,
-    bounds: RectF,
-    fit: Fit,
-    content: PreviewContent,
-    state: PreviewState,
-    density: Option<DensityMode>,
-    ui: &mut Ui,
-    project: impl Fn(&PreviewContent, &Model) -> Option<PreviewContent> + 'static,
-) -> WidgetHandle<ControlPreview> {
-    install_with(content, state, density, ui, project, |preview| grid.add(bounds, fit, preview))
-}
-
 pub(super) fn install_in(
     tree: &mut WidgetTree,
     parent: NodeId,
@@ -88,9 +73,10 @@ pub(super) fn install_in(
     density: Option<DensityMode>,
     ui: &mut Ui,
     project: impl Fn(&PreviewContent, &Model) -> Option<PreviewContent> + 'static,
+    params: FlexParams,
 ) -> WidgetHandle<ControlPreview> {
     install_with(content, state, density, ui, project, |preview| {
-        mount(tree, parent, widget(preview).with_flex(FlexParams::new(1.0, 1.0, 26.0)).capture()).expect("ordinary inert comparison")
+        mount(tree, parent, widget(preview).with_flex(params).capture()).expect("ordinary inert comparison")
     })
 }
 
@@ -234,37 +220,33 @@ fn project(previous: &PreviewContent, model: &Model, kind: Kind, part: usize) ->
     }
 }
 
-pub(super) fn state(grid: &mut GridBuilder<'_>, bounds: RectF, kind: Kind, text: &str, state: PreviewState, ui: &mut Ui) {
+pub(super) fn state(tree: &mut WidgetTree, parent: NodeId, kind: Kind, text: &str, state: PreviewState, ui: &mut Ui) {
     if kind == Kind::Icons {
-        for (index, (icon, name)) in [
+        let parent = super::compose::row(tree, parent, FlexParams::fixed(26.0), 6.0);
+        for (icon, name) in [
             (IconId::REFRESH, "Reset sample controls"),
             (IconId::FILTER, "Filter alarm points"),
             (IconId::PAUSE, "Pause live update"),
         ]
         .into_iter()
-        .enumerate()
         {
             let mut button = ButtonPreview::new(name);
             button.icon = Some((icon, IconSize::L));
             button.presentation = ButtonPresentation::Icon;
-            install(
-                grid,
-                RectF::new(bounds.x + index as f32 * 32.0, bounds.y, 26.0, 26.0),
-                Fit::Compact,
-                PreviewContent::Button(button),
-                state,
-                None,
-                ui,
-                |_, _| None,
-            );
+            install_in(tree, parent, PreviewContent::Button(button), state, None, ui, |_, _| None, FlexParams::fixed(26.0));
         }
         return;
     }
     if matches!(kind, Kind::Check | Kind::Radio | Kind::Switch) {
-        let parent = grid.reserve(bounds, Fit::Fill);
-        let row = mount(grid.tree, parent, widget(Flex::row().with_spacing(0.0).with_align_items(Alignment::Center)).capture())
-            .expect("independent preview composition");
-        let root = grid.tree.resolve_widget(&row).expect("preview row");
+        let row = mount(
+            tree,
+            parent,
+            widget(Flex::row().with_spacing(0.0).with_align_items(Alignment::Center))
+                .with_flex(FlexParams::fixed(26.0))
+                .capture(),
+        )
+        .expect("independent preview composition");
+        let root = tree.resolve_widget(&row).expect("preview row");
         let mut spacing = None;
         ui.theme.push(Box::new(move |tree, theme, _| {
             let gap = match kind {
@@ -289,7 +271,7 @@ pub(super) fn state(grid: &mut GridBuilder<'_>, bounds: RectF, kind: Kind, text:
                 _ => PreviewContent::Switch(content),
             };
             let preview = ControlPreview::new(content, state).expect("binary preview");
-            let handle = mount(grid.tree, root, widget(preview).capture()).expect("preview member");
+            let handle = mount(tree, root, widget(preview).capture()).expect("preview member");
             ui.projections.push(Box::new(move |tree, model| {
                 tree.update_widget(&handle, |preview, _| {
                     if let Some(content) = project(preview.content(), model, kind, part) {
@@ -302,17 +284,18 @@ pub(super) fn state(grid: &mut GridBuilder<'_>, bounds: RectF, kind: Kind, text:
         return;
     }
     if kind == Kind::Slider {
-        install(
-            grid,
-            RectF::new(bounds.x, bounds.y, 107.0, bounds.height),
-            Fit::Fill,
+        let row = super::compose::row(tree, parent, FlexParams::fixed(26.0), 6.0);
+        install_in(
+            tree,
+            row,
             PreviewContent::Slider(SliderPreview::new(0.62)),
             state,
             None,
             ui,
             move |previous, model| project(previous, model, kind, 0),
+            FlexParams::new(1.0, 1.0, 107.0),
         );
-        let label = ui::label(grid, RectF::new(bounds.x + 113.0, bounds.y, 37.0, bounds.height), text);
+        let label = ui::label(tree, row, text);
         ui.dynamic(label, |model| format!("{:.0}%", model.fields[&FieldKey("anatomy.slider")].value.number()));
         return;
     }
@@ -362,7 +345,7 @@ pub(super) fn state(grid: &mut GridBuilder<'_>, bounds: RectF, kind: Kind, text:
         Kind::List => {
             let mut item = ListItem::new(RowId::from_raw(1), text);
             item.leading = Some(ListDecoration::Icon(IconId::CHEVRON_RIGHT));
-            PreviewContent::ListRow(ListRowPreview::new(item, bounds.height))
+            PreviewContent::ListRow(ListRowPreview::new(item, 26.0))
         }
         Kind::Section => {
             let mut content = SectionPreview::new(text, true);
@@ -371,16 +354,20 @@ pub(super) fn state(grid: &mut GridBuilder<'_>, bounds: RectF, kind: Kind, text:
         }
         _ => unreachable!("independent compositions handled above"),
     };
-    install(grid, bounds, Fit::Fill, content, state, None, ui, move |previous, model| project(previous, model, kind, 0));
+    install_in(
+        tree,
+        parent,
+        content,
+        state,
+        None,
+        ui,
+        move |previous, model| project(previous, model, kind, 0),
+        FlexParams::fixed(if kind == Kind::Tabs { 28.0 } else { 26.0 }),
+    );
 }
 
 /// Theme-owned density chooses an ordinary retained page; hidden controls have
 /// no structural focus or input participation.
-pub(super) fn density_pair(grid: &mut GridBuilder<'_>, bounds: RectF, density: DensityMode, ui: &mut Ui) -> [NodeId; 2] {
-    let parent = grid.reserve(bounds, Fit::Density(density));
-    density_pair_in(grid.tree, parent, density, ui, FlexParams::new(1.0, 1.0, 26.0))
-}
-
 pub(super) fn density_pair_in(tree: &mut WidgetTree, parent: NodeId, density: DensityMode, ui: &mut Ui, params: FlexParams) -> [NodeId; 2] {
     let active = std::rc::Rc::new(std::cell::Cell::new(0));
     let switcher = mount(tree, parent, widget(TabSwitcher::new(active.clone())).with_flex(params).capture()).expect("density pages");

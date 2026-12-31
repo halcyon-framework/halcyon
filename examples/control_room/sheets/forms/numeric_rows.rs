@@ -20,7 +20,7 @@ const ALARMS: [(&str, f64, u8, &str, &str, &str); 5] = [
     ("Deviation", 4.0, 3, "alarm.dev", "alarm.dev.on", "alarm.dev.delay"),
 ];
 
-pub(super) fn alarms(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::RectF, f: &mut Fields<'_>) {
+pub(super) fn alarms(tree: &mut WidgetTree, parent: NodeId, f: &mut Fields<'_>) {
     {
         let mut model = f.shared.lock().expect("authored alarm fields");
         for (index, &(_, value, _, key, enabled, delay)) in ALARMS.iter().enumerate() {
@@ -68,10 +68,18 @@ pub(super) fn alarms(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::Re
             ]
         })
         .collect();
-    tables::mount_table(grid, bounds, f.shared, &[("Limit", 126.0), ("On", 32.0), ("Value bar", 134.0), ("Priority", 134.0), ("Delay s", 110.0)], cells, f.ui);
+    tables::mount_table(
+        tree,
+        parent,
+        f.shared,
+        &[("Limit", 126.0), ("On", 32.0), ("Value bar", 134.0), ("Priority", 134.0), ("Delay s", 110.0)],
+        cells,
+        f.ui,
+        halcyon::core::layout::FlexParams::fixed(146.0),
+    );
 }
 
-pub(super) fn goals(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::RectF, f: &mut Fields<'_>) {
+pub(super) fn goals(tree: &mut WidgetTree, parent: NodeId, f: &mut Fields<'_>) {
     let mut rows = super::super::plan_tabs::goal_rows(f.shared);
     for (row, goal) in rows.iter_mut().zip(super::super::super::model::GOALS.iter()) {
         row[3] = Entry::editor(FieldKey(goal.limit_key), if goal.at_least { "≥" } else { "≤" }, "Gy");
@@ -81,7 +89,7 @@ pub(super) fn goals(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::Rec
             at_least: goal.at_least,
         };
     }
-    tables::mount_goals(grid, bounds, f.shared, rows, f.ui);
+    tables::mount_goals(tree, parent, f.shared, rows, f.ui, halcyon::core::layout::FlexParams::fixed(218.0));
 }
 
 #[cfg(test)]

@@ -1,16 +1,18 @@
 //! Live controls beside explicit, noninteractive comparative state specimens.
 
+use halcyon::{
+    core::widget_tree::{NodeId, WidgetTree},
+    widgets::flex::{SurfaceEdge, SurfaceRole},
+};
+
 mod cells;
 
-use super::{
-    super::{
-        commands::{Actions, Command, DialogKind, click},
-        layout::{Fit, GridBuilder, Surface},
-        model::{FieldKey, Group, Shared, Value},
-        specimens::Kind,
-        ui::{self, Fields, Ui, rect},
-    },
-    pane,
+use super::super::{
+    commands::{Actions, Command, DialogKind, click},
+    compose,
+    model::{FieldKey, Group, Shared, Value},
+    specimens::Kind,
+    ui::{self, Fields, Ui},
 };
 use halcyon::{
     core::{
@@ -31,25 +33,35 @@ use halcyon::{
     },
 };
 
-pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    controls(grid, shared, actions, ui);
-    cells::mount(grid, shared, actions, ui);
-    variants(grid, shared, actions, ui);
-    menus(grid, shared, actions, ui);
-    signals(grid, actions);
-    super::workbench::mount(grid, shared, actions, ui);
-    grid.seam(1100.0, 0.0, 1.0, 1016.0);
-    grid.seam(0.0, 712.0, 1100.0, 1.0);
+pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let left = compose::column(tree, parent, FlexParams::new(1100.0, 1.0, 1100.0), 0.0);
+    controls(tree, left, shared, actions, ui);
+    let lower = compose::flow(tree, left, Flex::row().with_align_items(halcyon::core::layout::Alignment::Stretch), FlexParams::fixed(304.0));
+    cells::mount(tree, lower, shared, actions, ui);
+    variants(tree, lower, shared, actions, ui);
+    let right = compose::column(tree, parent, FlexParams::new(820.0, 1.0, 820.0), 0.0);
+    menus(tree, right, shared, actions, ui);
+    signals(tree, right, actions);
+    super::workbench::mount(tree, right, shared, actions, ui);
 }
 
-fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut frame = pane(grid, rect(0.0, 0.0, 1100.0, 712.0), Surface::Pane);
-    ui::header(&mut frame, 0.0, 1100.0, "Controls and states", "Each row shows one control across five states");
-    let mut pane = frame.scrolling(rect(0.0, 30.0, 1100.0, 682.0), 1100.0, Surface::Pane).with_offset(0.0, -30.0);
-    for (index, caption) in ["NORMAL", "HOVER", "FOCUS", "PRESSED / ACTIVE", "DISABLED"].iter().enumerate() {
-        ui::muted(&mut pane, rect(166.0 + index as f32 * 183.5, 31.0, 170.0, 26.0), *caption);
-    }
-
+fn controls(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    use halcyon::{
+        core::layout::Alignment,
+        widgets::{
+            form_row::{FormCaptionReserve, FormCaptionStyle},
+            label::{Label, LabelColorRole},
+        },
+    };
+    let frame = compose::surface(tree, parent, FlexParams::new(1.0, 1.0, 712.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Bottom));
+    ui::header(tree, frame, "Controls and states", "Each row shows one control across five states");
+    let pane = compose::scroll(
+        tree,
+        frame,
+        FlexParams::new(1.0, 1.0, 1.0),
+        halcyon::core::math::Size::new(1100.0, 672.0),
+        Flex::column().with_align_items(Alignment::Stretch),
+    );
     let rows = [
         (Kind::Button, "Button", "Acknowledge"),
         (Kind::Primary, "Primary button", "Execute"),
@@ -68,66 +80,95 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
         (Kind::List, "List item", "Feed line B"),
         (Kind::Section, "Section header", "LIMITS"),
     ];
+    let style = FormCaptionStyle::default();
+    let reserve = FormCaptionReserve::new(rows.iter().map(|(_, caption, _)| *caption), style.clone()).expect("matrix captions");
+    let mut matrix = ui::FormRows::reserved(tree, pane, reserve, style, 16.0).with_row_height(40.0, 6.0);
+    matrix.add_sized(
+        "",
+        32.0,
+        halcyon::core::composition::flex(
+            Flex::row().with_spacing(13.5).with_align_items(Alignment::Center),
+            (
+                widget(Label::new("NORMAL").with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+                widget(Label::new("HOVER").with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+                widget(Label::new("FOCUS").with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+                widget(Label::new("PRESSED / ACTIVE").with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+                widget(Label::new("DISABLED").with_size(12.0).with_color_role(LabelColorRole::Secondary)).with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+            ),
+        ),
+    );
     let mut fields = Fields {
         shared,
         actions,
         ui,
         group: Group::Anatomy,
     };
-    for (row, (kind, caption, text)) in rows.into_iter().enumerate() {
-        let y = 69.0 + row as f32 * 40.0;
-        ui::muted(&mut pane, rect(16.0, y, 142.0, 26.0), caption);
-        let width = match kind {
-            Kind::Button | Kind::Primary | Kind::Destructive => 120.0,
-            Kind::Segments => 174.0,
-            _ => 150.0,
-        };
-        let bounds = rect(166.0, if matches!(kind, Kind::Tabs) { y - 1.0 } else { y }, width, if matches!(kind, Kind::Tabs) { 28.0 } else { 26.0 });
-        let parent = pane.reserve(bounds, if matches!(kind, Kind::Tabs) { Fit::Fill } else { Fit::Compact });
+    for (kind, caption, text) in rows {
+        let columns = matrix.add(
+            caption,
+            halcyon::core::composition::flex(
+                Flex::row().with_spacing(13.5).with_align_items(Alignment::Center),
+                (
+                    widget(Flex::column().with_align_items(Alignment::Stretch))
+                        .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                    widget(Flex::column().with_align_items(Alignment::Stretch))
+                        .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                    widget(Flex::column().with_align_items(Alignment::Stretch))
+                        .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                    widget(Flex::column().with_align_items(Alignment::Stretch))
+                        .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                    widget(Flex::column().with_align_items(Alignment::Stretch))
+                        .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                        .capture(),
+                ),
+            ),
+        );
+        let tree = &mut *matrix.tree;
+        let pane = tree.resolve_widget(&columns.0).expect("live matrix column");
         {
-            let mut pane = GridBuilder::new(pane.tree, parent, width, bounds.height, Surface::None).with_offset(-bounds.x, -bounds.y);
-            if matches!(kind, Kind::Icons | Kind::Check | Kind::Switch) {
-                pane.fixed_columns();
-            }
-
             match kind {
                 Kind::Button => {
-                    ui::button(&mut pane, bounds, text, actions, Command::Acknowledge);
+                    ui::button(tree, pane, text, actions, Command::Acknowledge);
                 }
 
-                Kind::Primary => ui::tone(&mut pane, bounds, text, ButtonTone::Primary, actions, Command::Sequence),
-                Kind::Destructive => ui::tone(&mut pane, bounds, text, ButtonTone::Destructive, actions, Command::Dialog(DialogKind::Trip)),
+                Kind::Primary => ui::tone(tree, pane, text, ButtonTone::Primary, actions, Command::Sequence),
+                Kind::Destructive => ui::tone(tree, pane, text, ButtonTone::Destructive, actions, Command::Dialog(DialogKind::Trip)),
                 Kind::Icons => {
-                    for (index, (icon, caption, command)) in [
+                    let icons = compose::row(tree, pane, FlexParams::fixed(26.0), 6.0);
+                    for (icon, caption, command) in [
                         (halcyon::core::icon::IconId::REFRESH, "Reset sample controls", Command::Revert(Group::Anatomy)),
                         (halcyon::core::icon::IconId::FILTER, "Filter alarm points", Command::PointFilter(super::super::model::Filter::Alarms)),
                         (halcyon::core::icon::IconId::PAUSE, "Pause live update", Command::Pause),
                     ]
                     .into_iter()
-                    .enumerate()
                     {
-                        ui::icon_button(&mut pane, rect(166.0 + index as f32 * 32.0, y, 26.0, 26.0), icon, caption, actions, command);
+                        ui::icon_button(tree, icons, icon, caption, actions, command);
                     }
                 }
 
                 Kind::Text => {
-                    fields.text(&mut pane, bounds, "anatomy.tag", text, true);
+                    fields.text(tree, pane, "anatomy.tag", text, true);
                 }
 
                 Kind::Number => {
-                    fields.spin(&mut pane, bounds, "anatomy.speed", 1450, 0, 3000, "rpm");
+                    fields.spin(tree, pane, "anatomy.speed", 1450, 0, 3000, "rpm");
                 }
 
                 Kind::Dropdown => {
-                    fields.choice(&mut pane, bounds, "anatomy.mode", &["Manual", "Auto", "Cascade"], 2);
+                    fields.choice(tree, pane, "anatomy.mode", &["Manual", "Auto", "Cascade"], 2);
                 }
                 Kind::Search => {
-                    fields.search(&mut pane, bounds, "anatomy.search", text);
+                    fields.search(tree, pane, "anatomy.search", text);
                 }
 
                 Kind::Slider => {
-                    fields.slider(&mut pane, rect(bounds.x, y, 107.0, 26.0), "anatomy.slider", 62.0, 0.0, 100.0, 1);
-                    let value = ui::label(&mut pane, rect(bounds.x + 113.0, y, 37.0, 26.0), "62%");
+                    let slider_line = compose::row(tree, pane, FlexParams::fixed(26.0), 6.0);
+                    fields.slider(tree, slider_line, "anatomy.slider", 62.0, 0.0, 100.0, 1);
+                    let value = ui::label(tree, slider_line, "62%");
                     fields
                         .ui
                         .dynamic(value, |model| format!("{:.0}%", model.fields[&FieldKey("anatomy.slider")].value.number()));
@@ -145,7 +186,7 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                         .with_equal_width(true)
                         .with_fill_width(true)
                         .on_change(move |index| sender(Command::Value(key, Value::Choice(index))));
-                    let handle = pane.add(rect(bounds.x, bounds.y, 174.0, bounds.height), Fit::Control, control);
+                    let handle = compose::put(tree, pane, control, FlexParams::fixed(26.0));
                     fields.ui.projections.push(Box::new(move |tree, model| {
                         tree.update_widget(&handle, |control, effects| {
                             let selected = model.fields[&key].value.choice();
@@ -159,21 +200,23 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                 }
 
                 Kind::Check => {
-                    fields.check(&mut pane, rect(bounds.x, y, 25.0, 26.0), "anatomy.interlock.off", "", false);
-                    fields.check(&mut pane, rect(bounds.x + 34.0, y, 116.0, 26.0), "anatomy.interlock", text, true);
+                    let pane = compose::row(tree, pane, FlexParams::fixed(26.0), 10.0);
+                    fields.check(tree, pane, "anatomy.interlock.off", "", false);
+                    fields.check(tree, pane, "anatomy.interlock", text, true);
                 }
 
                 Kind::Radio => {
-                    fields.radios(&mut pane, bounds, "anatomy.remote", &["", "Remote"], 1);
+                    fields.radios_with("anatomy.remote", &["", "Remote"], 1, |control| compose::put(tree, pane, control, FlexParams::fixed(26.0)));
                 }
 
                 Kind::Switch => {
-                    fields.switch(&mut pane, rect(bounds.x, y, 32.0, 26.0), "anatomy.sync.off", "", false);
-                    fields.switch(&mut pane, rect(bounds.x + 38.0, y, 112.0, 26.0), "anatomy.sync", text, true);
+                    let pane = compose::row(tree, pane, FlexParams::fixed(26.0), 6.0);
+                    fields.switch(tree, pane, "anatomy.sync.off", "", false);
+                    fields.switch(tree, pane, "anatomy.sync", text, true);
                 }
 
                 Kind::Tabs => {
-                    fields.tabs(&mut pane, bounds, "anatomy.tabs", &["Trends", "Log"], 0, Group::Anatomy);
+                    fields.tabs(tree, pane, "anatomy.tabs", &["Trends", "Log"], 0, Group::Anatomy);
                 }
 
                 Kind::List => {
@@ -194,7 +237,7 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                     list.set_on_choice(move |_| sender(Command::SelectAsset(1)));
                     let sender = actions.clone();
                     list.set_on_item_activated(move |_| sender(Command::SelectAsset(1)));
-                    let handle = pane.add(bounds, Fit::Fill, list);
+                    let handle = compose::put(tree, pane, list, FlexParams::fixed(26.0));
                     fields.ui.projections.push(Box::new(move |tree, model| {
                         tree.update_widget(&handle, |list, effects| {
                             if list
@@ -209,58 +252,62 @@ fn controls(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
                 }
 
                 Kind::Section => {
-                    let host = pane.reserve(bounds, Fit::Fill);
-                    super::super::fold::bind(pane.tree, host, "anatomy.limits", "LIMITS", Group::Anatomy, true, false, shared, actions, fields.ui);
+                    super::super::fold::bind(tree, pane, "anatomy.limits", "LIMITS", Group::Anatomy, true, false, shared, actions, fields.ui);
                 }
             }
-            pane.finish();
         }
 
-        for (index, state) in [PreviewState::Hover, PreviewState::Focus, PreviewState::Pressed, PreviewState::Disabled]
-            .into_iter()
-            .enumerate()
-        {
-            super::super::specimens::state(&mut pane, rect(350.0 + index as f32 * 183.5, bounds.y, width, bounds.height), kind, text, state, fields.ui);
+        for (column, state) in [columns.1, columns.2, columns.3, columns.4].into_iter().zip([
+            PreviewState::Hover,
+            PreviewState::Focus,
+            PreviewState::Pressed,
+            PreviewState::Disabled,
+        ]) {
+            let parent = tree.resolve_widget(&column).expect("state matrix column");
+            super::super::specimens::state(tree, parent, kind, text, state, fields.ui);
         }
-
-        pane.seam(12.0, y + 34.0, 1076.0, 1.0);
     }
-
-    pane.finish();
-    frame.finish();
 }
 
-fn variants(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let mut variants = grid.scrolling(rect(660.0, 712.0, 440.0, 304.0), 298.0, Surface::Pane);
-    ui::header(&mut variants, 0.0, 440.0, "Variants", "");
-    for (index, (caption, labels)) in [
-        ("Flat buttons", &["Reset", "Details", "Undo"][..]),
-        ("Toggle group", &["Hold", "Trend", "Alarm"][..]),
-    ]
-    .into_iter()
-    .enumerate()
+fn variants(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+    let frame = compose::surface(tree, parent, FlexParams::new(440.0, 1.0, 440.0), SurfaceRole::WorkingSurface, None);
+    ui::header(tree, frame, "Variants", "");
+    let body = compose::body(tree, frame);
+    let mut rows = ui::FormRows::new(
+        tree,
+        body,
+        &[
+            "Flat buttons",
+            "Toggle group",
+            "Split button",
+            "Mixed check",
+            "Solid danger",
+            "Command",
+            "Read-only",
+        ],
+    )
+    .with_row_height(38.0, 6.0);
+    for (index, (caption, labels)) in [("Flat buttons", ["Reset", "Details", "Undo"]), ("Toggle group", ["Hold", "Trend", "Alarm"])]
+        .into_iter()
+        .enumerate()
     {
-        let y = 37.0 + index as f32 * 38.0;
-        ui::caption(&mut variants, rect(12.0, y, 114.0, 26.0), caption);
-        for (column, text) in labels.iter().enumerate() {
-            let mut button = Button::with_text(*text).on_click(click(
-                actions,
-                match (index, column) {
-                    (0, 0) => Command::Revert(Group::Anatomy),
-                    (0, 1) => Command::Dialog(DialogKind::Setpoint),
-                    (0, _) => Command::UndoDraft,
-                    (1, 0) => Command::Pause,
-                    (1, 1) => Command::Value(FieldKey("workbench.tab"), Value::Choice(2)),
-                    (1, _) => Command::Value(FieldKey("workbench.tab"), Value::Choice(1)),
-                    _ => unreachable!("declared variant rows"),
-                },
-            ));
-            if index == 0 {
-                button = button.with_inline_chrome();
+        let line = rows.flow(caption);
+        for (column, text) in labels.into_iter().enumerate() {
+            let command = match (index, column) {
+                (0, 0) => Command::Revert(Group::Anatomy),
+                (0, 1) => Command::Dialog(DialogKind::Setpoint),
+                (0, _) => Command::UndoDraft,
+                (1, 0) => Command::Pause,
+                (1, 1) => Command::Value(FieldKey("workbench.tab"), Value::Choice(2)),
+                _ => Command::Value(FieldKey("workbench.tab"), Value::Choice(1)),
+            };
+            let button = Button::with_text(text).on_click(click(actions, command));
+            let button = if index == 0 {
+                button.with_inline_chrome()
             } else {
-                button = button.with_toolbar_chrome(ToolbarButtonTone::Neutral);
-            }
-            let handle = variants.add(rect(132.0 + column as f32 * 98.0, y, 92.0, 26.0), Fit::Control, button);
+                button.with_toolbar_chrome(ToolbarButtonTone::Neutral)
+            };
+            let handle = compose::put(rows.tree, line, button, FlexParams::new(1.0, 1.0, 1.0));
             if index == 1 {
                 ui.projections.push(Box::new(move |tree, model| {
                     let selected = match column {
@@ -284,11 +331,17 @@ fn variants(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
             }
         }
     }
-
-    ui::caption(&mut variants, rect(12.0, 113.0, 114.0, 26.0), "Split button");
+    let split = rows.add("Split button", widget(Flex::row().with_spacing(0.0)).capture());
+    let split = rows.tree.resolve_widget(&split).expect("split action row");
+    install(
+        rows.tree,
+        split,
+        widget(Button::with_text("Acknowledge all").on_click(click(actions, Command::AcknowledgeAll))).with_flex(FlexParams::new(1.0, 1.0, 1.0)),
+    )
+    .expect("split primary action");
     let (handle, sink) = dropdown_menu_handle();
-    let mut acknowledge = DropdownMenu::new(handle, "Acknowledge actions").with_icon_trigger(IconId::CHEVRON_DOWN, IconId::CHEVRON_DOWN);
-    acknowledge.set_actions(
+    let mut menu = DropdownMenu::new(handle, "Acknowledge actions").with_icon_trigger(IconId::CHEVRON_DOWN, IconId::CHEVRON_DOWN);
+    menu.set_actions(
         ["Acknowledge all", "Shelve for 1 h"]
             .into_iter()
             .enumerate()
@@ -302,62 +355,64 @@ fn variants(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: 
             })
             .collect(),
     );
-    let row = variants.add(rect(132.0, 113.0, 296.0, 26.0), Fit::Fill, Flex::row().with_spacing(0.0));
-    let row = variants.tree.resolve_widget(&row).expect("ordinary split-action row");
-    install(
-        variants.tree,
-        row,
-        widget(Button::with_text("Acknowledge all").on_click(click(actions, Command::AcknowledgeAll))).with_flex(FlexParams::flexible(1.0)),
-    )
-    .expect("split primary action");
-    install(variants.tree, row, widget(acknowledge).with_flex(FlexParams::fixed(26.0))).expect("split menu trigger");
+    install(rows.tree, split, widget(menu).with_flex(FlexParams::fixed(26.0))).expect("split menu trigger");
     ui.menus.push((sink, vec![Command::AcknowledgeAll, Command::Shelve]));
-
+    let mixed = rows.flow("Mixed check");
+    let (selected, total) = shared.lock().expect("equipment membership").equipment_summary();
+    let sender = actions.clone();
+    let aggregate = compose::put(
+        rows.tree,
+        mixed,
+        AggregateCheckbox::new(AggregateSummary::new(selected, total).expect("actual membership counts"))
+            .with_label("All trains")
+            .on_request(move |target| sender(Command::EquipmentGroup(target))),
+        FlexParams::default(),
+    );
+    ui.projections.push(Box::new(move |tree, model| {
+        let (selected, total) = model.equipment_summary();
+        tree.request_aggregate_summary(&aggregate, AggregateSummary::new(selected, total).expect("actual membership counts"))
+            .expect("projected equipment aggregate");
+    }));
     let mut fields = Fields {
         shared,
         actions,
         ui,
         group: Group::Anatomy,
     };
-    ui::caption(&mut variants, rect(12.0, 151.0, 114.0, 26.0), "Mixed check");
-    let (selected, total) = shared.lock().expect("equipment membership").equipment_summary();
-    let sender = actions.clone();
-    let aggregate = variants.add(
-        rect(132.0, 151.0, 150.0, 26.0),
-        Fit::Control,
-        AggregateCheckbox::new(AggregateSummary::new(selected, total).expect("actual membership counts"))
-            .with_label("All trains")
-            .on_request(move |target| sender(Command::EquipmentGroup(target))),
-    );
-    fields.ui.projections.push(Box::new(move |tree, model| {
-        let (selected, total) = model.equipment_summary();
-        tree.request_aggregate_summary(&aggregate, AggregateSummary::new(selected, total).expect("actual membership counts"))
-            .expect("projected equipment aggregate");
-    }));
-    fields.check(&mut variants, rect(290.0, 151.0, 138.0, 26.0), "variant.bypass", "Bypass", false);
-    ui::caption(&mut variants, rect(12.0, 189.0, 114.0, 26.0), "Solid danger");
-    ui::tone(&mut variants, rect(132.0, 189.0, 160.0, 26.0), "Confirm trip", ButtonTone::Danger, actions, Command::Dialog(DialogKind::Trip));
-    ui::button(&mut variants, rect(300.0, 189.0, 128.0, 26.0), "Cancel", actions, Command::Revert(Group::Trip));
-    ui::caption(&mut variants, rect(12.0, 227.0, 114.0, 26.0), "Command");
-    ui::button(&mut variants, rect(132.0, 227.0, 180.0, 26.0), "Start / stop sequence", actions, Command::Sequence);
-    let status = ui::muted(&mut variants, rect(320.0, 227.0, 108.0, 26.0), "Armed");
+    fields.check(rows.tree, mixed, "variant.bypass", "Bypass", false);
+    let danger = rows.flow("Solid danger");
+    ui::tone(rows.tree, danger, "Confirm trip", ButtonTone::Danger, actions, Command::Dialog(DialogKind::Trip));
+    ui::button(rows.tree, danger, "Cancel", actions, Command::Revert(Group::Trip));
+    let command = rows.flow("Command");
+    ui::button(rows.tree, command, "Start / stop sequence", actions, Command::Sequence);
+    let status = ui::muted(rows.tree, command, "Armed");
     fields
         .ui
         .dynamic(status, |model| if model.sequence_running { "Running".into() } else { "Armed".into() });
-    ui::caption(&mut variants, rect(12.0, 265.0, 114.0, 26.0), "Read-only");
-    ui::label(&mut variants, rect(132.0, 265.0, 296.0, 26.0), "K21-004417");
-    variants.finish();
+    rows.add("Read-only", widget(Label::new("K21-004417")));
 }
 
-fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+fn menus(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     const SHORTCUTS: [&str; 6] = ["Enter", "Ctrl+T", "Ctrl+K", "", "Shift+I", ""];
-    let bounds = rect(1100.0, 0.0, 820.0, 267.0);
-    let parent = grid.reserve(bounds, Fit::FixedHeight);
-    let mut frame = GridBuilder::new(grid.tree, parent, bounds.width, bounds.height, Surface::Pane);
-    ui::header(&mut frame, 0.0, 820.0, "Menus and tooltips", "");
-    let mut pane = frame.scrolling(rect(0.0, 30.0, 820.0, 237.0), 820.0, Surface::Pane).with_offset(0.0, -30.0);
-    pane.fixed_rows();
-    let mut column = pane.rigid(rect(1.0, 42.0, 252.0, 225.0), Surface::None).with_offset(-1.0, -42.0);
+    let frame = compose::surface(tree, parent, FlexParams::fixed(267.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Bottom));
+    ui::header(tree, frame, "Menus and tooltips", "");
+    let pane = compose::scroll(
+        tree,
+        frame,
+        FlexParams::new(1.0, 1.0, 1.0),
+        halcyon::core::math::Size::new(820.0, 237.0),
+        Flex::row()
+            .with_spacing(20.0)
+            .with_align_items(halcyon::core::layout::Alignment::Start)
+            .with_padding(halcyon::core::layout::EdgeInsets {
+                left:   13.0,
+                right:  12.0,
+                top:    12.0,
+                bottom: 14.0,
+            }),
+    );
+    let column =
+        compose::flow(tree, pane, Flex::column().with_spacing(3.0).with_align_items(halcyon::core::layout::Alignment::Stretch), FlexParams::fixed(230.0));
     use halcyon::{model::selection_resolver::OptionId, widgets::combo_box::ChoiceMenuRow};
     let rows = [
         ChoiceMenuRow::Item {
@@ -399,10 +454,10 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         ui,
         group: Group::Session,
     }
-    .menu_choice(&mut column, rect(13.0, 42.0, 230.0, 26.0), "menu.control", &rows, OptionId::from_raw(407));
+    .menu_choice(tree, column, "menu.control", &rows, OptionId::from_raw(407));
     let control = binding.control;
     let offer = binding.offer;
-    let mut retained = ui.while_popup_closed(&mut column, rect(13.0, 71.0, 230.0, 182.0), move |tree| {
+    let retained = ui.while_popup_closed(tree, column, FlexParams::fixed(182.0), move |tree| {
         tree.read_widget(&control, |combo| combo.is_popup_visible()).expect("current control menu")
     });
     let send = actions.clone();
@@ -417,7 +472,7 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
     choices
         .set_current(Some(offer.id(shared.lock().expect("menu value").fields[&FieldKey("menu.control")].value.choice())))
         .expect("initial menu choice");
-    let choices = retained.add(rect(13.0, 71.0, 230.0, 182.0), Fit::Fill, choices);
+    let choices = compose::put(tree, retained, choices, FlexParams::default());
     ui.projections.push(Box::new(move |tree, model| {
         let current = offer.id(model.fields[&FieldKey("menu.control")].value.choice());
         tree.update_widget(&choices, |list, effects| {
@@ -427,8 +482,6 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         })
         .expect("retained control list");
     }));
-    retained.finish();
-    column.finish();
     let commands = [
         ("Open faceplate", Command::Dialog(DialogKind::Setpoint)),
         ("Add to trend", Command::ShowTrends),
@@ -438,7 +491,8 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         ("Force output", Command::Notice("Force output is unavailable in this sample.")),
     ];
     let (controller, sink) = dropdown_menu_handle();
-    let mut column = pane.rigid(rect(253.0, 42.0, 242.0, 225.0), Surface::None).with_offset(-253.0, -42.0);
+    let column =
+        compose::flow(tree, pane, Flex::column().with_spacing(3.0).with_align_items(halcyon::core::layout::Alignment::Stretch), FlexParams::fixed(220.0));
     let mut trigger = DropdownMenu::new(controller.clone(), "Actions");
     let mut items = Vec::new();
     for (index, (label, _)) in commands.iter().enumerate() {
@@ -455,9 +509,9 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         });
     }
     trigger.set_actions(items.clone());
-    column.add(rect(263.0, 42.0, 220.0, 26.0), Fit::Control, trigger);
+    compose::put(tree, column, trigger, FlexParams::fixed(26.0));
     ui.menus.push((sink, commands.iter().map(|(_, command)| command.clone()).collect()));
-    let mut retained = ui.while_popup_closed(&mut column, rect(263.0, 71.0, 220.0, 164.0), move |_| controller.borrow().is_open());
+    let retained = ui.while_popup_closed(tree, column, FlexParams::fixed(164.0), move |_| controller.borrow().is_open());
     let send = actions.clone();
     let commands = commands.map(|(_, command)| command);
     let list = halcyon::widgets::menu_list::MenuList::new(&items)
@@ -467,9 +521,7 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
                 send(command.clone());
             }
         });
-    retained.add(rect(263.0, 71.0, 220.0, 164.0), Fit::Fill, list);
-    retained.finish();
-    column.finish();
+    compose::put(tree, retained, list, FlexParams::default());
     use halcyon::{
         core::{
             composition::{flex, mount, underlay, widget},
@@ -477,11 +529,12 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
         },
         widgets::{divider::Divider, flex::Flex, label::LabelColorRole, readout::ValueReadout, tooltip_surface::InlineHint},
     };
-    let parent = pane.reserve(rect(503.0, 42.0, 305.0, 143.0), Fit::Rigid);
+    let hints = compose::column(tree, pane, FlexParams::new(1.0, 1.0, 305.0), 5.0);
+    let parent = hints;
     let [range, high, updated] = [("Range", "0–16", "bar"), ("High limit", "12.50", "bar"), ("Updated", "12:54:08", "")]
         .map(|(key, value, unit)| ValueReadout::new(value, unit).expect("hint reading").with_row_caption(key).expect("hint key"));
     mount(
-        pane.tree,
+        tree,
         parent,
         underlay(
             widget(InlineHint::surface()),
@@ -509,13 +562,14 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
                     widget(updated).with_flex(FlexParams::fixed(25.0)),
                 ),
             ),
-        ),
+        )
+        .with_flex(FlexParams::fixed(143.0)),
     )
     .expect("ordinary retained information hint");
     const PAUSE_CAPTION: &str = "Pause live update";
-    let parent = pane.reserve(rect(503.0, 190.0, 305.0, 57.0), Fit::Rigid);
+    let parent = hints;
     let (line, (choice,)) = mount(
-        pane.tree,
+        tree,
         parent,
         flex(
             Flex::column().with_spacing(4.0).with_align_items(Alignment::Stretch),
@@ -529,12 +583,13 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
                 )
                 .with_flex(FlexParams::fixed(27.0)),
             ),
-        ),
+        )
+        .with_flex(FlexParams::fixed(57.0)),
     )
     .expect("live pause and passive hint");
-    let line = pane.tree.resolve_widget(&line).expect("pause row");
-    ui::icon_button_in(pane.tree, line, halcyon::core::icon::IconId::PAUSE, PAUSE_CAPTION, actions, Command::Pause);
-    mount(pane.tree, line, widget(InlineHint::new(PAUSE_CAPTION)).with_flex(FlexParams::new(0.0, 0.0, 0.0))).expect("visible pause hint");
+    let line = tree.resolve_widget(&line).expect("pause row");
+    ui::icon_button(tree, line, halcyon::core::icon::IconId::PAUSE, PAUSE_CAPTION, actions, Command::Pause);
+    mount(tree, line, widget(InlineHint::new(PAUSE_CAPTION)).with_flex(FlexParams::new(0.0, 0.0, 0.0))).expect("visible pause hint");
     ui.dynamic(choice, move |model| {
         format!(
             "{}{}",
@@ -549,77 +604,79 @@ fn menus(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mu
             if model.inhibited { " · Inhibited" } else { "" }
         )
     });
-    pane.finish();
-    frame.finish();
 }
 
-fn signals(grid: &mut GridBuilder<'_>, actions: &Actions) {
+fn signals(tree: &mut WidgetTree, parent: NodeId, actions: &Actions) {
     use halcyon::{
-        core::{
-            composition::{mount, widget},
-            layout::{Alignment, FlexParams},
-        },
         engines::cell_source::Severity,
-        widgets::{flex::Flex, label::Label, readout::StatusBadge},
+        widgets::{
+            flex::MessageBandStyle,
+            readout::{Priority, PriorityBadge, StatusBadge},
+        },
     };
-    let mut pane = pane(grid, rect(1100.0, 267.0, 820.0, 285.0), Surface::Pane);
-    ui::header(&mut pane, 0.0, 820.0, "State and alarm indicators", "");
-    for (index, caption) in ["Alarm priority", "State tag", "Inline state"].iter().enumerate() {
-        let y = 43.0 + index as f32 * 28.0;
-        ui::muted(&mut pane, rect(13.0, y, 140.0, 26.0), *caption);
+    let frame = compose::surface(tree, parent, FlexParams::fixed(285.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Bottom));
+    ui::header(tree, frame, "State and alarm indicators", "");
+    let pane = compose::padded(tree, frame, FlexParams::new(1.0, 1.0, 1.0), compose::inset(13.0, 13.0), 0.0);
+    {
+        let mut rows = ui::FormRows::styled(
+            tree,
+            pane,
+            &["Alarm priority", "State tag", "Inline state", "Progress"],
+            halcyon::widgets::form_row::FormCaptionStyle::default(),
+            0.0,
+        )
+        .with_row_height(28.0, 1.0);
+        let line = rows.flow("Alarm priority");
+        for (text, priority) in [
+            ("Critical", Priority::Critical),
+            ("Warning", Priority::Warning),
+            ("Advisory", Priority::Advisory),
+        ] {
+            compose::put(rows.tree, line, PriorityBadge::new(priority), FlexParams::fixed(16.0));
+            compose::put(rows.tree, line, Label::new(text), FlexParams::new(1.0, 1.0, 1.0));
+        }
+        let tags = rows.flow("State tag");
+        for (text, severity) in [
+            ("TRIPPED", Severity::Error),
+            ("HIGH", Severity::Warning),
+            ("RUNNING", Severity::Success),
+            ("STANDBY", Severity::Neutral),
+            ("MAINTENANCE", Severity::Info),
+            ("OFFLINE", Severity::Neutral),
+        ] {
+            compose::put(rows.tree, tags, StatusBadge::new(text).with_severity(severity), FlexParams::default());
+        }
+        let inline = rows.flow("Inline state");
+        for (text, severity, outline) in [
+            ("Online", Severity::Success, false),
+            ("Degraded", Severity::Warning, false),
+            ("Fault", Severity::Error, false),
+            ("Idle", Severity::Neutral, false),
+            ("No data", Severity::Neutral, true),
+        ] {
+            compose::put(rows.tree, inline, halcyon::widgets::readout::StatusMarker::new(severity).with_outline(outline), FlexParams::fixed(8.0));
+            compose::put(rows.tree, inline, Label::new(text).with_size(12.0), FlexParams::default());
+        }
+        let progress = rows.add_sized("Progress", 29.0, widget(Flex::row().with_spacing(12.0)).capture());
+        let progress = rows.tree.resolve_widget(&progress).expect("progress row");
+        for (text, value) in [("Calibrating 64%", 0.64), ("Complete", 1.0)] {
+            let item = compose::column(rows.tree, progress, FlexParams::new(1.0, 1.0, 1.0), 3.0);
+            compose::put(rows.tree, item, Label::new(text).with_size(12.0), FlexParams::fixed(20.0));
+            compose::put(rows.tree, item, ProgressBar::new().with_value(value), FlexParams::fixed(6.0));
+        }
     }
-
-    for (index, text) in ["Critical", "Warning", "Advisory"].into_iter().enumerate() {
-        pane.add(
-            rect(160.0 + index as f32 * 160.0, 43.0, 24.0, 26.0),
-            Fit::Center,
-            halcyon::widgets::readout::PriorityBadge::new(
-                [
-                    halcyon::widgets::readout::Priority::Critical,
-                    halcyon::widgets::readout::Priority::Warning,
-                    halcyon::widgets::readout::Priority::Advisory,
-                ][index],
-            ),
-        );
-        ui::label(&mut pane, rect(190.0 + index as f32 * 160.0, 43.0, 116.0, 26.0), text);
-    }
-
-    let parent = pane.reserve(rect(160.0, 71.0, 648.0, 26.0), Fit::Fill);
-    let tags = mount(pane.tree, parent, widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture()).expect("natural status-tag row");
-    let tags = pane.tree.resolve_widget(&tags).expect("status row identity");
-    for (text, severity) in [
-        ("TRIPPED", Severity::Error),
-        ("HIGH", Severity::Warning),
-        ("RUNNING", Severity::Success),
-        ("STANDBY", Severity::Neutral),
-        ("MAINTENANCE", Severity::Info),
-        ("OFFLINE", Severity::Neutral),
-    ] {
-        mount(pane.tree, tags, widget(StatusBadge::new(text).with_severity(severity))).expect("ordinary status badge");
-    }
-
-    let parent = pane.reserve(rect(160.0, 99.0, 648.0, 26.0), Fit::Fill);
-    let inline =
-        mount(pane.tree, parent, widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture()).expect("natural inline-state row");
-    let inline = pane.tree.resolve_widget(&inline).expect("inline state identity");
-    for (text, severity, outline) in [
-        ("Online", Severity::Success, false),
-        ("Degraded", Severity::Warning, false),
-        ("Fault", Severity::Error, false),
-        ("Idle", Severity::Neutral, false),
-        ("No data", Severity::Neutral, true),
-    ] {
-        mount(pane.tree, inline, widget(halcyon::widgets::readout::StatusMarker::new(severity).with_outline(outline)).with_flex(FlexParams::fixed(8.0)))
-            .expect("explicit status square");
-        mount(pane.tree, inline, widget(Label::new(text).with_size(12.0))).expect("status caption");
-    }
-
-    ui::muted(&mut pane, rect(13.0, 127.0, 140.0, 26.0), "Progress");
-    for (x, text, value) in [(160.0, "Calibrating 64%", 0.64), (488.0, "Complete", 1.0)] {
-        ui::muted(&mut pane, rect(x, 123.0, 300.0, 20.0), text);
-        pane.add(rect(x, 146.0, 300.0, 6.0), Fit::Fill, ProgressBar::new().with_value(value));
-    }
-
+    let bands = compose::padded(
+        tree,
+        pane,
+        FlexParams::default(),
+        halcyon::core::layout::EdgeInsets {
+            left:   0.0,
+            right:  0.0,
+            top:    4.0,
+            bottom: 0.0,
+        },
+        8.0,
+    );
     for (index, (text, severity, command)) in [
         ("High-high pressure   PIC-2041 · 14.82 bar > 14.00", Severity::Error, Command::Dialog(DialogKind::Setpoint)),
         ("Bearing temperature high   TI-1180 · 86.4 °C", Severity::Warning, Command::AcknowledgeAll),
@@ -628,40 +685,30 @@ fn signals(grid: &mut GridBuilder<'_>, actions: &Actions) {
     .into_iter()
     .enumerate()
     {
-        use halcyon::{
-            core::{composition::widget, layout::FlexParams},
-            widgets::{
-                flex::MessageBandStyle,
-                readout::{Priority, PriorityBadge},
-            },
-        };
         let style = match severity {
             Severity::Error => MessageBandStyle::SolidCritical,
             Severity::Warning => MessageBandStyle::Warning,
             _ => MessageBandStyle::Notice,
         };
         let label = widget(Label::new(text).with_feedback_ink(style.foreground())).with_flex(FlexParams::new(1.0, 1.0, 1.0));
-        let timestamp = widget(
+        let stamp = widget(
             Label::new(["12:54:08", "12:53:40", "12:53:28"][index])
                 .with_size(12.0)
                 .with_feedback_ink(style.foreground()),
         )
         .with_flex(FlexParams::new(0.0, 0.0, 0.0));
-        let action = widget(Button::with_text(if index == 1 { "Acknowledge" } else { "Details" }).on_click(super::super::commands::click(actions, command)))
+        let action = widget(Button::with_text(if index == 1 { "Acknowledge" } else { "Details" }).on_click(click(actions, command)))
             .with_flex(FlexParams::new(0.0, 0.0, 0.0));
-        let bounds = rect(13.0, 160.0 + index as f32 * 40.0, 795.0, 32.0);
         if index < 2 {
             let badge = PriorityBadge::new(if index == 0 { Priority::Critical } else { Priority::Warning });
             ui::message_band(
-                &mut pane,
-                bounds,
+                tree,
+                bands,
                 style,
-                (widget(if index == 0 { badge.on_solid() } else { badge }).with_flex(FlexParams::new(0.0, 0.0, 0.0)), label, timestamp, action),
+                (widget(if index == 0 { badge.on_solid() } else { badge }).with_flex(FlexParams::new(0.0, 0.0, 0.0)), label, stamp, action),
             );
         } else {
-            ui::message_band(&mut pane, bounds, style, (label, timestamp, action));
+            ui::message_band(tree, bands, style, (label, stamp, action));
         }
     }
-
-    pane.finish();
 }

@@ -43,7 +43,7 @@ fn assert_menu_offer_contained(tree: &WidgetTree, node: halcyon::core::widget_tr
             {
                 assert_eq!(scroll_area.supported_scroll_axis(), halcyon::core::scroll_link::ScrollAxis::Both);
                 inner_scroll = Some(clip);
-            } else if inner_scroll.is_some() && menu_pane.is_none() && widget.as_any().is::<layout::Grid>() {
+            } else if inner_scroll.is_some() && menu_pane.is_none() && widget.debug_type_name() == "Underlay" {
                 menu_pane = Some(clip);
             }
         }
@@ -63,17 +63,23 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
         let actions: Actions = Rc::new(|_| {});
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(heading::workspace_column()), None, 0);
-        layout::GridBuilder::new(&mut tree, root, 1920.0, 40.0, layout::Surface::Chrome).finish();
+        compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(40.0), 0.0);
         let board = mount(
             &mut tree,
             root,
-            scroll_area(widget(layout::Grid::board()).capture())
-                .with_horizontal_scrollbar(true)
-                .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
+            scroll_area(
+                halcyon::core::composition::viewport_content(
+                    Size::new(1200.0, 768.0),
+                    widget(Flex::row().with_align_items(halcyon::core::layout::Alignment::Stretch)).capture(),
+                )
+                .unwrap(),
+            )
+            .with_horizontal_scrollbar(true)
+            .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
         )
         .unwrap();
         let mut ui = sheets::mount_board(&mut tree, board.clone(), &shared, &actions);
-        layout::GridBuilder::new(&mut tree, root, 1920.0, 24.0, layout::Surface::Chrome).finish();
+        compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(24.0), 0.0);
         let snapshot = shared.lock().unwrap().clone();
         ui.project(&mut tree, &snapshot);
         let field = tree
@@ -148,7 +154,7 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                         page.title()
                     );
                     assert!(bounds.width >= 0.0 && bounds.height >= 0.0);
-                    if tree.node(id).unwrap().widget().as_any().is::<layout::Grid>() {
+                    if tree.node(id).unwrap().widget().as_any().is::<Flex>() {
                         let content = tree.get_content_size(id).unwrap();
                         for child in tree.children(id) {
                             let widget = tree.node(child).unwrap().widget().as_any();
@@ -165,7 +171,7 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
                             let rect = tree.get_rect(child).unwrap();
                             assert!(
                                 rect.right() <= content.width + 0.02 && rect.bottom() <= content.height + 0.02,
-                                "{} at {width}x{height}: child {child:?} ({}) exceeds its resolved grid: {rect:?} / {content:?}",
+                                "{} at {width}x{height}: child {child:?} ({}) exceeds its resolved flow: {rect:?} / {content:?}",
                                 page.title(),
                                 tree.node(child).unwrap().widget().debug_type_name()
                             );

@@ -19,13 +19,14 @@ use std::rc::Rc;
 fn mounted() -> (Shared, WidgetTree, Ui, halcyon::core::widget_tree::NodeId) {
     let shared = Model::shared(Page::Forms);
     let mut tree = WidgetTree::new();
-    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let root = tree.create_root(Box::new(Flex::row().with_spacing(24.0).with_align_items(halcyon::core::layout::Alignment::Stretch)), None, 0);
     let actions: Actions = Rc::new(|_| {});
     let mut ui = Ui::default();
-    let mut grid = GridBuilder::new(&mut tree, root, 1400.0, 240.0, Surface::Pane);
+    let alarm_column = super::super::super::super::compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(536.0), 0.0);
+    let goal_column = super::super::super::super::compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(786.0), 0.0);
     alarms(
-        &mut grid,
-        rect(0.0, 0.0, 536.0, 160.0),
+        &mut tree,
+        alarm_column,
         &mut Fields {
             shared:  &shared,
             actions: &actions,
@@ -34,8 +35,8 @@ fn mounted() -> (Shared, WidgetTree, Ui, halcyon::core::widget_tree::NodeId) {
         },
     );
     goals(
-        &mut grid,
-        rect(560.0, 0.0, 786.0, 218.0),
+        &mut tree,
+        goal_column,
         &mut Fields {
             shared:  &shared,
             actions: &actions,
@@ -43,7 +44,6 @@ fn mounted() -> (Shared, WidgetTree, Ui, halcyon::core::widget_tree::NodeId) {
             group:   Group::Plan,
         },
     );
-    grid.finish();
     (shared, tree, ui, root)
 }
 

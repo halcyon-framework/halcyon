@@ -23,6 +23,14 @@ worksheet on 03 and grouping comparison on 05 keep readable natural widths insid
 ordinary horizontal viewports when their docked panes are narrower. Their controls
 remain mounted during resize.
 
+All five page layouts use ordinary Flex rows and columns, shared measured forms,
+frames and ScrollAreas. The public `viewport_content` recipe supplies the working
+board's explicit 1200×768 logical minimum while filling a larger viewport. Pane
+columns share excess width through ordinary weights; typography, icons and control
+heights do not scale with the window. Compound forms and comparisons retain their
+own reachable overflow, and real data views receive bounded viewports. There is
+no application widget, placement engine or custom page painter.
+
 Forms use public `FormRow` composition: one mounted Label and one separately
 mounted body, grouped by `ControlAlignmentGroup`. Immutable caption declarations
 keep the 10px gap stable across related sections and paired columns. Additional window width

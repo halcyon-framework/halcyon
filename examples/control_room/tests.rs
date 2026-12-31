@@ -976,9 +976,7 @@ fn control_room_square_command_has_one_named_stock_button() {
 
 fn mount_square_command(tree: &mut WidgetTree, root: NodeId) {
     let actions: Actions = Rc::new(|_| {});
-    let mut grid = layout::GridBuilder::new(tree, root, 26.0, 26.0, layout::Surface::None);
-    ui::icon_button(&mut grid, RectF::new(0.0, 0.0, 26.0, 26.0), halcyon::core::icon::IconId::PAUSE, "Pause", &actions, Command::Pause);
-    grid.finish();
+    ui::icon_button(tree, root, halcyon::core::icon::IconId::PAUSE, "Pause", &actions, Command::Pause);
 }
 
 #[cfg(feature = "test-harness")]

@@ -54,16 +54,6 @@ impl<'a> FormRows<'a> {
         }
     }
 
-    pub fn in_pane(grid: &'a mut GridBuilder<'_>, bounds: RectF, captions: &[&str]) -> Self {
-        let parent = grid.reserve(bounds, Fit::FixedHeight);
-        Self::new(grid.tree, parent, captions)
-    }
-
-    pub fn in_reserved(grid: &'a mut GridBuilder<'_>, bounds: RectF, reserve: FormCaptionReserve, style: FormCaptionStyle, inset: f32) -> Self {
-        let parent = grid.reserve(bounds, Fit::FixedHeight);
-        Self::reserved(grid.tree, parent, reserve, style, inset)
-    }
-
     pub fn padded(tree: &'a mut WidgetTree, parent: NodeId, captions: &[&str], top: f32, bottom: f32) -> Self {
         let body = mount(
             tree,
@@ -116,10 +106,6 @@ impl<'a> FormRows<'a> {
         let caption = FormCaption::new(caption).expect("authored form caption").with_style(self.style.clone());
         let layout = self.layout().with_minimum_height(height).expect("form row height");
         mount(self.tree, self.root, form_row(caption, body).with_layout(layout).with_alignment_member(true)).expect("ordinary leading form row")
-    }
-
-    pub fn ordinary<R: Mount>(&mut self, body: R) -> R::Output {
-        mount(self.tree, self.root, body).expect("ordinary form content")
     }
 
     pub fn flow(&mut self, caption: &str) -> NodeId {
@@ -215,16 +201,5 @@ impl Fields<'_> {
 
     pub fn check_in(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, caption: &str, initial: bool) -> WidgetHandle<Checkbox> {
         self.check_with(name, caption, initial, |field| put(tree, parent, field, FlexParams::default()))
-    }
-
-    pub fn segments_in(
-        &mut self,
-        tree: &mut WidgetTree,
-        parent: NodeId,
-        name: &'static str,
-        options: &[&str],
-        initial: usize,
-    ) -> WidgetHandle<SegmentedControl> {
-        self.segments_with(name, options, initial, |field| put(tree, parent, field, FlexParams::new(1.0, 1.0, 26.0)))
     }
 }

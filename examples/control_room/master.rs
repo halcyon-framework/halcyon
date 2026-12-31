@@ -2,9 +2,8 @@
 
 use super::{
     commands::{Actions, Command},
-    layout::{Fit, GridBuilder},
     model::{Model, Shared},
-    ui::{Ui, rect},
+    ui::Ui,
 };
 use halcyon::{
     core::{
@@ -38,8 +37,13 @@ fn item(model: &Model, index: usize) -> ListItem {
     }
 }
 
-pub(super) fn mount_rows(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    let parent = grid.reserve(rect(0.0, 42.0, 249.0, 480.0), Fit::Fill);
+pub(super) fn mount_rows(
+    tree: &mut halcyon::core::widget_tree::WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
+    shared: &Shared,
+    actions: &Actions,
+    ui: &mut Ui,
+) {
     let mapping: Rc<HashMap<_, _>> = Rc::new(
         shared
             .lock()
@@ -66,7 +70,8 @@ pub(super) fn mount_rows(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
             sender(Command::SelectAsset(index));
         }
     });
-    let handle = mount(grid.tree, parent, scroll_area(widget(list).capture())).expect("ordinary equipment List");
+    let handle = mount(tree, parent, scroll_area(widget(list).capture()).with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 1.0)))
+        .expect("ordinary equipment List");
     let mut projected_query = None;
     let mut visible = Vec::new();
     ui.projections.push(Box::new(move |tree, model| {

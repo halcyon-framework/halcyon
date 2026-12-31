@@ -1,14 +1,11 @@
 //! Stable, bounded event rows projected from the same local sample history.
 
-use super::super::{
-    layout::{Fit, GridBuilder},
-    model::Shared,
-};
+use super::super::model::Shared;
 use halcyon::{
     core::{
         composition::{list_view, mount},
         layout::FlexParams,
-        math::RectF,
+        widget_tree::{NodeId, WidgetTree},
     },
     widgets::{
         list_view::ListView,
@@ -82,7 +79,7 @@ impl DataSource for Events {
     }
 }
 
-pub(in super::super) fn mount_events(grid: &mut GridBuilder<'_>, bounds: RectF, model: &Shared) {
+pub(in super::super) fn mount_events(tree: &mut WidgetTree, parent: NodeId, model: &Shared) {
     let rows = model.lock().expect("event rows").events.iter().map(|event| RowId::from_raw(event.id)).collect();
     let mut list = ListView::new(Events {
         model: model.clone(),
@@ -90,7 +87,7 @@ pub(in super::super) fn mount_events(grid: &mut GridBuilder<'_>, bounds: RectF, 
         columns: HashMap::new(),
         revision: 1,
     });
-    for (index, (caption, width)) in [("Time", 74.0), ("Source", 80.0), ("Event", bounds.width - 154.0)].into_iter().enumerate() {
+    for (index, (caption, width)) in [("Time", 74.0), ("Source", 80.0), ("Event", 326.0)].into_iter().enumerate() {
         let id = if index == 2 {
             list.add_column_raw(caption, Column::new(width).with_flex(1.0))
         } else {
@@ -100,6 +97,5 @@ pub(in super::super) fn mount_events(grid: &mut GridBuilder<'_>, bounds: RectF, 
     }
 
     list.finalize_config();
-    let parent = grid.reserve(bounds, Fit::Fill);
-    mount(grid.tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0))).expect("ordinary live event list");
+    mount(tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0))).expect("ordinary live event list");
 }

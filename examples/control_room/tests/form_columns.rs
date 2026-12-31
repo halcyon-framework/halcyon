@@ -191,7 +191,7 @@ pub(super) fn paired_plan_caption_width(theme: &Theme, text: &mut FontManagerTex
 fn paired_plan(tree: &WidgetTree, theme: &Theme, text: &mut FontManagerTextEngine) {
     let patient = field(tree, "RT-26-08814");
     let mut parent = tree.parent(patient).unwrap();
-    while !tree.node(parent).unwrap().widget().as_any().is::<layout::Grid>() {
+    while !tree.node(parent).unwrap().widget().as_any().is::<halcyon::widgets::scroll_area::ScrollArea>() {
         parent = tree.parent(parent).unwrap();
     }
     let width = paired_plan_caption_width(theme, text);
@@ -486,17 +486,23 @@ fn control_room_window_fit_caption_columns_measure_once_and_share_retained_edges
         let actions: Actions = Rc::new(|_| {});
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(heading::workspace_column()), None, 0);
-        layout::GridBuilder::new(&mut tree, root, 1920.0, 40.0, layout::Surface::Chrome).finish();
+        compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(40.0), 0.0);
         let board = mount(
             &mut tree,
             root,
-            scroll_area(widget(layout::Grid::board()).capture())
-                .with_horizontal_scrollbar(true)
-                .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
+            scroll_area(
+                halcyon::core::composition::viewport_content(
+                    Size::new(1200.0, 768.0),
+                    widget(Flex::row().with_align_items(halcyon::core::layout::Alignment::Stretch)).capture(),
+                )
+                .unwrap(),
+            )
+            .with_horizontal_scrollbar(true)
+            .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
         )
         .unwrap();
         let mut ui = sheets::mount_board(&mut tree, board, &shared, &actions);
-        layout::GridBuilder::new(&mut tree, root, 1920.0, 24.0, layout::Surface::Chrome).finish();
+        compose::column(&mut tree, root, halcyon::core::layout::FlexParams::fixed(24.0), 0.0);
         let mut stable = None;
         for theme in [Theme::dark(), Theme::light()] {
             for size in [

@@ -4,17 +4,18 @@
 mod charts;
 mod clock;
 mod commands;
+mod compose;
 mod data;
 mod fold;
 mod heading;
 mod inspector;
-mod layout;
 mod master;
 mod modal;
 mod model;
 mod navigation;
 mod numeric;
 mod presentation;
+mod screen_rate;
 mod sheets;
 mod specimens;
 mod tables;
@@ -41,7 +42,7 @@ use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
         composition::{mount, scroll_area, widget},
-        widget_tree::{NodeId, WidgetHandle},
+        widget_tree::WidgetHandle,
     },
     prelude::{LocalCommandProjection, LocalCommandWork, LocalCommands},
     widgets::label::{Label, LabelColorRole},
@@ -55,6 +56,7 @@ use halcyon::{
         layout::Constraints,
         math::{RectF, Size},
         widget::Widget,
+        widget_tree::NodeId,
     },
     widgets::{button::Button, flex::Flex},
 };
@@ -65,6 +67,7 @@ struct Workspace {
     sheet_menu:      navigation::SheetMenu,
     palette_caption: WidgetHandle<Label>,
     footer:          WidgetHandle<Label>,
+    rate_label:      WidgetHandle<Label>,
     clock:           Option<clock::Clock>,
     revision:        u64,
     navigation:      bool,
@@ -72,7 +75,7 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn mount(cx: &mut ScreenFrameContext<'_>, model: Shared, actions: &Actions, root: &WidgetHandle<halcyon::widgets::flex::Flex>) -> Self {
+    fn mount(cx: &mut ScreenFrameContext<'_>, model: Shared, actions: &Actions, root: &WidgetHandle<halcyon::widgets::flex::Flex>, rate_text: &str) -> Self {
         let parent = cx.tree.resolve_widget(root).expect("new application root");
         let page = model.lock().expect("application model").page;
         let heading = heading::mount_workspace(cx.tree, parent, page, actions);
@@ -81,17 +84,24 @@ impl Workspace {
         let content = mount(
             cx.tree,
             parent,
-            scroll_area(widget(layout::Grid::board()).capture())
-                .with_horizontal_scrollbar(true)
-                .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 0.0)),
+            scroll_area(
+                halcyon::core::composition::viewport_content(
+                    halcyon::core::math::Size::new(1200.0, 768.0),
+                    widget(halcyon::widgets::flex::Flex::row().with_align_items(halcyon::core::layout::Alignment::Stretch)).capture(),
+                )
+                .expect("board minimum"),
+            )
+            .with_horizontal_scrollbar(true)
+            .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 1.0)),
         )
         .expect("board viewport");
         let ui = sheets::mount_board(cx.tree, content, &model, actions);
-        let (footer, ()) = mount(
+        let (footer, rate_label, ()) = mount(
             cx.tree,
             parent,
             halcyon::core::composition::flex(
                 halcyon::widgets::flex::Flex::row()
+                    .with_spacing(12.0)
                     .with_align_items(halcyon::core::layout::Alignment::Center)
                     .with_padding(halcyon::core::layout::EdgeInsets {
                         left:   16.0,
@@ -107,7 +117,11 @@ impl Workspace {
                     widget(Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary))
                         .with_flex(halcyon::core::layout::FlexParams::new(1.0, 1.0, 1.0))
                         .capture(),
-                    widget(Label::new("Sample data").with_size(12.0).with_color_role(LabelColorRole::Secondary)),
+                    widget(Label::new(rate_text).with_size(12.0).with_color_role(LabelColorRole::Secondary))
+                        .with_flex(halcyon::core::layout::FlexParams::fixed(180.0))
+                        .capture(),
+                    widget(Label::new("Sample data").with_size(12.0).with_color_role(LabelColorRole::Secondary))
+                        .with_flex(halcyon::core::layout::FlexParams::new(0.0, 0.0, 0.0)),
                 ),
             )
             .with_flex(halcyon::core::layout::FlexParams::fixed(24.0)),
@@ -127,6 +141,7 @@ impl Workspace {
             sheet_menu,
             palette_caption,
             footer,
+            rate_label,
             clock,
             revision: 0,
             navigation: false,
@@ -496,21 +511,23 @@ impl Workspace {
 }
 
 struct ControlRoom {
-    model:     Shared,
-    commands:  LocalCommands<Command>,
-    actions:   Option<Actions>,
-    workspace: Option<Workspace>,
-    rebuild:   bool,
+    model:       Shared,
+    commands:    LocalCommands<Command>,
+    actions:     Option<Actions>,
+    workspace:   Option<Workspace>,
+    rebuild:     bool,
+    screen_rate: screen_rate::ScreenRate,
 }
 
 impl ControlRoom {
     fn new(page: Page) -> Self {
         Self {
-            model:     Model::shared(page),
-            commands:  commands::inbox(),
-            actions:   None,
-            workspace: None,
-            rebuild:   false,
+            model:       Model::shared(page),
+            commands:    commands::inbox(),
+            actions:     None,
+            workspace:   None,
+            rebuild:     false,
+            screen_rate: screen_rate::ScreenRate::new(),
         }
     }
 }
@@ -557,7 +574,7 @@ impl Screen for ControlRoom {
         let root = cx.mount(widget(heading::workspace_column()).capture()).expect("Control Room root");
         let emitter = cx.bind_local_commands_to(&mut self.commands, &root).expect("Control Room local scope");
         let actions: Actions = Rc::new(move |command| emitter.emit(command));
-        self.workspace = Some(Workspace::mount(cx, self.model.clone(), &actions, &root));
+        self.workspace = Some(Workspace::mount(cx, self.model.clone(), &actions, &root, self.screen_rate.caption()));
         self.actions = Some(actions);
     }
 
@@ -596,7 +613,12 @@ impl Screen for ControlRoom {
     }
 
     fn update(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        let rate_changed = self.screen_rate.record_update();
         if let Some(workspace) = self.workspace.as_mut() {
+            if rate_changed {
+                tree.set_label_text(&workspace.rate_label, self.screen_rate.caption())
+                    .expect("retained screen update rate");
+            }
             // Presentation retirement also settles on animation-only frames;
             // no model revision, command, timer or remount is required.
             workspace.ui.observe_presentations(tree);

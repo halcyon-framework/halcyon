@@ -1,8 +1,8 @@
 //! The selected equipment owns its header, alarm and measured readouts.
 
-use super::{super::super::model::PointId, Actions, Command, DialogKind, Fields, Fit, GridBuilder, Group, Shared, Surface, Ui, rect, ui};
+use super::{super::super::model::PointId, Actions, Command, DialogKind, Fields, Group, Shared, Ui, ui};
 use halcyon::{
-    core::composition::{mount as install, widget},
+    core::composition::{flex, mount as install, widget},
     engines::cell_source::Severity,
     widgets::{
         button::Button,
@@ -13,29 +13,49 @@ use halcyon::{
 };
 use std::{cell::Cell, rc::Rc};
 
-pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
-    ui::header(grid, 0.0, 888.0, "Master–detail", "");
-    let mut master = super::super::pane(grid, rect(0.0, 30.0, 249.0, 522.0), Surface::Well);
+pub(super) fn mount(
+    tree: &mut halcyon::core::widget_tree::WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
+    shared: &Shared,
+    actions: &Actions,
+    ui: &mut Ui,
+) {
+    use super::super::super::compose;
+    use halcyon::{
+        core::layout::{Alignment, EdgeInsets, FlexParams, Justification},
+        widgets::flex::{Flex, SurfaceEdge, SurfaceRole},
+    };
+    let frame = compose::surface(tree, parent, FlexParams::new(888.0, 1.0, 888.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    ui::header(tree, frame, "Master–detail", "");
+    let split = compose::flow(tree, frame, Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 1.0));
+    let master = compose::surface(tree, split, FlexParams::new(249.0, 1.0, 249.0), SurfaceRole::DataWell, Some(SurfaceEdge::Right));
     let sender = actions.clone();
     let mut search = TextField::new()
         .with_placeholder("Find asset")
         .with_leading_icon(halcyon::core::icon::IconId::SEARCH);
     search.set_on_change(move |text| sender(Command::AssetSearch(text.to_owned())));
-    master.add(rect(12.0, 8.0, 225.0, 26.0), Fit::Control, search);
-    super::super::super::master::mount_rows(&mut master, shared, actions, ui);
-    master.finish();
+    let search_row = compose::padded(tree, master, FlexParams::fixed(42.0), compose::inset(12.0, 8.0), 0.0);
+    compose::put(tree, search_row, search, FlexParams::fixed(26.0));
+    super::super::super::master::mount_rows(tree, master, shared, actions, ui);
 
-    let mut detail = super::super::pane(grid, rect(249.0, 30.0, 639.0, 522.0), Surface::Pane);
-    use halcyon::{
-        core::{
-            composition::flex,
-            layout::{Alignment, EdgeInsets, FlexParams, Justification},
-        },
-        widgets::flex::Flex,
-    };
-    let parent = detail.reserve(rect(12.0, 0.0, 615.0, 44.0), Fit::FixedHeight);
+    let detail = compose::scroll(
+        tree,
+        split,
+        FlexParams::new(639.0, 1.0, 639.0),
+        halcyon::core::math::Size::zero(),
+        Flex::column().with_align_items(Alignment::Stretch),
+    );
+    let parent = compose::flow(
+        tree,
+        detail,
+        Flex::column()
+            .with_align_items(Alignment::Stretch)
+            .with_justify_content(Justification::Center)
+            .with_padding(compose::inset(12.0, 0.0)),
+        FlexParams::fixed(44.0),
+    );
     let ((tag, description, state), (trend, stop)) = install(
-        detail.tree,
+        tree,
         parent,
         flex(
             Flex::row()
@@ -54,7 +74,7 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
                     (
                         widget(Label::new("")).with_flex(FlexParams::new(0.0, 0.0, 0.0)).capture(),
                         widget(Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary))
-                            .with_flex(FlexParams::new(1.0, 1.0, 0.0))
+                            .with_flex(FlexParams::new(0.0, 0.0, 0.0))
                             .capture(),
                         widget(StatusBadge::new("RUNNING").with_severity(Severity::Success))
                             .with_flex(FlexParams::new(0.0, 0.0, 0.0))
@@ -110,19 +130,19 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
     };
     let alarm_visible = Rc::new(Cell::new(shared.lock().expect("initial alarm").asset_alarm().is_some()));
     let read = alarm_visible.clone();
-    let alarm = detail.add(rect(0.0, 46.0, 639.0, 34.0), Fit::Fill, RetainedSlot::new().with_visibility(move || read.get()));
-    let parent = detail.tree.resolve_widget(&alarm).expect("retained alarm slot");
+    let alarm = compose::put(tree, detail, RetainedSlot::new().with_visibility(move || read.get()), FlexParams::fixed(34.0));
+    let parent = tree.resolve_widget(&alarm).expect("retained alarm slot");
     let (_, message, reading, ack) = ui::mount_message_band(
-        detail.tree,
+        tree,
         parent,
         MessageBandStyle::Warning,
         (
             widget(PriorityBadge::new(Priority::Warning)).with_flex(FlexParams::new(0.0, 0.0, 0.0)),
             widget(Label::new("").with_size(12.0).with_feedback_ink(MessageBandStyle::Warning.foreground()))
-                .with_flex(FlexParams::new(1.0, 1.0, 1.0))
+                .with_flex(FlexParams::new(0.0, 1.0, 0.0))
                 .capture(),
             widget(Label::new("").with_size(12.0).with_feedback_ink(MessageBandStyle::Warning.foreground()))
-                .with_flex(FlexParams::new(0.0, 0.0, 0.0))
+                .with_flex(FlexParams::new(1.0, 0.0, 0.0))
                 .capture(),
             widget(Button::with_text("Acknowledge").on_click(super::super::super::commands::click(actions, Command::Acknowledge)))
                 .with_flex(FlexParams::new(0.0, 0.0, 0.0))
@@ -151,21 +171,16 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
 
     let mut headlines = Vec::new();
     let mut rows = Vec::new();
-    let mut summary = super::super::pane(&mut detail, rect(12.0, 80.0, 615.0, 59.0), Surface::Well);
-    for (index, (caption, unit)) in [("SPEED", "rpm"), ("DISCHARGE", "bar"), ("FLOW", "m³/h"), ("SURGE MARGIN", "%")]
-        .into_iter()
-        .enumerate()
-    {
-        let x = index as f32 * 153.75;
-        ui::muted(&mut summary, rect(x + 10.0, 2.0, 140.0, 18.0), caption);
-        let metric = summary.add(rect(x + 10.0, 21.0, 140.0, 34.0), Fit::Fill, halcyon::widgets::readout::ValueReadout::new("", unit).expect("summary text"));
+    let summary = compose::surface(tree, detail, FlexParams::fixed(59.0), SurfaceRole::DataWell, None);
+    let summary = compose::flow(tree, summary, Flex::row().with_align_items(Alignment::Stretch), FlexParams::new(1.0, 1.0, 1.0));
+    for (caption, unit) in [("SPEED", "rpm"), ("DISCHARGE", "bar"), ("FLOW", "m³/h"), ("SURGE MARGIN", "%")] {
+        let cell = compose::padded(tree, summary, FlexParams::new(1.0, 1.0, 1.0), compose::inset(10.0, 2.0), 1.0);
+        compose::put(tree, cell, Label::new(caption).with_size(12.0).with_color_role(LabelColorRole::Secondary), FlexParams::fixed(18.0));
+        let metric = compose::put(tree, cell, halcyon::widgets::readout::ValueReadout::new("", unit).expect("summary text"), FlexParams::fixed(34.0));
         headlines.push((metric, unit));
-        if index > 0 {
-            summary.seam(x, 8.0, 1.0, 43.0);
-        }
     }
 
-    summary.finish();
+    let readouts = compose::flow(tree, detail, Flex::row().with_align_items(Alignment::Stretch), FlexParams::fixed(195.0));
 
     for (column, title, labels) in [
         (
@@ -195,27 +210,25 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
             ],
         ),
     ] {
-        let mut group = super::super::pane(&mut detail, rect(column as f32 * 319.5, 139.0, 319.5, 195.0), Surface::None);
-        ui::rule(&mut group, 6.0, 319.5, title);
+        let group = compose::padded(tree, readouts, FlexParams::new(1.0, 1.0, 1.0), compose::inset(12.0, 3.0), 0.0);
+        ui::rule(tree, group, title);
         for (row, label) in labels.into_iter().enumerate() {
-            let y = 30.0 + row as f32 * 22.0;
             let unit = if column == 0 {
                 ["bar", "°C", "°C", "", "MW", "%", "%"][row]
             } else {
                 ["", "h", "", "bar", "bar", "", ""][row]
             };
-            let handle = group.add(
-                rect(12.0, y, 295.5, 22.0),
-                Fit::Fill,
+            let handle = compose::put(
+                tree,
+                group,
                 ValueReadout::new("", unit)
                     .expect("selected asset reading")
                     .with_row_caption(label)
                     .expect("selected asset key"),
+                FlexParams::fixed(22.0),
             );
             rows.push((handle, column, row, unit));
         }
-
-        group.finish();
     }
 
     ui.projections.push(Box::new(move |tree, model| {
@@ -272,7 +285,8 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         }
     }));
 
-    ui::rule(&mut detail, 334.0, 639.0, "LOAD SHARING");
+    let sharing = compose::padded(tree, detail, FlexParams::fixed(24.0), compose::inset(12.0, 0.0), 0.0);
+    ui::rule(tree, sharing, "LOAD SHARING");
     let mut fields = Fields {
         shared,
         actions,
@@ -280,7 +294,7 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         group: Group::Console,
     };
     {
-        let mut rows = ui::FormRows::in_pane(&mut detail, rect(0.0, 355.0, 639.0, 64.0), &["Strategy", "Bias"]);
+        let mut rows = ui::FormRows::new(tree, detail, &["Strategy", "Bias"]);
         rows.segments(&mut fields, "Strategy", "console.strategy", &["Equal margin", "Equal flow", "Fixed"], 0);
         rows.slider(&mut fields, "Bias", "console.bias", 5.0, -100.0, 100.0, 1, "%");
     }
@@ -289,9 +303,9 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
             core::composition::flex,
             widgets::{flex::Flex, form_row::FormCaptionStyle},
         };
-        let parent = detail.reserve(rect(12.0, 419.0, 615.0, 32.0), Fit::FixedHeight);
+        let parent = compose::padded(tree, detail, FlexParams::fixed(32.0), compose::inset(12.0, 0.0), 0.0);
         let (first, second, third) = install(
-            detail.tree,
+            tree,
             parent,
             flex(
                 Flex::row().with_spacing(12.0),
@@ -314,19 +328,17 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
             (second, "Hold-off", "console.hold", 60.0, "s", 0),
             (third, "Deadband", "console.deadband", 0.8, "%", 1),
         ] {
-            let parent = detail.tree.resolve_widget(&handle).expect("load-sharing column");
-            let mut rows = ui::FormRows::styled(detail.tree, parent, &[caption], FormCaptionStyle::default(), 0.0);
+            let parent = tree.resolve_widget(&handle).expect("load-sharing column");
+            let mut rows = ui::FormRows::styled(tree, parent, &[caption], FormCaptionStyle::default(), 0.0);
             rows.number(&mut fields, caption, key, initial, 0.0, 600.0, decimals, "", unit);
         }
     }
     {
         use halcyon::{core::layout::Alignment, widgets::flex::Flex};
-        let parent = detail.reserve(rect(12.0, 458.0, 615.0, 26.0), Fit::Control);
-        let flow =
-            install(detail.tree, parent, widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture()).expect("load-sharing checks");
-        let flow = detail.tree.resolve_widget(&flow).expect("checks body");
-        fields.check_in(detail.tree, flow, "console.include", "Include in performance controller", true);
-        fields.check_in(detail.tree, flow, "console.unload", "Allow automatic unload", false);
+        let parent = compose::padded(tree, detail, FlexParams::fixed(26.0), compose::inset(12.0, 0.0), 0.0);
+        let flow = install(tree, parent, widget(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center)).capture()).expect("load-sharing checks");
+        let flow = tree.resolve_widget(&flow).expect("checks body");
+        fields.check_in(tree, flow, "console.include", "Include in performance controller", true);
+        fields.check_in(tree, flow, "console.unload", "Allow automatic unload", false);
     }
-    detail.finish();
 }

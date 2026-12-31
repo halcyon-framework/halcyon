@@ -27,7 +27,7 @@ impl Ui {
 }
 
 impl Fields<'_> {
-    pub fn tabs(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize, group: Group) -> usize {
+    pub fn tabs(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, options: &[&str], initial: usize, group: Group) -> usize {
         let key = FieldKey(name);
         let selected = {
             let mut model = self.shared.lock().expect("tab model");
@@ -40,7 +40,7 @@ impl Fields<'_> {
         let mut bar = TabBar::new(sink.clone());
         bar.set_tabs(&entries);
         bar.set_active_tab(ids.get(selected).copied());
-        let handle = grid.add(bounds, Fit::Fill, bar);
+        let handle = super::super::compose::put(tree, parent, bar, FlexParams::fixed(28.0));
         self.ui.tab_bindings.push(TabBinding { sink, key, ids: ids.clone() });
 
         // Only this projection writes the accepted tab. A sink is input, never

@@ -130,7 +130,13 @@ fn nodes(query: &str) -> Vec<NodeMeta> {
     result
 }
 
-pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+pub(super) fn mount(
+    widgets: &mut halcyon::core::widget_tree::WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
+    shared: &Shared,
+    actions: &Actions,
+    ui: &mut Ui,
+) {
     let mut tree = TreeView::new();
     let mut columns = ColumnModel::new();
     let check = Column::new(26.0);
@@ -171,16 +177,10 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
             sender(Command::Page(super::super::super::model::Page::Console));
         }
     });
-    let parent = grid.reserve(rect(0.0, 0.0, 340.0, 370.0), Fit::Fill);
-    // The real TreeView owns its opaque well and row selection. Exclude this
-    // measured allocation from the surrounding application's flat backgrounds.
-    let mut resident = GridBuilder::new(grid.tree, parent, 340.0, 370.0, Surface::Resident);
-    let parent = resident.reserve(rect(0.0, 0.0, 340.0, 370.0), Fit::Fill);
     let mounted = Rc::new(
-        install(resident.tree, parent, tree_view(tree).with_flex(FlexParams::flexible(1.0)).capture_with_body()).expect("ordinary traced equipment tree"),
+        install(widgets, parent, tree_view(tree).with_flex(FlexParams::new(1.0, 1.0, 1.0)).capture_with_body()).expect("ordinary traced equipment tree"),
     );
     ui.equipment_tree = Some(mounted.clone());
-    resident.finish();
     let mut last_query = String::new();
     ui.projections.push(Box::new(move |tree, model| {
         let query = &model.fields[&FieldKey("workbench.search")].raw;
@@ -290,9 +290,7 @@ mod tests {
             let mut tree = halcyon::core::widget_tree::WidgetTree::new();
             let root = tree.create_root(Box::new(halcyon::widgets::flex::Flex::column()), None, 0);
             let mut ui = Ui::default();
-            let mut grid = GridBuilder::new(&mut tree, root, 340.0, 370.0, Surface::Pane);
-            mount(&mut grid, &shared, &actions, &mut ui);
-            grid.finish();
+            mount(&mut tree, root, &shared, &actions, &mut ui);
             let mounted = ui.equipment_tree.clone().unwrap();
             let body = mounted.body_node(&tree).unwrap();
             let body_identity = tree.widget_id_for_node(body);
@@ -369,9 +367,7 @@ mod tests {
         let root = widgets.create_root(Box::new(halcyon::widgets::flex::Flex::column()), None, 0);
         let actions: Actions = Rc::new(|_| {});
         let mut ui = Ui::default();
-        let mut grid = GridBuilder::new(&mut widgets, root, 340.0, 370.0, Surface::Pane);
-        mount(&mut grid, &shared, &actions, &mut ui);
-        grid.finish();
+        mount(&mut widgets, root, &shared, &actions, &mut ui);
         let view = widgets
             .iter_nodes()
             .find_map(|(_, node)| node.widget().as_any().downcast_ref::<TreeView>())

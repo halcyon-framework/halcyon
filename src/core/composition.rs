@@ -65,6 +65,8 @@ pub use crate::core::widget_tree::{SeparatorOwner, SharedEdgeRole, SharedSurface
 
 mod layers;
 pub use layers::{InlineFrameRecipe, UnderlayRecipe, inline_frame, underlay};
+mod viewport;
+pub use viewport::{ViewportContentError, ViewportContentRecipe, viewport_content};
 
 /// A real Panel and one owned content root, installed through the existing
 /// sealed root-slot path. The output explicitly includes its typed Panel.

@@ -3,9 +3,8 @@
 use super::{
     commands::{Actions, Command},
     data::InspectorSource,
-    layout::{Fit, GridBuilder, Surface},
     model::{InspectorProperty as Property, MODES, PointField, PointId, Setting, Shared, Value},
-    ui::{self, Ui, rect},
+    ui::{self, Ui},
 };
 use halcyon::{
     core::{
@@ -136,21 +135,29 @@ impl Bindings<'_> {
     }
 }
 
-pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+pub(super) fn mount_body(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     let subject = Rc::new(Cell::new(shared.lock().expect("inspector subject").selected_point));
     let current_subject = subject.clone();
     ui.projections.push(Box::new(move |_, model| current_subject.set(model.selected_point)));
-    let mut properties = super::sheets::pane(grid, rect(0.0, 138.0, 380.0, 838.0), Surface::None);
-    let parent = properties.reserve(rect(0.0, 0.0, 380.0, 838.0), Fit::Fill);
+    let active = Rc::new(Cell::new(0));
+    let switcher = super::compose::put(tree, parent, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()), FlexParams::new(1.0, 1.0, 1.0));
+    let root = tree.resolve_widget(&switcher).expect("inspector branch owner");
+    let mut page_slots = Vec::new();
+    for index in 0..2 {
+        let read = active.clone();
+        page_slots.push(super::compose::put(tree, root, RetainedSlot::new().with_visibility(move || read.get() == index), FlexParams::default()));
+    }
+    let properties = tree.resolve_widget(&page_slots[0]).expect("properties page");
+    let parent = properties;
     let body = mount(
-        properties.tree,
+        tree,
         parent,
         scroll_area(widget(Flex::column().with_align_items(Alignment::Stretch)).capture())
             .with_horizontal_scrollbar(true)
             .with_flex(halcyon::core::layout::FlexParams::flexible(1.0)),
     )
     .expect("inspector scroll content");
-    let body = properties.tree.resolve_widget(&body).expect("inspector content identity");
+    let body = tree.resolve_widget(&body).expect("inspector content identity");
     let visible = Rc::new(RefCell::new(Vec::new()));
     let sections: &[(&str, &str, &[&str])] = &[
         ("General", "inspector.general", &["Tag", "Type", "I/O address", "Area"]),
@@ -161,13 +168,13 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
         ("Totaliser", "inspector.totaliser", &["Enabled", "Unit"]),
     ];
     let captions: Vec<_> = sections.iter().flat_map(|(_, _, captions)| captions.iter().copied()).collect();
-    let root = ui::FormRows::new(properties.tree, body, &captions).root;
+    let root = ui::FormRows::new(tree, body, &captions).root;
     let mut specs = Vec::new();
     let mut slots = Vec::new();
     let mut binding = Bindings { subject, shared, actions, ui };
     for &(section, key, captions) in sections {
-        let slot = row_slot(properties.tree, root, visible.clone(), specs.len(), false, &mut slots);
-        super::fold::bind(properties.tree, slot, key, section, super::model::Group::Session, true, false, shared, actions, binding.ui);
+        let slot = row_slot(tree, root, visible.clone(), specs.len(), false, &mut slots);
+        super::fold::bind(tree, slot, key, section, super::model::Group::Session, true, false, shared, actions, binding.ui);
         specs.push(Row {
             section,
             caption: section,
@@ -176,10 +183,10 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
         });
 
         for &caption in captions {
-            let slot = row_slot(properties.tree, root, visible.clone(), specs.len(), true, &mut slots);
+            let slot = row_slot(tree, root, visible.clone(), specs.len(), true, &mut slots);
             let height = if section == "General" || section == "Totaliser" { 28.0 } else { 34.0 };
             let row = mount(
-                properties.tree,
+                tree,
                 slot,
                 form_row(ui::form_caption(caption), widget(Flex::row().with_spacing(6.0).with_align_items(Alignment::Center)).capture()).with_layout(
                     FormRow::new()
@@ -192,10 +199,10 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
                 ),
             )
             .expect("ordinary inspector form row");
-            let parent = properties.tree.resolve_widget(&row).expect("inspector body");
+            let parent = tree.resolve_widget(&row).expect("inspector body");
             match (section, caption) {
                 ("General", _) => {
-                    let label = ui::put_control(properties.tree, parent, Label::new(""), FlexParams::new(1.0, 1.0, 26.0));
+                    let label = ui::put_control(tree, parent, Label::new(""), FlexParams::new(1.0, 1.0, 26.0));
                     binding.ui.dynamic(label, move |model| {
                         model
                             .selected_point
@@ -215,9 +222,9 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
                             .unwrap_or_default()
                     });
                 }
-                ("Control", "Mode") => binding.choice(properties.tree, parent, Property::Point(PointField::Mode), &MODES),
-                ("Control", "Setpoint") => binding.number(properties.tree, parent, Property::Point(PointField::Setpoint)),
-                ("Control", "Master") => binding.choice(properties.tree, parent, Property::Setting(Setting::Master), &["Remote", "Local"]),
+                ("Control", "Mode") => binding.choice(tree, parent, Property::Point(PointField::Mode), &MODES),
+                ("Control", "Setpoint") => binding.number(tree, parent, Property::Point(PointField::Setpoint)),
+                ("Control", "Master") => binding.choice(tree, parent, Property::Setting(Setting::Master), &["Remote", "Local"]),
                 ("Control", "Output") => {
                     let sender = actions.clone();
                     let current = binding.subject.clone();
@@ -227,7 +234,7 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
                         }
                     });
                     let (_, slider) = super::numeric::mount_with(
-                        properties.tree,
+                        tree,
                         parent,
                         shared,
                         actions,
@@ -254,11 +261,9 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
                         .expect("selected point output slider");
                     }));
                 }
-                ("Limits", "High" | "Low") => {
-                    binding.number(properties.tree, parent, Property::Point(if caption == "High" { PointField::High } else { PointField::Low }))
-                }
+                ("Limits", "High" | "Low") => binding.number(tree, parent, Property::Point(if caption == "High" { PointField::High } else { PointField::Low })),
                 ("Limits", "On delay" | "Off delay") => {
-                    binding.number(properties.tree, parent, Property::Setting(if caption == "On delay" { Setting::OnDelay } else { Setting::OffDelay }))
+                    binding.number(tree, parent, Property::Setting(if caption == "On delay" { Setting::OnDelay } else { Setting::OffDelay }))
                 }
                 ("Scaling", "Raw" | "Scaled") => {
                     let (low, high) = if caption == "Raw" {
@@ -266,24 +271,19 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
                     } else {
                         (Setting::ScaledLow, Setting::ScaledHigh)
                     };
-                    binding.number(properties.tree, parent, Property::Setting(low));
-                    ui::put_control(
-                        properties.tree,
-                        parent,
-                        Label::new("…").with_color_role(halcyon::widgets::label::LabelColorRole::Secondary),
-                        FlexParams::default(),
-                    );
-                    binding.number(properties.tree, parent, Property::Setting(high));
+                    binding.number(tree, parent, Property::Setting(low));
+                    ui::put_control(tree, parent, Label::new("…").with_color_role(halcyon::widgets::label::LabelColorRole::Secondary), FlexParams::default());
+                    binding.number(tree, parent, Property::Setting(high));
                 }
-                ("Scaling", "Low-flow cut-off") => binding.check(properties.tree, parent, Setting::Cutoff, ""),
-                ("Scaling", "Damping") => binding.number(properties.tree, parent, Property::Setting(Setting::Damping)),
+                ("Scaling", "Low-flow cut-off") => binding.check(tree, parent, Setting::Cutoff, ""),
+                ("Scaling", "Damping") => binding.number(tree, parent, Property::Setting(Setting::Damping)),
                 ("Tuning", _) => {
                     for setting in [Setting::P, Setting::I, Setting::D] {
-                        binding.number(properties.tree, parent, Property::Setting(setting));
+                        binding.number(tree, parent, Property::Setting(setting));
                     }
                 }
-                ("Totaliser", "Enabled") => binding.check(properties.tree, parent, Setting::Totaliser, ""),
-                ("Totaliser", "Unit") => binding.choice(properties.tree, parent, Property::Setting(Setting::Unit), &["m³", "L", "kg"]),
+                ("Totaliser", "Enabled") => binding.check(tree, parent, Setting::Totaliser, ""),
+                ("Totaliser", "Unit") => binding.choice(tree, parent, Property::Setting(Setting::Unit), &["m³", "L", "kg"]),
                 _ => unreachable!("declared inspector row"),
             }
             specs.push(Row {
@@ -296,13 +296,13 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
     }
 
     for (key, title) in [("inspector.calibration", "Calibration"), ("inspector.maintenance", "Maintenance")] {
-        let slot = row_slot(properties.tree, root, visible.clone(), specs.len(), false, &mut slots);
-        let parent = mount(properties.tree, slot, widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).expect("inspector disclosure row");
-        let parent = properties.tree.resolve_widget(&parent).expect("inspector disclosure identity");
-        let content = super::fold::bind(properties.tree, parent, key, title, super::model::Group::Session, false, true, shared, actions, binding.ui)
+        let slot = row_slot(tree, root, visible.clone(), specs.len(), false, &mut slots);
+        let parent = mount(tree, slot, widget(Flex::column().with_align_items(Alignment::Stretch)).capture()).expect("inspector disclosure row");
+        let parent = tree.resolve_widget(&parent).expect("inspector disclosure identity");
+        let content = super::fold::bind(tree, parent, key, title, super::model::Group::Session, false, true, shared, actions, binding.ui)
             .expect("inspector section content");
         mount(
-            properties.tree,
+            tree,
             content,
             form_row(
                 ui::form_caption(""),
@@ -378,8 +378,7 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
             }
         }
     }));
-    let properties = properties.finish();
-    let mut history = super::sheets::pane(grid, rect(0.0, 138.0, 380.0, 838.0), Surface::None);
+    let history = tree.resolve_widget(&page_slots[1]).expect("history page");
     let mut editor = PropertyEditor::new();
     editor.add_name_column("Source");
     let column = editor.add_value_column("Event");
@@ -392,21 +391,20 @@ pub(super) fn mount_body(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &
         tab:          2,
         filter:       String::new(),
     })));
-    let parent = history.reserve(rect(0.0, 0.0, 380.0, 838.0), Fit::Fill);
-    let editor = mount(history.tree, parent, property_editor(editor).capture()).expect("actual inspector history");
-    let history = history.finish();
+    let parent = history;
+    let editor = mount(tree, parent, property_editor(editor).capture()).expect("actual inspector history");
     let source = shared.clone();
     let mut previous = None;
     binding.ui.projections.push(Box::new(move |tree, model| {
         let tab = model.fields[&super::model::FieldKey("inspector.tab")].value.choice();
-        for (handle, visible) in [(&properties, tab != 2), (&history, tab == 2)] {
-            tree.update_widget(handle, |grid, effects| {
-                if grid.visible != visible {
-                    grid.visible = visible;
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("inspector tab content");
+        let next_page = usize::from(tab == 2);
+        if active.replace(next_page) != next_page {
+            for slot in &page_slots {
+                tree.update_widget(slot, |_, effects| effects.invalidate_layout())
+                    .expect("inspector page visibility");
+            }
+            tree.update_widget(&switcher, |_, effects| effects.invalidate_layout())
+                .expect("inspector page settlement");
         }
 
         let next = (

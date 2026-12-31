@@ -15,45 +15,42 @@ pub(crate) use forms::assert_sheet03_numeric_rows;
 
 use super::{
     commands::Actions,
-    layout::{Fit, GridBuilder, Surface},
     model::{Page, Shared},
     ui::Ui,
 };
-use halcyon::core::widget_tree::WidgetTree;
-
-#[cfg(test)]
-use halcyon::core::widget_tree::NodeId;
+use halcyon::core::widget_tree::{NodeId, WidgetTree};
 
 #[cfg(test)]
 pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions) -> Ui {
-    populate(GridBuilder::board(tree, parent), shared, actions)
+    let parent = super::compose::flow(
+        tree,
+        parent,
+        halcyon::widgets::flex::Flex::row().with_align_items(halcyon::core::layout::Alignment::Stretch),
+        halcyon::core::layout::FlexParams::new(1.0, 1.0, 1.0),
+    );
+    populate(tree, parent, shared, actions)
 }
 
 pub(super) fn mount_board(
     tree: &mut WidgetTree,
-    board: halcyon::core::widget_tree::WidgetHandle<super::layout::Grid>,
+    board: halcyon::core::widget_tree::WidgetHandle<halcyon::widgets::flex::Flex>,
     shared: &Shared,
     actions: &Actions,
 ) -> Ui {
-    populate(GridBuilder::from_handle(tree, board), shared, actions)
+    let parent = tree.resolve_widget(&board).expect("workspace content");
+    populate(tree, parent, shared, actions)
 }
 
-fn populate(mut grid: GridBuilder<'_>, shared: &Shared, actions: &Actions) -> Ui {
+fn populate(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions) -> Ui {
     let page = shared.lock().expect("sheet model").page;
     let mut ui = Ui::default();
     match page {
-        Page::Anatomy => anatomy::mount(&mut grid, shared, actions, &mut ui),
-        Page::Rows => rows::mount(&mut grid, shared, actions, &mut ui),
-        Page::Forms => forms::mount(&mut grid, shared, actions, &mut ui),
-        Page::Console => console::mount(&mut grid, shared, actions, &mut ui),
-        Page::Density => density::mount(&mut grid, shared, actions, &mut ui),
+        Page::Anatomy => anatomy::mount(tree, parent, shared, actions, &mut ui),
+        Page::Rows => rows::mount(tree, parent, shared, actions, &mut ui),
+        Page::Forms => forms::mount(tree, parent, shared, actions, &mut ui),
+        Page::Console => console::mount(tree, parent, shared, actions, &mut ui),
+        Page::Density => density::mount(tree, parent, shared, actions, &mut ui),
     }
 
-    grid.finish();
     ui
-}
-
-pub(super) fn pane<'a>(grid: &'a mut GridBuilder<'_>, bounds: halcyon::core::math::RectF, surface: Surface) -> GridBuilder<'a> {
-    let parent = grid.reserve(bounds, Fit::Fill);
-    GridBuilder::new(grid.tree, parent, bounds.width, bounds.height, surface)
 }

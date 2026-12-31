@@ -254,6 +254,40 @@ fn size_from_axes(main: f32, cross: f32, axis: Axis) -> Size {
     }
 }
 
+fn definite_no_wrap_allocation(alignment: Alignment, flex: &crate::core::layout::FlexParams, main_max: f32, cross_max: f32) -> bool {
+    alignment == Alignment::Stretch
+        && cross_max.is_finite()
+        && flex.basis.is_finite()
+        && flex.basis > 0.0
+        && (main_max.is_finite() || flex.grow == 0.0 && flex.shrink == 0.0)
+}
+
+fn no_wrap_justification(justification: Justification, count: usize, packed: f32, assigned_minimum: f32, spacing: f32) -> (f32, f32) {
+    if count == 0 {
+        return (0.0, spacing);
+    }
+    // A finite minimum is assigned space; a loose maximum is only a limit.
+    let remaining = if assigned_minimum.is_finite() && packed.is_finite() {
+        (assigned_minimum - packed).max(0.0)
+    } else {
+        0.0
+    };
+    match justification {
+        Justification::Start => (0.0, spacing),
+        Justification::Center => (remaining * 0.5, spacing),
+        Justification::End => (remaining, spacing),
+        Justification::SpaceBetween => (0.0, spacing + if count > 1 { remaining / (count - 1) as f32 } else { 0.0 }),
+        Justification::SpaceAround => {
+            let share = remaining / count as f32;
+            (share * 0.5, spacing + share)
+        }
+        Justification::SpaceEvenly => {
+            let share = remaining / (count + 1) as f32;
+            (share, spacing + share)
+        }
+    }
+}
+
 /// Per-child flex item data
 struct FlexItem {
     leading:       f32,
@@ -261,7 +295,8 @@ struct FlexItem {
     node:          NodeId,
     /// Main-axis size used for flex calculation (basis or measured)
     base_main:     f32,
-    /// Original measured main-axis size (before basis override)
+    /// Natural main-axis measurement for natural-allocation comparisons.
+    /// Unused when the child is guaranteed a final tight allocation.
     measured_main: f32,
     cross:         f32,
     final_main:    f32,
@@ -286,6 +321,25 @@ impl Flex {
 
         for &child_id in children {
             let flex = cx.tree.get_flex(child_id);
+
+            if definite_no_wrap_allocation(self.align_items, &flex, main_max_space, cross_max_space) {
+                // HAL-011 INV-FLEX-DEFINITE-ALLOCATION: these are distribution
+                // inputs only. The existing final tight pass supplies the real
+                // child allocation and logical content; no natural comparison
+                // consumes measured_main for this guaranteed tight path.
+                items.push(FlexItem {
+                    leading:       0.0,
+                    divider:       false,
+                    node:          child_id,
+                    base_main:     flex.basis,
+                    measured_main: 0.0,
+                    cross:         cross_max_space,
+                    final_main:    flex.basis,
+                    grow:          flex.grow,
+                    shrink:        flex.shrink,
+                });
+                continue;
+            }
 
             // INV-FLEX-MEASURE-UNBOUNDED uses natural main-axis measurements for distribution.
             // Bounding growable children here creates false overflow and can let shrink crush
@@ -386,6 +440,10 @@ impl Flex {
         // This fixes children that measured with loose constraints but now have
         // a different final size after grow/shrink distribution.
         for it in &mut items {
+            let flex = cx.tree.get_flex(it.node);
+            if definite_no_wrap_allocation(self.align_items, &flex, main_max_space, cross_max_space) {
+                continue;
+            }
             // Skip children whose size didn't change
             if (it.final_main - it.base_main).abs() < 0.5 {
                 continue;
@@ -417,26 +475,11 @@ impl Flex {
             cross_max_space
         );
 
-        // Main axis positioning based on justification
-        let space_left = (main_max_space - total_final_main).max(0.0);
-
-        let (mut cursor, gap) = match self.justify_content {
-            Justification::Start => (0.0, self.spacing),
-            Justification::End => (space_left, self.spacing),
-            Justification::Center => (space_left / 2.0, self.spacing),
-            Justification::SpaceBetween => {
-                let gap = if items.len() > 1 { space_left / (items.len() as f32 - 1.0) } else { 0.0 };
-                (0.0, gap)
-            }
-            Justification::SpaceAround => {
-                let gap = if !items.is_empty() { space_left / items.len() as f32 } else { 0.0 };
-                (gap / 2.0, gap)
-            }
-            Justification::SpaceEvenly => {
-                let gap = if !items.is_empty() { space_left / (items.len() as f32 + 1.0) } else { 0.0 };
-                (gap, gap)
-            }
+        let main_min_space = match self.axis {
+            Axis::Horizontal => content_constraints.min_width,
+            Axis::Vertical => content_constraints.min_height,
         };
+        let (mut cursor, gap) = no_wrap_justification(self.justify_content, items.len(), total_final_main, main_min_space, self.spacing);
 
         // Compute content offset from box model
         let bm = compute_box_model(Size::zero(), margin, border, padding);
@@ -524,7 +567,14 @@ impl Flex {
         // INV-FLEX-NOWRAP-REPOSITION: Reposition children after second pass.
         // Child heights/widths may have changed during relayout (e.g., FlowGrid rewrap).
         // Recompute positions using actual rect sizes, not measured values.
-        let mut reposition_cursor = 0.0;
+        let actual_packed_main = items
+            .iter()
+            .filter_map(|it| cx.tree.get_rect(it.node))
+            .map(|rect| main_size(Size::new(rect.width, rect.height), self.axis))
+            .sum::<f32>()
+            + total_spacing;
+        let (leading, final_gap) = no_wrap_justification(self.justify_content, items.len(), actual_packed_main, main_min_space, self.spacing);
+        let mut reposition_cursor = leading;
         for it in &items {
             if let Some(old_rect) = cx.tree.get_rect(it.node) {
                 // Get actual main-axis size from the rect (updated by relayout)
@@ -556,7 +606,7 @@ impl Flex {
                 };
 
                 cx.set_child_rect(it.node, new_rect);
-                reposition_cursor += actual_main + gap;
+                reposition_cursor += actual_main + final_gap;
             }
         }
 
@@ -564,13 +614,10 @@ impl Flex {
         // Flex must shrink-wrap to content unless children have grow > 0.
         // max_height/max_width is an upper bound, not a sizing directive.
         //
-        // Use reposition_cursor (minus trailing gap) as the true content size.
-        // This reflects actual heights AFTER the second pass relayout, not measured heights.
-        let actual_content_main = if !items.is_empty() {
-            reposition_cursor - gap // remove trailing gap
-        } else {
-            0.0
-        };
+        // Intrinsic size excludes justification shares; logical overflow below
+        // still includes the actual positions after tight delivery.
+        let actual_content_main = actual_packed_main;
+        let positioned_main = if !items.is_empty() { reposition_cursor - final_gap } else { 0.0 };
 
         let content = size_from_axes(actual_content_main, cross_size_final, self.axis);
 
@@ -581,7 +628,7 @@ impl Flex {
         let constrained_size = constraints.constrain(bm.size);
 
         // Aggregate the child extents for the enclosing scroll range.
-        let mut total_content_main = 0.0;
+        let mut total_content_main = leading;
         let mut max_content_cross = 0.0f32;
         for (idx, it) in items.iter().enumerate() {
             // SPEC-HAL-088 INV-SCROLL-NESTED-EXTENT counts only the allocated rect for a child scrollport.
@@ -596,13 +643,13 @@ impl Flex {
                 total_content_main += child_main;
                 max_content_cross = max_content_cross.max(child_cross);
                 if idx + 1 < items.len() {
-                    total_content_main += gap;
+                    total_content_main += final_gap;
                 }
             }
         }
         // SPEC-PM-005 R2 retains the bases and spacing before shrink as a floor.
         // The enclosing scroll owner needs the logical extent even when children compress.
-        let full_content_main = total_content_main.max(actual_content_main).max(total_base);
+        let full_content_main = total_content_main.max(positioned_main).max(actual_content_main).max(total_base);
         let full_content_cross = max_content_cross.max(cross_size_final);
         let full_content = size_from_axes(full_content_main, full_content_cross, self.axis);
         let full_bm = compute_box_model(full_content, margin, border, padding);

@@ -2,7 +2,7 @@
 
 use super::{model::Model, ui::Ui};
 use halcyon::{
-    core::{math::RectF, widget_tree::WidgetHandle},
+    core::widget_tree::WidgetHandle,
     widgets::{label::Label, text_field::TextField},
 };
 
@@ -56,7 +56,13 @@ pub(super) fn line_tone(ui: &mut Ui, handle: WidgetHandle<Label>, tone: impl Fn(
 }
 
 /// A bracket made from three ordinary Dividers at the actual offered span.
-pub(super) fn dimension(grid: &mut super::layout::GridBuilder<'_>, bounds: RectF, vertical: bool) {
+pub(super) fn dimension(
+    tree: &mut halcyon::core::widget_tree::WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
+    span: f32,
+    breadth: f32,
+    vertical: bool,
+) {
     use halcyon::{
         core::{
             composition::{flex, mount, underlay, widget},
@@ -64,10 +70,17 @@ pub(super) fn dimension(grid: &mut super::layout::GridBuilder<'_>, bounds: RectF
         },
         widgets::{divider::Divider, flex::Flex},
     };
-    let parent = grid.reserve(bounds, super::layout::Fit::Rigid);
+    let (width, height) = if vertical { (breadth, span) } else { (span, breadth) };
+    let host = super::compose::put(
+        tree,
+        parent,
+        halcyon::widgets::container::Container::empty().with_width(width).with_height(height),
+        halcyon::core::layout::FlexParams::fixed(width),
+    );
+    let parent = tree.resolve_widget(&host).expect("measurement extent");
     if vertical {
         mount(
-            grid.tree,
+            tree,
             parent,
             underlay(
                 flex(Flex::row().with_justify_content(Justification::Center).with_align_items(Alignment::Stretch), (widget(Divider::vertical()),)),
@@ -82,7 +95,7 @@ pub(super) fn dimension(grid: &mut super::layout::GridBuilder<'_>, bounds: RectF
         .expect("ordinary vertical measurement");
     } else {
         mount(
-            grid.tree,
+            tree,
             parent,
             underlay(
                 flex(Flex::column().with_justify_content(Justification::Center).with_align_items(Alignment::Stretch), (widget(Divider::horizontal()),)),

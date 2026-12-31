@@ -2,7 +2,6 @@
 
 use super::{
     commands::{self, Actions, Command},
-    layout::{Fit, GridBuilder},
     model::Page,
 };
 use halcyon::{
@@ -27,10 +26,14 @@ pub(super) const DESCRIPTOR_GAP: f32 = 14.0;
 
 pub(super) struct WorkspaceHeading {
     pub trigger:         WidgetHandle<Button>,
+    #[cfg(test)]
     pub number:          WidgetHandle<Label>,
+    #[cfg(test)]
     pub title:           WidgetHandle<Label>,
+    #[cfg(test)]
     pub descriptor:      WidgetHandle<Label>,
     pub palette:         WidgetHandle<Label>,
+    #[cfg(test)]
     pub palette_content: WidgetHandle<Flex>,
 }
 
@@ -60,7 +63,7 @@ pub(super) fn palette_text(dark: bool) -> &'static str {
 }
 
 pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page, actions: &Actions) -> WorkspaceHeading {
-    let (page_tip, descriptor, palette_tip) = mount(
+    let (page_tip, _descriptor, palette_tip) = mount(
         tree,
         parent,
         flex(
@@ -90,7 +93,7 @@ pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page,
     )
     .expect("ordinary workspace heading");
     let page_parent = tree.resolve_widget(&page_tip).expect("chooser tooltip");
-    let (caption, (number, title)) = mount(
+    let (caption, (_number, _title)) = mount(
         tree,
         page_parent,
         button(
@@ -155,10 +158,14 @@ pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page,
     quiet_button(tree, &palette_button);
     WorkspaceHeading {
         trigger,
-        number,
-        title,
-        descriptor: descriptor.0,
+        #[cfg(test)]
+        number: _number,
+        #[cfg(test)]
+        title: _title,
+        #[cfg(test)]
+        descriptor: _descriptor.0,
         palette,
+        #[cfg(test)]
         palette_content,
     }
 }
@@ -174,7 +181,7 @@ fn quiet_button(tree: &mut WidgetTree, handle: &WidgetHandle<Button>) {
 
 fn pane_row() -> Flex {
     Flex::row()
-        .with_spacing(4.0)
+        .with_spacing(8.0)
         .with_align_items(Alignment::Center)
         .with_padding(EdgeInsets {
             left:   12.0,
@@ -189,9 +196,8 @@ fn title(text: &str) -> Label {
     Label::new(text).with_panel_heading()
 }
 
-pub(super) fn pane_header(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str, subtitle: &str) -> WidgetHandle<Label> {
-    let parent = grid.reserve(super::ui::rect(0.0, y, width, 30.0), Fit::FixedHeight);
-    mount_pane(grid.tree, parent, text, subtitle)
+pub(super) fn pane_header(tree: &mut WidgetTree, parent: NodeId, text: &str, subtitle: &str) -> WidgetHandle<Label> {
+    mount_pane(tree, parent, text, subtitle)
 }
 
 pub(super) fn mount_pane(tree: &mut WidgetTree, parent: NodeId, text: &str, subtitle: &str) -> WidgetHandle<Label> {
@@ -219,16 +225,14 @@ pub(super) fn mount_pane(tree: &mut WidgetTree, parent: NodeId, text: &str, subt
 }
 
 pub(super) fn pane_header_with_controls<C: Children>(
-    grid: &mut GridBuilder<'_>,
-    y: f32,
-    width: f32,
+    tree: &mut WidgetTree,
+    parent: NodeId,
     text: &str,
     subtitle: &str,
     controls: C,
 ) -> (WidgetHandle<Label>, C::Output) {
-    let parent = grid.reserve(super::ui::rect(0.0, y, width, 30.0), Fit::FixedHeight);
     let (_title, descriptor, controls) = mount(
-        grid.tree,
+        tree,
         parent,
         flex(
             pane_row(),

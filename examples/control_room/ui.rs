@@ -5,7 +5,7 @@ mod form_rows;
 mod slider_rows;
 mod tabs;
 
-pub(super) use feedback::{message_band, mount_message_band, trailing_label};
+pub(super) use feedback::{message_band, mount_message_band};
 pub(super) use form_rows::{FormRows, put as put_control};
 
 pub(super) fn form_caption(text: &str) -> halcyon::widgets::form_row::FormCaption {
@@ -17,9 +17,9 @@ pub(super) use slider_rows::recipe as slider_number_content;
 use halcyon::{
     core::{
         appearance::ButtonTone,
-        math::RectF,
+        layout::FlexParams,
         paragraph::TextAlign,
-        widget_tree::{WidgetHandle, WidgetTree},
+        widget_tree::{NodeId, WidgetHandle, WidgetTree},
     },
     model::{
         default_selection_resolver::DefaultSelectionResolver,
@@ -41,7 +41,6 @@ use halcyon::{
 
 use super::{
     commands::{Actions, Command, click},
-    layout::{Fit, GridBuilder},
     model::{FieldKey, Group, Model, Rule, Shared, Value},
 };
 
@@ -96,15 +95,14 @@ fn control_room_retained_lists_menu_offer_uses_sparse_ids_and_actual_capacity() 
     let mut ui = Ui::default();
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(halcyon::widgets::flex::Flex::column()), None, 0);
-    let mut grid = GridBuilder::new(&mut tree, root, 230.0, 26.0, super::layout::Surface::None);
+
     let binding = Fields {
         shared:  &shared,
         actions: &actions,
         ui:      &mut ui,
         group:   Group::Session,
     }
-    .menu_choice(&mut grid, rect(0.0, 0.0, 230.0, 26.0), "test.sparse.menu", &rows, OptionId::from_raw(700));
-    grid.finish();
+    .menu_choice(&mut tree, root, "test.sparse.menu", &rows, OptionId::from_raw(700));
 
     assert_eq!(binding.offer.capacity, 3, "unavailable rows consume capacity; separators do not");
     assert_eq!(binding.offer.ordinal(OptionId::from_raw(700)), Some(1));
@@ -140,38 +138,19 @@ pub(super) struct Ui {
 impl Ui {
     /// Withhold an overlapping retained branch, including its focus and hits,
     /// through the ordinary retained page owner while the real menu presents.
-    pub fn while_popup_closed<'a>(&mut self, grid: &'a mut GridBuilder<'_>, bounds: RectF, visible: impl Fn(&WidgetTree) -> bool + 'static) -> GridBuilder<'a> {
-        let active = std::rc::Rc::new(std::cell::Cell::new(0));
-        let switcher = grid.add(bounds, Fit::Fill, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()));
-        let root = grid.tree.resolve_widget(&switcher).expect("retained list pages");
-        let mut pages = Vec::new();
-        let mut slots = Vec::new();
-        for index in 0..2 {
-            let selected = active.clone();
-            let page = halcyon::core::composition::mount(
-                grid.tree,
-                root,
-                halcyon::core::composition::widget(halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || selected.get() == index))
-                    .capture(),
-            )
-            .expect("retained list page");
-            pages.push(grid.tree.resolve_widget(&page).expect("retained list page identity"));
-            slots.push(page);
-        }
-        GridBuilder::new(grid.tree, pages[1], bounds.width, bounds.height, super::layout::Surface::None).finish();
-
+    pub fn while_popup_closed(&mut self, tree: &mut WidgetTree, parent: NodeId, params: FlexParams, visible: impl Fn(&WidgetTree) -> bool + 'static) -> NodeId {
+        let present = std::rc::Rc::new(std::cell::Cell::new(true));
+        let read = present.clone();
+        let slot = super::compose::put(tree, parent, halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || read.get()), params);
+        let root = tree.resolve_widget(&slot).expect("retained list slot");
         self.presentations.push(Box::new(move |tree| {
-            let next = usize::from(visible(tree));
-            if active.replace(next) != next {
-                for slot in &slots {
-                    tree.update_widget(slot, |_, effects| effects.invalidate_layout())
-                        .expect("list branch visibility");
-                }
-                tree.update_widget(&switcher, |_, effects| effects.invalidate_layout())
-                    .expect("retained presentation settlement");
+            let next = !visible(tree);
+            if present.replace(next) != next {
+                tree.update_widget(&slot, |_, effects| effects.invalidate_layout())
+                    .expect("retained list visibility");
             }
         }));
-        GridBuilder::new(grid.tree, pages[0], bounds.width, bounds.height, super::layout::Surface::None).with_offset(-bounds.x, -bounds.y)
+        root
     }
 
     pub fn observe_presentations(&mut self, tree: &mut WidgetTree) {
@@ -180,29 +159,26 @@ impl Ui {
         }
     }
 
-    pub fn tabs(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, key: FieldKey, count: usize, initial: usize) -> Vec<halcyon::core::widget_tree::NodeId> {
+    pub fn tabs(&mut self, tree: &mut WidgetTree, parent: NodeId, key: FieldKey, count: usize, initial: usize) -> Vec<NodeId> {
         let active = std::rc::Rc::new(std::cell::Cell::new(initial));
-        let handle = grid.add(bounds, Fit::Fill, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()));
-        let root = grid.tree.resolve_widget(&handle).expect("retained tab content");
+        let handle = super::compose::put(tree, parent, halcyon::widgets::tab_switcher::TabSwitcher::new(active.clone()), FlexParams::new(1.0, 1.0, 1.0));
+        let root = tree.resolve_widget(&handle).expect("retained tab content");
         let mut pages = Vec::new();
         let mut slots = Vec::new();
         for index in 0..count {
             let selected = active.clone();
-            let page = halcyon::core::composition::mount(
-                grid.tree,
+            let page = super::compose::put(
+                tree,
                 root,
-                halcyon::core::composition::widget(halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || selected.get() == index))
-                    .capture(),
-            )
-            .expect("tab content root");
-            pages.push(grid.tree.resolve_widget(&page).expect("tab page identity"));
+                halcyon::widgets::retained_slot::RetainedSlot::new().with_visibility(move || selected.get() == index),
+                FlexParams::default(),
+            );
+            pages.push(tree.resolve_widget(&page).expect("tab page identity"));
             slots.push(page);
         }
-
         self.projections.push(Box::new(move |tree, model| {
             let next = model.fields[&key].value.choice();
-            if active.get() != next {
-                active.set(next);
+            if active.replace(next) != next {
                 for slot in &slots {
                     tree.update_widget(slot, |_, effects| effects.invalidate_layout())
                         .expect("tab branch visibility");
@@ -248,87 +224,34 @@ impl Ui {
     }
 }
 
-pub(super) fn rect(x: f32, y: f32, width: f32, height: f32) -> RectF {
-    RectF::new(x, y, width, height)
-}
-
-pub(super) fn label(grid: &mut GridBuilder<'_>, bounds: RectF, text: impl Into<String>) -> WidgetHandle<Label> {
-    grid.add(bounds, Fit::Center, Label::new(text))
-}
-
-pub(super) fn muted(grid: &mut GridBuilder<'_>, bounds: RectF, text: impl Into<String>) -> WidgetHandle<Label> {
-    grid.add(bounds, Fit::Center, Label::new(text).with_size(12.0).with_color_role(LabelColorRole::Secondary))
-}
-
-pub(super) fn caption(grid: &mut GridBuilder<'_>, bounds: RectF, text: impl Into<String>) -> WidgetHandle<Label> {
-    grid.add(bounds, Fit::Caption, Label::new(text).with_size(CAPTION_SIZE).with_color_role(LabelColorRole::Secondary))
-}
-
+pub(super) use super::{
+    compose::{label, muted},
+    heading::{pane_header as header, pane_header_with_controls as header_with_controls},
+};
+#[cfg(test)]
 pub(super) const CAPTION_SIZE: f32 = 12.0;
-
-pub(super) use super::heading::{pane_header as header, pane_header_with_controls as header_with_controls};
-
-pub(super) fn band(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str) {
-    grid.add(rect(0.0, y, width, 24.0), Fit::Fill, halcyon::widgets::SectionBandHeader::new(text));
+pub(super) fn band(tree: &mut WidgetTree, parent: NodeId, text: &str) {
+    super::compose::put(tree, parent, halcyon::widgets::SectionBandHeader::new(text), FlexParams::fixed(24.0));
 }
-
-pub(super) fn rule(grid: &mut GridBuilder<'_>, y: f32, width: f32, text: &str) {
-    grid.add(rect(12.0, y, width - 24.0, 18.0), Fit::Fill, halcyon::widgets::section_header::SectionHeader::new(text));
+pub(super) fn rule(tree: &mut WidgetTree, parent: NodeId, text: &str) {
+    super::compose::put(tree, parent, halcyon::widgets::section_header::SectionHeader::new(text), FlexParams::fixed(24.0));
 }
-
-pub(super) fn button(grid: &mut GridBuilder<'_>, bounds: RectF, text: &str, actions: &Actions, command: Command) -> WidgetHandle<Button> {
-    grid.add(bounds, Fit::Action, Button::with_text(text).on_click(click(actions, command)))
+pub(super) fn button(tree: &mut WidgetTree, parent: NodeId, text: &str, actions: &Actions, command: Command) -> WidgetHandle<Button> {
+    super::compose::put(tree, parent, Button::with_text(text).on_click(click(actions, command)), FlexParams::default())
 }
-
-pub(super) fn tone(grid: &mut GridBuilder<'_>, bounds: RectF, text: &str, appearance: ButtonTone, actions: &Actions, command: Command) {
-    grid.add(bounds, Fit::Action, Button::with_text(text).with_tone(appearance).on_click(click(actions, command)));
+pub(super) fn tone(tree: &mut WidgetTree, parent: NodeId, text: &str, tone: ButtonTone, actions: &Actions, command: Command) {
+    super::compose::put(tree, parent, Button::with_text(text).with_tone(tone).on_click(click(actions, command)), FlexParams::default());
 }
-
-pub(super) fn icon_button(grid: &mut GridBuilder<'_>, bounds: RectF, icon: halcyon::core::icon::IconId, name: &str, actions: &Actions, command: Command) {
-    let host = grid.add(bounds, Fit::Compact, halcyon::widgets::tooltip_host::TooltipHost::new(name));
-    let parent = grid.tree.resolve_widget(&host).expect("command tooltip");
-    icon_button_body(grid.tree, parent, icon, name, actions, command);
-}
-
-pub(super) fn icon_button_in(
-    tree: &mut WidgetTree,
-    parent: halcyon::core::widget_tree::NodeId,
-    icon: halcyon::core::icon::IconId,
-    name: &str,
-    actions: &Actions,
-    command: Command,
-) {
-    use halcyon::core::{
-        composition::{mount, widget},
-        layout::FlexParams,
-    };
-    let host = mount(
-        tree,
-        parent,
-        widget(halcyon::widgets::tooltip_host::TooltipHost::new(name))
-            .with_flex(FlexParams::fixed(26.0))
-            .capture(),
-    )
-    .expect("command tooltip");
-    let parent = tree.resolve_widget(&host).expect("command tooltip identity");
-    icon_button_body(tree, parent, icon, name, actions, command);
-}
-
-fn icon_button_body(
-    tree: &mut WidgetTree,
-    parent: halcyon::core::widget_tree::NodeId,
-    icon: halcyon::core::icon::IconId,
-    name: &str,
-    actions: &Actions,
-    command: Command,
-) {
+pub(super) fn icon_button(tree: &mut WidgetTree, parent: NodeId, icon: halcyon::core::icon::IconId, name: &str, actions: &Actions, command: Command) {
     use halcyon::{
         core::{
             composition::{mount, widget},
             icon::IconSize,
         },
-        widgets::button::ButtonPresentation,
+        widgets::{button::ButtonPresentation, tooltip_host::TooltipHost},
     };
+    let host = super::compose::put(tree, parent, TooltipHost::new(name), FlexParams::fixed(26.0));
+    let parent = tree.resolve_widget(&host).expect("command tooltip");
     let button = Button::with_text(name)
         .try_with_icon(icon, IconSize::L)
         .expect("registered command symbol")
@@ -337,24 +260,14 @@ fn icon_button_body(
         .on_click(click(actions, command));
     mount(tree, parent, widget(button)).expect("ordinary named command Button");
 }
-
-pub(super) fn toolbar<C: halcyon::core::composition::Children>(grid: &mut GridBuilder<'_>, bounds: RectF, children: C) -> C::Output {
-    let parent = grid.reserve(bounds, Fit::Fill);
+pub(super) fn toolbar<C: halcyon::core::composition::Children>(tree: &mut WidgetTree, parent: NodeId, children: C) -> C::Output {
     halcyon::core::composition::mount(
-        grid.tree,
+        tree,
         parent,
-        halcyon::core::composition::toolbar(
-            halcyon::widgets::toolbar::Toolbar::new().with_padding(halcyon::core::layout::EdgeInsets {
-                left:   12.0,
-                right:  12.0,
-                top:    5.0,
-                bottom: 5.0,
-            }),
-            children,
-        )
-        .with_flex(halcyon::core::layout::FlexParams::flexible(1.0)),
+        halcyon::core::composition::toolbar(halcyon::widgets::toolbar::Toolbar::new().with_padding(super::compose::inset(12.0, 5.0)), children)
+            .with_flex(FlexParams::fixed(36.0)),
     )
-    .expect("ordinary toolbar assembly")
+    .expect("ordinary toolbar")
 }
 
 pub(super) struct Fields<'a> {
@@ -365,21 +278,6 @@ pub(super) struct Fields<'a> {
 }
 
 impl Fields<'_> {
-    pub fn unit_number(
-        &mut self,
-        grid: &mut GridBuilder<'_>,
-        bounds: RectF,
-        name: &'static str,
-        initial: f64,
-        min: f64,
-        max: f64,
-        decimals: usize,
-        prefix: &str,
-        unit: &str,
-    ) -> WidgetHandle<TextField> {
-        self.unit_number_with(name, initial, min, max, decimals, prefix, unit, |field| grid.add(bounds, Fit::Control, field))
-    }
-
     pub fn unit_number_with(
         &mut self,
         name: &'static str,
@@ -416,10 +314,6 @@ impl Fields<'_> {
         self.ui.projections.push(Box::new(move |tree, model| {
             tree.set_text_field_text(&retained, &model.fields[&key].raw).expect("retained joined editor");
         }));
-    }
-
-    pub fn radios(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
-        self.radios_with(name, options, initial, |control| grid.add(bounds, Fit::Control, control));
     }
 
     pub fn radios_with(
@@ -459,10 +353,6 @@ impl Fields<'_> {
             })
             .expect("retained radio group");
         }));
-    }
-
-    pub fn recipients(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF) {
-        self.recipients_with(|control| grid.add(bounds, Fit::Control, control));
     }
 
     pub fn recipients_with(&mut self, install: impl FnOnce(halcyon::widgets::tag_input::TagInput) -> WidgetHandle<halcyon::widgets::tag_input::TagInput>) {
@@ -512,19 +402,11 @@ impl Fields<'_> {
         }));
     }
 
-    pub fn stacked_text(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, caption: &str, name: &'static str, initial: &str) {
+    pub fn stacked_text(&mut self, tree: &mut WidgetTree, parent: NodeId, caption: &str, name: &'static str, initial: &str) {
         use halcyon::core::composition::{form_field, mount, widget};
-        let key = self.register(name, Value::Text(initial.into()), Rule::Text { required: false });
-        let mut input = TextField::new()
-            .with_text(&self.shared.lock().expect("stacked field").fields[&key].raw)
-            .with_max_len(Some(16384));
-        let sender = self.actions.clone();
-        input.set_on_change(move |text| sender(Command::Text(key, text.into())));
-        let parent = grid.reserve(bounds, Fit::Fill);
-        let input = mount(grid.tree, parent, form_field(caption, widget(input).capture())).expect("ordinary stacked form field");
-        self.ui.projections.push(Box::new(move |tree, model| {
-            tree.set_text_field_text(&input, &model.fields[&key].raw).expect("retained stacked input");
-        }));
+        self.text_with(name, initial, false, |input| {
+            mount(tree, parent, form_field(caption, widget(input).capture()).with_flex(FlexParams::new(1.0, 1.0, 1.0))).expect("stacked field")
+        });
     }
 
     fn register(&self, name: &'static str, initial: Value, rule: Rule) -> FieldKey {
@@ -533,44 +415,13 @@ impl Fields<'_> {
         key
     }
 
-    pub fn text(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: &str, required: bool) -> WidgetHandle<TextField> {
-        let key = self.register(name, Value::Text(initial.into()), Rule::Text { required });
-        self.text_control(grid, bounds, key, false, Fit::Control)
+    pub fn text(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, initial: &str, required: bool) -> WidgetHandle<TextField> {
+        self.text_with(name, initial, required, |input| super::compose::put(tree, parent, input, FlexParams::fixed(26.0)))
     }
 
-    pub fn search(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: &str) -> WidgetHandle<TextField> {
+    pub fn search(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, initial: &str) -> WidgetHandle<TextField> {
         let key = self.register(name, Value::Text(initial.into()), Rule::Text { required: false });
-        self.text_control_with_icon(grid, bounds, key, false, Fit::Control, Some(halcyon::core::icon::IconId::SEARCH))
-    }
-
-    pub fn number(
-        &mut self,
-        grid: &mut GridBuilder<'_>,
-        bounds: RectF,
-        name: &'static str,
-        initial: f64,
-        min: f64,
-        max: f64,
-        decimals: usize,
-    ) -> WidgetHandle<TextField> {
-        let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
-        self.text_control(grid, bounds, key, true, Fit::Control)
-    }
-
-    fn text_control(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, key: FieldKey, numeric: bool, fit: Fit) -> WidgetHandle<TextField> {
-        self.text_control_with_icon(grid, bounds, key, numeric, fit, None)
-    }
-
-    fn text_control_with_icon(
-        &mut self,
-        grid: &mut GridBuilder<'_>,
-        bounds: RectF,
-        key: FieldKey,
-        numeric: bool,
-        fit: Fit,
-        icon: Option<halcyon::core::icon::IconId>,
-    ) -> WidgetHandle<TextField> {
-        self.text_control_with(key, numeric, icon, |input| grid.add(bounds, fit, input))
+        self.text_control_with(key, false, Some(halcyon::core::icon::IconId::SEARCH), |input| super::compose::put(tree, parent, input, FlexParams::fixed(26.0)))
     }
 
     fn text_control_with(
@@ -600,8 +451,8 @@ impl Fields<'_> {
         handle
     }
 
-    pub fn area(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: &str) {
-        self.area_with(name, initial, bounds.height, |control| grid.add(bounds, Fit::Fill, control));
+    pub fn area(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, initial: &str, height: f32) {
+        self.area_with(name, initial, height, |input| super::compose::put(tree, parent, input, FlexParams::fixed(height)));
     }
 
     pub fn area_with(&mut self, name: &'static str, initial: &str, height: f32, install: impl FnOnce(TextArea) -> WidgetHandle<TextArea>) {
@@ -617,12 +468,8 @@ impl Fields<'_> {
         }));
     }
 
-    pub fn check(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool) {
-        self.check_control(grid, bounds, name, caption, initial, Fit::Control);
-    }
-
-    fn check_control(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool, fit: Fit) {
-        self.check_with(name, caption, initial, |control| grid.add(bounds, fit, control));
+    pub fn check(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, caption: &str, initial: bool) {
+        self.check_with(name, caption, initial, |input| super::compose::put(tree, parent, input, FlexParams::default()));
     }
 
     pub fn check_with(
@@ -654,8 +501,8 @@ impl Fields<'_> {
         handle
     }
 
-    pub fn switch(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, caption: &str, initial: bool) {
-        self.switch_with(name, caption, initial, |control| grid.add(bounds, Fit::Control, control));
+    pub fn switch(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, caption: &str, initial: bool) {
+        self.switch_with(name, caption, initial, |input| super::compose::put(tree, parent, input, FlexParams::default()));
     }
 
     pub fn switch_with(&mut self, name: &'static str, caption: &str, initial: bool, install: impl FnOnce(Switch) -> WidgetHandle<Switch>) {
@@ -675,8 +522,8 @@ impl Fields<'_> {
         );
     }
 
-    pub fn choice(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) -> WidgetHandle<ComboBox> {
-        self.choice_with(name, options, initial, |combo| grid.add(bounds, Fit::Choice, combo))
+    pub fn choice(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, options: &[&str], initial: usize) -> WidgetHandle<ComboBox> {
+        self.choice_with(name, options, initial, |input| super::compose::put(tree, parent, input, FlexParams::fixed(26.0)))
     }
 
     pub fn choice_with(
@@ -729,8 +576,8 @@ impl Fields<'_> {
 
     pub fn menu_choice(
         &mut self,
-        grid: &mut GridBuilder<'_>,
-        bounds: RectF,
+        tree: &mut WidgetTree,
+        parent: NodeId,
         name: &'static str,
         rows: &[halcyon::widgets::combo_box::ChoiceMenuRow<'_>],
         initial: OptionId,
@@ -764,7 +611,7 @@ impl Fields<'_> {
                 sender(Command::Value(key, Value::Choice(ordinal)));
             }
         });
-        let handle = grid.add(bounds, Fit::Choice, combo);
+        let handle = super::compose::put(tree, parent, combo, FlexParams::fixed(26.0));
         let retained = handle.clone();
         let projected = offer.clone();
         self.ui.choice_selections.push(Box::new(move |tree, model| {
@@ -775,10 +622,6 @@ impl Fields<'_> {
                 .then(|| (retained.clone(), selected))
         }));
         MenuChoiceBinding { control: handle, offer }
-    }
-
-    pub fn segments(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, options: &[&str], initial: usize) {
-        self.segments_with(name, options, initial, |control| grid.add(bounds, Fit::Control, control));
     }
 
     pub fn segments_with(
@@ -813,8 +656,8 @@ impl Fields<'_> {
 
     pub fn slider(
         &mut self,
-        grid: &mut GridBuilder<'_>,
-        bounds: RectF,
+        tree: &mut WidgetTree,
+        parent: NodeId,
         name: &'static str,
         initial: f64,
         min: f64,
@@ -823,7 +666,7 @@ impl Fields<'_> {
     ) -> WidgetHandle<Slider> {
         let key = self.register(name, Value::Number(initial), Rule::Number { min, max, decimals });
         let slider = self.slider_control(key, min, max);
-        let handle = grid.add(bounds, Fit::Control, slider);
+        let handle = super::compose::put(tree, parent, slider, FlexParams::new(1.0, 1.0, 26.0));
         self.observe_slider(&handle, key);
         handle
     }
@@ -850,7 +693,7 @@ impl Fields<'_> {
         }));
     }
 
-    pub fn spin(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, initial: i64, min: i64, max: i64, unit: &str) {
+    pub fn spin(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, initial: i64, min: i64, max: i64, unit: &str) {
         let key = self.register(
             name,
             Value::Number(initial as f64),
@@ -862,15 +705,16 @@ impl Fields<'_> {
         );
         let value = self.shared.lock().expect("UI model owner").fields[&key].value.number() as i64;
         let actions = self.actions.clone();
-        let handle = grid.add(
-            bounds,
-            Fit::Control,
+        let handle = super::compose::put(
+            tree,
+            parent,
             SpinBox::new()
                 .with_min(min)
                 .with_max(max)
                 .with_value(value)
                 .with_unit(unit)
                 .on_value_changed(move |value| actions(Command::Value(key, Value::Number(value as f64)))),
+            FlexParams::fixed(26.0),
         );
         self.ui.projections.push(Box::new(move |tree, model| {
             tree.update_widget(&handle, |widget, effects| {
@@ -882,10 +726,6 @@ impl Fields<'_> {
             })
             .expect("retained spin");
         }));
-    }
-
-    pub fn feedback(&mut self, grid: &mut GridBuilder<'_>, bounds: RectF, name: &'static str, hint: &str) {
-        self.feedback_with(name, hint, |label| grid.add(bounds, Fit::Fill, label));
     }
 
     pub fn feedback_with(&mut self, name: &'static str, hint: &str, install: impl FnOnce(Label) -> WidgetHandle<Label>) {

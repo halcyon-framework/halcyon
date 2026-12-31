@@ -1,7 +1,6 @@
 //! Authored tables share model drafts through the ordinary ListView adapter and CMS roles.
 
 use super::{
-    layout::{Fit, GridBuilder},
     model::{FieldKey, Model, Shared, Value},
     ui::Ui,
 };
@@ -329,20 +328,28 @@ impl DataSource for FieldSource {
 }
 
 pub(super) fn mount_table(
-    grid: &mut GridBuilder<'_>,
-    bounds: halcyon::core::math::RectF,
+    tree: &mut halcyon::core::widget_tree::WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
     model: &Shared,
     columns: &[(&str, f32)],
     cells: Vec<Vec<Entry>>,
     ui: &mut Ui,
+    params: FlexParams,
 ) {
-    mount_cells(grid, bounds, model, columns, cells, ui, None);
+    mount_cells(tree, parent, model, columns, cells, ui, None, params);
 }
 
-pub(super) fn mount_goals(grid: &mut GridBuilder<'_>, bounds: halcyon::core::math::RectF, model: &Shared, cells: Vec<Vec<Entry>>, ui: &mut Ui) {
+pub(super) fn mount_goals(
+    tree: &mut halcyon::core::widget_tree::WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
+    model: &Shared,
+    cells: Vec<Vec<Entry>>,
+    ui: &mut Ui,
+    params: FlexParams,
+) {
     mount_table(
-        grid,
-        bounds,
+        tree,
+        parent,
         model,
         &[
             ("Pri", 42.0),
@@ -354,17 +361,19 @@ pub(super) fn mount_goals(grid: &mut GridBuilder<'_>, bounds: halcyon::core::mat
         ],
         cells,
         ui,
+        params,
     );
 }
 
 pub(super) fn mount_cells(
-    grid: &mut GridBuilder<'_>,
-    bounds: halcyon::core::math::RectF,
+    tree: &mut halcyon::core::widget_tree::WidgetTree,
+    parent: halcyon::core::widget_tree::NodeId,
     model: &Shared,
     columns: &[(&str, f32)],
     cells: Vec<Vec<Entry>>,
     ui: &mut Ui,
     selection: Option<(FieldKey, super::commands::Actions)>,
+    params: FlexParams,
 ) {
     let rows: Vec<_> = (0..cells.len()).map(|index| RowId::from_raw(101 + index as u64 * 7)).collect();
     let entries = std::rc::Rc::new(rows.iter().copied().zip(cells).collect::<HashMap<_, _>>());
@@ -411,9 +420,7 @@ pub(super) fn mount_cells(
     facts.borrow_mut().project(&model.lock().expect("initial authored cell facts"));
     list.set_cell_painter(Box::new(paint::Painter::new(facts.clone())));
     list.finalize_config();
-    let parent = grid.reserve(bounds, Fit::Fill);
-    let mounted = mount(grid.tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture())
-        .expect("ordinary authored table assembly");
+    let mounted = mount(tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(params).capture()).expect("ordinary authored table assembly");
     let mut revision = None;
     ui.projections.push(Box::new(move |tree, model| {
         if revision == Some(model.revision) {

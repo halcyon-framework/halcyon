@@ -21,7 +21,7 @@ const ROWS: [(&str, &str, &str, &str, &str, &str); 9] = [
     ("AT-2047", "H₂S analyser", "—", "ppm", "10", "No data"),
 ];
 
-pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actions, ui: &mut Ui) {
+pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actions, ui: &mut Ui) {
     let selected = FieldKey("cells.selection");
     let pending = FieldKey("cells.vibration.limit");
     {
@@ -104,11 +104,11 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
             ]
         })
         .collect();
-    let mut panel = pane(grid, rect(0.0, 712.0, 660.0, 304.0), Surface::Pane);
-    ui::header(&mut panel, 0.0, 660.0, "Table cells", "");
+    let panel = compose::surface(tree, parent, FlexParams::new(660.0, 1.0, 660.0), SurfaceRole::WorkingSurface, Some(SurfaceEdge::Right));
+    ui::header(tree, panel, "Table cells", "");
     tables::mount_cells(
-        &mut panel,
-        rect(0.0, 30.0, 660.0, 242.0),
+        tree,
+        panel,
         shared,
         &[
             ("", 30.0),
@@ -122,7 +122,8 @@ pub(super) fn mount(grid: &mut GridBuilder<'_>, shared: &Shared, actions: &Actio
         cells,
         ui,
         Some((selected, actions.clone())),
+        FlexParams::new(1.0, 1.0, 1.0),
     );
-    ui::muted(&mut panel, rect(12.0, 278.0, 636.0, 24.0), "Hover · selected · out of limit · editing · pending · no data");
-    panel.finish();
+    let footer = compose::padded(tree, panel, FlexParams::fixed(32.0), compose::inset(12.0, 4.0), 0.0);
+    ui::muted(tree, footer, "Hover · selected · out of limit · editing · pending · no data");
 }
