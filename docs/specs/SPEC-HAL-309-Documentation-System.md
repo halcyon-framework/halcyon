@@ -138,6 +138,10 @@ outside `docs/guide/`. The adoption inventory is recorded in §10.
 `docs/DESIGN-INTELLIGENCE.md` remains legacy source material. Verify and promote
 legacy material or retire it under §10.
 
+[Design Rules](../DESIGN-RULES.md) gives current advisory guidance for composing
+and reviewing desktop screens. The earlier Design Intelligence document remains
+in the legacy register under §10. The governing SPECs retain their authority.
+
 ---
 
 # 5. Index Contract

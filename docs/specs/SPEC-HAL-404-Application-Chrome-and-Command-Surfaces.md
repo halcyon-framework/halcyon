@@ -117,7 +117,7 @@ specific in-window MenuBar presentation in HAL-333 does not become an ordinary
 raised button family merely because this SPEC permits raised control surfaces
 elsewhere. Changes to such a component rule belong to that component's owner.
 
-[Design Intelligence](../DESIGN-INTELLIGENCE.md) remains advisory guidance.
+[Design Rules](../DESIGN-RULES.md) provides advisory desktop design guidance.
 It supplies useful distinctions between framework capability, default control
 craft, and application composition. It does not compete with this SPEC or the
 component contracts.

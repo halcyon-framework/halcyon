@@ -16,6 +16,9 @@ Learning the API? Start with [your first window](getting-started.md#current-sour
 Evaluating the framework? [Try a design review](design-rationale.md#would-this-fit-my-application).
 Already have a question? [Look it up in the FAQ](faq.md#questions-that-come-up-when-building-a-real-screen).
 
+Designing or reviewing a desktop screen? Use the current advisory
+[Design Rules](../DESIGN-RULES.md). The governing SPECs retain their authority.
+
 Looking for a particular control? [Find a widget by task](widget-catalog.md#find-a-type-by-task)
 or [follow a value from editing to commit](widget-catalog.md#which-value-should-i-read).
 
@@ -301,7 +304,7 @@ reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
 
 | Path | Designation | State |
 |------|-------------|-------|
-| `docs/DESIGN-INTELLIGENCE.md` | legacy | Composition guidance; advice layer retained-unique pending owner promotion; accounted for in the private historical legacy review |
+| `docs/DESIGN-INTELLIGENCE.md` | legacy | Retained composition source, revision 2026-12-10. Current advisory guidance is in [Design Rules](../DESIGN-RULES.md). No source claim is promoted by this link. |
 
 ## Freshness Legend
 

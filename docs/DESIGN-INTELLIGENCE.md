@@ -6,6 +6,10 @@
 widget selection, and application composition. This is not an implementation
 inventory, a new SPEC, or a claim of operating-system integration readiness.
 
+> Superseded for current advisory use by [Design Rules](DESIGN-RULES.md).
+> The former text and its 2026-12-10 revision remain below as legacy source
+> under [HAL-309 §10](specs/SPEC-HAL-309-Documentation-System.md#10-legacy-replacement-plan).
+
 ## Purpose
 
 Halcyon is a general-purpose UI framework. Its primary product and design
