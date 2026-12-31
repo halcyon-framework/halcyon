@@ -1802,8 +1802,10 @@ impl Batcher {
         use crate::renderer::BloomBuildRefusal;
 
         let mut ancestor = None;
+
         // Depths still address the full stack when entries without rounded metadata are skipped.
         for (i, entry) in self.clip_stack.iter().enumerate() {
+            // Skip entries without rounded metadata unless rectangular checks were requested.
             if !check_rectangular && entry.rounded.is_none() {
                 continue;
             }
@@ -1823,6 +1825,7 @@ impl Batcher {
                 return Err(BloomBuildRefusal::InvalidClip { depth: i + 1 });
             }
 
+            // A second positive rounded ancestor is an unsupported clip.
             if positive && ancestor.replace((raw, radii)).is_some() {
                 return Err(BloomBuildRefusal::UnsupportedClip { depth: i + 1 });
             }
@@ -1837,10 +1840,12 @@ impl Batcher {
         surface: crate::compositor::SurfaceId,
         scale: f32,
     ) -> Result<Option<crate::renderer::bloom::BloomOccurrence>, (Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::BloomBuildRefusal)> {
+        // A collected refusal takes precedence over the absence of Bloom work.
         if let Some(ref refusal) = self.bloom_refusal {
             return Err(refusal.clone());
         }
 
+        // Skip renderer admission when no Bloom work was recorded.
         if !self.has_bloom {
             return Ok(None);
         }
@@ -1916,6 +1921,8 @@ impl Batcher {
         }
 
         self.analytic_surface_count += 1;
+
+        // The first overflow stays counted without emitting another ordinal.
         if self.analytic_surface_count > 512 {
             return;
         }
@@ -1987,6 +1994,7 @@ impl Batcher {
             }
         };
 
+        // Check the effective intersection after validating the original ancestors.
         if self.current_clip().is_some_and(|r| r.width <= 0.0 || r.height <= 0.0) {
             if has_bloom {
                 self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry));
@@ -1996,6 +2004,8 @@ impl Batcher {
 
         // Keep 17 as the bounded overflow count for the 16-marker limit.
         self.frosted_glass_count = self.frosted_glass_count.saturating_add(1).min(17);
+
+        // Retain overflow without appending a seventeenth marker.
         if self.frosted_glass_count > 16 {
             return;
         }
@@ -2024,6 +2034,7 @@ impl Batcher {
     ) -> Result<usize, (Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)> {
         use crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal;
 
+        // A previously collected refusal precedes the order scan.
         if let Some(ref error) = self.frosted_glass_refusal {
             return Err(error.clone());
         }
