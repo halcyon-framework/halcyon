@@ -1158,10 +1158,13 @@ impl AppRoot {
             self.observe_action_route(tree, resources.domain);
         }
 
+        // Reduce local requests and admit menu activations before dispatching actions.
         self.flush_screen_action_reducers(tree, resources.as_mut().map(|r| r.reborrow()));
         self.drain_component_action_requests(tree, resources.as_mut().map(|r| r.reborrow()));
         self.publish_action_exposures(tree);
         self.sync_menu_host(tree);
+
+        // Refresh exposed action state and presentation after dispatch.
         self.drain_action_activations(tree, resources.as_mut().map(|r| r.reborrow()));
         self.publish_action_exposures(tree);
         self.publish_menu_host(tree);
@@ -1174,6 +1177,7 @@ impl AppRoot {
 
         // 1. Modal flush (if any)
         self.begin_action_settlement(true);
+
         if let Some(mut entry) = self.modals.pop_entry() {
             {
                 let _owner = self
@@ -1188,8 +1192,10 @@ impl AppRoot {
                     tree:              Some(tree),
                     composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
+
                 entry.screen.flush_pending_actions(&mut cx);
             }
+
             self.modals.open_entry(entry);
 
             // Apply deferred invalidate (entry is now back on stack)
@@ -1202,6 +1208,7 @@ impl AppRoot {
 
         // 2. Base screen flush (if any)
         self.begin_action_settlement(false);
+
         if let Some(mut entry) = self.screens.pop_entry() {
             {
                 let _owner = self
@@ -1220,8 +1227,10 @@ impl AppRoot {
                     tree:              Some(tree),
                     composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
+
                 entry.screen.flush_pending_actions(&mut cx);
             }
+
             self.screens.push_entry(entry);
 
             // Apply deferred invalidate (entry is now back on stack)
@@ -1233,9 +1242,11 @@ impl AppRoot {
         self.end_action_settlement();
     }
 
+    // This startup pass visits lower modals and restores each entry after its callback.
     pub(super) fn flush_pending_startup_modal_actions_inner(&mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>) {
         for index in (0..self.modals.stack.len().saturating_sub(1)).rev() {
             let mut entry = self.modals.stack.remove(index);
+
             {
                 let _owner = self
                     .context
@@ -1249,9 +1260,12 @@ impl AppRoot {
                     tree:              Some(tree),
                     composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
+
                 entry.screen.flush_pending_actions(&mut cx);
             }
+
             self.modals.stack.insert(index, entry);
+
             if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
                 self.screens.mark_top_rebuild();
             }
@@ -1260,12 +1274,15 @@ impl AppRoot {
 
     pub(super) fn startup_ready(&self) -> Result<bool, String> {
         let mut ready = true;
+
         if let Some(entry) = self.screens.stack.last() {
             ready &= entry.screen.startup_ready()?;
         }
+
         for entry in &self.modals.stack {
             ready &= entry.screen.startup_ready()?;
         }
+
         Ok(ready)
     }
 
@@ -1284,8 +1301,10 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              Some(tree),
                 };
+
                 entry.screen.handle_signal(signal, &mut cx)
             };
+
             self.modals.open_entry(entry);
 
             if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
@@ -1307,8 +1326,10 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              Some(tree),
                 };
+
                 entry.screen.handle_signal(signal, &mut cx)
             };
+
             self.screens.push_entry(entry);
 
             if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
@@ -1334,6 +1355,7 @@ impl AppRoot {
             let mut scene = SceneBuilder::with_scale_factor(scale_factor);
             scene.set_clear_color(theme.colors.surfaces.base0.into());
             let mut action_regions = Vec::new();
+
             let handled = {
                 let mut cx = ChildWindowPaintContext {
                     theme,
@@ -1341,9 +1363,12 @@ impl AppRoot {
                     scene: &mut scene,
                     action_regions: &mut action_regions,
                 };
+
                 entry.screen.paint_child_window_scene(window, &mut cx)
             };
+
             self.modals.open_entry(entry);
+
             if handled {
                 return Some((scene, action_regions));
             }
@@ -1353,6 +1378,7 @@ impl AppRoot {
             let mut scene = SceneBuilder::with_scale_factor(scale_factor);
             scene.set_clear_color(theme.colors.surfaces.base0.into());
             let mut action_regions = Vec::new();
+
             let handled = {
                 let mut cx = ChildWindowPaintContext {
                     theme,
@@ -1360,9 +1386,12 @@ impl AppRoot {
                     scene: &mut scene,
                     action_regions: &mut action_regions,
                 };
+
                 entry.screen.paint_child_window_scene(window, &mut cx)
             };
+
             self.screens.push_entry(entry);
+
             if handled {
                 return Some((scene, action_regions));
             }
@@ -1384,6 +1413,7 @@ impl AppRoot {
         self.process_nav_queue_inner(None);
     }
 
+    // Settle navigation around the chooser callback, then refresh the current action route.
     pub(super) fn process_nav_queue_with_actions(
         &mut self,
         tree: &mut WidgetTree,
@@ -1392,6 +1422,7 @@ impl AppRoot {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
         self.process_nav_queue_inner(Some(tree));
+
         self.settle_chooser_action(
             tree,
             CompositeEditorScreenResources {
@@ -1401,6 +1432,7 @@ impl AppRoot {
                 text_engine,
             },
         );
+
         self.process_nav_queue_inner(Some(tree));
         self.observe_action_route(tree, domain);
         self.publish_action_exposures(tree);
@@ -1451,6 +1483,7 @@ impl AppRoot {
                 if let Some(tree) = tree {
                     self.prepare_action_chooser(tree, modal.as_mut());
                 }
+
                 self.open_modal(modal);
                 self.finish_opening_action_chooser();
             }
