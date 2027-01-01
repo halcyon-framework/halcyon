@@ -600,6 +600,7 @@ impl GlyphAtlas {
     }
 
     fn take_reusable_slot(free_slots: &mut Vec<AtlasSlot>, w: u32, h: u32) -> Option<(u32, u32)> {
+        // Choose a freed rectangle by the existing waste, area and position ordering.
         let (best_idx, slot) = free_slots
             .iter()
             .copied()
@@ -609,6 +610,7 @@ impl GlyphAtlas {
 
         free_slots.swap_remove(best_idx);
 
+        // Keep the right remainder within the allocated row height.
         if slot.w > w {
             free_slots.push(AtlasSlot {
                 x: slot.x + w,
@@ -618,6 +620,7 @@ impl GlyphAtlas {
             });
         }
 
+        // Keep the full-width remainder below the allocated rectangle.
         if slot.h > h {
             free_slots.push(AtlasSlot {
                 x: slot.x,
@@ -640,6 +643,8 @@ impl GlyphAtlas {
     }
 
     fn evict_lru_until_slot(&mut self, w: u32, h: u32, queue: &wgpu::Queue, protected: &HashSet<GlyphKey>) -> Option<(u32, u32)> {
+        // Reuse a freed rectangle before evicting another unprotected glyph.
+        // Reset the skyline only after no retained entries remain; eviction does not repack live glyphs.
         loop {
             if let Some(pos) = Self::take_reusable_slot(&mut self.free_slots, w, h) {
                 return Some(pos);
@@ -660,16 +665,19 @@ impl GlyphAtlas {
     }
 
     fn evict_coldest_glyph(&mut self, queue: &wgpu::Queue, protected: &HashSet<GlyphKey>) -> bool {
+        // Select only among keys outside the caller's protected set.
         let Some(key) = Self::coldest_glyph_key(&self.entries, protected) else {
             return false;
         };
 
+        // Without a stored location, remove only the cache entry.
         let Some(location_idx) = self.glyph_locations.iter().position(|location| location.key == key) else {
             self.entries.remove(&key);
             tracing::warn!("Glyph atlas entry had no location during eviction");
             return true;
         };
 
+        // Clear and free only this glyph's padded rectangle; retained glyph UVs stay fixed.
         let location = self.glyph_locations.swap_remove(location_idx);
         self.entries.remove(&key);
         self.zero_slot(location.slot, queue);
@@ -686,6 +694,7 @@ impl GlyphAtlas {
             return;
         }
 
+        // Clear the CPU mirror and queue matching GPU zeroes before this rectangle is reused.
         for row in 0..slot.h {
             let start = (((slot.y + row) * self.width + slot.x) * 4) as usize;
             let end = start + (slot.w * 4) as usize;
@@ -721,6 +730,7 @@ impl GlyphAtlas {
     fn coalesce_free_slots(free_slots: &mut Vec<AtlasSlot>) {
         free_slots.retain(|slot| slot.w > 0 && slot.h > 0);
 
+        // Restart pair scanning after each merge because swap_remove changes slot indices.
         loop {
             let mut merged = false;
 
@@ -742,6 +752,8 @@ impl GlyphAtlas {
     }
 
     fn merge_slots(a: AtlasSlot, b: AtlasSlot) -> Option<AtlasSlot> {
+        // Horizontal neighbours share the same row and height.
+        // Either left/right ordering is allowed, with exactly matching touching edges.
         if a.y == b.y && a.h == b.h {
             if a.x + a.w == b.x {
                 return Some(AtlasSlot {
@@ -751,6 +763,7 @@ impl GlyphAtlas {
                     h: a.h,
                 });
             }
+
             if b.x + b.w == a.x {
                 return Some(AtlasSlot {
                     x: b.x,
@@ -761,6 +774,8 @@ impl GlyphAtlas {
             }
         }
 
+        // Vertical neighbours share the same column and width.
+        // Either top/bottom ordering is allowed, with exactly matching touching edges.
         if a.x == b.x && a.w == b.w {
             if a.y + a.h == b.y {
                 return Some(AtlasSlot {
@@ -770,6 +785,7 @@ impl GlyphAtlas {
                     h: a.h + b.h,
                 });
             }
+
             if b.y + b.h == a.y {
                 return Some(AtlasSlot {
                     x: b.x,
