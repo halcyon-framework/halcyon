@@ -315,6 +315,31 @@ History, or accept an inbound page command. It is separate from readiness: only
 above. Existing ready, error, palette and startup-fragment behavior is unchanged.
 All these signals use ordinary DOM Events on the app's own Window.
 
+An existing browser application can reuse this canonical Screen through the
+Control Room module's crate-local `screen_for_host(observer, page_number, dark)`
+factory on wasm32. It returns `Result<impl halcyon::core::app::Screen,
+wasm_bindgen::JsValue>` and rejects a sheet number outside 1 through 5. Supply the
+`AppFrameObserver` belonging to the caller's sole App and its actual initial
+palette. The caller owns that App, its theme, extent, canvas, window and device;
+the factory creates none of these and fabricates no viewport. The ordinary
+`web_control_room` entry uses this same factory.
+
+Construction does not start presentation polling. The first actual Control Room
+mount captures the observer's then-latest run-qualified attempt identity and arms
+the existing finite first-presentation observation. Ready requires a different
+actual attempt with primary output produced, submitted and presented; a resumed
+or presented snapshot of the older attempt cannot certify this mount. Without a
+prior snapshot, the first qualifying actual attempt is eligible. Later internal
+remounts and sheet changes do not rearm a completed observer or repeat ready.
+The page and palette events remain independent of this readiness boundary.
+
+The caller owns ordinary Screen activation, `on_enter`/`on_leave` forwarding and
+AppRoot replacement. Drop an outgoing Control Room Screen when ending that
+activation: its Workspace/Clock, commands, palette listener and pending
+presentation request belong to that Screen and their existing owners. This seam
+retains the prior fresh-activation behavior; it supplies no document/session
+retention or generic Screen host.
+
 Run the example-local checks:
 
 ```sh

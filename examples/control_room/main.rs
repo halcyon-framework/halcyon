@@ -25,7 +25,7 @@ mod theme_menu;
 mod ui;
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use browser_host::{report_error as report_browser_error, run_web};
+pub(crate) use browser_host::{report_error as report_browser_error, run_web, screen_for_host};
 
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -648,6 +648,11 @@ impl Screen for ControlRoom {
             browser.publish_page(page);
         }
         self.actions = Some(actions);
+
+        #[cfg(target_arch = "wasm32")]
+        if let Some(browser) = &self.browser {
+            browser.arm_presentation();
+        }
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {

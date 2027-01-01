@@ -1,7 +1,11 @@
 //! Browser window events for the ordinary Control Room application.
 
 use super::{Actions, Command, ControlRoom, Page, config};
-use halcyon::core::{app::App, frame_realization::AppFrameObserver, theme::Theme};
+use halcyon::core::{
+    app::{App, Screen},
+    frame_realization::{AppFrameAttemptId, AppFrameObserver},
+    theme::Theme,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -31,13 +35,22 @@ pub(crate) fn run_web() {
     let theme = if dark { Theme::dark() } else { Theme::light() };
     let (config, observer) = config().with_size(width, height).with_theme(theme).with_frame_realization_observer();
 
-    let presentation = match FirstPresentation::start(window.clone(), observer) {
-        Ok(presentation) => presentation,
+    let room = match super::screen_for_host(observer, page.number(), dark) {
+        Ok(room) => room,
         Err(error) => {
-            report_error(&format!("Could not observe Control Room presentation: {error:?}"));
+            report_error(&format!("Could not construct Control Room: {error:?}"));
             return;
         }
     };
+    App::new(config).run_with_startup_error_handler(room, |error| report_error(&error.to_string()));
+}
+
+/// Builds the canonical browser Screen for the caller's existing App and palette.
+/// Readiness starts only when that Screen is actually mounted.
+pub(crate) fn screen_for_host(observer: AppFrameObserver, page_number: usize, dark: bool) -> Result<impl Screen, JsValue> {
+    let page = Page::from_number(page_number).ok_or_else(|| JsValue::from_str("Control Room sheet must be a number from 1 through 5"))?;
+    let window = web_sys::window().ok_or_else(|| JsValue::from_str("Control Room requires a browser Window"))?;
+    let presentation = FirstPresentation::new(window.clone(), observer);
     let mut room = ControlRoom::new(page);
     room.browser = Some(Host {
         window,
@@ -46,7 +59,7 @@ pub(crate) fn run_web() {
         presentation,
         palette: None,
     });
-    App::new(config).run_with_startup_error_handler(room, |error| report_error(&error.to_string()));
+    Ok(room)
 }
 
 fn startup_options(fragment: &str) -> (Page, bool) {
@@ -114,6 +127,12 @@ impl Host {
     pub(super) fn observe_presentation(&self) {
         self.presentation.observe();
     }
+
+    pub(super) fn arm_presentation(&self) {
+        if let Err(error) = self.presentation.arm() {
+            report_error(&format!("Could not observe Control Room presentation: {error:?}"));
+        }
+    }
 }
 
 struct PaletteListener {
@@ -148,13 +167,15 @@ impl Drop for PaletteListener {
 struct FirstPresentation {
     window:   Window,
     waiting:  RefCell<Option<AppFrameObserver>>,
+    baseline: Cell<Option<AppFrameAttemptId>>,
+    armed:    Cell<bool>,
     request:  Cell<Option<i32>>,
     callback: Closure<dyn FnMut()>,
 }
 
 impl FirstPresentation {
-    fn start(window: Window, observer: AppFrameObserver) -> Result<Rc<Self>, JsValue> {
-        let presentation = Rc::new_cyclic(|this: &Weak<Self>| {
+    fn new(window: Window, observer: AppFrameObserver) -> Rc<Self> {
+        Rc::new_cyclic(|this: &Weak<Self>| {
             let this = this.clone();
             let callback = Closure::wrap(Box::new(move || {
                 if let Some(presentation) = this.upgrade() {
@@ -164,13 +185,27 @@ impl FirstPresentation {
             Self {
                 window,
                 waiting: RefCell::new(Some(observer)),
+                baseline: Cell::new(None),
+                armed: Cell::new(false),
                 request: Cell::new(None),
                 callback,
             }
-        });
-        presentation.schedule()?;
+        })
+    }
 
-        Ok(presentation)
+    fn arm(&self) -> Result<(), JsValue> {
+        if self.armed.replace(true) {
+            return Ok(());
+        }
+
+        let baseline = self
+            .waiting
+            .borrow()
+            .as_ref()
+            .and_then(AppFrameObserver::latest)
+            .map(|frame| frame.attempt_id());
+        self.baseline.set(baseline);
+        self.schedule()
     }
 
     fn schedule(&self) -> Result<(), JsValue> {
@@ -180,8 +215,16 @@ impl FirstPresentation {
     }
 
     fn observe(&self) {
+        if !self.armed.get() {
+            return;
+        }
+
         let mut waiting = self.waiting.borrow_mut();
         let presented = waiting.as_ref().and_then(AppFrameObserver::latest).is_some_and(|frame| {
+            if Some(frame.attempt_id()) == self.baseline.get() {
+                return false;
+            }
+
             // The browser example has only the primary surface, including its dialogs.
             let [primary] = frame.surfaces() else { return false };
             primary.output_produced() && primary.submitted() && primary.presented_called()
