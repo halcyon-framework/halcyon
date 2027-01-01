@@ -503,11 +503,14 @@ pub(crate) fn routing_body(tree: &WidgetTree, root: Option<NodeId>) -> Option<(N
     if !admitted(tree) {
         return None;
     }
+
     let c = tree.anchored_popover.current.as_ref()?;
     let host = current_mount(tree, &c.host)?;
+
     if root.is_some_and(|root| root != host) {
         return None;
     }
+
     Some((host, c.body_node(tree)?))
 }
 
@@ -521,19 +524,24 @@ pub(crate) fn priority_hit(
     tree.anchored_popover_priority_hit(host, body, x, y)
 }
 
+// Compare the recorded placement basis without requiring clean Layout flags.
 fn placement_basis_current(tree: &WidgetTree, current: &Occurrence) -> bool {
     let Some(g) = current.geometry else { return false };
     let Some((anchor, viewport)) = anchor_geometry(tree, current, g.scale) else {
         return false;
     };
+
     if anchor != g.anchor || viewport != g.viewport {
         return false;
     }
+
     let Some(host) = current_mount(tree, &current.host) else { return false };
     let Some(body) = current.body_node(tree) else { return false };
+
     tree.get_rect(body) == Some(g.body) && tree.geometry_scale_for(host).is_none_or(|s| s == g.scale)
 }
 
+// Fresh presentation/input admission also needs settled host and body Layout.
 fn geometry_current(tree: &WidgetTree, current: &Occurrence) -> bool {
     placement_basis_current(tree, current)
         && current_mount(tree, &current.host).is_some_and(|host| tree.node(host).is_some_and(|n| !n.dirty_layout))
@@ -542,25 +550,31 @@ fn geometry_current(tree: &WidgetTree, current: &Occurrence) -> bool {
 
 pub(crate) fn request_close(tree: &mut WidgetTree, reason: PopoverCloseReason) -> bool {
     let Some(c) = tree.anchored_popover.current.as_ref() else { return false };
+
     if matches!(c.status.get(), PopoverStatus::Closed(_)) {
         return false;
     }
+
     c.status.set(PopoverStatus::Closed(reason));
+
     if let Some(node) = c.body_node(tree) {
         tree.mark_paint_dirty(node);
         tree.invalidate_hit_test_grid_for(node);
     }
+
     true
 }
 
 pub(crate) fn removing(tree: &mut WidgetTree, root: NodeId) {
     let Some(c) = tree.anchored_popover.current.as_ref() else { return };
+
     let host_lost = [&c.host, &c.base]
         .into_iter()
         .filter_map(|m| current_mount(tree, m))
         .any(|id| tree.is_descendant_or_same(id, root));
     let anchor_lost = current_mount(tree, &c.anchor).is_some_and(|id| tree.is_descendant_or_same(id, root));
     let body_lost = c.body_node(tree).is_some_and(|id| tree.is_descendant_or_same(id, root));
+
     if host_lost || body_lost {
         request_close(tree, PopoverCloseReason::HostUnavailable);
     } else if anchor_lost {
@@ -572,24 +586,30 @@ pub(crate) fn removing(tree: &mut WidgetTree, root: NodeId) {
 /// settlement. No child is measured here and no additional Layout entry exists.
 pub(super) fn settle_geometry(tree: &mut WidgetTree, host: NodeId, scale: f32) {
     let Some(c) = tree.anchored_popover.current.as_ref() else { return };
+
     if current_mount(tree, &c.host) != Some(host) || matches!(c.status.get(), PopoverStatus::Closed(_)) {
         return;
     }
+
     let Some(body) = c.body_node(tree) else {
         request_close(tree, PopoverCloseReason::HostUnavailable);
         return;
     };
+
     if [host, body].into_iter().any(|id| tree.node(id).is_none_or(|node| node.dirty_layout)) || tree.has_pending_widget_availability_in_root(host) {
         return;
     }
+
     let Some((anchor, viewport)) = anchor_geometry(tree, c, scale) else {
         request_close(tree, PopoverCloseReason::AnchorUnavailable);
         return;
     };
+
     let Some(size) = tree.get_cached_size(body) else { return };
     let finite = [size.width, size.height, viewport.width, viewport.height]
         .into_iter()
         .all(|v| v.is_finite() && v > 0.0);
+
     if !finite
         || size.width > viewport.width
         || size.height > viewport.height
@@ -598,6 +618,7 @@ pub(super) fn settle_geometry(tree: &mut WidgetTree, host: NodeId, scale: f32) {
         request_close(tree, PopoverCloseReason::PlacementUnavailable);
         return;
     }
+
     let (rect, _) = crate::core::popup::compute_popup_rect(anchor, size.width, size.height, viewport.right(), viewport.bottom());
     let geometry = Geometry {
         anchor,
@@ -605,7 +626,9 @@ pub(super) fn settle_geometry(tree: &mut WidgetTree, host: NodeId, scale: f32) {
         body: rect,
         scale,
     };
+
     let changed = c.geometry != Some(geometry) || tree.get_rect(body) != Some(rect);
+
     if changed {
         tree.set_rect(body, rect);
         compute_absolute_positions(tree, body, tree.get_absolute_xy(host).unwrap_or(Point::zero()));
@@ -614,7 +637,9 @@ pub(super) fn settle_geometry(tree: &mut WidgetTree, host: NodeId, scale: f32) {
         tree.invalidate_hit_test_grid_for(body);
         tree.mark_paint_dirty(body);
     }
+
     tree.anchored_popover.current.as_mut().unwrap().geometry = Some(geometry);
+
     // Providers in the relocated branch must use its final canonical allocation.
     if changed {
         post_layout_populate_input_projections_in_roots(tree, Some(&[body]));
@@ -623,6 +648,8 @@ pub(super) fn settle_geometry(tree: &mut WidgetTree, host: NodeId, scale: f32) {
 
 pub(super) fn qualify_interpolation(tree: &mut WidgetTree, rects: &InterpolatedVisualRects) {
     let Some(c) = tree.anchored_popover.current.as_ref() else { return };
+
+    // Reject body interpolation before walking the original anchor-to-host chain.
     if let Some(body) = c.body_node(tree) {
         if rects.iter().any(|(owner, rect)| {
             tree.find_by_id(*owner)
@@ -632,25 +659,32 @@ pub(super) fn qualify_interpolation(tree: &mut WidgetTree, rects: &InterpolatedV
             return;
         }
     }
+
     let mut node = current_mount(tree, &c.anchor);
+
     while let Some(id) = node {
         let Some(n) = tree.node(id) else { break };
+
         if rects.get(&n.id).is_some_and(|rect| Some(*rect) != tree.get_absolute_paint_rect(id)) {
             request_close(tree, PopoverCloseReason::PlacementUnavailable);
             return;
         }
+
         if n.id == c.host.owner() {
             break;
         }
+
         node = n.parent;
     }
 }
 
 fn focus_target(tree: &WidgetTree, root: NodeId) -> Option<TreeWidgetId> {
     let node = tree.node(root)?;
+
     if tree.is_collapsed_split_child(root) || !tree.composite_presentation_visible(root) {
         return None;
     }
+
     if node.widget.focusable() && crate::core::widget_availability::effective(node.widget.as_ref()).is_none_or(|p| p.enabled) {
         if tree.own_presentation_geometry(root, 1.0).is_some_and(|g| {
             g.rect
@@ -661,27 +695,35 @@ fn focus_target(tree: &WidgetTree, root: NodeId) -> Option<TreeWidgetId> {
             return Some(node.id);
         }
     }
+
     tree.children(root).into_iter().find_map(|child| focus_target(tree, child))
 }
 
+// Admit initial body focus once, then observe focus leaving the open occurrence.
 pub(super) fn settle_focus(tree: &mut WidgetTree, router: &mut EventRouter, state: &mut InteractionDomainState, text: &mut dyn TextEngine) {
     let Some(c) = tree.anchored_popover.current.as_ref() else { return };
+
     if !geometry_current(tree, c) {
         return;
     }
+
     let body = c.body_node(tree).unwrap();
+
     match c.status.get() {
         PopoverStatus::Pending => {
             let Some(target) = focus_target(tree, body) else {
                 request_close(tree, PopoverCloseReason::PlacementUnavailable);
                 return;
             };
+
             let previous = state.focus_manager.focused().and_then(|id| tree.concrete_mount(id));
             router.request_focus_with_text_engine(tree, target, state, Some(text));
+
             if state.focus_manager.focused() != Some(target) {
                 request_close(tree, PopoverCloseReason::PlacementUnavailable);
                 return;
             }
+
             let c = tree.anchored_popover.current.as_mut().unwrap();
             c.previous_focus = previous;
             c.status.set(PopoverStatus::Open);
