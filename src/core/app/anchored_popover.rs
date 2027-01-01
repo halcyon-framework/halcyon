@@ -116,13 +116,17 @@ impl PopoverHandle {
     /// HAL-422 structural settlement uses the same occurrence/member facts in
     /// the attached base reducer, which also owns checked action enrollment.
     pub(crate) fn admits_bar_control<W: Widget>(&self, tree: &WidgetTree, app: &AppContext, control: &WidgetHandle<W>) -> bool {
-        let Some(scope) = tree.anchored_popover.bar_reducer.borrow().clone() else { return false };
+        let Some(scope) = tree.anchored_popover.bar_reducer.borrow().clone() else {
+            return false;
+        };
+
         if !Rc::ptr_eq(&scope.app, app.window_views.app_identity())
             || app.screen_invalidate_requested
             || app.window_views.has_pending_primary_base_change(&scope.entry, &app.nav_queue)
         {
             return false;
         }
+
         self.admits_control_in_scope(tree, control, Some(&scope.owner))
     }
 
@@ -130,30 +134,46 @@ impl PopoverHandle {
         if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
             return false;
         }
+
         let Some(scope) = scope else { return false };
-        let Some(current) = tree.anchored_popover.current.as_ref() else { return false };
-        if scope.modal || current.host != scope.host || current.base != scope.base
+        let Some(current) = tree.anchored_popover.current.as_ref() else {
+            return false;
+        };
+
+        if scope.modal
+            || current.host != scope.host
+            || current.base != scope.base
             || tree.anchored_popover.native_host.as_ref() != Some(&scope.host)
-            || !Rc::ptr_eq(&self.status, &current.status) || current.status.get() != PopoverStatus::Open
+            || !Rc::ptr_eq(&self.status, &current.status)
+            || current.status.get() != PopoverStatus::Open
             || !placement_basis_current(tree, current)
         {
             return false;
         }
+
         let Ok(node) = tree.resolve_widget(control) else { return false };
         let Some(body) = current.body_node(tree) else { return false };
         let Some(host) = current_mount(tree, &current.host) else { return false };
-        if node == body || !tree.is_descendant_or_same(node, body) || !anchor_eligible(tree, node, host)
+
+        if node == body
+            || !tree.is_descendant_or_same(node, body)
+            || !anchor_eligible(tree, node, host)
             || !tree.read_widget(control, |widget| widget.focusable()).unwrap_or(false)
         {
             return false;
         }
+
         // The admitted input may have dirtied its own layout. The completed
         // placement basis and exact live member still qualify; no second Layout
         // or routing operation is performed at settlement.
         let placement = current.geometry.expect("current placement basis");
+
         tree.own_presentation_geometry(node, placement.scale).is_some_and(|geometry| {
-            geometry.rect.translate(-geometry.cumulative_scroll.0, -geometry.cumulative_scroll.1)
-                .intersection(&geometry.clip).and_then(|visible| visible.intersection(&geometry.root_viewport))
+            geometry
+                .rect
+                .translate(-geometry.cumulative_scroll.0, -geometry.cumulative_scroll.1)
+                .intersection(&geometry.clip)
+                .and_then(|visible| visible.intersection(&geometry.root_viewport))
                 .and_then(|visible| visible.intersection(&placement.body))
                 .is_some_and(|visible| visible.width > 0.0 && visible.height > 0.0)
         })
@@ -192,14 +212,16 @@ struct UpdateOwner {
     base:  WidgetMountToken,
     modal: bool,
 }
+
 #[derive(Clone)]
 pub(super) struct BarReducerOwner {
     owner: UpdateOwner,
-    app: Rc<()>,
+    app:   Rc<()>,
     entry: ActionLifetime,
 }
 
 pub(super) struct UpdateScope<T>(Rc<RefCell<Option<T>>>);
+
 impl<T> Drop for UpdateScope<T> {
     fn drop(&mut self) {
         self.0.borrow_mut().take();
@@ -223,10 +245,12 @@ struct Occurrence {
     geometry:       Option<Geometry>,
     previous_focus: Option<WidgetMountToken>,
 }
+
 impl Occurrence {
     fn body_node(&self, tree: &WidgetTree) -> Option<NodeId> {
         tree.resolve_widget(&self.body).ok()
     }
+
     fn live(&self, tree: &WidgetTree) -> bool {
         [&self.host, &self.base, &self.anchor]
             .into_iter()
@@ -243,6 +267,7 @@ pub(crate) struct State {
     current:     Option<Occurrence>,
     consumed:    Vec<Rc<PhysicalGesturePress>>,
 }
+
 impl Drop for State {
     fn drop(&mut self) {
         if let Some(current) = &self.current {
@@ -289,39 +314,52 @@ pub(super) fn update_base(app: &AppRoot, tree: &mut WidgetTree, base: NodeId, bo
 /// Opening, closing and HAL-421 admission retain the original update scope.
 pub(super) fn bar_reducer_scope(app: &AppRoot, tree: &WidgetTree, base: NodeId, lifetime: &ActionLifetime) -> Option<UpdateScope<BarReducerOwner>> {
     let current = tree.anchored_popover.current.as_ref()?;
+
     if current.status.get() != PopoverStatus::Open {
         return None;
     }
+
     let owner = native_base_owner(app, tree, base)?;
     *tree.anchored_popover.bar_reducer.borrow_mut() = Some(BarReducerOwner {
         owner,
         app: app.context.window_views.app_identity().clone(),
         entry: lifetime.clone(),
     });
+
     Some(UpdateScope(tree.anchored_popover.bar_reducer.clone()))
 }
 
 pub(crate) fn open<W: Widget, R: Mount>(tree: &mut WidgetTree, anchor: &WidgetHandle<W>, body: R) -> Result<(PopoverHandle, R::Output), PopoverOpenError> {
     let scope = tree.anchored_popover.update.borrow().clone().ok_or(PopoverOpenError::WrongOwnerScope)?;
+
+    // Validate this update owner and its original anchor before constructing a body.
     if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
         return Err(PopoverOpenError::Mount(MountError::WrongPhase));
     }
+
     if scope.modal {
         return Err(PopoverOpenError::ModalActive);
     }
+
     let host = current_mount(tree, &scope.host).ok_or(PopoverOpenError::HostUnavailable)?;
     let base = current_mount(tree, &scope.base).ok_or(PopoverOpenError::HostUnavailable)?;
     let anchor_node = tree.resolve_widget(anchor).map_err(PopoverOpenError::Access)?;
+
     if !tree.is_descendant_or_same(anchor_node, base) || !anchor_eligible(tree, anchor_node, host) {
         return Err(PopoverOpenError::AnchorUnavailable);
     }
+
     if tree.anchored_popover.current.is_some() {
         return Err(PopoverOpenError::AlreadyOpen);
     }
+
     let anchor = tree
         .concrete_mount(tree.node(anchor_node).unwrap().id)
         .ok_or(PopoverOpenError::AnchorUnavailable)?;
+
+    // Install one candidate, then recheck its host/base/anchor before publication.
     let (body, (output,)) = mount(tree, host, flex(crate::widgets::flex::Flex::column(), (body,)).capture()).map_err(PopoverOpenError::Mount)?;
+
     if current_mount(tree, &scope.host) != Some(host)
         || current_mount(tree, &scope.base) != Some(base)
         || current_mount(tree, &anchor) != Some(anchor_node)
@@ -330,10 +368,13 @@ pub(crate) fn open<W: Widget, R: Mount>(tree: &mut WidgetTree, anchor: &WidgetHa
         if let Ok(candidate) = tree.resolve_widget(&body) {
             tree.remove_node(candidate);
         }
+
         return Err(PopoverOpenError::AnchorUnavailable);
     }
+
     let status = Rc::new(Cell::new(PopoverStatus::Pending));
     let handle = PopoverHandle { status: status.clone() };
+
     tree.anchored_popover.current = Some(Occurrence {
         host: scope.host,
         base: scope.base,
@@ -343,24 +384,30 @@ pub(crate) fn open<W: Widget, R: Mount>(tree: &mut WidgetTree, anchor: &WidgetHa
         geometry: None,
         previous_focus: None,
     });
+
     Ok((handle, output))
 }
 
 fn anchor_eligible(tree: &WidgetTree, anchor: NodeId, host: NodeId) -> bool {
     let mut node = Some(anchor);
+
     while let Some(id) = node {
         let Some(n) = tree.node(id) else { return false };
+
         if tree.is_collapsed_split_child(id)
             || !tree.composite_presentation_visible(id)
             || crate::core::widget_availability::effective(n.widget.as_ref()).is_some_and(|p| !p.enabled)
         {
             return false;
         }
+
         if id == host {
             return true;
         }
+
         node = n.parent;
     }
+
     false
 }
 
@@ -368,12 +415,15 @@ fn anchor_geometry(tree: &WidgetTree, current: &Occurrence, scale: f32) -> Optio
     if !current.live(tree) {
         return None;
     }
+
     let host = current_mount(tree, &current.host)?;
     let anchor = current_mount(tree, &current.anchor)?;
     let base = current_mount(tree, &current.base)?;
+
     if !tree.is_descendant_or_same(anchor, base) || !anchor_eligible(tree, anchor, host) {
         return None;
     }
+
     let OwnedWidgetPresentationGeometry {
         rect,
         cumulative_scroll,
@@ -381,8 +431,10 @@ fn anchor_geometry(tree: &WidgetTree, current: &Occurrence, scale: f32) -> Optio
         clip,
         ..
     } = tree.own_presentation_geometry(anchor, scale)?;
+
     let displayed = rect.translate(-cumulative_scroll.0, -cumulative_scroll.1);
     let visible = displayed.intersection(&clip)?.intersection(&root_viewport)?;
+
     (visible.width > 0.0 && visible.height > 0.0 && root_viewport.width > 0.0 && root_viewport.height > 0.0).then_some((visible, root_viewport))
 }
 
