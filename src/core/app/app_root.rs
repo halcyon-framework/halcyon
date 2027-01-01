@@ -646,6 +646,7 @@ impl AppRoot {
     pub(super) fn sync_toast_widget(&mut self, tree: &mut WidgetTree) {
         // SPEC-HAL-269: Mount/unmount ToastWidget based on queue state.
         let has_active_toasts = self.context.toast_manager.borrow().has_active();
+
         if let Some(node) = self.toast_widget_node {
             let node_valid = tree.node(node).is_some_and(|stored| stored.parent == Some(self.root_node));
             if !node_valid {
@@ -703,22 +704,30 @@ impl AppRoot {
             tracing::info!(target: "halcyon::native_quit", "HAL333_QUIT menu_sync_exit");
             return;
         }
+
         self.publish_menu_host(tree);
         let action_window = self.action_window_is_admitted();
         let Some(host) = self.menu_host.as_mut() else {
             return;
         };
+
         let activations = host.drain_qualified_activations();
+
+        // Forward only through the admitted window and the current menu model.
+        // Check the captured activation before appending it to the action queue.
         for activation in activations {
             if !action_window {
                 break;
             }
+
             let Some(model) = self.context.menu_model.as_ref() else {
                 break;
             };
+
             if !model.admits_activation(activation) {
                 continue;
             }
+
             self.context.queue_menu_action(activation);
         }
     }
@@ -727,6 +736,7 @@ impl AppRoot {
         if self.context.exit_requested() {
             return;
         }
+
         let (native_allowed, native_changed) = self.native_action_bindings_view();
         let Some(host) = self.menu_host.as_mut() else {
             return;
@@ -738,15 +748,18 @@ impl AppRoot {
                 model.refresh_legacy_hints(&context.registry);
                 host.set_native_equivalents_allowed(native_allowed);
                 let mut sync_bindings = native_changed;
+
                 if !context.menu_model_installed {
                     host.install(model, &context.registry);
                     context.menu_model_installed = true;
                     sync_bindings = true;
                 }
+
                 for id in model.drain_dirty() {
                     host.sync_item(model, id);
                     sync_bindings = true;
                 }
+
                 if sync_bindings {
                     host.sync_bindings(model, &context.registry);
                 }
@@ -759,6 +772,7 @@ impl AppRoot {
                 .and_then(|n| n.widget.as_any_mut().downcast_mut::<crate::widgets::menu_bar::MenuBar>())
                 .map(|bar| bar.apply_mailbox())
                 .unwrap_or(false);
+
             if applied {
                 tree.mark_layout_dirty(node);
             }
