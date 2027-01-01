@@ -8530,22 +8530,33 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, outp
 pub struct UiThreadConfig {
     /// Application input policy installed before the first input and paint.
     pub ui_interaction_policy: crate::core::event::UiInteractionPolicy,
+
     /// Theme for widget rendering
-    pub theme:                 Theme,
+    pub theme: Theme,
+
     /// Text engine for layout/paint (must be Send)
-    pub text_engine:           Box<dyn TextEngine + Send>,
+    pub text_engine: Box<dyn TextEngine + Send>,
+
     /// Initial layout constraints
-    pub initial_constraints:   Constraints,
+    pub initial_constraints: Constraints,
+
     /// SPEC-HAL-018 Stage 14: Optional initial screen builder.
     /// If provided, this closure is called inside the UI thread to create
     /// the initial screen, which is then pushed onto the screen stack.
     /// The closure runs in the UI thread, so the Screen doesn't need to be Send.
-    pub initial_screen:        Option<Box<dyn FnOnce() -> Box<dyn Screen> + Send>>,
+    pub initial_screen: Option<Box<dyn FnOnce() -> Box<dyn Screen> + Send>>,
+
     /// SPEC-HAL-266: Initial device pixel ratio from the OS window.
-    pub initial_scale_factor:  f32,
+    pub initial_scale_factor: f32,
 }
 
 impl UiThreadConfig {
+    /// Create UI-thread configuration from its initial rendering inputs.
+    ///
+    /// Uses the default [`UiInteractionPolicy`](crate::core::event::UiInteractionPolicy),
+    /// no initial screen builder, and an initial scale factor of `1.0`.
+    /// Pass the configuration to [`spawn_ui_thread`] or
+    /// [`spawn_ui_thread_with_cursor_output`] to start the UI loop.
     pub fn new(theme: Theme, text_engine: Box<dyn TextEngine + Send>, initial_constraints: Constraints) -> Self {
         Self {
             ui_interaction_policy: Default::default(),
@@ -8557,6 +8568,10 @@ impl UiThreadConfig {
         }
     }
 
+    /// Select the interaction policy installed when the UI loop starts.
+    ///
+    /// The policy initializes the loop's interaction domains before its first
+    /// input processing and paint. This builder only changes the configuration.
     pub fn with_ui_interaction_policy(mut self, policy: crate::core::event::UiInteractionPolicy) -> Self {
         self.ui_interaction_policy = policy;
         self
