@@ -3659,6 +3659,8 @@ fn prepare_material_scene_with_reveal(
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> super::gpu_preparation::PbrGpuResult3D<MaterialScenePreparation3D> {
     use super::{pbr::PbrError3D, snapshot::CommittedMaterialPacket3D};
+
+    // Reuse the existing browser material candidate before preparing another one.
     #[cfg(target_arch = "wasm32")]
     let preparation = {
         use super::gpu_preparation::{CandidateKey3D, CandidatePoll3D};
@@ -3671,6 +3673,8 @@ fn prepare_material_scene_with_reveal(
         }
         preparation
     };
+
+    // Qualify the current scene attachment/load capability before frame preparation.
     super::hdr::scene_capabilities(&context.gpu_resources()?.device, source.samples).map_err(|e| PbrError3D::Shader(e.to_string()))?;
     #[cfg(any(test, feature = "test-harness"))]
     if let Some(t) = timing.as_deref_mut() {
@@ -3679,6 +3683,8 @@ fn prepare_material_scene_with_reveal(
         t.same_snapshot = current.is_some_and(|old| Arc::ptr_eq(&old.source.snapshot, &source.snapshot));
         t.view_changed = current.is_some_and(|old| old.view != view);
     }
+
+    // Prepare captured uniform bytes before choosing buffer reuse or new resources.
     #[cfg(any(test, feature = "test-harness"))]
     let frame_start = timing.as_ref().map(|_| std::time::Instant::now());
     let packed = material_frame_bytes(
@@ -3697,11 +3703,16 @@ fn prepare_material_scene_with_reveal(
     if let (Some(t), Some(start)) = (timing.as_deref_mut(), frame_start) {
         t.frame_total += start.elapsed();
     }
+
     let packed = packed?;
     let gpu = context.gpu_resources()?;
+
+    // Require the existing renderer owner to remain live.
     if !gpu.private_hdr_owner_live() {
         return Err((PbrError3D::Association("renderer retired")).into());
     }
+
+    // An empty source returns a prepared frame without retained scene resources.
     if source.snapshot.packets.is_empty() && source.direct.is_none() && source.indirect.is_none() {
         #[cfg(any(test, feature = "test-harness"))]
         if let Some(t) = timing.as_deref_mut() {
@@ -3722,9 +3733,13 @@ fn prepare_material_scene_with_reveal(
             upload_bytes: 16,
         }));
     }
+
+    // Charge this frame's Tone16 upload before either resource path.
     let mut upload = context.begin_preparation_upload_budget();
     upload.consume(16)?; // same frame's R027 Tone16
     let p = context.limits().policy;
+
+    // Keep dynamic buffer reuse behind the existing source-family and target checks.
     if let Some(old) = current.filter(|old| {
         Arc::ptr_eq(&old.source.snapshot, &source.snapshot)
             && old.packed().object_binding_bytes == packed.object_binding_bytes
@@ -3752,6 +3767,7 @@ fn prepare_material_scene_with_reveal(
                 }
             }
     }) {
+        // Spend upload allowance only on changed view and object payloads.
         let view_changed = old.packed().view != packed.view;
         let objects_changed = old.packed().objects != packed.objects;
         let bytes = u64::from(view_changed) * packed.view.len() as u64 + u64::from(objects_changed) * packed.objects.len() as u64;
@@ -3763,11 +3779,14 @@ fn prepare_material_scene_with_reveal(
             })?,
             p.max_dynamic_upload_bytes_per_frame,
         )?;
+
+        // Re-encode the scene only when view or object bytes change.
         let write_scene = view_changed || objects_changed;
         #[cfg(any(test, feature = "test-harness"))]
         if let Some(t) = timing.as_deref_mut() {
             t.branch = "Dynamic";
         }
+
         return Ok(MaterialScenePreparation3D::Dynamic {
             source,
             view,
@@ -3779,6 +3798,8 @@ fn prepare_material_scene_with_reveal(
             upload_bytes: p.max_upload_bytes_per_frame - upload.remaining_bytes(),
         });
     }
+
+    // A new resource set charges all captured uniform payloads.
     let scalar_bytes = (packed.view.len() as u64)
         .checked_add(packed.objects.len() as u64)
         .and_then(|n| n.checked_add(packed.materials.len() as u64))
@@ -3793,6 +3814,8 @@ fn prepare_material_scene_with_reveal(
         })?,
         p.max_dynamic_upload_bytes_per_frame,
     )?;
+
+    // Resolve the present PBR profile and its existing sampling-family program selection.
     let raster = context.raster_gpu()?;
     let has_pbr = source.direct.is_some()
         || source.indirect.is_some()
@@ -3815,6 +3838,8 @@ fn prepare_material_scene_with_reveal(
         }
     }
     let program = programs.first().cloned();
+
+    // Finish pending browser pipeline preparation before the allocation-only build.
     #[cfg(target_arch = "wasm32")]
     for packet in source.snapshot.packets.iter() {
         if let CommittedMaterialPacket3D::PbrMaterial { raster, material, .. } = packet {
@@ -3831,6 +3856,7 @@ fn prepare_material_scene_with_reveal(
             }
         }
     }
+
     let observer_bytes = 0u64;
     #[cfg(test)]
     let mut observer_bytes = observer_bytes;
@@ -3855,6 +3881,8 @@ fn prepare_material_scene_with_reveal(
             p.max_dynamic_upload_bytes_per_frame,
         )?;
     }
+
+    // Account for complete uniform storage and retained CPU packing before allocation.
     let storage_bytes = scalar_bytes
         .checked_add(observer_bytes)
         .and_then(|n| n.checked_add(if observer_bytes == 0 { 0 } else { 16 }))
@@ -3874,6 +3902,8 @@ fn prepare_material_scene_with_reveal(
             operation: "charging retained material packing/custody",
         })?;
     let charge = context.reserve_dynamic_storage(storage_bytes, source.snapshot.packets.len() as u64, 1, retained_cpu)?;
+
+    // Keep all newly required resource uploads staged with the candidate.
     let mut uploads = MaterialSceneUploads3D {
         geometry:            Vec::new(),
         legacy_geometry:     Vec::new(),
@@ -3883,6 +3913,7 @@ fn prepare_material_scene_with_reveal(
         #[cfg(test)]
         header:              None,
     };
+
     let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     #[cfg(any(test, feature = "test-harness"))]
@@ -3902,6 +3933,7 @@ fn prepare_material_scene_with_reveal(
             t.material_group2_scratch_bytes = t.material_group2_scratch_bytes.max(_group2_bytes);
             t.material_group2_lookup_cpu += start.elapsed();
         }
+
         let create_buffer = |label, size, usage| {
             #[cfg(any(test, feature = "test-harness"))]
             creations.bump(0);
@@ -3923,6 +3955,7 @@ fn prepare_material_scene_with_reveal(
             &packed.objects,
         );
         let materials = make_uniform("PBR target Material64/legacy16 arena", &packed.materials);
+
         let bind_uniform = |layout: &wgpu::BindGroupLayout, buffer: &wgpu::Buffer, size: u64| {
             #[cfg(any(test, feature = "test-harness"))]
             creations.bump(1);
@@ -3939,10 +3972,13 @@ fn prepare_material_scene_with_reveal(
                 }],
             })
         };
+
+        // Keep each selected layout's exact uniform binding sizes.
         let legacy_view = bind_uniform(&raster.layouts.view, &view_buffer, 80);
         let legacy_objects = bind_uniform(&raster.layouts.object, &objects, 112);
         let pbr_view = program.as_ref().map(|p| bind_uniform(&p.layouts[0], &view_buffer, 80));
         let pbr_objects = program.as_ref().map(|p| bind_uniform(&p.layouts[1], &objects, packed.object_binding_bytes));
+
         #[cfg(test)]
         let observation = if observer_bytes > 0 {
             let values = create_buffer(
@@ -3998,6 +4034,8 @@ fn prepare_material_scene_with_reveal(
         } else {
             None
         };
+
+        // Reuse a direct target only through the existing source/model/view/target identity check.
         #[cfg(any(test, feature = "test-harness"))]
         let direct_start = timing.as_ref().map(|_| std::time::Instant::now());
         let reusable_direct = current
@@ -4022,6 +4060,7 @@ fn prepare_material_scene_with_reveal(
         let direct = if reusable_direct.is_some() {
             reusable_direct
         } else if let Some(direct) = &source.direct {
+            // Keep successor source reuse behind the committed predecessor, view and object-family checks.
             let predecessor_scene = current
                 .filter(|old| {
                     reveal.is_none()
@@ -4057,6 +4096,8 @@ fn prepare_material_scene_with_reveal(
         if let (Some(t), Some(start)) = (timing.as_deref_mut(), direct_start) {
             t.direct_total += start.elapsed();
         }
+
+        // Include any direct uniform charge when preparing the combined indirect target.
         let indirect = if let Some(indirect) = &source.indirect {
             let direct_bytes = direct.as_ref().map_or(0, |d| d.light.size() + d.transforms.size() + d.views.size());
             let (state, pending) = IndirectTarget3D::new(
@@ -4075,6 +4116,8 @@ fn prepare_material_scene_with_reveal(
         } else {
             None
         };
+
+        // Share resolved resource generations only within this candidate.
         let mut texture_map = std::collections::HashMap::new();
         let mut sampler_map = std::collections::HashMap::new();
         let mut geometry_map = std::collections::HashMap::new();
@@ -4230,6 +4273,7 @@ fn prepare_material_scene_with_reveal(
                         geometry_map.insert(key, mesh.clone());
                         mesh
                     };
+
                     let mut textures = Vec::new();
                     let mut samplers = Vec::new();
                     for i in 0..5 {
@@ -4266,11 +4310,13 @@ fn prepare_material_scene_with_reveal(
                         }
                         samplers.push(sampler_map[&sk].retained_clone());
                     }
+
                     let program = programs
                         .iter()
                         .find(|p| p.sampling == material.data.source.sampling)
                         .expect("typed sampling program");
                     let layout = &program.layouts[2];
+
                     // The lookup is sealed to this builder's admitted Context and
                     // newly created materials buffer at base 0, size 64. A hit
                     // also proves the exact layout and resolved ordered resources
@@ -4298,6 +4344,8 @@ fn prepare_material_scene_with_reveal(
                         t.material_group2_lookup_cpu += start.elapsed();
                         t.material_group2_hits += usize::from(shared.is_some());
                     }
+
+                    // Create a material binding only when the sealed lookup has no reusable entry.
                     let binding = shared.unwrap_or_else(|| {
                         let mut entries = vec![wgpu::BindGroupEntry {
                             binding:  0,
@@ -4307,12 +4355,16 @@ fn prepare_material_scene_with_reveal(
                                 size:   NonZeroU64::new(64),
                             }),
                         }];
+
+                        // Preserve the five resolved texture-role bindings in their original order.
                         for i in 0..5 {
                             entries.push(wgpu::BindGroupEntry {
                                 binding:  i as u32 + 1,
                                 resource: wgpu::BindingResource::TextureView(textures[i].view()),
                             });
                         }
+
+                        // Preserve the matching sampler-role bindings in their original order.
                         for i in 0..5 {
                             entries.push(wgpu::BindGroupEntry {
                                 binding:  i as u32 + 6,
@@ -4335,6 +4387,7 @@ fn prepare_material_scene_with_reveal(
                         }
                         binding
                     });
+
                     let observe = {
                         #[cfg(test)]
                         {
@@ -4345,10 +4398,14 @@ fn prepare_material_scene_with_reveal(
                             false
                         }
                     };
+
+                    // Select the captured sample/cull/observation variant before retaining its draw.
                     #[cfg(not(target_arch = "wasm32"))]
                     let pipeline = program.pipeline(context, source.samples, class.culls_back_faces(), observe)?;
                     #[cfg(target_arch = "wasm32")]
                     let pipeline = program.prepared_pipeline(source.samples, class.culls_back_faces(), observe)?;
+
+                    // Retain mesh, material and resolved-resource leases with the prepared draw.
                     draws.push(MaterialDraw3D {
                         geometry: MaterialGeometry3D::Pbr {
                             gpu:     mesh,
@@ -4367,6 +4424,7 @@ fn prepare_material_scene_with_reveal(
                     raster: class,
                     ..
                 } => {
+                    // Prepare legacy geometry through its existing controlled resource path.
                     let key = (geometry.handle().slot(), geometry.handle().generation());
                     if !legacy_geometry_map.contains_key(&key) {
                         let plan = context.prepare_controlled_legacy_geometry(geometry, &mut upload)?;
@@ -4374,11 +4432,14 @@ fn prepare_material_scene_with_reveal(
                         uploads.legacy_geometry.push(plan);
                     }
                     let mesh = legacy_geometry_map[&key].retained_clone();
+
+                    // Keep the legacy appearance and raster class under the explicit MRT4 pipeline key.
                     let module = context.admit_appearance_lease(appearance, geometry.descriptor().semantics())?;
                     let mut key = PipelineKey::new(&module, *class, super::hdr::SCENE_FORMAT, source.samples);
                     key.color_target = ColorTargetLayout3D::HdrMrt4;
                     let request = PipelineRequest { key, appearance: &module };
                     let pipeline = raster.prepare_pipelines(context, &[request], p.max_pipeline_variants)?.remove(0);
+
                     let mut textures = Vec::new();
                     let mut samplers = Vec::new();
                     if let (Some(t), Some(s)) = (appearance.texture(), appearance.sampler()) {
@@ -4395,6 +4456,7 @@ fn prepare_material_scene_with_reveal(
                         }
                         samplers.push(sampler_map[&sk].retained_clone());
                     }
+
                     let texture = textures.first().map_or(&raster.fallback_view, |t| t.view());
                     let sampler = samplers.first().map_or(&raster.fallback_sampler, |s| s.sampler());
                     #[cfg(any(test, feature = "test-harness"))]
@@ -4421,6 +4483,8 @@ fn prepare_material_scene_with_reveal(
                             },
                         ],
                     });
+
+                    // Retain the selected legacy module, geometry and resolved resources with its draw.
                     draws.push(MaterialDraw3D {
                         geometry: MaterialGeometry3D::Legacy(mesh),
                         pipeline: MaterialPipeline3D::Legacy { pipeline, _module: module },
@@ -4432,6 +4496,8 @@ fn prepare_material_scene_with_reveal(
                 }
             }
         }
+
+        // Release builder-only lookup scratch before assembling retained frame custody.
         drop(material_groups);
         let uniforms = MaterialUniforms3D {
             view: view_buffer,
@@ -4445,6 +4511,7 @@ fn prepare_material_scene_with_reveal(
             #[cfg(test)]
             observation,
         };
+
         Ok((
             MaterialGpuRetention3D {
                 uniforms,
@@ -4456,6 +4523,8 @@ fn prepare_material_scene_with_reveal(
             uploads,
         ))
     })();
+
+    // Keep validation and allocation futures attached to candidate acceptance.
     let validation = validation_scope.pop();
     let allocation = allocation_scope.pop();
     #[cfg(not(target_arch = "wasm32"))]
@@ -4464,6 +4533,8 @@ fn prepare_material_scene_with_reveal(
     }
     #[cfg(any(test, feature = "test-harness"))]
     creations.add_to(timing.as_deref_mut());
+
+    // Associate the built resources and staged uploads with the new prepared frame.
     let result = (|| -> Result<MaterialScenePreparation3D, PbrError3D> {
         let (retained, uploads) = built?;
         #[cfg(any(test, feature = "test-harness"))]
@@ -4474,6 +4545,8 @@ fn prepare_material_scene_with_reveal(
             t.texture_plans += uploads.textures.len();
             t.mip_plans += uploads.mips.len();
         }
+
+        // Record whether this prepared direct target differs from the currently retained one.
         let write_shadows = retained.direct.as_ref().is_some_and(|d| {
             !current
                 .and_then(PreparedMaterialScene3D::retained)
@@ -4495,6 +4568,8 @@ fn prepare_material_scene_with_reveal(
             upload_bytes: p.max_upload_bytes_per_frame - upload.remaining_bytes(),
         }))
     })();
+
+    // Keep browser candidate custody attached to both scope-completion futures.
     #[cfg(target_arch = "wasm32")]
     return preparation.defer(
         context,
