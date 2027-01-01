@@ -1392,49 +1392,122 @@ impl Context3D {
     }
 }
 
+/// Alpha treatment selected for an admitted PBR material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrAlphaMode3D {
+    /// Use the opaque material path.
     Opaque,
+
+    /// Use the alpha-cutoff Mask path.
     Mask,
 }
+
+/// One texture/sampler binding from the material's declared sampling family.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PbrRoleBinding3D {
-    V1 { texture: TextureHandle, sampler: SamplerHandle },
-    V2 { texture: PbrMipChain3D, sampler: PbrMipSampler3D },
+    /// Bind an existing V1 single-level texture and its sampler.
+    V1 {
+        /// Existing V1 single-level texture source.
+        texture: TextureHandle,
+
+        /// Existing V1 sampler for this role.
+        sampler: SamplerHandle,
+    },
+
+    /// Bind an existing V2 mip-chain source and its sampler.
+    V2 {
+        /// Existing V2 complete mip-chain source.
+        texture: PbrMipChain3D,
+
+        /// Existing V2 sampler for this role.
+        sampler: PbrMipSampler3D,
+    },
 }
+
+/// Optional texture roles with independent presence in the material source.
 #[derive(Debug, Clone, Default)]
 pub struct PbrMaterialRoles3D {
-    pub base:               Option<PbrRoleBinding3D>,
-    pub normal:             Option<PbrRoleBinding3D>,
+    /// Optional straight base-color RGB and numeric alpha source.
+    pub base: Option<PbrRoleBinding3D>,
+
+    /// Optional numeric OpenGL-convention tangent-space normal source.
+    pub normal: Option<PbrRoleBinding3D>,
+
+    /// Optional numeric source with roughness in G and metallic value in B.
     pub metallic_roughness: Option<PbrRoleBinding3D>,
-    pub occlusion:          Option<PbrRoleBinding3D>,
-    pub emissive:           Option<PbrRoleBinding3D>,
+
+    /// Optional numeric occlusion source read from R.
+    pub occlusion: Option<PbrRoleBinding3D>,
+
+    /// Optional sRGB emissive source.
+    pub emissive: Option<PbrRoleBinding3D>,
 }
+
+/// Role bindings that the producer requires to be present.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PbrRequiredRoles3D {
-    pub base:               bool,
-    pub normal:             bool,
+    /// Require a base-role binding instead of accepting genuine absence.
+    pub base: bool,
+
+    /// Require a normal-role binding instead of accepting genuine absence.
+    pub normal: bool,
+
+    /// Require a metallic/roughness binding instead of accepting genuine absence.
     pub metallic_roughness: bool,
-    pub occlusion:          bool,
-    pub emissive:           bool,
+
+    /// Require an occlusion-role binding instead of accepting genuine absence.
+    pub occlusion: bool,
+
+    /// Require an emissive-role binding instead of accepting genuine absence.
+    pub emissive: bool,
 }
+
+/// Producer-identified material factors, role bindings and sampling-family declaration.
 #[derive(Debug, Clone)]
 pub struct PbrMaterialDescriptor3D {
-    pub identity:           u64,
-    pub revision:           u64,
-    pub base_rgba:          [f32; 4],
-    pub emissive_rgb:       [f32; 3],
-    pub normal_scale:       f32,
-    pub metallic:           f32,
-    pub roughness:          f32,
+    /// Nonzero producer identity retained by material successors.
+    pub identity: u64,
+
+    /// Nonzero source revision; successors must advance it.
+    pub revision: u64,
+
+    /// Finite linear RGBA base factor, each component from 0 through 1.
+    pub base_rgba: [f32; 4],
+
+    /// Finite linear emissive RGB factor, each component from 0 through 1.
+    pub emissive_rgb: [f32; 3],
+
+    /// Finite signed scale applied to normal-map X and Y, from -1024 through 1024.
+    pub normal_scale: f32,
+
+    /// Finite metallic factor from 0 through 1.
+    pub metallic: f32,
+
+    /// Finite roughness factor from 0 through 1.
+    pub roughness: f32,
+
+    /// Finite occlusion strength from 0 through 1.
     pub occlusion_strength: f32,
-    pub cutoff:             f32,
-    pub alpha_mode:         PbrAlphaMode3D,
-    pub double_sided:       bool,
-    pub roles:              PbrMaterialRoles3D,
-    pub required:           PbrRequiredRoles3D,
-    pub sampling:           PbrSamplingFamily3D,
+
+    /// Finite nonnegative Mask alpha cutoff, without an upper clamp.
+    pub cutoff: f32,
+
+    /// Opaque or alpha-cutoff Mask treatment.
+    pub alpha_mode: PbrAlphaMode3D,
+
+    /// Whether this material is double-sided under the existing shading contract.
+    pub double_sided: bool,
+
+    /// Optional role bindings; every present source is validated even for a zero factor.
+    pub roles: PbrMaterialRoles3D,
+
+    /// Role-presence requirements checked before missing-role defaults are admitted.
+    pub required: PbrRequiredRoles3D,
+
+    /// Explicit sampling family that every present role binding must match.
+    pub sampling: PbrSamplingFamily3D,
 }
+
 impl PbrMaterialDescriptor3D {
     /// R-024's exact genuinely absent-role factors; no light/source is invented.
     pub fn new(identity: u64, revision: u64, sampling: PbrSamplingFamily3D) -> Self {
@@ -1456,14 +1529,22 @@ impl PbrMaterialDescriptor3D {
         }
     }
 }
+
+/// Context-admitted material handle with the existing resource-generation identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PbrMaterial3D(p::PbrMaterialHandle3D);
+
 impl PbrMaterial3D {
+    /// Return the admitted resource's generation key.
     pub fn resource_generation(&self) -> (u32, u64) {
         self.0.0.slot_generation()
     }
 }
+
 impl Context3D {
+    /// Validate and register the complete material source through this Context.
+    /// A successor retains its source identity and advances its revision;
+    /// all present role bindings are checked before missing-role defaults are captured.
     pub fn admit_pbr_material(&self, input: PbrMaterialDescriptor3D, previous: Option<&PbrMaterial3D>) -> PbrSourceResult3D<PbrMaterial3D> {
         let roles = input.roles;
         let req = input.required;
@@ -1499,22 +1580,37 @@ impl Context3D {
         };
         Ok(PbrMaterial3D(self.register_pbr_material(source, previous.map(|h| &h.0))?))
     }
+
+    /// Retire the captured material source through its owning Context.
     pub fn retire_pbr_material_source(&self, h: &PbrMaterial3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_pbr_material(&h.0)?)
     }
 }
 
+/// One admitted geometry/material pair and its retained draw configuration.
 #[derive(Debug, Clone)]
 pub struct PbrDrawPacket3D {
-    pub geometry:       PbrGeometry3D,
-    pub material:       PbrMaterial3D,
-    pub raster:         RasterMode,
+    /// Admitted geometry source used by this packet.
+    pub geometry: PbrGeometry3D,
+
+    /// Admitted material source used by this packet.
+    pub material: PbrMaterial3D,
+
+    /// Raster mode requested for the checked geometry/material packet.
+    pub raster: RasterMode,
+
+    /// Stable ordering key retained with this draw packet.
     pub stable_ordinal: u64,
 }
+
+/// Context-admitted immutable sequence of checked PBR draw packets.
 #[derive(Clone)]
 pub struct PbrSnapshot3D(pub(crate) Arc<s::MaterialSnapshot3D>);
+
+/// Context-admitted placement state bound to one exact PBR snapshot.
 #[derive(Clone)]
 pub struct PbrModelState3D(pub(crate) Arc<s::MaterialModelState3D>);
+
 impl std::fmt::Debug for PbrSnapshot3D {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PbrSnapshot3D")
@@ -1523,6 +1619,7 @@ impl std::fmt::Debug for PbrSnapshot3D {
             .finish()
     }
 }
+
 impl std::fmt::Debug for PbrModelState3D {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PbrModelState3D")
@@ -1531,29 +1628,44 @@ impl std::fmt::Debug for PbrModelState3D {
             .finish()
     }
 }
+
 impl PbrSnapshot3D {
+    /// Return this snapshot's structural revision.
     pub fn revision(&self) -> StructuralRevision {
         self.0.revision
     }
+
+    /// Return the number of captured draw packets.
     pub fn packet_count(&self) -> usize {
         self.0.packets.len()
     }
+
+    /// Return whether both handles refer to the same snapshot allocation.
     pub fn same_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
+
 impl PbrModelState3D {
+    /// Return this placement state's model revision.
     pub fn revision(&self) -> ModelRevision {
         self.0.revision
     }
+
+    /// Return whether this model captures the same snapshot allocation.
     pub fn matches_snapshot(&self, snapshot: &PbrSnapshot3D) -> bool {
         Arc::ptr_eq(&self.0.snapshot, &snapshot.0)
     }
+
+    /// Return whether both handles refer to the same model-state allocation.
     pub fn same_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
+
 impl Context3D {
+    /// Validate and admit ordered packets at the supplied structural revision.
+    /// Conversion is bounded by the Context's packet and dynamic-storage limits.
     pub fn admit_pbr_snapshot(&self, revision: StructuralRevision, packets: Vec<PbrDrawPacket3D>) -> PbrSourceResult3D<PbrSnapshot3D> {
         p::budget(self, super::PolicyBudget3D::DrawPacketsPerSnapshot, packets.len() as u64, u64::from(self.limits().policy.max_draw_packets_per_snapshot))?;
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, conversion_bytes(&[(packets.len(), std::mem::size_of::<s::MaterialPacketSource3D>())])?)?;
@@ -1565,6 +1677,8 @@ impl Context3D {
         })?;
         Ok(PbrSnapshot3D(self.admit_material_snapshot(revision, packets)?))
     }
+
+    /// Validate and admit placements for the exact captured snapshot and model revision.
     pub fn admit_pbr_model(&self, snapshot: &PbrSnapshot3D, revision: ModelRevision, placements: Vec<ModelPlacement3>) -> PbrSourceResult3D<PbrModelState3D> {
         Ok(PbrModelState3D(self.admit_material_model(snapshot.0.clone(), revision, placements)?))
     }
