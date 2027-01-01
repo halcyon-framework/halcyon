@@ -1590,6 +1590,8 @@ fn material_frame_bytes(
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<MaterialFrameBytes3D, super::pbr::PbrError3D> {
     use super::{pbr::PbrError3D, snapshot::CommittedMaterialPacket3D};
+
+    // Complete the existing source validation before sizing or packing target buffers.
     #[cfg(any(test, feature = "test-harness"))]
     let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
     let validation = super::pbr::validate_material_scene_source(context, source, captured);
@@ -1597,13 +1599,20 @@ fn material_frame_bytes(
     if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
         t.frame_validation += start.elapsed();
     }
+
     validation?;
+
+    // Keep the optional reveal frame associated with this immutable source.
     if reveal.is_some_and(|r| !r.extent.matches_source(source)) {
         return Err(PbrError3D::Association("reveal frame belongs to another immutable source"));
     }
+
+    // Reject inactive target dimensions before computing uniform arenas.
     if width == 0 || height == 0 {
         return Err(PbrError3D::Association("inactive material target"));
     }
+
+    // An empty source without D/E/G needs no packed frame arenas.
     if source.snapshot.packets.is_empty() && source.direct.is_none() && source.indirect.is_none() {
         return Ok(MaterialFrameBytes3D {
             object_binding_bytes: 112,
@@ -1614,6 +1623,8 @@ fn material_frame_bytes(
             material_offsets:     Vec::new(),
         });
     }
+
+    // Align the fixed view, object and material slots to the captured Device requirement.
     let align = u64::from(context.limits().hard.min_uniform_buffer_offset_alignment).max(16);
     let round = |size: u64| {
         size.checked_add(align - 1)
@@ -1638,6 +1649,8 @@ fn material_frame_bytes(
         })
     });
     let sizes = [view_size?, object_size?, material_size?];
+
+    // Check each arena's Device limit before allocating zeroed CPU storage.
     let mut arenas: Vec<Vec<u8>> = Vec::new();
     for size in sizes {
         if size > context.limits().hard.max_buffer_size {
@@ -1648,6 +1661,7 @@ fn material_frame_bytes(
             }
             .into());
         }
+
         let len = usize::try_from(size).map_err(|_| PbrError3D::Association("uniform arena not addressable"))?;
         let mut bytes = Vec::new();
         bytes
@@ -1656,18 +1670,26 @@ fn material_frame_bytes(
         bytes.resize(len, 0);
         arenas.push(bytes);
     }
+
+    // Pack the matched view once for this target.
     let vb = pack_material_view(source, view, origin, width, height)?;
     arenas[0][..80].copy_from_slice(bytemuck::bytes_of(&vb));
+
+    // Pack object and material blocks in the original snapshot/placement order.
     let mut object_offsets = Vec::new();
     let mut material_offsets = Vec::new();
     for (i, (packet, placement)) in source.snapshot.packets.iter().zip(source.model.placements.iter()).enumerate() {
         let transform = placement.checked_transform(origin)?;
         let normal = transform.normal_to_world().columns().map(|v| [v[0], v[1], v[2], 0.0]);
+
+        // Keep direct-light object calibration shared with view and shadow preparation.
         let ob = if let Some(direct) = &source.direct {
             super::direct_shadow::metric_object(*placement, origin, direct.meters_per_scene_unit)?
         } else {
             super::appearance::ObjectBlockBytes::new(transform.model_to_render().columns(), normal)
         };
+
+        // Keep both dynamic offsets in the actual u32 domain using their aligned strides.
         let oo = (i as u64)
             .checked_mul(object_stride)
             .and_then(|n| u32::try_from(n).ok())
@@ -1676,10 +1698,14 @@ fn material_frame_bytes(
             .checked_mul(material_stride)
             .and_then(|n| u32::try_from(n).ok())
             .ok_or(PbrError3D::Association("material dynamic offset exceeds actual u32 domain"))?;
+
+        // Write the object payload and its existing optional tail into their reserved slot.
         arenas[1][oo as usize..oo as usize + 112].copy_from_slice(bytemuck::bytes_of(&ob));
         if let Some(tail) = &reveal_tail {
             arenas[1][oo as usize + 112..oo as usize + 128].copy_from_slice(bytemuck::bytes_of(tail));
         }
+
+        // Preserve PBR Material64 and legacy Appearance16 packing.
         match packet {
             CommittedMaterialPacket3D::PbrMaterial { material, .. } => {
                 let block = material.data.source.block();
@@ -1690,9 +1716,12 @@ fn material_frame_bytes(
                 arenas[2][mo as usize..mo as usize + 16].copy_from_slice(bytemuck::bytes_of(&block));
             }
         }
+
         object_offsets.push(oo);
         material_offsets.push(mo);
     }
+
+    // Keep all three payload arenas and their draw offsets in one prepared frame.
     let mut it = arenas.into_iter();
     Ok(MaterialFrameBytes3D {
         object_binding_bytes,
@@ -2970,9 +2999,11 @@ pub(super) fn pack_material_view(
     width: u32,
     height: u32,
 ) -> Result<super::appearance::ViewBlockBytes, super::pbr::PbrError3D> {
+    // Use the same direct-light calibration for view, object and shadow data.
     if let Some(direct) = &source.direct {
         return super::direct_shadow::metric_view(view, origin, direct.meters_per_scene_unit, width, height);
     }
+
     let projection = view.prepared_matrices(origin, width, height)?;
     let camera = view.pose().translation().render_relative_to(origin)?;
     Ok(super::appearance::ViewBlockBytes::new(projection.view_projection().columns(), [camera.x(), camera.y(), camera.z()]))
