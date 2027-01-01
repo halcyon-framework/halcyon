@@ -4860,12 +4860,16 @@ impl Context3D {
     /// Prepare an immutable source texture without enqueueing any upload. The
     /// whole target candidate reserves/validates first, then commits its writes.
     pub(super) fn prepare_controlled_texture(&self, lease: &TextureLease, upload: &mut PreparationUploadBudget3D) -> Result<DeferredTexture3D, Context3DError> {
+        // Both the retained source and upload allowance must belong to this context.
         if !self.core.id.same_as(&lease.handle.key.context) || !self.core.id.same_as(&upload.context) {
             return Err(Context3DError::ContextMismatch);
         }
+
+        // Reuse committed texture residency without spending this preparation's upload allowance.
         let ownership = lease._ownership.clone();
         let record = ownership.record.clone();
         let cached = record.materialized_texture.lock().map_err(|_| Context3DError::TextureCacheUnavailable)?;
+
         if let Some(texture) = cached.as_ref() {
             return Ok(DeferredTexture3D {
                 lease:         TextureGpuLease {
@@ -4877,7 +4881,10 @@ impl Context3D {
                 bytes_per_row: 0,
             });
         }
+
         drop(cached);
+
+        // Check row sizing, upload capacity and residency before creating the GPU texture.
         let descriptor = lease.descriptor.clone();
         let bytes_per_row = descriptor.width().checked_mul(4).ok_or(Context3DError::ArithmeticOverflow {
             operation: "sizing controlled texture upload row",
@@ -4890,6 +4897,8 @@ impl Context3D {
             self.core
                 .texture_gpu_accounting
                 .reserve_resident_bytes(bytes, raster.resident_texture_bytes(), self.limits().policy.max_resident_texture_bytes)?;
+
+        // Allocate the immutable texture and hold its residency charge for deferred upload.
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label:                          Some("R024 qualified immutable material source"),
             size:                           wgpu::Extent3d {
@@ -4912,7 +4921,10 @@ impl Context3D {
             upload_bytes: bytes,
             residency: reserved.commit(),
         });
+
+        // Spend the upload allowance before handing off the deferred upload.
         upload.remaining_bytes = remaining;
+
         Ok(DeferredTexture3D {
             lease: TextureGpuLease {
                 handle: lease.handle.clone(),
@@ -4929,12 +4941,16 @@ impl Context3D {
         lease: &GeometryLease,
         upload: &mut PreparationUploadBudget3D,
     ) -> Result<DeferredGeometry3D, Context3DError> {
+        // Both the retained source and upload allowance must belong to this context.
         if !self.core.id.same_as(&lease.handle.key.context) || !self.core.id.same_as(&upload.context) {
             return Err(Context3DError::ContextMismatch);
         }
+
+        // Reuse committed geometry residency without creating another upload.
         let ownership = lease._ownership.clone();
         let record = ownership.record.clone();
         let cached = record.materialized_geometry.lock().map_err(|_| Context3DError::GeometryCacheUnavailable)?;
+
         if let Some(geometry) = cached.as_ref() {
             return Ok(DeferredGeometry3D {
                 lease:    GeometryGpuLease {
@@ -4948,7 +4964,10 @@ impl Context3D {
                 _staging: None,
             });
         }
+
         drop(cached);
+
+        // Pack the original geometry and preserve the aligned index-buffer padding.
         let packed = CanonicalGeometryBytes::pack(&lease.descriptor)?;
         let mut indices = packed.index_bytes().to_vec();
         let index_bytes = usize::try_from(packed.index_buffer_size()).map_err(|_| Context3DError::ArithmeticOverflow {
@@ -4961,6 +4980,8 @@ impl Context3D {
             })?;
         indices.resize(index_bytes, 0);
         let vertices = packed.vertex_bytes().to_vec();
+
+        // Validate the combined upload charge and both device buffer sizes.
         let bytes = (vertices.len() as u64)
             .checked_add(indices.len() as u64)
             .ok_or(Context3DError::ArithmeticOverflow {
@@ -4969,10 +4990,14 @@ impl Context3D {
         validate_hard_limit(HardLimit3D::BufferSize, vertices.len() as u64, self.limits().hard.max_buffer_size)?;
         validate_hard_limit(HardLimit3D::BufferSize, indices.len() as u64, self.limits().hard.max_buffer_size)?;
         validate_policy_budget(PolicyBudget3D::MeshBytes, bytes, self.limits().policy.max_mesh_bytes)?;
+
+        // Reserve upload capacity, CPU staging and GPU residency before allocating buffers.
         let remaining = upload.remaining_after(bytes)?;
         let staging = self.reserve_dynamic_storage(0, 0, 0, bytes)?;
         let reservation = self.reserve_controlled_geometry_bytes(bytes)?;
         let gpu = self.gpu_resources()?;
+
+        // Create the original vertex/index buffers; defer queue writes and cache publication.
         let vertex_buffer = Arc::new(gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("private scene canonical legacy vertices"),
             size:               vertices.len() as u64,
@@ -4989,6 +5014,8 @@ impl Context3D {
                 mapped_at_creation: false,
             })))
         };
+
+        // Attach committed residency to the assembled buffers.
         let geometry = Arc::new(MaterializedGeometry {
             device: Arc::downgrade(&gpu.device),
             vertex_buffer,
@@ -4999,7 +5026,10 @@ impl Context3D {
             upload_bytes: bytes,
             residency: reservation.commit(),
         });
+
+        // Transfer the staged bytes and their charges to the deferred upload.
         upload.remaining_bytes = remaining;
+
         Ok(DeferredGeometry3D {
             lease: GeometryGpuLease {
                 handle: lease.handle.clone(),
