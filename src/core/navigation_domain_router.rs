@@ -1,3 +1,10 @@
+//! Root-owned focus bindings and guarded navigation routing within interaction domains.
+//!
+//! A focus-binding port owns a navigation root's current surface/domain association
+//! and its complete focus-tree membership. The domain router coordinates claims and
+//! route eligibility with the existing overlay/focus owners; observations and prepared
+//! testimony do not independently publish a route or change the focus graph.
+
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -15,13 +22,22 @@ use crate::{
     },
 };
 
+/// Caller-supplied identity for a navigation root's focus-binding port.
+///
+/// Router association validates identity claims; constructing this value does not
+/// create a port, reserve a claim, or establish instance identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NavigationRootFocusBindingPortId(pub u64);
 
+/// Checked revision of one focus-binding port's published association/membership.
+///
+/// A successful replacement, membership change, or retirement advances the revision;
+/// preparation alone holds a lease without advancing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NavigationRootFocusBindingGeneration(u64);
 
 impl NavigationRootFocusBindingGeneration {
+    /// Read the port revision captured by this value.
     pub const fn get(self) -> u64 {
         self.0
     }
@@ -31,36 +47,71 @@ impl NavigationRootFocusBindingGeneration {
     }
 }
 
+/// Port identity and revision captured for a nonblocking routing candidate.
+///
+/// Revalidate both against the live port before using the associated snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NavigationRootFocusBindingCandidateIdentity {
+    /// Caller-visible identity of the observed port.
     pub focus_binding_port_id: NavigationRootFocusBindingPortId,
-    pub generation:            NavigationRootFocusBindingGeneration,
+
+    /// Port revision that the later snapshot must still match.
+    pub generation: NavigationRootFocusBindingGeneration,
 }
 
+/// Nonblocking observation of whether a focus-binding port can supply a candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationRootFocusBindingCandidate {
+    /// A stable identity/revision pair is available for subsequent revalidation.
     Stable(NavigationRootFocusBindingCandidateIdentity),
+
+    /// The state is mutably borrowed, a preparation is live, or the port has retired.
     Retry,
 }
 
+/// Owned snapshot of one stable root-to-surface/focus association.
+///
+/// This copies current port state and focus-tree membership; it is not a guard or a
+/// capability to mutate domain focus, routing, or the compositor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationRootFocusBindingSnapshot {
+    /// Identity of the live port that supplied this snapshot.
     pub focus_binding_port_id: NavigationRootFocusBindingPortId,
+
+    /// Navigation surface currently associated with the root.
     pub navigation_surface_id: SurfaceId,
-    pub focus_domain_id:       FocusDomainId,
-    pub owned_focus_domains:   HashSet<FocusDomainId>,
-    pub generation:            NavigationRootFocusBindingGeneration,
+
+    /// Current focus domain selected within the root's owned set.
+    pub focus_domain_id: FocusDomainId,
+
+    /// Complete focus trees currently claimed by this root.
+    pub owned_focus_domains: HashSet<FocusDomainId>,
+
+    /// Port revision from which all snapshot fields were copied.
+    pub generation: NavigationRootFocusBindingGeneration,
 }
 
+/// Expected and replacement current bindings for an owned-domain membership change.
+///
+/// Both expected values must match the port; the replacement focus domain must belong
+/// to the complete ownership set produced by the accompanying graph mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NavigationRootFocusBindingReplacement {
-    pub expected_surface:      SurfaceId,
+    /// Surface that must still be current when preparing the membership change.
+    pub expected_surface: SurfaceId,
+
+    /// Focus domain that must still be current when preparing the membership change.
     pub expected_focus_domain: FocusDomainId,
-    pub next_surface:          SurfaceId,
-    pub next_focus_domain:     FocusDomainId,
+
+    /// Surface to associate after the complete membership change is committed.
+    pub next_surface: SurfaceId,
+
+    /// Focus domain that must belong to the resulting ownership set.
+    pub next_focus_domain: FocusDomainId,
 }
 
 impl NavigationRootFocusBindingReplacement {
+    /// Describe the expected current pair and its proposed replacement without mutating a port.
     pub const fn new(expected_surface: SurfaceId, expected_focus_domain: FocusDomainId, next_surface: SurfaceId, next_focus_domain: FocusDomainId) -> Self {
         Self {
             expected_surface,
@@ -71,36 +122,85 @@ impl NavigationRootFocusBindingReplacement {
     }
 }
 
+/// Refusal to prepare or inspect a root-owned focus binding.
+///
+/// Identity/guard, current association, complete-tree ownership, graph testimony,
+/// lease and checked-generation failures remain distinct for the coordinating owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationRootFocusBindingError {
+    /// The guard's coordinator identity does not match the port.
     GuardMismatch,
+
+    /// The supplied graph/guard belongs to another interaction domain.
     WrongInteractionDomain {
+        /// Interaction domain required by this port or admission guard.
         expected: InteractionDomainId,
-        actual:   InteractionDomainId,
+
+        /// Interaction domain supplied by the mismatched guard or graph.
+        actual: InteractionDomainId,
     },
+
+    /// The candidate would leave a live root without any owned focus domains.
     EmptyOwnedFocusDomains,
+
+    /// The current or proposed current focus domain is outside the owned set.
     CurrentFocusDomainNotOwned(FocusDomainId),
+
+    /// An owned focus domain is absent from the prepared graph.
     UnknownFocusDomain(FocusDomainId),
+
+    /// The claimed membership omits an ancestor or descendant, or contains an invalid ancestry cycle.
     IncompleteOwnedFocusTree(FocusDomainId),
+
+    /// Initial admission attempted to remove focus domains instead of adding its forest.
     GraphRemovalDuringAdmission(FocusDomainId),
+
+    /// A graph addition is already present in the root's ownership set.
     InvalidMembershipAddition(FocusDomainId),
+
+    /// A graph removal does not belong to the root's current ownership set.
     InvalidMembershipRemoval(FocusDomainId),
+
+    /// The captured current surface differs from the port's actual surface.
     ExpectedSurfaceMismatch {
+        /// Surface supplied as the captured current binding.
         expected: SurfaceId,
-        actual:   SurfaceId,
+
+        /// Surface currently recorded by the port.
+        actual: SurfaceId,
     },
+
+    /// The captured current focus domain differs from the port's actual binding.
     ExpectedFocusDomainMismatch {
+        /// Focus domain supplied as the captured current binding.
         expected: FocusDomainId,
-        actual:   FocusDomainId,
+
+        /// Focus domain currently recorded by the port.
+        actual: FocusDomainId,
     },
+
+    /// The port revision no longer matches the captured membership candidate.
     StaleGeneration,
+
+    /// Another prepared mutation already holds this port's lease.
     Busy,
+
+    /// The port has already completed its terminal retirement.
     Retired,
+
+    /// Removing the active current domain did not move graph focus to the replacement domain.
     ActiveReplacementMismatch {
+        /// Replacement focus domain required by the current-binding change.
         expected: FocusDomainId,
-        actual:   Option<FocusDomainId>,
+
+        /// Active domain selected by the prepared graph mutation, if any.
+        actual: Option<FocusDomainId>,
     },
+
+    /// The graph's additions/removals do not match the required retirement ownership set.
     PreparedValueMismatch,
+
+    /// A checked revision or preparation identity cannot advance.
     Exhausted,
 }
 
@@ -144,12 +244,23 @@ struct FocusBindingPortInner {
     state:                                      RefCell<FocusBindingState>,
 }
 
+/// Shared owner of one root's current surface/focus binding and complete focus trees.
+///
+/// Clones refer to the same port instance and preparation lease. Guarded preparation
+/// validates a candidate before reserving that lease; publication remains explicit.
+/// The port does not itself mutate the focus graph, move input focus, register a root,
+/// or publish compositor surfaces. Its application coordinator orders those owners.
 #[derive(Debug, Clone)]
 pub struct NavigationRootFocusBindingPort {
     inner: Rc<FocusBindingPortInner>,
 }
 
 impl NavigationRootFocusBindingPort {
+    /// Prepare initial root/port binding data from one focus-graph addition candidate.
+    ///
+    /// Require the guard's interaction domain, additions only, a nonempty ownership set
+    /// containing the current focus domain, and complete owned trees in the resulting graph.
+    /// Capture the graph/guard identities without creating a live port or router claim.
     pub fn prepare_create_guarded<'a>(
         guard: &DomainTransitionGuardToken,
         prepared_root_id: NavigationRootId,
@@ -158,6 +269,7 @@ impl NavigationRootFocusBindingPort {
         initial_focus_domain_id: FocusDomainId,
         prepared_initial_focus_graph_testimony: FocusDomainGraphMutationTestimony<'a>,
     ) -> Result<PreparedRootFocusBindingPortAdmission, NavigationRootFocusBindingError> {
+        // Admission captures one guard and graph candidate without installing live ownership.
         let guard_binding = DomainGuardBinding::from_guard(guard);
         if prepared_initial_focus_graph_testimony.interaction_domain_id() != guard_binding.interaction_domain_id {
             return Err(NavigationRootFocusBindingError::WrongInteractionDomain {
@@ -165,18 +277,26 @@ impl NavigationRootFocusBindingPort {
                 actual:   prepared_initial_focus_graph_testimony.interaction_domain_id(),
             });
         }
+
+        // Initial admission adds its forest; removal belongs to a later lifecycle change.
         if let Some(domain_id) = prepared_initial_focus_graph_testimony.removals().first().copied() {
             return Err(NavigationRootFocusBindingError::GraphRemovalDuringAdmission(domain_id));
         }
+
         let owned_focus_domains = prepared_initial_focus_graph_testimony.additions().iter().copied().collect::<HashSet<_>>();
         if owned_focus_domains.is_empty() {
             return Err(NavigationRootFocusBindingError::EmptyOwnedFocusDomains);
         }
+
+        // The current binding must be a member of the root's complete initial forest.
         if !owned_focus_domains.contains(&initial_focus_domain_id) {
             return Err(NavigationRootFocusBindingError::CurrentFocusDomainNotOwned(initial_focus_domain_id));
         }
+
         validate_complete_owned_trees(&owned_focus_domains, prepared_initial_focus_graph_testimony.parents_after())?;
+
         let preparation_identity = allocate_preparation_identity()?;
+
         Ok(PreparedRootFocusBindingPortAdmission {
             guard_binding,
             preparation_identity,
@@ -189,8 +309,17 @@ impl NavigationRootFocusBindingPort {
         })
     }
 
+    /// Create the live shared port from its prepared admission and the same guard binding.
+    ///
+    /// This publishes the port's initial association at revision one. It does not publish
+    /// the separate graph or root-router association; the application coordinates those.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the coordinator/domain/guard-generation binding changed since preparation.
     pub fn commit_create_guarded(guard: &DomainTransitionGuardToken, prepared: PreparedRootFocusBindingPortAdmission) -> Self {
         assert_eq!(prepared.guard_binding, DomainGuardBinding::from_guard(guard), "root focus-binding admission guard changed after preparation");
+
         Self {
             inner: Rc::new(FocusBindingPortInner {
                 port_id:                                    prepared.port_id,
@@ -213,40 +342,59 @@ impl NavigationRootFocusBindingPort {
         }
     }
 
+    /// Read the caller-visible identity assigned to this port.
     pub fn port_id(&self) -> NavigationRootFocusBindingPortId {
         self.inner.port_id
     }
 
+    /// Read the navigation root whose binding this port owns.
     pub fn root_id(&self) -> NavigationRootId {
         self.inner.root_id
     }
 
+    /// Read the interaction domain captured when this port was admitted.
     pub fn interaction_domain_id(&self) -> InteractionDomainId {
         self.inner.interaction_domain_id
     }
 
+    /// Try to capture a stable port identity/revision without blocking on its state.
+    ///
+    /// Return `Retry` for an unavailable borrow, live preparation, or retired port. A stable
+    /// candidate is an observation to revalidate, not a held preparation lease.
     pub fn candidate_identity(&self) -> NavigationRootFocusBindingCandidate {
+        // Candidate collection yields Retry when a mutable borrow prevents observation.
         let Ok(state) = self.inner.state.try_borrow() else {
             return NavigationRootFocusBindingCandidate::Retry;
         };
+
+        // Busy and retired ports cannot supply a stable route candidate.
         if state.live_preparation.is_some() || state.retired {
             return NavigationRootFocusBindingCandidate::Retry;
         }
+
         NavigationRootFocusBindingCandidate::Stable(NavigationRootFocusBindingCandidateIdentity {
             focus_binding_port_id: self.inner.port_id,
             generation:            state.generation,
         })
     }
 
+    /// Copy the current association and complete owned-domain set under a matching guard.
+    ///
+    /// Reject a mismatched coordinator/domain, retired port, or active preparation. The
+    /// returned snapshot owns its data and does not retain the state borrow.
     pub fn snapshot_guarded(&self, guard: &DomainTransitionGuardToken) -> Result<NavigationRootFocusBindingSnapshot, NavigationRootFocusBindingError> {
         self.validate_guard(guard)?;
         let state = self.inner.state.borrow();
+
         if state.retired {
             return Err(NavigationRootFocusBindingError::Retired);
         }
+
+        // A live successor lease excludes stable snapshot observations.
         if state.live_preparation.is_some() {
             return Err(NavigationRootFocusBindingError::Busy);
         }
+
         Ok(NavigationRootFocusBindingSnapshot {
             focus_binding_port_id: self.inner.port_id,
             navigation_surface_id: state.navigation_surface_id,
@@ -257,11 +405,13 @@ impl NavigationRootFocusBindingPort {
     }
 
     fn snapshot_candidate(&self, expected: NavigationRootFocusBindingCandidateIdentity) -> Option<NavigationRootFocusBindingSnapshot> {
+        // Revalidate the observed identity and revision without acquiring a blocking borrow.
         let state = self.inner.state.try_borrow().ok()?;
         if state.live_preparation.is_some() || state.retired || self.inner.port_id != expected.focus_binding_port_id || state.generation != expected.generation
         {
             return None;
         }
+
         Some(NavigationRootFocusBindingSnapshot {
             focus_binding_port_id: self.inner.port_id,
             navigation_surface_id: state.navigation_surface_id,
@@ -271,6 +421,11 @@ impl NavigationRootFocusBindingPort {
         })
     }
 
+    /// Prepare a new current surface/focus pair within the existing owned-domain set.
+    ///
+    /// Require the matching guard, live unleased port and expected current surface. Capture
+    /// the current focus domain/revision, validate the successor domain's membership, and
+    /// reserve an exclusive preparation lease without publishing the replacement.
     pub fn prepare_replace_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -281,18 +436,25 @@ impl NavigationRootFocusBindingPort {
         self.validate_guard(guard)?;
         let mut state = self.inner.state.borrow_mut();
         self.validate_mutable_state(&state)?;
+
+        // Replacement is bound to the port's current surface, not a caller-inferred route.
         if state.navigation_surface_id != expected_surface {
             return Err(NavigationRootFocusBindingError::ExpectedSurfaceMismatch {
                 expected: expected_surface,
                 actual:   state.navigation_surface_id,
             });
         }
+
+        // Replacing the current pair cannot silently transfer domain ownership.
         if !state.owned_focus_domains.contains(&next_focus_domain) {
             return Err(NavigationRootFocusBindingError::CurrentFocusDomainNotOwned(next_focus_domain));
         }
+
         let next_generation = state.generation.checked_next().ok_or(NavigationRootFocusBindingError::Exhausted)?;
         let preparation_identity = allocate_preparation_identity()?;
+
         state.live_preparation = Some(preparation_identity);
+
         Ok(PreparedRootFocusBindingReplacement {
             port: self.clone(),
             guard_binding: DomainGuardBinding::from_guard(guard),
@@ -307,14 +469,26 @@ impl NavigationRootFocusBindingPort {
         })
     }
 
+    /// Publish the validated current-pair replacement and advance the port revision once.
+    ///
+    /// The graph, domain input focus, router and compositor are separate owners; this method
+    /// updates only the port after their coordinating transaction has prepared its work.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another port instance, changed guard binding, lost lease, changed revision,
+    /// or a current surface/focus pair that no longer matches the preparation.
     pub fn commit_replace_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedRootFocusBindingReplacement) {
         self.assert_prepared_port(&prepared.port);
         assert_eq!(prepared.guard_binding, DomainGuardBinding::from_guard(guard), "root focus-binding replacement guard changed after preparation");
+
         let mut state = self.inner.state.borrow_mut();
         assert_eq!(state.live_preparation, Some(prepared.preparation_identity));
         assert_eq!(state.generation, prepared.expected_generation);
         assert_eq!(state.navigation_surface_id, prepared.expected_surface);
         assert_eq!(state.focus_domain_id, prepared.expected_focus_domain);
+
+        // Publish the captured successor pair and consume only this preparation lease.
         state.navigation_surface_id = prepared.next_surface;
         state.focus_domain_id = prepared.next_focus_domain;
         state.generation = prepared.next_generation;
@@ -324,6 +498,13 @@ impl NavigationRootFocusBindingPort {
         prepared.completed = true;
     }
 
+    /// Prepare complete owned-domain membership and an optional current-pair replacement.
+    ///
+    /// Apply only the supplied graph's removals/additions, require the captured port revision
+    /// and complete nonempty resulting trees, and validate both expected binding values when
+    /// a replacement is supplied. Removing an active current domain requires the graph's
+    /// next active domain to match that replacement. Reserve the lease only after validation;
+    /// this operation does not publish the graph or the port's successor state.
     pub fn prepare_owned_domain_change_guarded<'a>(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -332,18 +513,22 @@ impl NavigationRootFocusBindingPort {
         optional_current_binding_replacement: Option<NavigationRootFocusBindingReplacement>,
     ) -> Result<PreparedRootOwnedFocusDomainChange, NavigationRootFocusBindingError> {
         self.validate_guard(guard)?;
+
         if graph_testimony.interaction_domain_id() != self.inner.interaction_domain_id {
             return Err(NavigationRootFocusBindingError::WrongInteractionDomain {
                 expected: self.inner.interaction_domain_id,
                 actual:   graph_testimony.interaction_domain_id(),
             });
         }
+
         let mut state = self.inner.state.borrow_mut();
         self.validate_mutable_state(&state)?;
+
         if state.generation != expected_generation {
             return Err(NavigationRootFocusBindingError::StaleGeneration);
         }
 
+        // Build and validate the entire successor ownership set before reserving its lease.
         let before_owned_focus_domains = state.owned_focus_domains.clone();
         let mut after_owned_focus_domains = before_owned_focus_domains.clone();
         for domain_id in graph_testimony.removals() {
@@ -351,14 +536,18 @@ impl NavigationRootFocusBindingPort {
                 return Err(NavigationRootFocusBindingError::InvalidMembershipRemoval(*domain_id));
             }
         }
+
         for domain_id in graph_testimony.additions() {
             if !after_owned_focus_domains.insert(*domain_id) {
                 return Err(NavigationRootFocusBindingError::InvalidMembershipAddition(*domain_id));
             }
         }
+
+        // A live root retains at least one complete focus tree until explicit retirement.
         if after_owned_focus_domains.is_empty() {
             return Err(NavigationRootFocusBindingError::EmptyOwnedFocusDomains);
         }
+
         validate_complete_owned_trees(&after_owned_focus_domains, graph_testimony.parents_after())?;
 
         let (next_surface, next_focus_domain) = match optional_current_binding_replacement {
@@ -369,15 +558,21 @@ impl NavigationRootFocusBindingPort {
                         actual:   state.navigation_surface_id,
                     });
                 }
+
+                // Surface and focus are separate captured expectations.
                 if replacement.expected_focus_domain != state.focus_domain_id {
                     return Err(NavigationRootFocusBindingError::ExpectedFocusDomainMismatch {
                         expected: replacement.expected_focus_domain,
                         actual:   state.focus_domain_id,
                     });
                 }
+
+                // The proposed current domain must survive in the successor owned set.
                 if !after_owned_focus_domains.contains(&replacement.next_focus_domain) {
                     return Err(NavigationRootFocusBindingError::CurrentFocusDomainNotOwned(replacement.next_focus_domain));
                 }
+
+                // Retiring active focus must land on the same domain as the new current binding.
                 if graph_testimony.removals().contains(&state.focus_domain_id)
                     && graph_testimony.active_focus_domain_before() == Some(state.focus_domain_id)
                     && graph_testimony.active_focus_domain_after() != Some(replacement.next_focus_domain)
@@ -387,6 +582,7 @@ impl NavigationRootFocusBindingPort {
                         actual:   graph_testimony.active_focus_domain_after(),
                     });
                 }
+
                 (replacement.next_surface, replacement.next_focus_domain)
             }
             None => {
@@ -399,7 +595,9 @@ impl NavigationRootFocusBindingPort {
 
         let next_generation = state.generation.checked_next().ok_or(NavigationRootFocusBindingError::Exhausted)?;
         let preparation_identity = allocate_preparation_identity()?;
+
         state.live_preparation = Some(preparation_identity);
+
         Ok(PreparedRootOwnedFocusDomainChange {
             port: self.clone(),
             guard_binding: DomainGuardBinding::from_guard(guard),
@@ -415,13 +613,25 @@ impl NavigationRootFocusBindingPort {
         })
     }
 
+    /// Publish the prepared complete membership/current binding and advance its revision.
+    ///
+    /// Retain the graph preparation identity for router-side testimony checks. Graph and
+    /// focus publication stay with their existing coordinator-owned operations.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another port, changed guard binding, lost lease, changed revision, or an
+    /// owned-domain set that differs from the captured preimage.
     pub fn commit_owned_domain_change_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedRootOwnedFocusDomainChange) {
         self.assert_prepared_port(&prepared.port);
         assert_eq!(prepared.guard_binding, DomainGuardBinding::from_guard(guard), "root-owned focus-domain change guard changed after preparation");
+
         let mut state = self.inner.state.borrow_mut();
         assert_eq!(state.live_preparation, Some(prepared.preparation_identity));
         assert_eq!(state.generation, prepared.expected_generation);
         assert_eq!(state.owned_focus_domains, prepared.before_owned_focus_domains);
+
+        // Graph identity and complete ownership move together in this port publication.
         state.owned_focus_domains = prepared.after_owned_focus_domains.clone();
         state.navigation_surface_id = prepared.next_surface;
         state.focus_domain_id = prepared.next_focus_domain;
@@ -432,6 +642,11 @@ impl NavigationRootFocusBindingPort {
         prepared.completed = true;
     }
 
+    /// Prepare retirement against a graph candidate removing exactly this root's domains.
+    ///
+    /// Require the matching guard, a live unleased port, no graph additions and an exact
+    /// removal-set match. Whole-domain retirement uses its separate internal superset path.
+    /// Preparation reserves a lease while leaving the live binding and membership intact.
     pub fn prepare_retire_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -455,24 +670,31 @@ impl NavigationRootFocusBindingPort {
         require_exact_graph: bool,
     ) -> Result<PreparedRootFocusBindingRetirement, NavigationRootFocusBindingError> {
         self.validate_guard(guard)?;
+
         if graph_testimony.interaction_domain_id() != self.inner.interaction_domain_id {
             return Err(NavigationRootFocusBindingError::WrongInteractionDomain {
                 expected: self.inner.interaction_domain_id,
                 actual:   graph_testimony.interaction_domain_id(),
             });
         }
+
         let mut state = self.inner.state.borrow_mut();
         self.validate_mutable_state(&state)?;
         let retiring_domains = graph_testimony.removals().iter().copied().collect::<HashSet<_>>();
+
+        // Root retirement is exact; domain retirement can remove a complete superset.
         if !graph_testimony.additions().is_empty()
             || (require_exact_graph && retiring_domains != state.owned_focus_domains)
             || (!require_exact_graph && !state.owned_focus_domains.is_subset(&retiring_domains))
         {
             return Err(NavigationRootFocusBindingError::PreparedValueMismatch);
         }
+
         let next_generation = state.generation.checked_next().ok_or(NavigationRootFocusBindingError::Exhausted)?;
         let preparation_identity = allocate_preparation_identity()?;
+
         state.live_preparation = Some(preparation_identity);
+
         Ok(PreparedRootFocusBindingRetirement {
             port: self.clone(),
             guard_binding: DomainGuardBinding::from_guard(guard),
@@ -487,15 +709,27 @@ impl NavigationRootFocusBindingPort {
         })
     }
 
+    /// Commit terminal port retirement and advance the checked revision once.
+    ///
+    /// Clear its owned-domain set and mark this shared port retired. The coordinating owner
+    /// removes graph, focus and router claims through their separate prepared operations.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another port, changed guard binding, lost lease, changed revision, or a
+    /// current association/ownership set that differs from the captured retirement.
     pub fn commit_retire_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedRootFocusBindingRetirement) {
         self.assert_prepared_port(&prepared.port);
         assert_eq!(prepared.guard_binding, DomainGuardBinding::from_guard(guard), "root focus-binding retirement guard changed after preparation");
+
         let mut state = self.inner.state.borrow_mut();
         assert_eq!(state.live_preparation, Some(prepared.preparation_identity));
         assert_eq!(state.generation, prepared.expected_generation);
         assert_eq!(state.navigation_surface_id, prepared.navigation_surface_id);
         assert_eq!(state.focus_domain_id, prepared.focus_domain_id);
         assert_eq!(state.owned_focus_domains, prepared.owned_focus_domains);
+
+        // Retirement releases membership permanently for this shared port instance.
         state.owned_focus_domains.clear();
         state.generation = prepared.next_generation;
         state.last_preparation_identity = prepared.preparation_identity;
@@ -509,6 +743,7 @@ impl NavigationRootFocusBindingPort {
         if guard.coordinator_identity() != self.inner.coordinator_identity {
             return Err(NavigationRootFocusBindingError::GuardMismatch);
         }
+
         if guard.interaction_domain_id() != self.inner.interaction_domain_id {
             return Err(NavigationRootFocusBindingError::WrongInteractionDomain {
                 expected: self.inner.interaction_domain_id,
@@ -519,9 +754,12 @@ impl NavigationRootFocusBindingPort {
     }
 
     fn validate_mutable_state(&self, state: &FocusBindingState) -> Result<(), NavigationRootFocusBindingError> {
+        // Retirement is terminal; it cannot be treated as a temporary busy lease.
         if state.retired {
             return Err(NavigationRootFocusBindingError::Retired);
         }
+
+        // An unpublished successor keeps mutation admission exclusive.
         if state.live_preparation.is_some() {
             return Err(NavigationRootFocusBindingError::Busy);
         }
@@ -533,6 +771,10 @@ impl NavigationRootFocusBindingPort {
     }
 }
 
+/// Unpublished initial binding validated against one prepared focus-graph addition.
+///
+/// Contains the captured root/port/guard and complete initial ownership set. It has not
+/// created a live port or registered a router association; dropping it publishes neither.
 #[derive(Debug)]
 pub struct PreparedRootFocusBindingPortAdmission {
     guard_binding:                    DomainGuardBinding,
@@ -546,6 +788,7 @@ pub struct PreparedRootFocusBindingPortAdmission {
 }
 
 impl PreparedRootFocusBindingPortAdmission {
+    /// Borrow exact admission testimony while retaining this unpublished owner value.
     pub fn testimony(&self) -> PreparedRootFocusBindingPortAdmissionTestimony<'_> {
         PreparedRootFocusBindingPortAdmissionTestimony {
             guard_binding:                    self.guard_binding,
@@ -560,6 +803,10 @@ impl PreparedRootFocusBindingPortAdmission {
     }
 }
 
+/// Borrowed testimony of one unpublished focus-binding port admission.
+///
+/// Carries the exact guard, root/port, preparation and focus-graph identities plus its
+/// initial association and owned domains. Copying it grants no commit capability.
 #[derive(Debug, Clone, Copy)]
 pub struct PreparedRootFocusBindingPortAdmissionTestimony<'a> {
     guard_binding:                    DomainGuardBinding,
@@ -572,6 +819,10 @@ pub struct PreparedRootFocusBindingPortAdmissionTestimony<'a> {
     owned_focus_domains:              &'a HashSet<FocusDomainId>,
 }
 
+/// Exclusive candidate for replacing a port's current surface/focus association.
+///
+/// The current membership set is retained. Dropping this value before commit releases
+/// only its matching preparation lease and leaves the published association unchanged.
 #[derive(Debug)]
 pub struct PreparedRootFocusBindingReplacement {
     port:                  NavigationRootFocusBindingPort,
@@ -587,6 +838,7 @@ pub struct PreparedRootFocusBindingReplacement {
 }
 
 impl PreparedRootFocusBindingReplacement {
+    /// Borrow exact replacement testimony without consuming or publishing this candidate.
     pub fn testimony(&self) -> PreparedRootFocusBindingReplacementTestimony<'_> {
         PreparedRootFocusBindingReplacementTestimony {
             port:                  &self.port,
@@ -602,6 +854,10 @@ impl PreparedRootFocusBindingReplacement {
     }
 }
 
+/// Borrowed testimony of one exact prepared surface/focus binding replacement.
+///
+/// Binds its port instance, guard, preparation identity, old/new revisions and both
+/// associations. It cannot outlive its prepared owner or publish the replacement.
 #[derive(Debug, Clone, Copy)]
 pub struct PreparedRootFocusBindingReplacementTestimony<'a> {
     port:                  &'a NavigationRootFocusBindingPort,
@@ -623,6 +879,10 @@ impl Drop for PreparedRootFocusBindingReplacement {
     }
 }
 
+/// Exclusive candidate for changing a root's complete owned focus-domain membership.
+///
+/// Retains the graph preparation identity, old/next ownership sets and resulting current
+/// binding. Drop abandons only this port lease; graph publication belongs to its owner.
 #[derive(Debug)]
 pub struct PreparedRootOwnedFocusDomainChange {
     port:                             NavigationRootFocusBindingPort,
@@ -639,6 +899,7 @@ pub struct PreparedRootOwnedFocusDomainChange {
 }
 
 impl PreparedRootOwnedFocusDomainChange {
+    /// Borrow the old/next membership and exact graph/port preparation identities.
     pub fn testimony(&self) -> PreparedRootOwnedFocusDomainChangeTestimony<'_> {
         PreparedRootOwnedFocusDomainChangeTestimony {
             guard_binding:                    self.guard_binding,
@@ -664,6 +925,10 @@ impl Drop for PreparedRootOwnedFocusDomainChange {
     }
 }
 
+/// Borrowed testimony of a complete prepared focus-domain membership change.
+///
+/// Copies exact guard/root/port/revision and graph identities while borrowing the old
+/// and next ownership sets. It neither publishes the graph nor advances the port.
 #[derive(Debug, Clone, Copy)]
 pub struct PreparedRootOwnedFocusDomainChangeTestimony<'a> {
     guard_binding:                    DomainGuardBinding,
@@ -679,6 +944,10 @@ pub struct PreparedRootOwnedFocusDomainChangeTestimony<'a> {
     next_focus_domain:                FocusDomainId,
 }
 
+/// Exclusive candidate for retiring a live root-focus binding.
+///
+/// Retains the current binding, complete owned domains and matching graph-removal
+/// identity. Drop releases its lease; successful explicit commit marks the port retired.
 #[derive(Debug)]
 pub struct PreparedRootFocusBindingRetirement {
     port:                             NavigationRootFocusBindingPort,
@@ -694,6 +963,7 @@ pub struct PreparedRootFocusBindingRetirement {
 }
 
 impl PreparedRootFocusBindingRetirement {
+    /// Borrow the complete retiring association, ownership set and preparation identities.
     pub fn testimony(&self) -> PreparedRootFocusBindingRetirementTestimony<'_> {
         PreparedRootFocusBindingRetirementTestimony {
             guard_binding:                    self.guard_binding,
@@ -718,6 +988,10 @@ impl Drop for PreparedRootFocusBindingRetirement {
     }
 }
 
+/// Borrowed testimony of a prepared root-focus binding retirement.
+///
+/// Binds the exact port/root/guard, graph-removal identity, revisions and retiring
+/// association/membership. It is not a capability to remove routing or focus claims.
 #[derive(Debug, Clone, Copy)]
 pub struct PreparedRootFocusBindingRetirementTestimony<'a> {
     guard_binding:                    DomainGuardBinding,
@@ -743,35 +1017,46 @@ fn validate_complete_owned_trees(
     owned: &HashSet<FocusDomainId>,
     parents: &HashMap<FocusDomainId, Option<FocusDomainId>>,
 ) -> Result<(), NavigationRootFocusBindingError> {
+    // Ownership includes every ancestor and must form complete, acyclic trees.
     for domain_id in owned {
         if !parents.contains_key(domain_id) {
             return Err(NavigationRootFocusBindingError::UnknownFocusDomain(*domain_id));
         }
+
         let mut cursor = *domain_id;
         let mut visited = HashSet::new();
+
         while let Some(parent) = parents.get(&cursor).copied().flatten() {
             if !visited.insert(cursor) {
                 return Err(NavigationRootFocusBindingError::IncompleteOwnedFocusTree(*domain_id));
             }
+
             if !owned.contains(&parent) {
                 return Err(NavigationRootFocusBindingError::IncompleteOwnedFocusTree(*domain_id));
             }
+
             cursor = parent;
         }
     }
+
+    // Reject unclaimed descendants too; a root cannot retain only part of its tree.
     for candidate in parents.keys().copied().filter(|id| !owned.contains(id)) {
         let mut cursor = candidate;
         let mut visited = HashSet::new();
+
         while let Some(parent) = parents.get(&cursor).copied().flatten() {
             if !visited.insert(cursor) {
                 break;
             }
+
             if owned.contains(&parent) {
                 return Err(NavigationRootFocusBindingError::IncompleteOwnedFocusTree(candidate));
             }
+
             cursor = parent;
         }
     }
+
     Ok(())
 }
 
