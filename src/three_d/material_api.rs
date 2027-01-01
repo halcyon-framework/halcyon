@@ -356,6 +356,7 @@ fn convert_slice<T, U>(input: &[T], convert: impl FnMut(&T) -> U) -> PbrSourceRe
     output
         .try_reserve_exact(input.len())
         .map_err(|_| PbrSourceError3D::Association("bounded source adapter storage unavailable"))?;
+
     output.extend(input.iter().map(convert));
     Ok(output)
 }
@@ -666,14 +667,19 @@ impl Context3D {
     /// bounded source conversion does not generate or repair input geometry.
     pub fn admit_pbr_geometry(&self, input: PbrGeometryDescriptor3D, previous: Option<&PbrGeometry3D>) -> PbrSourceResult3D<PbrGeometry3D> {
         p::budget(self, super::PolicyBudget3D::MeshVertices, input.render.len() as u64, u64::from(self.limits().policy.max_vertices_per_mesh))?;
+
+        // Reserve adapter storage before allocating any converted source vector.
         let temporary = conversion_bytes(&[
             (input.original.vertices.len(), std::mem::size_of::<g::PbrOriginalVertex3D>()),
             (input.triangles.len(), std::mem::size_of::<g::PbrTriangleCertificate3D>()),
             (input.render.len(), std::mem::size_of::<g::PbrVertex52>() + std::mem::size_of::<g::PbrVertexSource3D>()),
         ])?;
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, temporary)?;
+
+        // Validate the captured original/certificate input before registering a successor.
         let (render, indices, source) = convert_geometry_input(input, &mut || Ok(()))?;
         let source = g::PbrGeometrySource3D::try_new_certified(render, indices, source)?;
+
         Ok(PbrGeometry3D(self.register_pbr_geometry(source, previous.map(|h| &h.0))?))
     }
 
@@ -694,17 +700,23 @@ fn convert_geometry_slice<T, U, F: FnMut() -> Result<(), p::PbrError3D>>(
     output
         .try_reserve_exact(input.len())
         .map_err(|_| PbrSourceError3D::Association("bounded source adapter storage unavailable"))?;
+
+    // Preserve the caller's cancellation checkpoint for every converted item.
     for value in input {
         check()?;
         output.push(convert(value));
     }
+
     Ok(output)
 }
+
 pub(super) fn convert_geometry_input<F: FnMut() -> Result<(), p::PbrError3D>>(
     input: PbrGeometryDescriptor3D,
     check: &mut F,
 ) -> PbrSourceResult3D<(Vec<g::PbrVertex52>, GeometryIndices, g::PbrCertifiedInput3D)> {
     check()?;
+
+    // Retain original source and correspondence facts without reconstructing geometry.
     let original = input.original;
     let source = g::PbrCertifiedInput3D {
         original:                   g::PbrOriginalGeometry3D {
@@ -759,6 +771,8 @@ pub(super) fn convert_geometry_input<F: FnMut() -> Result<(), p::PbrError3D>>(
         maximum_certificate_bytes:  input.maximum_certificate_bytes,
         maximum_verification_items: input.maximum_verification_items,
     };
+
+    // Convert packed render values under the same caller-owned checkpoint.
     let render = convert_geometry_slice(
         &input.render,
         |v| g::PbrVertex52 {
@@ -770,6 +784,7 @@ pub(super) fn convert_geometry_input<F: FnMut() -> Result<(), p::PbrError3D>>(
         },
         check,
     )?;
+
     Ok((render, input.render_indices, source))
 }
 
@@ -1548,6 +1563,8 @@ impl Context3D {
     pub fn admit_pbr_material(&self, input: PbrMaterialDescriptor3D, previous: Option<&PbrMaterial3D>) -> PbrSourceResult3D<PbrMaterial3D> {
         let roles = input.roles;
         let req = input.required;
+
+        // Preserve the factors and each independent role/presence entry in the private source.
         let source = p::PbrMaterialSource3D {
             identity:           input.identity,
             revision:           input.revision,
@@ -1578,6 +1595,7 @@ impl Context3D {
                 })
             }),
         };
+
         Ok(PbrMaterial3D(self.register_pbr_material(source, previous.map(|h| &h.0))?))
     }
 
@@ -1668,13 +1686,17 @@ impl Context3D {
     /// Conversion is bounded by the Context's packet and dynamic-storage limits.
     pub fn admit_pbr_snapshot(&self, revision: StructuralRevision, packets: Vec<PbrDrawPacket3D>) -> PbrSourceResult3D<PbrSnapshot3D> {
         p::budget(self, super::PolicyBudget3D::DrawPacketsPerSnapshot, packets.len() as u64, u64::from(self.limits().policy.max_draw_packets_per_snapshot))?;
+
+        // Reserve the complete adapter before copying the ordered packet records.
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, conversion_bytes(&[(packets.len(), std::mem::size_of::<s::MaterialPacketSource3D>())])?)?;
+
         let packets = convert_slice(&packets, |p| s::MaterialPacketSource3D::PbrMaterial {
             geometry:       p.geometry.0.clone(),
             material:       p.material.0.clone(),
             raster:         p.raster,
             stable_ordinal: p.stable_ordinal,
         })?;
+
         Ok(PbrSnapshot3D(self.admit_material_snapshot(revision, packets)?))
     }
 
@@ -1778,6 +1800,8 @@ impl PbrDirectSource3D {
                 cause: "more than four point/spot sources",
             });
         }
+
+        // Capture the exact scene associations after the finite source-count check.
         Ok(Self(Arc::new(d::DirectSource3D {
             identity:              input.identity,
             revision:              input.revision,
@@ -2293,17 +2317,23 @@ impl Context3D {
                     items.len() as u64,
                     u64::from(self.limits().policy.max_draw_packets_per_snapshot),
                 )?;
+
+                // Reserve the complete optional lease array before acquiring its entries.
                 let _conversion = self.reserve_dynamic_storage(0, 0, 0, conversion_bytes(&[(items.len(), std::mem::size_of::<Option<i::GiLease3D>>())])?)?;
                 let mut leases = Vec::new();
                 leases
                     .try_reserve_exact(items.len())
                     .map_err(|_| PbrSourceError3D::Association("bounded indirect adapter storage unavailable"))?;
+
+                // Retain each packet's own optional GI source.
                 for item in items.iter() {
                     leases.push(item.as_ref().map(|v| self.lease_gi_source(&v.0)).transpose()?);
                 }
+
                 Ok::<Arc<[_]>, PbrSourceError3D>(leases.into())
             })
             .transpose()?;
+
         Ok(PbrIndirectSource3D(Arc::new(i::IndirectSource3D {
             identity: input.identity,
             revision: input.revision,
