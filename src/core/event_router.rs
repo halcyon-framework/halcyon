@@ -3902,15 +3902,22 @@ impl EventRouter {
         origin: FocusRequestOrigin,
     ) {
         if tree.find_node_by_widget_id(widget_id).is_some_and(|node| {
+            // Hidden branches cannot receive this focus request.
             if !tree.focus_branch_visible(node) {
                 return true;
             }
+
+            // An anchored popover must admit focus within its own current presentation.
             if crate::core::app::anchored_popover::contains(tree, node) && !crate::core::app::anchored_popover::focus_admissible(tree, node) {
                 return true;
             }
+
+            // Only the existing popover admission can permit a target outside this frame.
             if !tree.participates_in_frame(node) && !crate::core::app::anchored_popover::focus_admissible(tree, node) {
                 return true;
             }
+
+            // Reject collapsed panes and widgets whose effective availability is disabled.
             let widget = tree.node(node).unwrap().widget.as_ref();
             widget
                 .as_any()
@@ -3946,7 +3953,7 @@ impl EventRouter {
             return;
         }
 
-        // SPEC-HAL-328 §15: framework guarantees a continuous frame on focus change.
+        // SPEC-HAL-328 §15: request the next admitted repaint for the focus change.
         self.continuous_frames_requested = true;
 
         // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: When entering focus (old_focus == None),
@@ -4082,6 +4089,7 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
+        // Capture entry requires this exact eligible, ready widget in the visible frame.
         if !tree.participates_in_frame(node_id)
             || !tree.focus_branch_visible(node_id)
             || !tree
@@ -4091,6 +4099,7 @@ impl EventRouter {
             return;
         }
 
+        // Establish Capture before delivering its lifecycle with the current text engine.
         domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
         self.invoke_composite_lifecycle(
             tree,
@@ -4101,8 +4110,9 @@ impl EventRouter {
             false,
             false,
         );
-        // SPEC-HAL-328 §15: framework guarantees a continuous frame on
-        // pointer-initiated capture entry.
+
+        // SPEC-HAL-328 §15: request the next admitted repaint
+        // for pointer-initiated capture entry.
         self.continuous_frames_requested = true;
     }
 
@@ -4143,6 +4153,7 @@ impl EventRouter {
                 }
             }
 
+            // Deliver Blur after any CaptureLeave while the former owner is still mounted.
             if tree.find_node_by_widget_id(old_id).is_some() {
                 self.invoke_composite_lifecycle(
                     tree,
@@ -4154,6 +4165,7 @@ impl EventRouter {
                     false,
                 );
             }
+
             // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: Clear pending focus reveal when focus is cleared.
             // The reveal target is no longer valid since focus has been cleared.
             self.pending_focus_reveal = None;
