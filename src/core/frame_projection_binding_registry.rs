@@ -389,6 +389,8 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
     let Some((domain_id, epoch_hint)) = bootstrap else {
         return Ok(FrameProjectionPullOutcome::NoBinding);
     };
+
+    // Bootstrap grants only identity; read the binding again under its domain token.
     let guard = runtime
         .authorities
         .overlay_domain_coordinator
@@ -398,11 +400,14 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
     let Some(versioned) = versioned else {
         return Err(FrameProjectionPullError::RetryNextFrame);
     };
+
+    // A stale bootstrap must not clear a successor epoch's view.
     if versioned.epoch != epoch_hint || versioned.binding.interaction_domain_id != domain_id {
         return Err(FrameProjectionPullError::RetryNextFrame);
     }
 
     runtime.bindings.validate_window_identity(&runtime.window, key, domain_id)?;
+
     match runtime.authorities.interaction_domains.domain_for_window(runtime.window.window_id) {
         Some(actual) if actual == domain_id => {}
         Some(_) => {
@@ -412,6 +417,7 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
             return Err(FrameProjectionBindingError::UnknownWindowDomain(runtime.window.window_id).into());
         }
     }
+
     if let Err(error) = FrameProjectionBindingRegistry::validate_screen_host(&runtime.window, key) {
         if matches!(error, FrameProjectionBindingError::MissingScreenHost(_) | FrameProjectionBindingError::WrongScreenHost(_)) {
             let error = runtime
@@ -420,24 +426,33 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
                 .expect_err("orphan invalidation reports the repaired lifecycle breach");
             return Err(error.into());
         }
+
         return Err(error.into());
     }
 
+    // Collect complete independent testimony before touching the ScreenHost sink.
     let resolved = (|| {
         let binding = versioned.binding();
         let mut navigation_contexts = Vec::with_capacity(binding.navigation_sources.len());
+
         for source in &binding.navigation_sources {
             let projection = match source {
                 NavigationProjectionSource::StandaloneOrchestrator { bound_domain_id, orchestrator } => {
+                    // The declared domain is testimony, never inferred from the handle.
                     if *bound_domain_id != domain_id {
                         return Err(FrameProjectionBindingError::StandaloneDomainMismatch.into());
                     }
+
+                    // Another compositor's surface addresses cannot enter this host's frame.
                     if orchestrator.compositor_identity() != runtime.window.compositor_identity {
                         return Err(FrameProjectionBindingError::WrongCompositor.into());
                     }
+
+                    // A cloned handle does not keep its source owner alive.
                     if !orchestrator.is_live() {
                         return Err(FrameProjectionBindingError::SourceUnavailable.into());
                     }
+
                     orchestrator.project()?
                 }
                 NavigationProjectionSource::RegisteredRoot(root_id) => {
@@ -450,13 +465,18 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
                         .navigation_domain_router
                         .ok_or(FrameProjectionBindingError::MissingNavigationDomainRouter)?;
                     let root = registry.root(*root_id).ok_or(FrameProjectionBindingError::UnknownRoot(*root_id))?;
+
                     if root.compositor_identity() != runtime.window.compositor_identity {
                         return Err(FrameProjectionBindingError::WrongCompositor.into());
                     }
+
+                    // Qualify the registered root's admitted domain/surface association.
                     let focus_binding = router
                         .validate_projection_root_guarded(&guard, *root_id)
                         .map_err(FrameProjectionBindingError::Router)?;
                     let projection = root.project()?;
+
+                    // Independent association and navigation testimony must name the same active surface.
                     if projection.active_surface != Some(focus_binding.navigation_surface_id) {
                         return Err(FrameProjectionPullError::RegisteredRootFocusMismatch {
                             root_id:   *root_id,
@@ -464,15 +484,18 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
                             bound:     focus_binding.navigation_surface_id,
                         });
                     }
+
                     projection
                 }
             };
+
             navigation_contexts.push(NavigationProjectionContext {
                 navigation_surfaces: projection.navigation_surfaces,
                 active_surface:      projection.active_surface,
             });
         }
 
+        // Overlay and focus testimony come from their own authorities.
         let overlay_surfaces = runtime
             .authorities
             .overlay_domain_coordinator
@@ -480,6 +503,7 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
             .map_err(FrameProjectionPullError::Overlay)?
             .map(|projection| projection.surfaces_bottom_first)
             .unwrap_or_default();
+
         let interaction_domain = runtime
             .authorities
             .interaction_domains
@@ -489,18 +513,23 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
             .authorities
             .focus_resolver
             .focus_projection_guarded(guard.focus_capability(), &interaction_domain.focus_manager, domain_id)?;
+
         let frame_projection = NavigationFrameProjection::new(runtime.window.compositor_identity, navigation_contexts, overlay_surfaces, focus.focused_surface);
         let view = runtime.compositor.apply_frame_projection(&frame_projection)?;
 
+        // Revalidate the original binding epoch before any sink publication.
         let current = runtime.bindings.binding_guarded(&guard, key)?;
+
         if current.as_ref().map(VersionedFrameProjectionBinding::epoch) != Some(epoch_hint)
             || current.as_ref().map(|current| current.binding.interaction_domain_id) != Some(domain_id)
         {
             return Err(FrameProjectionPullError::RetryNextFrame);
         }
+
         Ok(view)
     })();
 
+    // Publish one complete sink, or clear it for a non-stale composition refusal.
     match resolved {
         Ok(view) => {
             FrameProjectionBindingRegistry::screen_host_mut(&mut runtime.window, key)?.set_projected_view(view);
@@ -760,6 +789,7 @@ impl FrameProjectionBindingRegistry {
             if domain_id != binding.interaction_domain_id {
                 return Err(FrameProjectionBindingError::BindingDomainImmutable);
             }
+
             let prepared = self.prepare_remove_or_replace_guarded(authorities, &window, key, expected_epoch, Some(binding), guard)?;
             return Ok(self
                 .commit_remove_or_replace_guarded(&mut window, guard, prepared)
@@ -768,6 +798,8 @@ impl FrameProjectionBindingRegistry {
 
         let participants = self.validate_binding(authorities, &window, key, &binding, guard)?;
         let participant_changes = Self::prepare_participant_changes(&[], &participants, guard)?;
+
+        // Reserve an epoch only after all source participation changes prepare.
         let epoch = {
             let mut state = self.inner.borrow_mut();
             if state.pending_preparations.contains_key(&key) {
@@ -775,13 +807,16 @@ impl FrameProjectionBindingRegistry {
             }
             state.reserve_epoch()?
         };
+
         Self::screen_host_mut(&mut window, key)?.clear_projected_view();
         self.inner
             .borrow_mut()
             .install_binding(key, VersionedFrameProjectionBinding { epoch, binding, participants });
+
         for prepared in participant_changes {
             prepared.commit();
         }
+
         Ok(epoch)
     }
 
@@ -831,19 +866,25 @@ impl FrameProjectionBindingRegistry {
         let current = {
             let state = self.inner.borrow();
             let current = state.bindings.get(&key).ok_or(FrameProjectionBindingError::UnknownBinding(key))?;
+
             if !state.reverse_indexes_match(key, &current.binding) {
                 return Err(FrameProjectionBindingError::ReverseIndexMismatch);
             }
+
             current.clone()
         };
+
+        // An observed binding version cannot prepare a successor after replacement.
         if current.epoch != expected_epoch {
             return Err(FrameProjectionBindingError::StaleEpoch {
                 expected: expected_epoch,
                 actual:   current.epoch,
             });
         }
+
         self.validate_guard(guard, current.binding.interaction_domain_id)?;
         self.validate_window(authorities, window, key, current.binding.interaction_domain_id)?;
+
         let replacement = if let Some(replacement) = replacement {
             if replacement.interaction_domain_id != current.binding.interaction_domain_id {
                 return Err(FrameProjectionBindingError::BindingDomainImmutable);
@@ -853,8 +894,10 @@ impl FrameProjectionBindingRegistry {
         } else {
             None
         };
+
         let replacement_participants = replacement.as_ref().map_or(&[][..], |(_, participants)| participants.as_slice());
         let participant_changes = Self::prepare_participant_changes(&current.participants, replacement_participants, guard)?;
+
         self.reserve_prepared_mutation(key, expected_epoch, replacement, participant_changes, guard)
     }
 
@@ -882,6 +925,8 @@ impl FrameProjectionBindingRegistry {
         assert_eq!(guard.generation(), prepared.guard_generation);
         assert_eq!(window.window_id, prepared.key.window_id);
         assert_eq!(window.interaction_domain_id, prepared.domain_id);
+
+        // Clear the old sink before changing its binding epoch.
         Self::screen_host_mut(window, prepared.key)
             .expect("prepared ScreenHost must remain live under the domain guard")
             .clear_projected_view();
@@ -891,16 +936,22 @@ impl FrameProjectionBindingRegistry {
         assert_eq!(state.pending_preparations.get(&prepared.key), Some(&prepared.preparation_identity));
         let current = state.bindings.get(&prepared.key).expect("prepared projection binding disappeared");
         assert_eq!(current.epoch, prepared.expected_epoch);
+
         state.remove_binding(prepared.key);
         if let Some(replacement) = prepared.replacement.take() {
             state.install_binding(prepared.key, replacement);
         }
+
         state.pending_preparations.remove(&prepared.key);
         drop(state);
+
+        // End the registry write borrow before committing source-held participation deltas.
         for participant_change in prepared.participant_changes.drain(..) {
             participant_change.commit();
         }
+
         prepared.committed = true;
+
         result_epoch
     }
 
@@ -920,17 +971,25 @@ impl FrameProjectionBindingRegistry {
             .cloned()
             .ok_or(FrameProjectionBindingError::UnknownBinding(key))?;
         let domain_id = current.binding.interaction_domain_id;
+
         self.validate_guard(guard, domain_id)?;
+
         let participant_changes = Self::prepare_participant_changes(&current.participants, &[], guard)?;
         let mut state = self.inner.borrow_mut();
+
+        // Refuse a competing key reservation before retiring the binding.
         if state.pending_preparations.contains_key(&key) {
             return Err(FrameProjectionBindingError::Busy(key));
         }
+
         state.remove_binding(key);
         drop(state);
+
         for participant_change in participant_changes {
             participant_change.commit();
         }
+
+        // Repair succeeded; Err records the lifecycle breach rather than a rollback.
         Err(FrameProjectionBindingError::MissingScreenHostInvalidated(key))
     }
 
@@ -1016,16 +1075,22 @@ impl FrameProjectionBindingRegistry {
         let preparation_identity = allocate_projection_preparation_identity()?;
         let mut state = self.inner.borrow_mut();
         let current = state.bindings.get(&key).ok_or(FrameProjectionBindingError::UnknownBinding(key))?;
+
+        // Only the exact observed binding version can reserve a successor.
         if current.epoch != expected_epoch {
             return Err(FrameProjectionBindingError::StaleEpoch {
                 expected: expected_epoch,
                 actual:   current.epoch,
             });
         }
+
         let domain_id = current.binding.interaction_domain_id;
+
+        // A single key has one live preparation lane.
         if state.pending_preparations.contains_key(&key) {
             return Err(FrameProjectionBindingError::Busy(key));
         }
+
         let replacement = match replacement {
             Some((binding, participants)) => Some(VersionedFrameProjectionBinding {
                 epoch: state.reserve_epoch()?,
@@ -1034,7 +1099,9 @@ impl FrameProjectionBindingRegistry {
             }),
             None => None,
         };
+
         state.pending_preparations.insert(key, preparation_identity);
+
         Ok(PreparedFrameProjectionBindingMutation {
             registry: self.clone(),
             key,
@@ -1102,18 +1169,25 @@ impl FrameProjectionBindingRegistry {
         guard: &DomainTransitionGuardToken,
     ) -> Result<Vec<NavigationSurfaceOrchestratorHandle>, FrameProjectionBindingError> {
         let mut participants = Vec::new();
+
         for source in &binding.navigation_sources {
             let participant = match source {
                 NavigationProjectionSource::StandaloneOrchestrator { bound_domain_id, orchestrator } => {
+                    // A standalone declaration must qualify its domain explicitly.
                     if *bound_domain_id != binding.interaction_domain_id {
                         return Err(FrameProjectionBindingError::StandaloneDomainMismatch);
                     }
+
+                    // Cross-compositor addresses cannot satisfy this window's binding.
                     if orchestrator.compositor_identity() != window.compositor_identity {
                         return Err(FrameProjectionBindingError::WrongCompositor);
                     }
+
+                    // Retained mechanics do not prove that the source owner is still live.
                     if !orchestrator.is_live() {
                         return Err(FrameProjectionBindingError::SourceUnavailable);
                     }
+
                     orchestrator.clone()
                 }
                 NavigationProjectionSource::RegisteredRoot(root_id) => {
@@ -1124,17 +1198,23 @@ impl FrameProjectionBindingRegistry {
                         .navigation_domain_router
                         .ok_or(FrameProjectionBindingError::MissingNavigationDomainRouter)?;
                     let root = registry.root(*root_id).ok_or(FrameProjectionBindingError::UnknownRoot(*root_id))?;
+
                     if root.compositor_identity() != window.compositor_identity {
                         return Err(FrameProjectionBindingError::WrongCompositor);
                     }
+
                     router.validate_projection_root_guarded(guard, *root_id)?;
+
                     root.projection_handle()
                 }
             };
+
+            // Deduplicate source claims without changing the declared projection order.
             if !participants.contains(&participant) {
                 participants.push(participant);
             }
         }
+
         Ok(participants)
     }
 
