@@ -58,6 +58,7 @@ pub(crate) fn scene_color_targets() -> [Option<wgpu::ColorTargetState>; 4] {
 pub(crate) fn scene_capabilities(device: &wgpu::Device, samples: u32) -> Result<(), HdrError3D> {
     let limits = device.limits();
     let features = SCENE_FORMAT.guaranteed_format_features(device.features());
+
     if !matches!(samples, 1 | 4)
         || limits.max_color_attachments < 4
         || limits.max_color_attachment_bytes_per_sample < 16
@@ -70,6 +71,7 @@ pub(crate) fn scene_capabilities(device: &wgpu::Device, samples: u32) -> Result<
     {
         return Err(HdrError3D::Target("R027 four R32Float scene attachment/load limits"));
     }
+
     Ok(())
 }
 
@@ -77,7 +79,9 @@ pub(crate) fn scene_capabilities(device: &wgpu::Device, samples: u32) -> Result<
 /// discard/control flow, input interfaces and depth-only/diagnostic entry points.
 pub(crate) fn scene_fragment_outputs(module: &mut naga::Module, entries: &[&str]) -> Result<(), String> {
     use naga::{Binding, Expression, Scalar, Span, Statement, StructMember, Type, TypeInner};
+
     fn block(body: &mut naga::Block, expressions: &mut naga::Arena<Expression>, output: naga::Handle<Type>) {
+        // Rebuild nested blocks while retaining the original statements and spans.
         let old = std::mem::take(body);
         for (statement, span) in old.span_iter() {
             let mut statement = statement.clone();
@@ -107,9 +111,12 @@ pub(crate) fn scene_fragment_outputs(module: &mut naga::Module, entries: &[&str]
                 }
                 _ => {}
             }
+
             body.push(statement, *span);
         }
     }
+
+    // Build the fixed scalar R/G/B/Coverage output without changing color expressions.
     let scalar = module.types.insert(
         Type {
             name:  None,
@@ -140,11 +147,15 @@ pub(crate) fn scene_fragment_outputs(module: &mut naga::Module, entries: &[&str]
         },
         Span::UNDEFINED,
     );
+
+    // Rewrite only the selected fragment entry points.
     let mut mapped = 0;
     for entry in &mut module.entry_points {
         if entry.stage != naga::ShaderStage::Fragment || !entries.contains(&entry.name.as_str()) {
             continue;
         }
+
+        // Require the original vec4<f32> result before changing its return packing.
         let result = entry.function.result.as_mut().ok_or("missing R027 color output")?;
         if !matches!(
             module.types[result.ty].inner,
@@ -155,11 +166,14 @@ pub(crate) fn scene_fragment_outputs(module: &mut naga::Module, entries: &[&str]
         ) {
             return Err("R027 color output is not the original vec4<f32>".into());
         }
+
+        // Keep the original expressions and control flow; replace only the output interface.
         result.ty = output;
         result.binding = None;
         block(&mut entry.function.body, &mut entry.function.expressions, output);
         mapped += 1;
     }
+
     if mapped == 0 { Err("missing R027 source color entry point".into()) } else { Ok(()) }
 }
 
@@ -176,25 +190,34 @@ pub(crate) struct HdrSource3D {
     pub(crate) identity:    u64,
     pub(crate) revision:    u64,
     pub(crate) exposure_ev: f32,
+
     /// Complete producer-certified component bounds, not a renderer estimate.
     pub(crate) maximum_rgb: [f32; 3],
 }
 
 impl HdrSource3D {
     pub(crate) fn exposure(&self) -> Result<f32, HdrError3D> {
+        // Require a nonzero source identity and revision before checking component bounds.
         if self.identity == 0 || self.revision == 0 {
             return Err(HdrError3D::Source("missing immutable source identity/revision"));
         }
+
+        // Reject invalid producer bounds without repairing or estimating source radiance.
         if !self.maximum_rgb.iter().all(|c| c.is_finite() && (0.0..=60000.0).contains(c)) {
             return Err(HdrError3D::Source("uncertified finite nonnegative radiance <=60000"));
         }
+
+        // Validate the authored exposure before deriving its multiplier.
         if !self.exposure_ev.is_finite() || !(-16.0..=16.0).contains(&self.exposure_ev) {
             return Err(HdrError3D::Source("exposure outside [-16,+16]"));
         }
+
+        // Compute the finite positive multiplier used by the fixed tone uniform.
         let e = self.exposure_ev.exp2();
         if !e.is_finite() || e <= 0.0 {
             return Err(HdrError3D::Source("unrepresentable exposure"));
         }
+
         Ok(e)
     }
 }
@@ -274,11 +297,13 @@ pub(crate) struct ToneProgram3D {
 
 impl ToneProgram3D {
     pub(crate) fn new(context: &Context3D, samples: u32) -> super::gpu_preparation::HdrGpuResult3D<Self> {
+        // Reuse a completed browser candidate before creating another tone program.
         #[cfg(target_arch = "wasm32")]
         let preparation = context.gpu_preparation.as_ref();
         #[cfg(target_arch = "wasm32")]
         if let Some(preparation) = preparation {
             use super::gpu_preparation::{CandidateKey3D, CandidatePoll3D};
+
             if let CandidatePoll3D::Ready(mut program) = preparation
                 .poll::<Self>(context, CandidateKey3D::Tone(samples))
                 .map_err(super::gpu_preparation::pbr_to_hdr)?
@@ -287,27 +312,39 @@ impl ToneProgram3D {
                 return Ok(program);
             }
         }
+
+        // Qualify the fixed scene sample class before reserving program resources.
         if !matches!(samples, 1 | 4) {
             return Err((HdrError3D::Target("scene sample count must be 1 or 4")).into());
         }
+
         let gpu = context.gpu_resources()?;
         scene_capabilities(&gpu.device, samples)?;
+
         if !gpu.private_hdr_owner_live() {
             return Err((HdrError3D::Target("renderer retired")).into());
         }
+
+        // Reserve the controlled pipeline and shader module before creating Device objects.
         let raster = context.raster_gpu()?;
         let mut pipeline_residency = raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
         let reservation = context.reserve_controlled_shader_module()?;
+
+        // Validate the generated tone module with the existing Naga capability set.
         let source = tone_source(samples);
         let ir = naga::front::wgsl::parse_str(&source).map_err(|e| HdrError3D::Shader(e.emit_to_string(&source)))?;
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
             .validate(&ir)
             .map_err(|e| HdrError3D::Shader(e.emit_to_string(&source)))?;
+
+        // Keep Device validation attached to the candidate being prepared.
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label:  Some("Halcyon private R027 tone module"),
             source: wgpu::ShaderSource::Wgsl(Cow::Owned(source)),
         });
+
+        // Bind Tone16 and four unfiltered scene planes with the same sample class.
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Halcyon R027 Tone16 + exact scene class"),
             entries: &[
@@ -363,6 +400,8 @@ impl ToneProgram3D {
                 },
             ],
         });
+
+        // Build the single-sample linear-FP16 output pipeline.
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label:              Some("Halcyon R027 private tone layout"),
             bind_group_layouts: &[Some(&layout)],
@@ -393,6 +432,8 @@ impl ToneProgram3D {
             multiview_mask: None,
             cache:          None,
         });
+
+        // Carry the Device validation future through the existing preparation route.
         let validation = validation_scope.pop();
         #[cfg(target_arch = "wasm32")]
         if let Some(preparation) = preparation {
@@ -408,11 +449,15 @@ impl ToneProgram3D {
                 .defer(context, super::gpu_preparation::CandidateKey3D::Tone(samples), program, super::gpu_preparation::ScopeCompletion3D::One(validation))
                 .map_err(super::gpu_preparation::pbr_to_hdr);
         }
+
+        // Reject a completed native validation error before committing residency.
         if let Some(error) = pollster::block_on(validation) {
             return Err((HdrError3D::Shader(error.to_string())).into());
         }
+
         let module_residency = reservation.commit_one();
         pipeline_residency.commit();
+
         Ok(Self {
             layout,
             pipeline,
@@ -490,10 +535,12 @@ impl HdrDepth3D {
 #[cfg(any(test, feature = "test-harness"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HdrRenderTiming3D {
-    pub encode_cpu:      std::time::Duration,
+    pub encode_cpu: std::time::Duration,
+
     /// Queue submission, swap and queued registration; not GPU completion.
     pub submit_swap_cpu: std::time::Duration,
-    pub complete:        bool,
+
+    pub complete: bool,
 }
 
 pub(crate) struct HdrOutput3D {
@@ -503,8 +550,9 @@ pub(crate) struct HdrOutput3D {
     gpu:                GpuResources,
     pub(crate) extent:  (u32, u32),
     pub(crate) samples: u32,
+
     #[cfg(any(test, feature = "test-harness"))]
-    timing:             Option<HdrRenderTiming3D>,
+    timing: Option<HdrRenderTiming3D>,
 }
 
 impl HdrOutput3D {
@@ -521,11 +569,13 @@ impl HdrOutput3D {
         active: Option<Arc<TargetBudgetLease3D>>,
         private_bytes: u64,
     ) -> super::gpu_preparation::HdrGpuResult3D<Self> {
+        // Reuse the completed browser target candidate before allocating another bundle.
         #[cfg(target_arch = "wasm32")]
         let preparation = context.gpu_preparation.as_ref();
         #[cfg(target_arch = "wasm32")]
         if let Some(preparation) = preparation {
             use super::gpu_preparation::{CandidateKey3D, CandidatePoll3D};
+
             if let CandidatePoll3D::Ready(result) = preparation
                 .poll::<Result<Self, HdrError3D>>(context, CandidateKey3D::Hdr)
                 .map_err(super::gpu_preparation::pbr_to_hdr)?
@@ -533,20 +583,28 @@ impl HdrOutput3D {
                 return result.map_err(Into::into);
             }
         }
+
+        // Validate source exposure and active target dimensions before reserving resources.
         source.exposure()?;
         if width == 0 || height == 0 || !matches!(samples, 1 | 4) {
             return Err((HdrError3D::Target("inactive extent or invalid samples")).into());
         }
+
+        // Use the live renderer and its captured policy for target admission.
         let gpu = context.gpu_resources()?;
         let policy = context.limits().policy;
         if !gpu.private_hdr_owner_live() {
             return Err((HdrError3D::Target("renderer retired")).into());
         }
+
+        // Apply both the Device extent limit and the existing target-dimension budget.
         let dimension = width.max(height);
         if dimension > gpu.device.limits().max_texture_dimension_2d {
             return Err((HdrError3D::Target("Device texture extent")).into());
         }
         budget(PolicyBudget3D::TargetDimension2D, u64::from(dimension), u64::from(policy.max_target_dimension_2d))?;
+
+        // Qualify scene loads, final filtering and matching depth samples on this Device.
         let features = FINAL_FORMAT.guaranteed_format_features(gpu.device.features());
         scene_capabilities(&gpu.device, samples)?;
         if !features
@@ -561,6 +619,8 @@ impl HdrOutput3D {
         {
             return Err((HdrError3D::Target("required FP16 attachment/sample-load/filterable Image or depth capability")).into());
         }
+
+        // Account for all four scene planes, common depth and both final textures.
         let pixels = u64::from(width) * u64::from(height);
         let scene_bytes = pixels
             .checked_mul(SCENE_DEPTH_BYTES_PER_SAMPLE * u64::from(samples))
@@ -569,16 +629,21 @@ impl HdrOutput3D {
             .checked_mul(FINAL_PAIR_BYTES_PER_PIXEL)
             .ok_or(HdrError3D::Target("final byte overflow"))?;
         let total = scene_bytes.checked_add(final_bytes).ok_or(HdrError3D::Target("attachment byte overflow"))?;
+
         // The complete target is qualified once, before partition or allocation.
         budget(
             PolicyBudget3D::SingleTargetAttachmentBytes,
             total.checked_add(private_bytes).ok_or(HdrError3D::Target("combined HAL381 byte overflow"))?,
             policy.max_single_target_attachment_bytes,
         )?;
+
+        // Check any supplied active-target credit before reserving attachment custody.
         if active.as_ref().is_some_and(|a| !a.active_for(context, pixels)) {
             return Err((HdrError3D::Target("foreign HAL381 active-target credit")).into());
         }
         let full_charge = context.reserve_target_budget(if active.is_some() { 0 } else { pixels }, total)?;
+
+        // Reserve aligned Tone16 storage and its exact 16-byte upload.
         let uniform_bytes = u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment).max(16);
         if uniform_bytes > gpu.device.limits().max_buffer_size || gpu.device.limits().max_uniform_buffer_binding_size < 16 {
             return Err((HdrError3D::Target("Tone16 Device buffer limits")).into());
@@ -587,7 +652,11 @@ impl HdrOutput3D {
         budget(PolicyBudget3D::DynamicUploadBytesPerFrame, 16, policy.max_dynamic_upload_bytes_per_frame)?;
         budget(PolicyBudget3D::UploadBytesPerFrame, 16, policy.max_upload_bytes_per_frame)?;
         let uniform_charge = context.reserve_dynamic_storage(uniform_bytes, 0, 1, 16 + std::mem::size_of::<HdrWork3D>() as u64)?;
+
+        // Prepare the tone program before allocating target attachments.
         let program = ToneProgram3D::new(context, samples)?;
+
+        // Split the checked reservation into scene, depth and final ownership.
         let (new_active, mut scene_charge, final_charge) = full_charge.split_hdr(scene_bytes, final_bytes);
         let depth_charge = scene_charge.split_attachment(pixels * 4 * u64::from(samples));
         let active = active.unwrap_or_else(|| Arc::new(new_active));
@@ -596,6 +665,8 @@ impl HdrOutput3D {
             height,
             depth_or_array_layers: 1,
         };
+
+        // Allocate the matched scene planes under the existing Device error scopes.
         let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let textures = std::array::from_fn(|_| {
@@ -615,6 +686,8 @@ impl HdrOutput3D {
             views:     std::array::from_fn(|i| textures[i].create_view(&Default::default())),
             _textures: textures,
         };
+
+        // Keep depth extent and sample count identical to the scene.
         let depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label:                          Some("Halcyon private R027 reverse-Z depth"),
             size:                           extent,
@@ -627,6 +700,8 @@ impl HdrOutput3D {
             texture_binding_view_dimension: None,
         });
         let depth_view = depth.create_view(&Default::default());
+
+        // Allocate Tone16 and bind the scene views in R/G/B/Coverage order.
         let uniform = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Halcyon R027 Tone16 slot"),
             size:               uniform_bytes,
@@ -663,8 +738,12 @@ impl HdrOutput3D {
                 },
             ],
         });
+
+        // Attach final front/back custody to the existing private pass.
         let pass =
             CustomRenderPass::new_private_hdr_final(WidgetInternalId::new().raw(), gpu.clone(), PhysicalRect::new(0, 0, width, height), Box::new(final_charge));
+
+        // Keep both scoped Device results with the complete target candidate.
         let validation = validation_scope.pop();
         let allocation = allocation_scope.pop();
         let build = || -> Result<Self, HdrError3D> {
@@ -691,20 +770,27 @@ impl HdrOutput3D {
                     _uniform_charge: uniform_charge,
                 }),
             };
+
             Ok(result)
         };
+
+        // Transfer the browser candidate and both scope futures to the preparation owner.
         #[cfg(target_arch = "wasm32")]
         if let Some(preparation) = preparation {
             return preparation
                 .defer(context, super::gpu_preparation::CandidateKey3D::Hdr, build(), super::gpu_preparation::ScopeCompletion3D::Pair(validation, allocation))
                 .map_err(super::gpu_preparation::pbr_to_hdr);
         }
+
+        // Complete both native scopes before accepting the prepared target.
         let validation = pollster::block_on(validation);
         let allocation = pollster::block_on(allocation);
         let result = build()?;
+
         if let Some(error) = validation.or(allocation) {
             return Err((HdrError3D::Shader(error.to_string())).into());
         }
+
         Ok(result)
     }
 
@@ -738,6 +824,7 @@ impl HdrOutput3D {
     pub(super) fn active_credit(&self) -> Option<Arc<TargetBudgetLease3D>> {
         self.active.clone()
     }
+
     pub(crate) fn back_writable(&self) -> bool {
         self.pass.as_ref().is_some_and(|p| p.hdr_back_writable())
     }
@@ -847,6 +934,8 @@ impl HdrOutput3D {
         use HdrSubmissionStage3D::{BeforeWrites, Published, SubmittedSwappedUnpublished, WritesQueuedNoFrameSubmit};
         #[cfg(any(test, feature = "test-harness"))]
         let timing_start = self.timing.as_ref().map(|_| std::time::Instant::now());
+
+        // Validate exposure and acquire a writable final back before queueing new writes.
         let e = source.exposure().map_err(|error| (error, BeforeWrites))?;
         let pass = self.pass.as_mut().ok_or((HdrError3D::Target("retired output"), BeforeWrites))?;
         let mut frame: CustomRenderFrame = pass.begin_frame(Some("Halcyon R027 scene -> tone")).map_err(|error| {
@@ -858,14 +947,20 @@ impl HdrOutput3D {
                 BeforeWrites,
             )
         })?;
+
+        // Prepare Tone16 for the queued or encoder-bound producer route.
         let work = self.work.as_ref().expect("live HDR work");
         let values = [e, 0.0, 0.0, 0.0];
         if completion.is_none() {
             self.gpu.queue.write_buffer(&work.uniform, 0, bytemuck::cast_slice(&values));
         }
+
+        // Encode the scene before reading its stored samples in the tone pass.
         let (encoder, final_back) = frame.encoder_and_view();
         let tone_bytes = bytemuck::cast::<[f32; 4], [u8; 16]>(values);
         write_scene(encoder, &work.scene, work.depth.view(), completion.as_ref().map(|_| (&work.uniform, &tone_bytes)));
+
+        // Tone into the final back; per-sample evaluation and averaging stay in the shader.
         {
             let mut tone = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label:                    Some("Halcyon R027 per-sample tone before coverage average"),
@@ -887,6 +982,8 @@ impl HdrOutput3D {
             tone.set_bind_group(0, &work.binding, &[]);
             tone.draw(0..3, 0..1);
         }
+
+        // Submit and swap through the existing final owner before registration.
         #[cfg(any(test, feature = "test-harness"))]
         let before_submit = timing_start.map(|start| start.elapsed());
         #[cfg(test)]
@@ -896,20 +993,28 @@ impl HdrOutput3D {
             debug_assert_eq!(pass.swap_count(), swaps_before);
             return Err((HdrError3D::Target("renderer retired before output publication"), WritesQueuedNoFrameSubmit));
         }
+
         debug_assert_eq!(pass.swap_count().wrapping_sub(swaps_before), 1);
+
+        // Track writer completion separately from submission and publication.
         if let Some(completion) = completion {
             completion.record(&self.gpu.queue);
         }
+
+        // Queue registration after submission, retaining the distinct unpublished failure stage.
         #[cfg(test)]
         after_submit();
         pass.queue_front_registration()
             .map_err(|_| (HdrError3D::Target("renderer retired before output publication"), SubmittedSwappedUnpublished))?;
+
+        // Record CPU-stage timings without claiming GPU completion.
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start), Some(before)) = (self.timing.as_mut(), timing_start, before_submit) {
             t.encode_cpu = before;
             t.submit_swap_cpu = start.elapsed() - before;
             t.complete = true;
         }
+
         Ok(Published)
     }
 
@@ -941,6 +1046,7 @@ impl HdrOutput3D {
             .front_texture_for_test()
             .map_err(|_| HdrError3D::Target("withdrawn final front"))
     }
+
     #[cfg(test)]
     pub(crate) fn swaps_for_test(&self) -> u64 {
         self.pass.as_ref().unwrap().swap_count()
@@ -952,9 +1058,11 @@ impl Drop for HdrOutput3D {
         // Logical activity ends now; scene work and final custody have different
         // completion owners. No callback retains a Device/Queue cycle.
         drop(self.active.take());
+
         if let Some(pass) = self.pass.take() {
             let _ = pass.destroy_deferred();
         }
+
         if let Some(work) = self.work.take() {
             crate::renderer::on_submitted_work_done(&self.gpu.queue, move || drop(work));
         }
