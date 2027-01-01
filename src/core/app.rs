@@ -8893,17 +8893,7 @@ fn dispatch_engine_action(
     false
 }
 
-/// SPEC-HAL-044/045: Run the UI thread loop (called from within the UI thread).
-///
-/// This is an infinite loop that:
-/// 1. Drains all available `RawInputEvent` from `input_rx`
-/// 2. Determines `FrameReason` based on input
-/// 3. Processes frame timing via ticker
-/// 4. Processes input fusion and routes events
-/// 5. Builds scene if not throttled
-/// 6. Publishes `SceneFrame` to triple-buffer swapchain (SPEC-HAL-045)
-///
-/// The loop exits when the input channel is disconnected.
+// Retire relative capture when an overlay takes over outside its owner's input scope.
 fn cancel_relative_overlay_takeover(
     app_root: &AppRoot,
     tree: &mut WidgetTree,
@@ -8918,12 +8908,15 @@ fn cancel_relative_overlay_takeover(
     else {
         return;
     };
+
     if app_root.overlay_root.is_empty() {
         return;
     }
+
     let owner_in_modal = app_root
         .active_modal_input_root_node()
         .is_some_and(|modal_root| tree.is_descendant_of_node(binding.capture_owner(), modal_root));
+
     // SPEC-HAL-128 INV-PC7 retires relative capture outside the overlay input scope.
     if !owner_in_modal {
         event_router.cancel_active_relative_with_tree(tree, domain_state, RelativePointerCancellationReason::CaptureLost, None);

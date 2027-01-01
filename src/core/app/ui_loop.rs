@@ -1,5 +1,11 @@
 use super::*;
 
+/// Run the UI engine loop on the calling thread.
+///
+/// Invokes `builder` here without requiring it to implement `Send`.
+/// The configuration retains its existing [`UiThreadConfig`] input bounds.
+/// Use [`spawn_ui_thread`] or [`spawn_ui_thread_with_cursor_output`] to
+/// create a separate dedicated thread.
 pub fn run_ui_loop<F>(config: UiThreadConfig, builder: F, input_rx: Receiver<RawInputEvent>, scene_swapchain: Arc<SceneSwapchain>)
 where
     F: FnOnce() -> (WidgetTree, NodeId),
@@ -18,6 +24,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
 {
     // Build widget tree inside the UI thread - widgets don't need to be Send
     let (mut widget_tree, root) = builder();
+
     // SPEC-HAL-151: Interaction domains own per-window interaction state.
     let mut interaction_domains = config.interaction_domains();
 
@@ -40,25 +47,33 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
     let mut local_command_pacer = ContinuousFramePacer::default();
     let mut input_fusion = InputFusion::new();
     let mut event_router = EventRouter::new();
+
     // SPEC-HAL-046: High-frequency scheduler for animations/charts
     let mut scheduler = HighFreqScheduler::default_120hz();
+
     // SPEC-HAL-133: Scroll link coordinator for synchronized scrolling
     let mut scroll_link = ScrollLinkCoordinator::new();
+
     // SPEC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
     // INV-TL-4: TransitionLayer is the sole animation policy owner
     let mut transition_layer = TransitionLayer::new();
     let mut frame_id: u64 = 0;
     let mut fused_events = Vec::new();
+
     // SPEC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
     // SPEC-HAL-078 FIX: Candidate collection buffer now local to build_scene
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
+
     // SPEC-HAL-265 M8: Icon registry for paint-time icon lookup
     let icon_registry = crate::core::icons::builtin_registry();
+
     // SPEC-HAL-266: Track current scale factor for scene build
     let mut scale_factor = config.initial_scale_factor;
+
     // SPEC-HAL-081A: Single-window compositor for surface ordering
     let viewport_rect = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
     let mut compositor = Compositor::new(viewport_rect);
+
     // Create base surface covering the viewport (scene_key 1 = main scene content)
     let base_surface = compositor.create_surface(0, viewport_rect, SceneKey::BASE);
 
@@ -80,6 +95,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
     let root_is_screen_host = widget_tree
         .node(root)
         .is_some_and(|node| node.widget.as_any().downcast_ref::<ScreenHost>().is_some());
+
     if root_is_screen_host {
         let guard = overlay_domains
             .begin_domain_transition(crate::core::event::InteractionDomainId::PRIMARY)
@@ -116,6 +132,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             match input_rx.try_recv() {
                 Ok(raw_event) => {
                     had_input = true;
+
                     if raw_event.window_id() == WindowId::PRIMARY {
                         app_root.observe_local_command_input();
                     }
@@ -123,6 +140,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                     // SPEC-HAL-044: Handle resize events to update constraints
                     if let RawInputEvent::Resize { width, height, .. } = &raw_event {
                         constraints = Constraints::loose(Size::new(*width, *height));
+
                         // SPEC-HAL-081A: Update compositor viewport only.
                         // INV-RSZ-002: Do NOT call set_surface_bounds here - the render thread
                         // path handles it atomically with resize_render_target to prevent race
@@ -130,6 +148,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                         let new_viewport = RectF::new(0.0, 0.0, *width, *height);
                         compositor.set_viewport(new_viewport);
                     }
+
                     // SPEC-HAL-266: Track scale factor changes for scene build
                     if let RawInputEvent::ScaleFactorChanged { scale_factor: sf, .. } = &raw_event {
                         if EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some() {
@@ -143,6 +162,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                         }
                         scale_factor = *sf;
                     }
+
                     let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
                     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
                     input_fusion.process_raw_with_gesture_sessions(
@@ -185,9 +205,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         if had_input {
             ticker.notify_reason(FrameReason::Input);
         }
+
         // 3. Begin frame timing
-        // SPEC-HAL-041: begin_frame() is the ONLY place that calls Instant::now()
-        // All timing below uses frame_time.now exclusively
+        // SPEC-HAL-041: Sample this frame's time here; subsequent phases use frame_time.now.
         let frame_time = ticker.begin_frame();
         let _local_command_attempt = app_root.context.local_commands.attempt();
 
@@ -282,9 +302,11 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         let mut default_cursor_event = false;
         let mut availability_intake = std::mem::take(&mut fused_events).into_iter();
         loop {
+            // Settle pending owner work before taking the next qualified input sample.
             app_root.observe_action_window(interaction_domains.active_window());
             app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
             app_root.publish_action_exposures(&mut widget_tree);
+
             if app_root.has_pending_semantic_actions(&widget_tree)
                 || app_root.has_pending_local_commands()
                 || (!availability_intake.as_slice().is_empty() && app_root.local_command_input_fence() != local_commands::InputFence::Ready)
@@ -297,6 +319,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 );
                 app_root.process_nav_queue_with_actions(&mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut());
             }
+
             let Some(qualified) = next_qualified_widget_input(&widget_tree, &mut availability_intake, &mut fused_events) else {
                 break;
             };
@@ -337,8 +360,10 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
             );
             default_cursor_event = false;
+
             let _delivery = SessionInputDelivery(&qualified);
             let event = qualified.event().clone();
+
             // SPEC-HAL-226A: Track pointer position for tooltip hover detection
             match &event {
                 FusedInputEvent::PointerMove { pos, .. } | FusedInputEvent::PointerDown { pos, .. } | FusedInputEvent::PointerUp { pos, .. } => {
@@ -346,10 +371,13 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 }
                 _ => {}
             }
+
             // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
             if matches!(&event, FusedInputEvent::PointerDown { .. }) {
                 tooltip_manager.pointer_down();
             }
+
+            // Escape reaches the same tooltip dismissal owner.
             if let FusedInputEvent::KeyDown { key_code, .. } = &event {
                 if *key_code == crate::core::event::KeyCode::Escape {
                     tooltip_manager.escape_pressed();
@@ -357,7 +385,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             }
 
             if !independent_chrome
-                && let Some(snapshot) = app_root.capture_blueprint_shortcut(&event, &mut widget_tree, &mut interaction_domains, &mut event_router, text_engine.as_mut())
+                && let Some(snapshot) =
+                    app_root.capture_blueprint_shortcut(&event, &mut widget_tree, &mut interaction_domains, &mut event_router, text_engine.as_mut())
             {
                 write_blueprint_shortcut_snapshot(&snapshot);
                 qualified.finish_delivery(true);
@@ -411,7 +440,10 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             if !prepare_session_input_for_app(&mut widget_tree, &mut event_router, domain_state, &qualified) {
                 continue;
             }
+
             default_cursor_event = cursor_default_event(&event, domain_state.pointer_capture_manager.is_any_captured());
+
+            // Semantic Escape retires relative capture before subsequent routing.
             if matches!(
                 &event,
                 FusedInputEvent::KeyDown {
@@ -428,6 +460,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                     input_fusion.discard_pending_relative_pointer();
                 }
             }
+
             cancel_relative_overlay_takeover(&app_root, &mut widget_tree, &mut event_router, domain_state);
             if EventRouter::claims_relative_event(&event, domain_state) {
                 let input_root = app_root.active_input_root_node();
@@ -463,6 +496,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             };
 
             cancel_relative_overlay_takeover(&app_root, &mut widget_tree, &mut event_router, domain_state);
+
+            // Handled captured keys settle geometry before this delivery ends.
             if app_dispatch.handled {
                 if app_dispatch.captured_key != crate::core::event_router::CapturedAppKeyOutcome::NotEligible {
                     let pending_focus = event_router.geometry_pending_focus_reveal();
@@ -476,6 +511,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                     let gate = EventRouter::relative_ingress_gate(domain_state);
                     input_fusion.reconcile_relative_ingress(gate.as_ref());
                 }
+
                 // Event fully handled at app/screen level – do not send to widgets
                 continue;
             }
@@ -518,7 +554,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             // the one passed to dispatch_engine_action was moved into that call.
             // Hover, toggle, activation — any widget interaction may start animations.
             // INV-TL-2: Router accepts animation capability but does not own or create it.
-            // Phase-safe: event routing (Phase 1) is before timeline.advance (pre-layout).
+            // This loop routes against the transition sample already advanced above.
             let animation = Some(transition_layer.animation_context());
             if domain_state.relative_pointer_authority.is_some() {
                 event_router.route_session_input_event_with_relative_facts(
@@ -542,6 +578,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                     &mut app_root.context.registry.binding_registry,
                 );
             }
+
             let pending_focus = event_router.geometry_pending_focus_reveal();
             geometry_effect_checkpoint(&mut widget_tree, &mut event_router, domain_state, Some((&active_layout_transitions, &transition_layer)), pending_focus);
             let gate = EventRouter::relative_ingress_gate(domain_state);
@@ -583,8 +620,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         );
 
         // 8. SPEC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
-        //    This calls Screen::build() for active screen and all modals,
-        //    populating the ScreenHost's children before layout/paint.
+        //    Mount or rebuild the active screen/modal composition under its existing
+        //    ScreenHost before layout and paint.
         app_root.rebuild_active_view(&mut widget_tree);
 
         // 8.1 SPEC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
@@ -592,7 +629,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         //     and notify EventRouter to clean up gesture/capture state.
         //
         // SPEC-HAL-151: Single widget tree belongs to PRIMARY window.
-        // Multi-window requires per-window widget trees (not yet implemented).
+        // This dedicated loop owns the primary tree; retained per-window trees belong to App::run.
         debug_assert!(
             interaction_domains.active_window() == Some(WindowId::PRIMARY) || interaction_domains.active_window().is_none(),
             "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
@@ -602,6 +639,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             for widget_id in &removed_widget_ids {
                 transition_layer.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(widget_id.0));
             }
+
             let domain_state = interaction_domains.primary_state_mut();
             event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
 
@@ -622,6 +660,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 }
             }
         }
+
         let relative_facts = interaction_domains
             .domain_for_window(WindowId::PRIMARY)
             .map(|interaction_domain_id| RelativePointerWindowFacts {
@@ -636,7 +675,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
         }
+
         publish_ui_cursor(cursor_output.as_ref(), &mut event_router, false, EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some());
+
         // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
         let removed_node_ids = widget_tree.drain_pending_node_removals();
         if !removed_node_ids.is_empty() {
@@ -647,7 +688,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         //     After rebuild, modals have their mounted_nodes set.
         //     Sync the scope stack to match current modal stack.
         //
-        // SPEC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
+        // This dedicated loop synchronizes focus scopes for its primary tree/domain.
         debug_assert!(
             interaction_domains.active_window() == Some(WindowId::PRIMARY) || interaction_domains.active_window().is_none(),
             "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
@@ -674,6 +715,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
         app_root.publish_action_exposures(&mut widget_tree);
         app_root.publish_menu_host(&mut widget_tree);
+
         if widget_tree.has_pending_widget_availability() {
             crate::core::widget_availability::apply_pending_widget_availability(
                 &mut widget_tree,
@@ -690,12 +732,15 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         if !fused_events.is_empty() {
             ticker.notify_reason(FrameReason::Input);
         }
+
+        // Pending theme publication keeps its existing Forced frame reason.
         if app_root.context.theme_changed {
             ticker.notify_reason(FrameReason::Forced);
         }
+
+        // Apply the ordinary throttle after recording current frame reasons.
         if ticker.should_throttle(frame_time.now) {
-            // Sleep briefly instead of busy-spinning. 4ms keeps input latency low
-            // while reducing idle CPU from 100% to ~1%.
+            // Reuse the existing 4ms idle wait before the next loop attempt.
             std::thread::sleep(std::time::Duration::from_millis(4));
             continue;
         }
@@ -721,6 +766,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         // INV-TL-1: Widgets query values via handles, not references
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
         let frame_dt = frame_time.dt.as_secs_f32();
+
         // Take pending focus reveal for post-layout scroll adjustment
         // HAL-420 item requests stay on this qualified router until the common
         // post-layout owner can resolve the current primary item geometry.
@@ -732,6 +778,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             Some((&active_layout_transitions, &transition_layer)),
             pending_focus_reveal,
         );
+
         let active_drag = None;
         let active_drag_present = interaction_domains.primary_state().drag_drop.session().is_some();
         let focused_widget = interaction_domains.primary_state().focus_manager.focused();
@@ -750,6 +797,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         let mut frame_recycled_scene = None;
         let mut custom_render_presentation_bindings = CustomRenderPresentationBindings::default();
         let strip_input_root = tab_strip_input_root(&app_root, &widget_tree);
+
         let scene_outcome = build_scene_reusing(
             &mut widget_tree,
             active_root,
@@ -784,16 +832,21 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 strip_input_root,
             }),
         );
+
         publish_ui_cursor(cursor_output.as_ref(), &mut event_router, false, EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some());
+
+        // A continuation schedules another attempt before publishing a scene.
         if scene_outcome.needs_next_frame {
             ticker.notify_reason(FrameReason::Animation);
             continue;
         }
+
         let scene = scene_outcome.scene.expect("fresh build_scene must produce a scene");
 
         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
         apply_deferred_focus_requests(&mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut());
         publish_ui_cursor(cursor_output.as_ref(), &mut event_router, false, EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some());
+
         // Deferred focus or layout-owned scroll changes may need another frame.
         if widget_tree.any_widget_needs_update() || widget_tree.any_scroll_needs_animation() {
             ticker.notify_reason(FrameReason::Animation);
@@ -820,8 +873,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         // SPEC-HAL-041: Use frame_time.now consistently
         ticker.mark_rendered(frame_time.now);
 
-        // Brief sleep to avoid busy-spinning on frames that completed quickly.
-        // 1ms is short enough for smooth animation while preventing 100% CPU.
+        // Keep the existing brief wait before the next loop attempt.
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
