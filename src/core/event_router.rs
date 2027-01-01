@@ -5038,6 +5038,7 @@ impl EventRouter {
     ) -> bool {
         use crate::{core::event::KeyboardAuthorityMode, runtime::actions::ActionId};
 
+        // Resolve current focus before selecting an engine-owned keyboard transition.
         self.retire_hidden_focus(tree, domain_state, Some(&mut *text_engine));
         let focused_id = domain_state.focus_manager.focused();
 
@@ -5076,17 +5077,22 @@ impl EventRouter {
                 }
             }
             ActionId::ACTIVATE => {
+                // Command-menu activation enters its existing popup Capture lifecycle.
                 let command_menu = focused_id
                     .and_then(|owner| tree.find_node_by_widget_id(owner))
                     .and_then(|node| tree.node(node))
                     .is_some_and(|node| node.widget.as_any().is::<crate::widgets::dropdown_menu::DropdownMenu>());
+
                 if command_menu {
                     let eligible = domain_state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::NavigationAndCapture
                         && domain_state.keyboard_mode == KeyboardAuthorityMode::Navigation
                         && focused_id.zip(root).is_some_and(|(owner, root)| tree.is_descendant_of_node(owner, root));
+
+                    // Admission needs ordinary Navigation policy and the focused input-root owner.
                     if !eligible {
                         return false;
                     }
+
                     self.handle_engine_action_with_key(tree, ActionId::ENTER_WIDGET, root, domain_state, text_engine, animation, activation_key)
                 } else {
                     self.activate_focused_widget_with_key(tree, domain_state, animation, activation_key)
@@ -5094,9 +5100,11 @@ impl EventRouter {
             }
             ActionId::EXIT_SCOPE => self.handle_escape(tree, domain_state),
             ActionId::ENTER_WIDGET => {
+                // Resolve the actual focused node before reading interaction declarations.
                 let Some(focused_id) = domain_state.focus_manager.focused() else {
                     return false;
                 };
+
                 let Some(node_id) = tree.find_node_by_widget_id(focused_id) else {
                     return false;
                 };
@@ -5106,9 +5114,11 @@ impl EventRouter {
                     let Some(node) = tree.node(node_id) else {
                         return false;
                     };
+
                     if !tree.composite_choice_input_ready(node) {
                         return false;
                     }
+
                     (node.widget.capture_eligible(), node.widget.accepts_keyboard_activation(), node.widget.defines_focus_scope())
                 };
 
@@ -5116,6 +5126,7 @@ impl EventRouter {
                     // Enter capture mode
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Capture;
                     domain_state.focus_manager.restore_navigation_cue(tree.concrete_mount(focused_id));
+
                     // Notify widget it entered Capture
                     self.invoke_composite_lifecycle(
                         tree,
@@ -5126,35 +5137,52 @@ impl EventRouter {
                         false,
                         false,
                     );
-                    // SPEC-HAL-328 §15: framework guarantees a continuous frame
-                    // on mode transition.
+
+                    // SPEC-HAL-328 §15: request the next admitted repaint
+                    // for this mode transition.
                     self.continuous_frames_requested = true;
                     tracing::debug!("SPEC-HAL-176: Entered Capture mode for widget {:?}", focused_id);
+
                     return true;
                 }
+
+                // Activation-only controls use the ordinary activation path instead of Capture.
                 if is_activate {
                     // SPEC-HAL-328 §3.1 + §3.3: non-capturable widget with
                     // accepts_keyboard_activation() → fire activation.
                     return self.activate_focused_widget_with_key(tree, domain_state, animation, activation_key);
                 }
+
                 // A scope declaration alone does not push a scope on this path.
                 false
             }
             ActionId::RELEASE_CAPTURE => {
                 if domain_state.keyboard_mode == KeyboardAuthorityMode::Capture {
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+
+                    // Only structural Escape supplies this distinct Capture-leave cause.
                     if structural_escape {
                         if let Some(owner) = domain_state.focus_manager.focused() {
-                            self.invoke_composite_lifecycle(tree, owner, CompositeLifecycle::CaptureLeaveEscape, domain_state, Some(text_engine as *mut _), false, false);
+                            self.invoke_composite_lifecycle(
+                                tree,
+                                owner,
+                                CompositeLifecycle::CaptureLeaveEscape,
+                                domain_state,
+                                Some(text_engine as *mut _),
+                                false,
+                                false,
+                            );
                         }
                     } else {
                         self.notify_capture_leave(tree, domain_state, text_engine);
                     }
                 }
-                // SPEC-HAL-328 §15: framework guarantees a continuous frame
-                // on mode transition.
+
+                // SPEC-HAL-328 §15: request the next admitted repaint
+                // for this mode transition.
                 self.continuous_frames_requested = true;
                 tracing::debug!("SPEC-HAL-176: Released capture, returned to Navigation mode");
+
                 true
             }
             ActionId::FOCUS_LEFT => {
@@ -5168,6 +5196,7 @@ impl EventRouter {
             ActionId::FOCUS_UP => {
                 if let Some(root_id) = root {
                     let tree_nav = focused_id.and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Up));
+
                     if let Some(target) = tree_nav {
                         self.request_focus_for_widget_directional(tree, target, Direction::Up, domain_state);
                         true
@@ -5181,6 +5210,7 @@ impl EventRouter {
             ActionId::FOCUS_DOWN => {
                 if let Some(root_id) = root {
                     let tree_nav = focused_id.and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Down));
+
                     if let Some(target) = tree_nav {
                         self.request_focus_for_widget_directional(tree, target, Direction::Down, domain_state);
                         true
