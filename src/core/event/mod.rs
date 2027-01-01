@@ -25,8 +25,10 @@ pub(crate) enum PhysicalPressState {
     Completed,
 }
 
+// Shared provenance for envelopes emitted from one reserved physical press.
 #[derive(Debug)]
 pub(crate) struct PhysicalGesturePress {
+    // Original registry, geometry cutoff and input facts.
     pub(crate) registry_lifetime: Rc<()>,
     pub(crate) cutoff:            crate::core::widget_tree::GeometryCausalCutoff,
     pub(crate) domain:            InteractionDomainId,
@@ -36,14 +38,20 @@ pub(crate) struct PhysicalGesturePress {
     pub(crate) button:            PointerButton,
     pub(crate) position:          Point,
     pub(crate) session:           GestureSessionId,
-    pub(crate) state:             Cell<PhysicalPressState>,
-    pub(crate) eligible:          Cell<bool>,
-    pub(crate) protected:         Cell<bool>,
-    pub(crate) native_geometry:   Cell<bool>,
-    pub(crate) native_down:       Option<native_geometry::NativePointerSample>,
-    pub(crate) physical_release:  Cell<bool>,
-    next_emission:                Cell<u64>,
-    delivered:                    Cell<u64>,
+
+    // Lifecycle and admission flags mutate through the shared press.
+    pub(crate) state:           Cell<PhysicalPressState>,
+    pub(crate) eligible:        Cell<bool>,
+    pub(crate) protected:       Cell<bool>,
+    pub(crate) native_geometry: Cell<bool>,
+
+    // Native Down observation and physical-release marker.
+    pub(crate) native_down:      Option<native_geometry::NativePointerSample>,
+    pub(crate) physical_release: Cell<bool>,
+
+    // Envelopes share ordinal allocation and the completed-delivery watermark.
+    next_emission: Cell<u64>,
+    delivered:     Cell<u64>,
 }
 
 /// Identity of one native touch press admitted to an interaction domain (HAL-396).
@@ -240,9 +248,12 @@ pub(crate) struct PendingTouchTap {
 /// copying its touch facts does not admit input to another window, domain or widget.
 #[derive(Debug, Clone)]
 pub struct SessionQualifiedInput {
-    event:                      Rc<FusedInputEvent>,
-    pub(crate) press:           Option<Rc<PhysicalGesturePress>>,
-    ordinal:                    u64,
+    // Shared payload, optional press provenance and per-press emission identity.
+    event:            Rc<FusedInputEvent>,
+    pub(crate) press: Option<Rc<PhysicalGesturePress>>,
+    ordinal:          u64,
+
+    // Additional facts from the owning keyboard, touch and native input paths.
     registered_global_shortcut: Option<ShortcutId>,
     touch_motion:               Option<QualifiedTouchMotion>,
     pub(crate) native_pointer:  Option<native_geometry::NativePointerBatch>,
