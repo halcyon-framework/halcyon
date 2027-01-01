@@ -2573,15 +2573,17 @@ impl App {
 
                     // SPEC-HAL-021 / SPEC-HAL-354: Keep engine active during animations
                     // and update-only polling.
-                    // Must run BEFORE should_throttle — mirrors run_ui_loop lines 2806-2814.
+                    // Must run BEFORE should_throttle.
                     #[cfg(not(target_arch = "wasm32"))]
                     let current_frame_roots = Some(super::window_views::admitted_window_roots(&app_root, &widget_tree));
                     #[cfg(target_arch = "wasm32")]
                     let current_frame_roots: Option<Vec<NodeId>> = None;
+
                     if widget_tree.any_widget_needs_update_in_roots(current_frame_roots.as_deref()) {
                         ticker.notify_reason(FrameReason::Animation);
                         animation_needed = true;
                     }
+
                     if transition_layer.has_active_animations() {
                         ticker.notify_reason(FrameReason::Animation);
                         animation_needed = true;
@@ -2595,6 +2597,7 @@ impl App {
                         #[cfg(not(target_arch = "wasm32"))]
                         native_redraw_admission.request_work();
                     }
+
                     if should_throttle_native_frame(&ticker, frame_time.now, &widget_tree, app_root.active_root_node()) {
                         return;
                     }
@@ -2616,6 +2619,7 @@ impl App {
                     run_deferred_mutation_phase_in_roots(&mut widget_tree, current_frame_roots.as_deref());
 
                     let composite_frame_time = event_router.frame_time_ms();
+
                     widget_tree.process_composite_choice_work_in_root(
                         &mut event_router,
                         interaction_domains.primary_state_mut(),
@@ -2627,6 +2631,7 @@ impl App {
                     app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
                     app_root.publish_action_exposures(&mut widget_tree);
                     app_root.publish_menu_host(&mut widget_tree);
+
                     if widget_tree.has_pending_widget_availability_in_root(screen_host) {
                         let active = interaction_domains.active_window() == Some(WindowId::PRIMARY);
                         crate::core::widget_availability::apply_pending_widget_availability_in_root(
@@ -2660,8 +2665,10 @@ impl App {
                     // SPEC-HAL-021 Stage 5: transition_layer.advance() ran BEFORE event routing.
                     let frame_time_ms = ticker.frame_time_ms(frame_time.now);
                     let frame_dt = frame_time.dt.as_secs_f32();
+
                     // Take pending focus reveal for post-layout scroll adjustment
                     let pending_focus_reveal = event_router.take_pending_focus_reveal();
+
                     geometry_effect_checkpoint(
                         &mut widget_tree,
                         &mut event_router,
@@ -2669,6 +2676,7 @@ impl App {
                         Some((&active_layout_transitions, &transition_layer)),
                         pending_focus_reveal,
                     );
+
                     // SPEC-HAL-078 Stage 0: Swap layout transition geometry buffers.
                     // begin_layout_transition_frame() clears the current-frame geometry
                     // map and moves it to previous. Without this, the map grows unboundedly
@@ -2687,36 +2695,43 @@ impl App {
                     let tooltip_suppressed = should_suppress_tooltips(&widget_tree, keyboard_mode, any_pointer_captured, active_drag_present);
 
                     let visible_tooltip_target = advance_tooltip_manager(&mut tooltip_manager, last_pointer_pos, frame_dt, frame_time_ms, tooltip_suppressed);
+
                     if tooltip_manager.needs_tick() {
                         ticker.notify_reason(FrameReason::Timer);
                         animation_needed = true;
                     }
+
                     let tooltip_render = TooltipSceneInput::Managed {
                         visible_target: visible_tooltip_target.as_ref(),
                         pointer:        last_pointer_pos,
                         viewport:       RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height),
                     };
 
-                    // SPEC-HAL-161: Production frame path must enforce the
-                    // same no-signal-delivery critical section as run_single_frame().
                     let startup_ready = if !primary_startup_complete && renderer.target_has_active_extent(base_surface_id) {
                         let ready = app_root
                             .startup_ready()
                             .unwrap_or_else(|error| panic!("SPEC-HAL-018 §16: startup readiness failed: {error}"));
+
                         if ready {
                             widget_tree.mark_paint_dirty(active_root);
                         }
+
                         ready
                     } else {
                         false
                     };
+
                     required_text_faults.retain_live_surfaces(|surface| compositor.surface_visibility(surface).is_some());
+
                     let attempt_id = frame_attempts.next();
 
                     let mut frame_recorder = app_root
                         .context
                         .frame_realization_observer()
                         .map(|_| AppFrameRecorder::new(attempt_id, compositor.snapshot_multi().iter().map(|surface| surface.id)));
+
+                    // SPEC-HAL-161: Production frame path must enforce the
+                    // same no-signal-delivery critical section as run_single_frame().
                     let _frame_critical_section = FrameCriticalSectionGuard::enter();
                     let mut presentation_frame = custom_render_presentation_bindings.begin_frame();
                     let mut tooltip_triggers = Vec::new();
@@ -2725,6 +2740,7 @@ impl App {
                         &renderer, base_surface_id, super::window_views::NativeTargetMetrics { size: physical_size, density: platform_density }, scale_factor);
                     #[cfg(target_arch = "wasm32")]
                     let primary_target_basis_compatible = true;
+
                     let custom_render_target = if renderer.target_has_active_extent(base_surface_id) && primary_target_basis_compatible {
                         Some(
                             renderer
@@ -2737,12 +2753,15 @@ impl App {
                         None
                     };
                     let scene_scale_factor = custom_render_target.map_or(scale, CustomRenderTargetSnapshot::scale_factor);
+
                     let native_layout_trace_prebuild = tracing::enabled!(
                         target: "halcyon::native_layout_transition_pacer", tracing::Level::TRACE
                     )
                     .then(|| (transition_layer.has_active_animations(), animation_needed));
+
                     #[cfg(not(target_arch = "wasm32"))]
                     let pending_tab_strip_reveal = event_router.take_pending_tab_strip_reveal();
+
                     #[cfg(not(target_arch = "wasm32"))]
                     let (scene_outcome, mut retained_window_scenes) = super::window_views::build_native_window_scenes(
                         &mut app_root,
@@ -2778,6 +2797,7 @@ impl App {
                     #[cfg(target_arch = "wasm32")]
                     let scene_outcome = {
                         let strip_input_root = tab_strip_input_root(&app_root, &widget_tree);
+
                         let continuation = prepare_scene_paint(
                             &mut widget_tree,
                             active_root,
@@ -2809,9 +2829,11 @@ impl App {
                             }),
                             app_root.context.flat_viewport3d_transfers.as_deref_mut().map(|owner| (owner, Some(attempt_id))),
                         );
+
                         // The text-engine borrow ends before the ordinary image
                         // publication cutoff; Paint and Compile never drain again.
                         renderer.drain_pending_image_registrations();
+
                         finish_canonical_scene(
                             continuation,
                             &mut widget_tree,
@@ -2826,7 +2848,9 @@ impl App {
                             Some(prepare_canonical_sdf_materials),
                         )
                     };
+
                     resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
+
                     // HAL354 §4.1: a Layout manifest requests the next legal
                     // Phase 2; it does not invalidate this completed scene.
                     // Pending resident roles gate only their own output/input.
