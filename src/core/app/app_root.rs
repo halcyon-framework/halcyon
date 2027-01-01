@@ -132,9 +132,11 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              None,
                 };
+
                 old_top.screen.on_leave(&mut cx);
                 old_top.entered = false;
             }
+
             // Put it back
             self.screens.push_entry(old_top);
         }
@@ -153,9 +155,11 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              None,
                 };
+
                 new_top.screen.on_enter(&mut cx);
                 new_top.entered = true;
             }
+
             // Put it back
             self.screens.push_entry(new_top);
         }
@@ -168,6 +172,7 @@ impl AppRoot {
     pub fn pop_screen(&mut self) -> Option<Box<dyn Screen>> {
         // 1. Pop and call on_leave
         let mut popped = self.screens.pop_entry()?;
+
         {
             let mut cx = ScreenContext {
                 window_binding:    self.window_context_binding(&popped.action_lifetime, false),
@@ -177,6 +182,7 @@ impl AppRoot {
                 modals:            &mut self.modals,
                 tree:              None,
             };
+
             popped.screen.on_leave(&mut cx);
             popped.entered = false;
         }
@@ -192,9 +198,11 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              None,
                 };
+
                 new_top.screen.on_enter(&mut cx);
                 new_top.entered = true;
             }
+
             // Put it back
             self.screens.push_entry(new_top);
         }
@@ -221,9 +229,11 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              None,
                 };
+
                 old_screen.screen.on_leave(&mut cx);
                 old_screen.entered = false;
             }
+
             Some(old_screen.screen)
         } else {
             None
@@ -243,9 +253,11 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              None,
                 };
+
                 new_top.screen.on_enter(&mut cx);
                 new_top.entered = true;
             }
+
             // Put it back
             self.screens.push_entry(new_top);
         }
@@ -271,6 +283,7 @@ impl AppRoot {
                 modals:            &mut self.modals,
                 tree:              None,
             };
+
             entry.screen.on_leave(&mut cx);
             entry.entered = false;
         }
@@ -299,6 +312,7 @@ impl AppRoot {
                 modals:            &mut self.modals,
                 tree:              None,
             };
+
             entry.screen.on_enter(&mut cx);
             entry.entered = true;
         }
@@ -307,6 +321,7 @@ impl AppRoot {
         self.modals.open_entry(entry);
 
         self.sync_local_command_entries();
+
         // 3. S2.INV1: Mirror to OverlayRoot (mounted_node is None until rebuild)
         // S4.INV1: Pass dismiss_policy captured from the modal
         self.overlay_root.push_modal(None, dismiss_policy);
@@ -338,6 +353,7 @@ impl AppRoot {
                 modals:            &mut self.modals,
                 tree:              None,
             };
+
             entry.screen.on_leave(&mut cx);
             entry.entered = false;
 
@@ -346,6 +362,7 @@ impl AppRoot {
 
             self.index_revealed_modal_actions();
             self.sync_local_command_entries();
+
             true
         } else {
             false
@@ -377,6 +394,7 @@ impl AppRoot {
                 modals:            &mut self.modals,
                 tree:              None,
             };
+
             entry.screen.on_leave(&mut cx);
             entry.entered = false;
         }
@@ -414,9 +432,11 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              None,
                 };
+
                 screen.screen.on_enter(&mut cx);
                 screen.entered = true;
             }
+
             // Put it back
             self.screens.push_entry(screen);
         }
