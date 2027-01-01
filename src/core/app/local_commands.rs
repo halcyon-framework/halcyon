@@ -71,11 +71,13 @@ struct OwnerCall {
     tree:         Option<WidgetMountToken>,
 }
 
+// Find the newly inserted branch beneath this construction parent.
 fn in_new_construction_branch(tree: &WidgetTree, mut node: NodeId, parent: NodeId, previous: &[NodeId]) -> bool {
     while let Some(owner) = tree.parent(node) {
         if owner == parent {
             return !previous.contains(&node);
         }
+
         node = owner;
     }
 
@@ -159,6 +161,7 @@ impl CommandScope {
         }
 
         let mut binding = self.binding.borrow_mut();
+
         if let Some(binding) = binding.as_mut()
             && let Some(entry) = binding.entry.upgrade()
         {
@@ -244,6 +247,7 @@ impl CommandScope {
 
     pub(crate) fn receipt_notice(&self) {
         self.receipt_pending.set(true);
+
         if self.eligible() && !self.blocks_input() {
             self.notify();
         }
@@ -265,6 +269,7 @@ impl CommandScope {
         let notify = app.notify.borrow().clone();
 
         let accepted = notify.is_none_or(|notify| notify(Arc::downgrade(&self.notice_identity)));
+
         if !accepted {
             self.notice_outstanding.set(false);
         }
@@ -333,8 +338,10 @@ impl CommandRegistry {
         *self.notify.borrow_mut() = Some(notify);
     }
 
+    // Match the original notice capability before reopening its notification slot.
     pub(super) fn consume_notice(&self, identity: &std::sync::Weak<()>) -> bool {
         let scopes = self.scopes();
+
         for scope in scopes {
             if std::sync::Weak::ptr_eq(identity, &Arc::downgrade(&scope.notice_identity)) {
                 scope.notice_outstanding.set(false);
@@ -353,10 +360,12 @@ impl CommandRegistry {
         registry.iter().filter_map(Weak::upgrade).collect()
     }
 
+    // A window's frame-attempt budget is shared by its causal checkpoints.
     pub(super) fn begin_attempt(&self) {
         for budget in self.budgets.borrow_mut().values_mut() {
             budget.remaining = 64;
         }
+
         self.observing.set(true);
     }
 
@@ -395,6 +404,7 @@ impl CommandRegistry {
             let Some(binding) = binding.as_ref().filter(|binding| window.is_none_or(|window| binding.window == window)) else {
                 continue;
             };
+
             let Some(entry) = binding.entry.upgrade() else {
                 continue;
             };
@@ -408,6 +418,7 @@ impl CommandRegistry {
 
     pub(super) fn reconstructed(&self) {
         let call = self.call.borrow().clone();
+
         if let Some(call) = call.filter(|call| call.phase == CallPhase::Settlement) {
             self.recover_entry(&call.entry, call.window);
         }
@@ -459,6 +470,7 @@ impl CommandRegistry {
                 scope.retire();
             }
         }
+
         entry.begin_mount();
 
         let guard = self.call(entry, window, None, CallPhase::Construction);
@@ -474,8 +486,10 @@ impl CommandRegistry {
         self.call(entry, window, root, CallPhase::Settlement)
     }
 
+    // Finalize pending scopes from the actual inserted root and retire foreign anchors.
     pub(super) fn complete_mount(&self, entry: &Rc<EntryIdentity>, tree: &WidgetTree, root: NodeId) {
         *entry.root.borrow_mut() = tree.node(root).and_then(|node| tree.concrete_mount(node.id));
+
         for scope in self.scopes() {
             let mut binding = scope.binding.borrow_mut();
             let Some(binding) = binding.as_mut().filter(|binding| binding.entry.ptr_eq(&Rc::downgrade(entry))) else {
@@ -507,6 +521,7 @@ impl CommandRegistry {
             .map(|handle| tree.resolve_widget_for_mutation(handle).map_err(LocalCommandBindError::Anchor))
             .transpose()?;
 
+        // Construction may defer its root; settlement needs the containing mount.
         if !call.tree.as_ref().is_some_and(|mount| tree.owns_mount_tree(mount)) {
             return Err(LocalCommandBindError::WrongOwner);
         }
@@ -527,8 +542,10 @@ impl CommandRegistry {
             return Err(LocalCommandBindError::WrongOwner);
         }
 
+        // A live binding cannot migrate; explicit retirement permits a fresh scope.
         if !receiver.scope().is_retired() {
             let binding = receiver.scope().binding.borrow();
+
             if let Some(binding) = binding.as_ref() {
                 return Err(if binding.app.ptr_eq(&Rc::downgrade(self)) && binding.entry.ptr_eq(&Rc::downgrade(&call.entry)) {
                     LocalCommandBindError::AlreadyBound
@@ -542,6 +559,7 @@ impl CommandRegistry {
             receiver.fresh_scope();
         }
 
+        // Construction can defer the concrete mount, while settlement requires one.
         let mount = match anchor.or(call.root) {
             Some(node) => Some(
                 tree.node(node)
@@ -551,6 +569,7 @@ impl CommandRegistry {
             None if call.phase == CallPhase::Construction => None,
             None => return Err(LocalCommandBindError::MountUnavailable),
         };
+
         let scope = receiver.scope();
         *scope.binding.borrow_mut() = Some(ScopeBinding {
             app: Rc::downgrade(self),
@@ -560,6 +579,7 @@ impl CommandRegistry {
             anchor,
             projection_epoch: call.entry.projection_epoch.borrow().clone(),
         });
+
         self.scopes.borrow_mut().push(Rc::downgrade(scope));
 
         Ok(receiver.emitter())
@@ -570,6 +590,8 @@ impl CommandRegistry {
             return Err(LocalCommandSettleError::WrongPhase);
         }
 
+        // Check entry/window ownership and mount participation before settlement.
+        // The existing callback must also hold the registry's checkpoint.
         let call = self.call.borrow().clone().ok_or(LocalCommandSettleError::NoSettlementOwner)?;
         let binding = scope.binding.borrow();
         let binding = binding.as_ref().ok_or(LocalCommandSettleError::NoSettlementOwner)?;
@@ -593,14 +615,18 @@ impl CommandRegistry {
         Ok(())
     }
 
+    // Freeze eligible prefixes, then distribute the window's remaining permits.
+    // The guard charges consumed permits and records missing component forwarding.
     pub(super) fn checkpoint(self: &Rc<Self>, window: WindowId) -> CheckpointGuard {
         let scopes: Vec<_> = self
             .scopes()
             .into_iter()
             .filter(|scope| scope.eligible() && scope.binding.borrow().as_ref().is_some_and(|binding| binding.window == window))
             .collect();
+
         let mut budgets = self.budgets.borrow_mut();
         let budget = budgets.entry(window).or_insert(WindowBudget { remaining: 64, cursor: 0 });
+
         for scope in &scopes {
             let recovery = {
                 let mut binding = scope.binding.borrow_mut();
@@ -612,6 +638,7 @@ impl CommandRegistry {
 
                 changed
             };
+
             // A receipt-only notice buys one opportunity, not an unread-report
             // polling loop. A later receipt sets this flag again after the cut.
             scope.receipt_pending.set(false);
@@ -624,8 +651,10 @@ impl CommandRegistry {
         }
 
         let mut allocated = 0;
+
         if !scopes.is_empty() {
             let start = budget.cursor % scopes.len();
+
             while allocated < budget.remaining {
                 let mut progress = false;
                 for offset in 0..scopes.len() {
@@ -641,6 +670,7 @@ impl CommandRegistry {
                     break;
                 }
             }
+
             budget.cursor = (start + 1) % scopes.len();
         }
 
@@ -680,9 +710,11 @@ pub(super) struct CheckpointGuard {
 impl Drop for CheckpointGuard {
     fn drop(&mut self) {
         let mut unused = 0;
+
         for scope in &self.scopes {
             let scope_unused = scope.permits.replace(0);
             unused += scope_unused;
+
             if !scope.visited.get() && (scope_unused != 0 || scope.project.get()) && scope.eligible() {
                 scope.report.borrow_mut().not_forwarded();
                 scope.refuse_projection(ProjectionPolicy::Required);
@@ -864,11 +896,13 @@ impl AppRoot {
         }
     }
 
+    // Fence this input owner; lower suspended entries do not participate.
     pub(super) fn local_command_input_fence(&self) -> InputFence {
         let entry = self.modals.top_entry().or_else(|| self.screens.stack.last());
         let Some(entry) = entry else {
             return InputFence::Ready;
         };
+
         let owner = Rc::downgrade(&entry.local_commands);
         let mut pending = false;
         for scope in self.context.local_commands.scopes() {
@@ -885,6 +919,7 @@ impl AppRoot {
             if scope.blocks_input() {
                 return InputFence::ProjectionRefused;
             }
+
             pending |= scope.queued.get() != 0;
         }
 
