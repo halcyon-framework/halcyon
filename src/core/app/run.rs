@@ -429,6 +429,7 @@ impl App {
             if elwt.exiting() {
                 return;
             }
+
             if let Some(state) = state {
                 router.cancel_active_relative_with_tree(tree, state, RelativePointerCancellationReason::ApplicationShutdown, None);
                 #[cfg(all(target_os = "macos", debug_assertions))]
@@ -436,6 +437,7 @@ impl App {
                     recorder.record_state(_reason, state);
                 }
             }
+
             fusion.discard_pending_relative_pointer();
             window.set_cursor_visible(true);
             router.cursor_hidden_sticky = false;
@@ -458,9 +460,11 @@ impl App {
         let physical_size = window.inner_size();
         let mut primary_physical_size = physical_size;
         let viewport_rect = startup_viewport_rect(physical_size, scale_factor);
+
         let mut renderer = WgpuRenderer::try_new(window.clone(), physical_size.width, physical_size.height)
             .await
             .map_err(AppStartupError::GpuInitialization)?;
+
         renderer.admit_font_assets(&self.config.font_assets).map_err(AppStartupError::FontAdmission)?;
 
         // SPEC-HAL-081B: Create wgpu surface for the window and register as render target
@@ -471,14 +475,17 @@ impl App {
         // SPEC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
         let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> = DrawPlanBuilder::new();
         let mut recycled_primary_scene: Option<RecycledSceneStorage> = None;
+
         let image_wake = event_loop_proxy.clone();
         let ui_waker = UiWakeHandle {
             proxy: Arc::new(image_wake.clone()),
         };
+
         let admission_wake = image_wake.clone();
         renderer.set_image_admission_wake(Box::new(move || {
             let _ = admission_wake.send_event(());
         }));
+
         let mut retained_scene_cache = RetainedSceneCache {
             image_wake: Some(image_wake),
             ..RetainedSceneCache::default()
@@ -506,6 +513,7 @@ impl App {
         // Set up AppRoot with proper Screen infrastructure
         let mut gpu = renderer.gpu_resources();
         gpu.scale_factor = scale_factor;
+
         #[cfg(target_arch = "wasm32")]
         {
             let preparation_wake = event_loop_proxy.clone();
@@ -513,40 +521,54 @@ impl App {
                 let _ = preparation_wake.send_event(());
             }));
         }
+
         let mut app_context = AppContext::from_config(&self.config);
+
         if let Some(scheme) = window.theme() {
             app_context.observe_system_color_scheme(scheme.into());
         }
+
         app_context.ui_waker = Some(ui_waker);
+
         let command_wake = event_loop_proxy.clone();
         app_context
             .local_commands
             .set_notifier(Rc::new(move |scope| command_wake.local_commands(scope)));
+
         #[cfg(not(target_arch = "wasm32"))]
         app_context.window_views.bind_native_primary();
         #[cfg(not(target_arch = "wasm32"))]
-        app_context.window_views.seed_native_metrics(WindowId::PRIMARY, super::window_views::NativeTargetMetrics {
-            size: primary_physical_size, density: platform_density,
-        });
+        app_context.window_views.seed_native_metrics(
+            WindowId::PRIMARY,
+            super::window_views::NativeTargetMetrics {
+                size:    primary_physical_size,
+                density: platform_density,
+            },
+        );
+
         #[cfg(not(target_arch = "wasm32"))]
         let window = super::window_views::NativePrimaryWindow::new(window, &app_context.window_views);
+
         app_context.ui_scale = UiScaleState::initial(self.config.ui_scale);
         app_context.ui_scale_runtime = true;
         app_context.set_gpu_resources(gpu);
         app_context.frame_realization_observer = self.config.frame_realization_observer.take();
+
         if let Some(capacity) = self.config.flat_viewport3d_transfer_capacity {
             match crate::three_d::transfer::FlatViewport3DTransfers::new(capacity) {
                 Ok(owner) => app_context.flat_viewport3d_transfers = Some(Box::new(owner)),
                 Err(error) => app_context.flat_viewport3d_transfer_admission_error = Some(error),
             }
         }
+
         let mut frame_attempts = AppFrameAttempts::new();
         let mut required_text_faults = RequiredTextFaultGuard::default();
         let mut app_root = AppRoot::new(app_context, screen_host);
         #[cfg(not(target_arch = "wasm32"))]
         super::anchored_popover::register_native_primary(&mut widget_tree, screen_host);
 
-        app_root.mount_window_chrome(&mut widget_tree, &self.config.window_chrome, self.config.window_geometry, InteractionDomainId::PRIMARY)
+        app_root
+            .mount_window_chrome(&mut widget_tree, &self.config.window_chrome, self.config.window_geometry, InteractionDomainId::PRIMARY)
             .map_err(AppStartupError::WindowChrome)?;
         app_root.attach_ordinary_menu_host(&mut widget_tree);
 
@@ -557,6 +579,7 @@ impl App {
         let bind_web_navigation = web_navigation_config.is_some();
         #[cfg(not(target_arch = "wasm32"))]
         let bind_web_navigation = false;
+
         if !bind_web_navigation {
             app_root.push_screen(Box::new(initial_screen.take().expect("initial Screen")));
             app_root.rebuild_active_view(&mut widget_tree);
@@ -567,9 +590,11 @@ impl App {
         let mut event_router = EventRouter::new();
         #[cfg(all(target_os = "macos", debug_assertions))]
         let engine_conformance = self.config.relative_pointer_engine_conformance.take();
+
         // SPEC-HAL-151: Interaction domains own per-window interaction state
         let mut interaction_domains = self.config.interaction_domains();
         app_root.attach_geometry_domain(interaction_domains.primary_state_mut());
+
         #[cfg(target_os = "macos")]
         {
             let platform = crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform::new(WindowId::PRIMARY, window.clone());
@@ -591,6 +616,7 @@ impl App {
                 ));
             }
         }
+
         // SPEC-HAL-162: Primary window/domain are alive for signal delivery in single-window mode.
         let lifecycle = app_root.context.window_views.lifecycle.clone();
         #[cfg(target_arch = "wasm32")]
@@ -601,6 +627,7 @@ impl App {
             life.register_domain(InteractionDomainId::PRIMARY);
             life.activate_domain(InteractionDomainId::PRIMARY);
         }
+
         let mut input_fusion = crate::core::input_fusion::InputFusion::new();
         let mut ticker = EngineTicker::new(Instant::now());
         let mut frame_number: u64 = 0;
@@ -610,20 +637,26 @@ impl App {
         let mut modifier_keys = crate::platform::window::ModifierKeyTracker::default();
         #[cfg(target_os = "macos")]
         let mut primary_os_focused = false;
+
         // SPEC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
         // INV-TL-4: TransitionLayer is the sole animation policy owner
         let mut transition_layer = crate::core::transition::TransitionLayer::new();
+
         // SPEC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
         // SPEC-HAL-078 FIX: Now mutable since binding happens inside build_scene
         let mut active_layout_transitions = ActiveLayoutTransitions::new();
+
         // SPEC-HAL-265 M8: Icon registry for paint-time icon lookup
         let icon_registry = crate::core::icons::builtin_registry();
+
         // SPEC-HAL-081B: Create compositor for surface-ordered rendering
         // Multi-surface contract: base surface covering viewport with scene_key=BASE
         let mut compositor = crate::compositor::Compositor::new(viewport_rect);
         let base_surface_id = compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
+
         // SPEC-HAL-248: Main winit frame loop owns the same projection pull path as run_ui_loop.
         let shared_scene_key_allocator = SharedSceneKeyAllocator::new(SceneKey::BASE.get() + 1);
+
         #[cfg(target_arch = "wasm32")]
         let navigation_host = web_navigation_config
             .as_mut()
@@ -631,6 +664,7 @@ impl App {
             .unwrap_or_else(|| NavigationHost::new(NavigationNodeId(1)));
         #[cfg(not(target_arch = "wasm32"))]
         let navigation_host = NavigationHost::new(NavigationNodeId(1));
+
         let nav_orchestrator = NavigationSurfaceOrchestrator::new_with_existing_root_surface(
             navigation_host,
             viewport_rect,
@@ -638,16 +672,19 @@ impl App {
             &mut compositor,
             Box::new(shared_scene_key_allocator.clone()),
         );
+
         #[cfg(target_arch = "wasm32")]
         let mut nav_orchestrator = if bind_web_navigation {
             nav_orchestrator.with_window_projection(base_surface_id)
         } else {
             nav_orchestrator
         };
+
         let overlay_domains = OverlayDomainCoordinator::new().expect("primary overlay-domain coordinator identity must be available");
         overlay_domains
             .register_domain(&interaction_domains, crate::core::event::InteractionDomainId::PRIMARY)
             .expect("primary interaction domain must admit frame projection");
+
         #[cfg(not(target_arch = "wasm32"))]
         let navigation_coordinator = crate::core::navigation_application::NavigationApplicationCoordinator::new(overlay_domains.clone());
         #[cfg(not(target_arch = "wasm32"))]
@@ -657,9 +694,11 @@ impl App {
             .navigation_domains()
             .register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
             .expect("primary explicit navigation-domain record");
+
         let focus_resolver = FocusResolver::new();
         let mut projection_bindings = FrameProjectionBindingRegistry::new(&overlay_domains);
         let screen_host_key = ScreenHostProjectionKey::new(WindowId::PRIMARY, screen_host);
+
         {
             let guard = overlay_domains
                 .begin_domain_transition(crate::core::event::InteractionDomainId::PRIMARY)
@@ -699,6 +738,7 @@ impl App {
             let mount = widget_tree
                 .concrete_mount(widget_tree.node(screen_host).expect("primary ScreenHost").id)
                 .expect("primary ScreenHost mount");
+
             let navigation = super::web_navigation::AppWebNavigation::bind(
                 config,
                 &window,
@@ -709,8 +749,10 @@ impl App {
                 &mut nav_orchestrator,
                 &mut compositor,
             );
+
             (navigation, coordinator, participant)
         });
+
         if let Some(screen) = initial_screen {
             app_root.push_screen(Box::new(screen));
             app_root.rebuild_active_view(&mut widget_tree);
@@ -727,6 +769,7 @@ impl App {
             scale_factor,
             UiScaleTargetOutput::Pending,
         );
+
         // SPEC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data).
         let mut prev_scene_keys: Option<Vec<SceneNodeKey>> = None;
 
@@ -760,6 +803,7 @@ impl App {
         const RESIZE_BURST_THRESHOLD_MS: u64 = 50; // Events <50ms apart = burst
         #[cfg(target_os = "linux")]
         const RESIZE_BURST_EXIT_MS: u64 = 150; // Exit burst after 150ms idle
+
         // Adaptive pacing bounds
         #[cfg(target_os = "linux")]
         const RESIZE_MIN_INTERVAL_MS: u64 = 7; // ~144Hz max
@@ -767,6 +811,7 @@ impl App {
         const RESIZE_MAX_INTERVAL_MS: u64 = 24; // ~42Hz min
         #[cfg(target_os = "linux")]
         const RESIZE_TARGET_UTILIZATION: f64 = 0.70;
+
         // Quantization bands to prevent interval oscillation
         #[cfg(target_os = "linux")]
         const RESIZE_INTERVAL_BANDS: [u64; 6] = [7, 8, 10, 12, 16, 24];
@@ -776,12 +821,14 @@ impl App {
         // all redraw scheduling must go through AboutToWait.
         // Latch: any widget/scroll/transition needs continuous animation frames (survives to AboutToWait)
         let mut animation_needed: bool = false;
+
         // Correlation metadata only; never participates in frame admission.
         let mut native_layout_trace_last_attempt = 0u64;
 
         // Single pending-render flag. Input event handlers set this; AboutToWait
         // translates it into at most one window.request_redraw() per vsync cadence.
         let mut pending_render: bool = true;
+
         #[cfg(not(target_arch = "wasm32"))]
         let mut native_redraw_admission = NativeRedrawAdmission::default();
         let mut suspended_app_compile: Option<SuspendedAppCompile> = None;
@@ -805,12 +852,14 @@ impl App {
         let mut linux_redraw_pending: bool = false;
         #[cfg(target_os = "linux")]
         let mut linux_frame_cost_ema_ms: Option<f64> = None;
+
         let mut continuous_frame_pacer = ContinuousFramePacer::new(window.current_monitor().and_then(|monitor| monitor.refresh_rate_millihertz()));
 
         #[cfg(any(target_arch = "wasm32", test))]
         let mut browser = AppBrowserEditor::default();
         #[cfg(target_arch = "wasm32")]
         let browser_paste_wake = event_loop_proxy.clone();
+
         let event_handler = move |input: AppLoopEvent, active: Option<&winit::event_loop::ActiveEventLoop>| {
             // A local notice is logical work, not an external/resource Forced wake.
             // Record it before suspended-Compile custody can return early.
