@@ -80,8 +80,10 @@ pub(crate) struct ProducerEvidence3D {
     pub(crate) absolute_error_bound:  f64,
     pub(crate) derivation:            Arc<SourceDerivation3D>,
 }
+
 impl ProducerEvidence3D {
     fn retained_bytes(&self) -> Result<u64, PbrError3D> {
+        // Count the retained method text and original/observation arrays.
         let (text, values) = match self.derivation.as_ref() {
             SourceDerivation3D::Environment {
                 method,
@@ -95,6 +97,8 @@ impl ProducerEvidence3D {
                 ..
             } => (method.len() as u64, Some(original_transport_field.len() as u64)),
         };
+
+        // Include scalar storage and both inline evidence records with checked arithmetic.
         values
             .and_then(|n| n.checked_mul(8))
             .and_then(|n| n.checked_add(text))
@@ -102,7 +106,9 @@ impl ProducerEvidence3D {
             .and_then(|n| n.checked_add(std::mem::size_of::<SourceDerivation3D>() as u64))
             .ok_or(error("producer bytes", "retained derivation size overflow"))
     }
+
     fn validate(&self) -> Result<(), PbrError3D> {
+        // Require nonzero original/producer/world identities and recorded integration work.
         if [
             self.original_identity,
             self.original_revision,
@@ -116,15 +122,21 @@ impl ProducerEvidence3D {
         {
             return Err(error("producer evidence", "missing attributable original/producer/world/integration record"));
         }
+
+        // Require an explicit qualified mapping and matching handedness correction.
         if self.original_to_world.is_none()
             || self.original_handedness.is_none()
             || (self.original_handedness == Some(OriginalHandedness3D::Left)) != self.handedness_correction.is_some()
         {
             return Err(error("source world frame", "unknown or unqualified original mapping/handedness"));
         }
+
+        // The declared source error bound must be finite and nonnegative.
         if !self.absolute_error_bound.is_finite() || self.absolute_error_bound < 0.0 {
             return Err(error("producer evidence", "nonfinite or negative source error bound"));
         }
+
+        // Check the actual records belonging to the declared derivation kind.
         let (method, original) = match self.derivation.as_ref() {
             SourceDerivation3D::Environment {
                 method,
@@ -149,9 +161,12 @@ impl ProducerEvidence3D {
                 (method, original_transport_field)
             }
         };
+
+        // A method label cannot replace the original finite source field.
         if method.is_empty() || original.is_empty() || original.iter().any(|v| !v.is_finite()) {
             return Err(error("producer derivation", "original field and method are required; tokens alone are insufficient"));
         }
+
         Ok(())
     }
 }
@@ -281,34 +296,49 @@ impl Context3D {
         bits: Arc<[u16]>,
         previous: Option<&EnvironmentHandle3D>,
     ) -> Result<EnvironmentHandle3D, PbrError3D> {
+        // Validate the original producer record before admitting a derived asset.
         evidence.validate()?;
+
         let SourceDerivation3D::Environment { derived, .. } = evidence.derivation.as_ref() else {
             return Err(error("E derivation", "not an environment integration record"));
         };
+
+        // Identify the exact derived immutable byte record for this role.
         let index = match role {
             EnvironmentRole3D::Diffuse => 0,
             EnvironmentRole3D::Specular => 1,
             EnvironmentRole3D::BrdfLut => 2,
         };
+
         if !Weak::ptr_eq(&Arc::downgrade(&bits), &derived[index]) {
             return Err(error("E derivation", "asset is not the exact producer-derived immutable byte record"));
         }
+
+        // Require an identified immutable asset generation.
         if identity == 0 || revision == 0 {
             return Err(error("E identity", "missing immutable asset generation"));
         }
+
+        // The complete texel array must match the role's fixed extent and channels.
         let (w, h, layers, channels) = role.dimensions();
+
         if bits.len() as u64 != u64::from(w) * u64::from(h) * u64::from(layers) * u64::from(channels) {
             return Err(error("E extent", "wrong complete one-mip role extent/layer/channel count"));
         }
+
+        // Validate the actual binary16 values and retain per-channel maxima.
         let mut maximum = [0.0f32; 3];
         for pixel in bits.chunks_exact(channels as usize) {
             let mut values = [0.0f32; 4];
             for (v, b) in values.iter_mut().zip(pixel) {
                 *v = decode_half(*b);
             }
+
             if values.iter().any(|v| !v.is_finite()) {
                 return Err(error("E binary16", "nonfinite packed texel element"));
             }
+
+            // The LUT and radiance roles have different numeric source domains.
             if role == EnvironmentRole3D::BrdfLut {
                 if values[0] < 0.0 || values[1] < 0.0 || f64::from(values[0]) + f64::from(values[1]) > 1.0 {
                     return Err(error("E LUT binary16", "packed A/B outside nonnegative A+B<=1"));
@@ -316,16 +346,21 @@ impl Context3D {
             } else if values[..3].iter().any(|v| !(0.0..=4096.0).contains(v)) {
                 return Err(error("E RGB binary16", "packed RGB outside0..4096"));
             }
+
             for c in 0..3 {
                 maximum[c] = maximum[c].max(values[c]);
             }
         }
+
+        // Successors retain the source identity and role while advancing revision.
         if let Some(old) = previous {
             let old = self.lease_environment_asset(old)?;
             if old.data.identity != identity || revision <= old.data.revision || old.data.role != role {
                 return Err(error("E successor", "asset identity/role must persist and revision advance"));
             }
         }
+
+        // Size the complete retained source, derivation and GPU holder metadata.
         let evidence_bytes = evidence.retained_bytes()?;
         let bytes = (bits.len() as u64)
             .checked_mul(2)
@@ -333,6 +368,8 @@ impl Context3D {
             .and_then(|v| v.checked_add(evidence_bytes))
             .and_then(|v| v.checked_add(std::mem::size_of::<EnvironmentGpu3D>() as u64))
             .ok_or(error("E bytes", "source size overflow"))?;
+
+        // Build the immutable source record with an initially empty GPU cache.
         let data = Arc::new(EnvironmentData3D {
             identity,
             revision,
@@ -342,11 +379,13 @@ impl Context3D {
             maximum,
             gpu: Mutex::new(Weak::new()),
         });
+
         Ok(EnvironmentHandle3D {
             key: self.register_controlled_source(role.kind(), data, bytes, previous.map(|p| &p.key))?,
             role,
         })
     }
+
     pub(crate) fn lease_environment_asset(&self, handle: &EnvironmentHandle3D) -> Result<EnvironmentLease3D, PbrError3D> {
         let ownership = self.lease_controlled_source(&handle.key, handle.role.kind())?;
         let data = ownership.source()?;
@@ -356,15 +395,20 @@ impl Context3D {
             _ownership: ownership,
         })
     }
+
     pub(super) fn prepare_environment_asset(
         &self,
         source: &EnvironmentLease3D,
         upload: &mut PreparationUploadBudget3D,
     ) -> Result<(Arc<EnvironmentGpu3D>, Option<DeferredEnvironmentUpload3D>), PbrError3D> {
+        // Keep preparation within the retained source's owning context.
         if !source._ownership.belongs_to(self) {
             return Err(super::Context3DError::ContextMismatch.into());
         }
+
+        // A resident texture may still need its first queued upload.
         let mut cache = source.data.gpu.lock().map_err(|_| PbrError3D::Lock("E GPU generation"))?;
+
         if let Some(gpu) = cache.upgrade() {
             let pending = if gpu.enqueued.is_completed() {
                 None
@@ -375,13 +419,18 @@ impl Context3D {
                     source: source.clone(),
                 })
             };
+
             return Ok((gpu, pending));
         }
+
+        // Charge this preparation's upload before allocating another texture.
         let bytes = source.data.bits.len() as u64 * 2;
         upload.consume(bytes)?;
         let gpu = self.gpu_resources()?;
         let (w, h, layers, _) = source.data.role.dimensions();
         let features = source.data.role.format().guaranteed_format_features(gpu.device.features());
+
+        // Require the captured device's exact format, filtering and array capabilities.
         if !features
             .allowed_usages
             .contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST)
@@ -392,8 +441,12 @@ impl Context3D {
         {
             return Err(error("E Device capability", "exact filterable one-mip float role unavailable"));
         }
+
+        // Reserve texture residency and retained upload storage before allocation.
         let charge = self.reserve_shadow_texture_bytes(bytes)?;
         let staging = self.reserve_dynamic_storage(0, 0, 0, bytes + std::mem::size_of::<EnvironmentGpu3D>() as u64)?;
+
+        // Allocate the role's fixed texture and view without enqueueing its bytes.
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label:                          Some("R026 immutable qualified float asset"),
             size:                           wgpu::Extent3d {
@@ -423,7 +476,10 @@ impl Context3D {
             enqueued: std::sync::Once::new(),
             _storage: staging,
         });
+
+        // Keep only weak cache ownership of the new GPU generation.
         *cache = Arc::downgrade(&resident);
+
         Ok((
             resident.clone(),
             Some(DeferredEnvironmentUpload3D {
@@ -439,6 +495,7 @@ pub(crate) struct EnvironmentSource3D {
     pub(crate) assets:   [EnvironmentLease3D; 3],
     pub(crate) sampler:  SamplerLease,
 }
+
 impl EnvironmentSource3D {
     pub(crate) fn from_handles(
         context: &Context3D,
@@ -446,24 +503,33 @@ impl EnvironmentSource3D {
         handles: [Option<EnvironmentHandle3D>; 3],
         sampler: Option<SamplerHandle>,
     ) -> Result<Self, PbrError3D> {
+        // Require the producer association before resolving the three asset roles.
         evidence.validate()?;
+
+        // Resolve all required roles against the same immutable evidence record.
         let mut leases = Vec::with_capacity(3);
         for (handle, role) in handles
             .into_iter()
             .zip([EnvironmentRole3D::Diffuse, EnvironmentRole3D::Specular, EnvironmentRole3D::BrdfLut])
         {
             let handle = handle.ok_or(error("E roles", "missing required matched asset"))?;
+
             if handle.role != role {
                 return Err(error("E roles", "wrong typed asset role"));
             }
+
             let lease = context.lease_environment_asset(&handle)?;
+
             if !Arc::ptr_eq(&lease.data.evidence, &evidence) {
                 return Err(error("E provenance", "original/world/prefilter/LUT generations do not match"));
             }
             leases.push(lease);
         }
+
+        // Require the explicit one-mip filtering and address modes.
         let sampler = context.lease_sampler(&sampler.ok_or(error("E sampler", "missing explicit sampler"))?)?;
         let descriptor = sampler.descriptor();
+
         if descriptor.address_mode_u() != SamplerAddressMode::ClampToEdge
             || descriptor.address_mode_v() != SamplerAddressMode::ClampToEdge
             || descriptor.min_filter() != SamplerFilterMode::Linear
@@ -471,6 +537,7 @@ impl EnvironmentSource3D {
         {
             return Err(error("E sampler", "requires explicit linear ClampToEdge one-mip sampler"));
         }
+
         Ok(Self {
             evidence,
             assets: leases.try_into().ok().expect("three qualified roles"),
