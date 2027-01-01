@@ -1840,6 +1840,7 @@ impl App {
                     #[cfg(not(target_arch = "wasm32"))]
                     let native_geometry_pending = scale_geometry_pending || pending_resize.is_some() || pending_platform_density.is_some()
                         || app_root.context.window_views.has_native_metrics(WindowId::PRIMARY);
+
                     #[cfg(not(target_arch = "wasm32"))]
                     super::window_views::drain_native_window_input(
                         &mut app_root,
@@ -1866,30 +1867,32 @@ impl App {
                         #[cfg(all(target_os = "macos", debug_assertions))]
                         engine_conformance.as_ref(),
                     );
+
                     #[cfg(target_arch = "wasm32")]
                     {
                         let mut delivery = AppInputDelivery {
-                            app_root:                                                              &mut app_root,
-                            widget_tree:                                                           &mut widget_tree,
-                            event_router:                                                          &mut event_router,
-                            interaction_domains:                                                   &mut interaction_domains,
-                            input_fusion:                                                          &mut input_fusion,
-                            text_engine:                                                           renderer.text_engine_mut(),
-                            transition_layer:                                                      &mut transition_layer,
-                            active_layout_transitions:                                             &active_layout_transitions,
-                            tooltip_manager:                                                       &mut tooltip_manager,
-                            last_pointer_pos:                                                      &mut last_pointer_pos,
-                            window:                                                                Some(window.as_ref()),
-                            viewport:                                                              compositor.viewport(),
+                            app_root:                  &mut app_root,
+                            widget_tree:               &mut widget_tree,
+                            event_router:              &mut event_router,
+                            interaction_domains:       &mut interaction_domains,
+                            input_fusion:              &mut input_fusion,
+                            text_engine:               renderer.text_engine_mut(),
+                            transition_layer:          &mut transition_layer,
+                            active_layout_transitions: &active_layout_transitions,
+                            tooltip_manager:           &mut tooltip_manager,
+                            last_pointer_pos:          &mut last_pointer_pos,
+                            window:                    Some(window.as_ref()),
+                            viewport:                  compositor.viewport(),
                             #[cfg(any(target_arch = "wasm32", test))]
-                            browser:                                                               &mut browser,
+                            browser:                   &mut browser,
                             #[cfg(target_arch = "wasm32")]
-                            browser_text:                                                          browser_text.as_ref(),
+                            browser_text:              browser_text.as_ref(),
                             #[cfg(target_os = "ios")]
-                            ios_choice:                                                            &mut ios_choice,
+                            ios_choice:                &mut ios_choice,
                             #[cfg(all(target_os = "macos", debug_assertions))]
-                            engine_conformance:                                                    engine_conformance.as_ref(),
+                            engine_conformance:        engine_conformance.as_ref(),
                         };
+
                         delivery.drain_frame_input(
                             &mut fused_events,
                             &mut deferred_scale_input,
@@ -1903,6 +1906,7 @@ impl App {
                         constraints = browser_input_constraints(physical_size, platform_density, scale, browser.visible_size);
                         widget_tree.observe_geometry_allocation(app_root.active_root_node(), constraints, scale);
                     }
+
                     #[cfg(target_arch = "wasm32")]
                     if had_deferred_browser_input || !deferred_scale_input.is_empty() {
                         pending_render = true;
@@ -1915,18 +1919,21 @@ impl App {
                         let roots = Some(super::window_views::admitted_window_roots(&app_root, &widget_tree));
                         #[cfg(target_arch = "wasm32")]
                         let roots: Option<Vec<NodeId>> = None;
+
                         if widget_tree.advance_kinetic_scroll_in_roots(&frame_time, roots.as_deref()) {
                             ticker.notify_reason(FrameReason::Animation);
                             animation_needed = true;
                         }
                     }
-                    // SPEC-HAL-021: Keep engine active while timeline animations run.
-                    // Must be BEFORE should_throttle — otherwise throttled frames
-                    // never reach the animation_needed check, starving the animation.
+
                     if !fused_events.is_empty() {
                         pending_render = true;
                         ticker.notify_reason(FrameReason::Input);
                     }
+
+                    // SPEC-HAL-021: Keep engine active while timeline animations run.
+                    // Must be BEFORE should_throttle — otherwise throttled frames
+                    // never reach the animation_needed check, starving the animation.
                     if transition_layer.has_active_animations()
                         || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation())
                     {
@@ -1946,6 +1953,7 @@ impl App {
                             renderer.text_engine_mut(),
                         );
                     }
+
                     app_root.flush_pending_actions_with_composite_editors(
                         &mut widget_tree,
                         &mut event_router,
@@ -1959,23 +1967,30 @@ impl App {
                             pending_resize = Some(observed.size);
                             pending_platform_density = Some(observed.density);
                         }
+
                         let size = pending_resize.take().unwrap_or(primary_physical_size);
                         let changed = size != primary_physical_size;
+
                         if changed {
                             app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, size, pending_platform_density.unwrap_or(platform_density));
                             app_root.context.window_views.take_native_metrics(WindowId::PRIMARY);
                         }
+
                         primary_physical_size = size;
                         physical_size = size;
                         super::window_views::admit_retained_native_metrics(&mut app_root, &mut runtime_child_windows, &mut renderer, &mut compositor);
+
                         changed
                     };
+
                     let next_density = if cfg!(target_arch = "wasm32") && scale_geometry_pending {
                         platform_density
                     } else {
                         pending_platform_density.take().unwrap_or(platform_density)
                     };
+
                     let mut scale_targets = Vec::new();
+
                     if app_root.context.ui_scale.pending().is_some() || next_density != platform_density {
                         scale_targets.push((base_surface_id, next_density, (physical_size.width, physical_size.height)));
                         scale_targets.extend(runtime_child_windows.values().map(|child| {
@@ -1983,6 +1998,7 @@ impl App {
                             (child.surface_id, child.platform_density, (size.width, size.height))
                         }));
                     }
+
                     let current_shaping_scale = renderer.text_engine_mut().scale();
                     let prepared_scale = if scale_geometry_pending && next_density == platform_density {
                         Ok(None)
@@ -1999,6 +2015,7 @@ impl App {
                             next_density != platform_density,
                         )
                     };
+
                     let prepared_scale = prepared_scale.and_then(|prepared| {
                         if prepared.is_none() && next_density != platform_density {
                             settle_ui_scale_for_frame(
@@ -2016,6 +2033,7 @@ impl App {
                             Ok(prepared)
                         }
                     });
+
                     let prepared_scale = match prepared_scale {
                         Ok(prepared) => prepared,
                         Err(reason) => {
@@ -2028,18 +2046,23 @@ impl App {
                             return;
                         }
                     };
+
                     if let Some(prepared) = prepared_scale {
                         scale_geometry_pending = true;
                         platform_density = next_density;
+
                         for ((surface, _, physical), (_, effective, bounds)) in scale_targets.iter().zip(prepared) {
                             renderer.set_target_scale_factor(*surface, effective, *surface == base_surface_id);
                             compositor.set_surface_bounds(*surface, bounds);
+
                             let output = if physical.0 == 0 || physical.1 == 0 {
                                 UiScaleTargetOutput::Inactive
                             } else {
                                 UiScaleTargetOutput::Pending
                             };
+
                             app_root.context.ui_scale.set_output(*surface, output);
+
                             if *surface == base_surface_id {
                                 scale_factor = effective;
                                 scale = effective;
@@ -2051,36 +2074,44 @@ impl App {
                                         viewport.height.min(visible.height * platform_density / scale),
                                     )
                                 });
+
                                 constraints = Constraints::loose(viewport);
                                 compositor.set_viewport(bounds);
                             } else if let Some(child) = runtime_child_windows.values_mut().find(|child| child.surface_id == *surface) {
                                 child.scale_factor = effective;
+
                                 if let Some(view) = child.retained.as_mut() {
                                     view.geometry_pending = true;
                                 }
+
                                 if let Some((x, y)) = child.physical_cursor_pos {
                                     child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(x, y, effective.into());
                                 }
+
                                 child.action_regions.clear();
                                 child.hovered_action = None;
                                 child.armed_action = None;
                                 child.window.request_redraw();
                             }
                         }
+
                         if let Some((x, y)) = last_physical_cursor_pos {
                             last_pointer_pos = crate::utils::coords::physical_xy_to_logical_point(x, y, scale_factor.into());
                             last_cursor_pos = (last_pointer_pos.x, last_pointer_pos.y);
                         }
+
                         if let Some(mut gpu) = app_root.context.gpu_resources().cloned() {
                             gpu.scale_factor = scale_factor;
                             app_root.context.set_gpu_resources(gpu);
                         }
+
                         ticker.notify_reason(FrameReason::Forced);
                     }
 
                     #[cfg(not(target_arch = "wasm32"))]
                     if primary_extent_changed {
                         let metrics = super::window_views::NativeTargetMetrics { size: physical_size, density: platform_density };
+
                         match super::window_views::admit_native_target_metrics(&mut app_root.context, &mut renderer, &mut compositor,
                             base_surface_id, metrics, scale_factor, true, true)
                         {
@@ -2094,6 +2125,7 @@ impl App {
                                 pending_render = true;
                             }
                         }
+
                         scale_geometry_pending = true;
                     }
 
