@@ -2060,25 +2060,32 @@ impl WindowTopologyRoot {
         Self(crate::utils::id::WidgetInternalId::new())
     }
 }
+
 impl crate::core::widget::WidgetDowncast for WindowTopologyRoot {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
+
 impl crate::core::widget::Widget for WindowTopologyRoot {
     fn id(&self) -> crate::utils::id::WidgetInternalId {
         self.0
     }
+
     fn hit_testable(&self) -> bool {
         false
     }
+
     fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> crate::core::layout::LayoutResult {
         panic!("INV-411-ALLOCATION: topology requires the common target allocation dispatch")
     }
+
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
     fn debug_type_name(&self) -> &'static str {
         "WindowTopologyRoot"
     }
@@ -2110,6 +2117,7 @@ pub(super) fn layout_window_topology(
         let size = cx.layout_child(allocation.root, allocation.constraints);
         cx.set_child_rect(allocation.root, RectF::new(0.0, 0.0, size.width, size.height));
     });
+
     if allocated && let Some(primary) = allocations.iter().find(|allocation| allocation.window == WindowId::PRIMARY) {
         renderer.text_engine_mut().set_scale(primary.scale);
     }
@@ -2124,24 +2132,31 @@ pub(super) fn layout_window_allocations(
     mut allocate: impl FnMut(&mut WidgetTree, &WindowAllocation),
 ) -> bool {
     let roots: Vec<_> = allocations.iter().map(|allocation| allocation.root).collect();
+
     if tree.node(topology).is_some_and(|node| !node.dirty_layout) && tree.reusable_layout_transition_allocations(topology, &roots) {
         return false;
     }
+
     let count = layout_tree_call_enter();
     assert_eq!(count, 1, "INV-411-FRAME: more than one global Layout");
     resize_profiler::inc_layout_pass();
     #[cfg(any(debug_assertions, test))]
     increment_layout_epoch();
+
+    // Allocate only the admitted concrete mounts within this one Layout entry.
     for allocation in allocations {
         assert_eq!(tree.concrete_mount(allocation.host.owner()).as_ref(), Some(&allocation.host), "INV-411-ALLOCATION-MOUNT");
+
         let dirty = tree
             .node(allocation.root)
             .is_some_and(|node| node.dirty_layout || node.last_constraints != Some(allocation.constraints));
         if !dirty {
             continue;
         }
+
         allocate(tree, allocation);
     }
+
     let zero = Constraints::tight(Size::zero());
     tree.set_rect(topology, RectF::zero());
     tree.set_cached_size(topology, Size::zero());
@@ -2149,19 +2164,24 @@ pub(super) fn layout_window_allocations(
         node.last_constraints = Some(zero);
         node.dirty_layout = false;
     }
+
     // The topology is nonspatial. Walk only the admitted forest, retaining the
     // exact forest as completion evidence rather than certifying linked Closing
     // subtrees that were deliberately excluded from this common frame.
     tree.set_absolute_xy(topology, Point::zero());
     tree.set_absolute_paint_rect(topology, RectF::zero());
+
     for root in &roots {
         compute_absolute_positions(tree, *root, Point::zero());
         compute_absolute_paint_rects_recursive(tree, *root, Point::zero());
     }
+
     tree.record_layout_transition_allocations(topology, &roots);
+
     for allocation in allocations {
         tree.compute_viewports(allocation.root);
     }
+
     true
 }
 
@@ -2215,6 +2235,7 @@ pub(super) fn build_native_window_scenes(
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
+
     let mut ready = HashMap::new();
     for (window, key) in &order {
         let view = children.get_mut(key).unwrap().retained.as_mut().unwrap();
@@ -2238,12 +2259,15 @@ pub(super) fn build_native_window_scenes(
             ),
         }
     }
+
+    // Build target-local allocations from each still-live ScreenHost.
     let primary_mount = tree.node(primary).and_then(|node| tree.concrete_mount(node.id)).expect("live primary host");
     let mut secondary: Vec<_> = children
         .values_mut()
         .filter(|child| child.retained.as_ref().is_some_and(|view| view.closing.is_none()))
         .collect();
     secondary.sort_by_key(|child| child.window_id.0);
+
     let mut targets = Vec::with_capacity(1 + secondary.len());
     let primary_input_root = tab_strip_input_root(root, tree);
     targets.push(WindowFrameTarget {
@@ -2268,17 +2292,29 @@ pub(super) fn build_native_window_scenes(
             .target
             .is_some_and(|target| target.output != UiScaleTargetOutput::Submitted),
     });
+
+    // A renderer snapshot is usable only with this secondary's current native basis.
     for child in &mut secondary {
         let composition = root.window_compositions.get(&child.window_id.0).expect("admitted attachment");
         let view = child.retained.as_mut().unwrap();
+
         let target = (renderer.target_has_active_extent(child.surface_id)
-            && native_renderer_basis_matches(renderer, child.surface_id,
-                NativeTargetMetrics { size: child.physical_size, density: child.platform_density }, child.scale_factor)).then(|| {
+            && native_renderer_basis_matches(
+                renderer,
+                child.surface_id,
+                NativeTargetMetrics {
+                    size:    child.physical_size,
+                    density: child.platform_density,
+                },
+                child.scale_factor,
+            ))
+        .then(|| {
             renderer
                 .custom_render_target_snapshot(child.surface_id)
                 .expect("registered retained target")
                 .with_app_frame_attempt(attempt)
         });
+
         let allocation = WindowAllocation {
             window: child.window_id,
             host: composition.host.clone(),
@@ -2290,11 +2326,13 @@ pub(super) fn build_native_window_scenes(
             scale: child.scale_factor,
             target,
         };
+
         let pending_focus_reveal = view.router.geometry_pending_focus_reveal();
         let pending_tab_strip_reveal = view.router.take_pending_tab_strip_reveal();
         let strip_input_root = root
             .with_window_composition(child.window_id, tree, |root, tree| tab_strip_input_root(root, tree))
             .flatten();
+
         targets.push(WindowFrameTarget {
             allocation,
             cache: &mut view.cache,
@@ -2311,6 +2349,8 @@ pub(super) fn build_native_window_scenes(
                 .is_some_and(|target| target.output != UiScaleTargetOutput::Submitted),
         });
     }
+
+    // Prepare the common frame before finishing any target scene.
     let continuations = prepare_window_frames(
         tree,
         topology,
@@ -2327,11 +2367,15 @@ pub(super) fn build_native_window_scenes(
         bindings,
         root.context.flat_viewport3d_transfers.as_deref_mut().map(|owner| (owner, Some(attempt))),
     );
+
+    // Keep allocations for post-paint settlement, then release target borrows.
     let geometry: Vec<_> = targets.iter().map(|target| target.allocation.clone()).collect();
     drop(targets);
+
     // HAL-263B §7: one shared publication cutoff after all target preparation,
     // before any Paint consumes current registrations (including deferred targets).
     renderer.drain_pending_image_registrations();
+
     let mut continuations = continuations.into_iter();
     renderer.text_engine_mut().set_scale(primary_scale);
     let primary_outcome = finish_canonical_scene(
@@ -2347,6 +2391,8 @@ pub(super) fn build_native_window_scenes(
         primary_cache,
         Some(prepare_canonical_sdf_materials),
     );
+
+    // Finish secondaries with their own text scale, tooltip state and retained cache.
     let mut output = HashMap::new();
     for ((child, continuation), allocation) in secondary.into_iter().zip(continuations).zip(geometry.into_iter().skip(1)) {
         let view = child.retained.as_mut().unwrap();
@@ -2360,6 +2406,7 @@ pub(super) fn build_native_window_scenes(
             pointer:        child.last_cursor_pos,
             viewport:       RectF::new(0.0, 0.0, child.physical_size.width as f32 / child.scale_factor, child.physical_size.height as f32 / child.scale_factor),
         };
+
         renderer.text_engine_mut().set_scale(child.scale_factor);
         let mut triggers = Vec::new();
         let outcome = finish_canonical_scene(
@@ -2376,6 +2423,7 @@ pub(super) fn build_native_window_scenes(
             Some(prepare_canonical_sdf_materials),
         );
         publish_tooltip_triggers(&mut view.tooltip, triggers, child.last_cursor_pos);
+
         settle_retained_window_geometry(view, tree, domains, renderer, &allocation);
         root.context.ui_scale.set_output(
             child.surface_id,
@@ -2385,14 +2433,18 @@ pub(super) fn build_native_window_scenes(
                 root.context.ui_scale.status(Some(child.surface_id)).target.unwrap().output
             },
         );
+
         output.insert(child.surface_id, outcome);
     }
+
     if let Some(node) = tree.node_mut(topology) {
         node.dirty_paint = false;
         node.dirty_composition = false;
         node.dirty_flags = crate::core::widget_tree::WidgetDirty::Unchanged;
     }
+
     renderer.text_engine_mut().set_scale(primary_scale);
+
     (primary_outcome, output)
 }
 
@@ -2401,14 +2453,17 @@ pub(super) fn build_native_window_scenes(
 pub(super) fn admitted_window_roots(root: &AppRoot, tree: &WidgetTree) -> Vec<NodeId> {
     let life = root.context.window_views.lifecycle.borrow();
     let mut roots = Vec::with_capacity(root.window_compositions.len() + 1);
+
     if life.is_window_alive(WindowId::PRIMARY) && tree.node(root.root_node).is_some() {
         roots.push(root.root_node);
     }
+
     for (window, composition) in &root.window_compositions {
         if life.is_window_alive(WindowId(*window)) && tree.concrete_mount(composition.host.owner()).as_ref() == Some(&composition.host) {
             roots.push(composition.root);
         }
     }
+
     roots
 }
 
@@ -2431,18 +2486,23 @@ pub(super) fn settle_retained_window_geometry(
     renderer: &mut WgpuRenderer,
     allocation: &WindowAllocation,
 ) -> bool {
+    // Wait for this concrete mount's completed allocation before admitting input geometry.
     if view.closing.is_some() || !attachment_geometry_ready(tree, allocation) {
         return false;
     }
+
+    // The window's current input domain must still exist.
     let Some(state) = domains.resolve_window_mut(allocation.window) else {
         return false;
     };
+
     // Input/focus admission depends on actual completed allocation/geometry,
     // independently of GPU availability, startup pixels or frame scheduling.
     view.geometry_pending = false;
     with_attachment_text_scale(renderer, allocation.scale, |renderer| {
         apply_deferred_focus_requests_in_root(tree, &mut view.router, state, renderer.text_engine_mut(), allocation.root);
     });
+
     true
 }
 
