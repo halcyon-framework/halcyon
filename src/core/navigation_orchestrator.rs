@@ -1,3 +1,13 @@
+//! Navigation-root surface ownership, staged lifecycle changes, and compatibility dispatch.
+//!
+//! `NavigationHost` owns navigation state and guard decisions. This module owns the
+//! corresponding complete-entry surface mapping and compositor mutations. Ordinary
+//! application transactions coordinate these mechanics with domain focus, overlays,
+//! projection bindings, and routing before publishing one prepared result.
+//!
+//! Direct dispatch and the local overlay stack remain compatibility paths; their
+//! surface-focus observations do not replace the domain's input-focus authority.
+
 use std::{
     any::Any,
     cell::RefCell,
@@ -22,17 +32,25 @@ use crate::{
     },
 };
 
-/// Allocates unique SceneKeys for compositor surfaces.
+/// Supplies scene keys for surfaces created by a navigation owner.
+///
+/// Implementations must keep allocated keys distinct within the compositor namespace
+/// shared by their callers; the trait does not reserve a process-wide namespace.
 pub trait SceneKeyAllocator {
+    /// Allocate the next key for one newly created surface.
     fn allocate(&mut self) -> SceneKey;
 }
 
-/// Default allocator: increments from `SceneKey::BASE.get() + 1`.
+/// Independent sequential allocator starting at `SceneKey::BASE.get() + 1`.
+///
+/// Each instance starts the same local sequence. Callers sharing a compositor must
+/// coordinate their allocators and any keys already used by other surface owners.
 pub struct IncrementalSceneKeyAllocator {
     next: u64,
 }
 
 impl IncrementalSceneKeyAllocator {
+    /// Start a fresh local sequence immediately after the base scene key.
     pub fn new() -> Self {
         Self {
             next: SceneKey::BASE.get() + 1,
@@ -48,45 +66,80 @@ impl SceneKeyAllocator for IncrementalSceneKeyAllocator {
     }
 }
 
-/// Describes the step transition resulting from a navigation dispatch.
-/// Mechanically derived from (old_path, new_path) prefix-diff (SPEC-HAL-233).
+/// Change to the complete-entry path suffix after a navigation dispatch.
+///
+/// Derived from the common prefix of the old and new paths (SPEC-HAL-233), not from
+/// navigation history or the current input-focus target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepTransition {
-    /// Path extended by exactly one node. Forward progression (step N → N+1).
+    /// The path gained exactly one entry without removing an existing entry.
     Advance,
-    /// Path shortened by exactly one node. Backward regression (step N → N-1).
+
+    /// The path lost exactly one entry without adding a replacement.
     Retreat,
+
     /// Path diverged beyond single-step advance/retreat.
     /// Covers multi-step jumps and redirected replacements.
     Replace {
-        /// Nodes removed from old path tail.
+        /// Number of complete entries removed from the old path suffix.
         removed: usize,
-        /// Nodes added to new path tail.
-        added:   usize,
+
+        /// Number of complete entries added in the new path suffix.
+        added: usize,
     },
-    /// Paths identical. No surface mutation.
+
+    /// The path suffix did not change, or dispatch reported no committed path change.
+    ///
+    /// This path classification alone does not describe overlay or focus effects.
     NoOp,
 }
 
-/// Focus transition resulting from a navigation dispatch (SPEC-HAL-235).
-/// Mechanically derived from (old_focused, new_focused) after reconciliation.
+/// Compatibility observation of the orchestrator's surface-focus change.
+///
+/// Derived from its old and new focused surfaces. Domain input focus remains owned
+/// by the focus coordinator (SPEC-HAL-235); this value grants no routing authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusTransition {
-    /// Surface gained focus (no prior focus holder).
-    Gained { surface: CompositorSurfaceId },
-    /// Surface lost focus (no new focus holder).
-    Lost { surface: CompositorSurfaceId },
-    /// Focus moved from one surface to another.
-    Transferred { from: CompositorSurfaceId, to: CompositorSurfaceId },
-    /// All focus removed. Unused until orchestrator shutdown API exists (future SPEC).
+    /// A surface became the compatibility focus holder when no previous holder existed.
+    Gained {
+        /// Newly recorded compatibility focus holder.
+        surface: CompositorSurfaceId,
+    },
+
+    /// The previous compatibility focus holder was removed without a successor.
+    Lost {
+        /// Previous compatibility focus holder.
+        surface: CompositorSurfaceId,
+    },
+
+    /// The compatibility focus holder changed from one surface to another.
+    Transferred {
+        /// Compatibility focus holder before publication.
+        from: CompositorSurfaceId,
+
+        /// Compatibility focus holder after publication.
+        to: CompositorSurfaceId,
+    },
+
+    /// Compatibility marker for clearing all surface focus.
+    ///
+    /// Pairwise reconciliation currently reports a removed holder through `Lost`.
     Cleared,
 }
 
-/// Overlay kind for navigation-scoped overlay surfaces (SPEC-HAL-236).
+/// Semantic label retained by the local compatibility overlay stack.
+///
+/// The label alone does not admit a modal, popover, or context-menu owner into the
+/// domain overlay/focus coordinator (SPEC-HAL-236).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayKind {
+    /// Modal-style compatibility overlay.
     Modal,
+
+    /// Popover-style compatibility overlay.
     Popover,
+
+    /// Context-menu-style compatibility overlay.
     ContextMenu,
 }
 
@@ -108,27 +161,49 @@ pub struct NavigationRootId(pub u32);
 pub enum SurfaceTerminationReason {
     /// Single step backward (removed == 1, added == 0).
     StepRetreat,
+
     /// Multi-step path change (removed > 1, or removed > 0 with added > 0).
     StepReplace,
-    /// Path collapsed to root only.
+
+    /// A path replacement left only the root; a single-entry retreat remains `StepRetreat`.
     RootReset,
-    /// Host teardown (future: explicit orchestrator shutdown).
+
+    /// The owning navigation root or domain was torn down.
     HostTeardown,
-    /// Overlay explicitly closed via close_overlay() (SPEC-HAL-236).
+
+    /// An overlay was explicitly dismissed by its compatibility or coordinated owner.
     OverlayClosed,
+
     /// Overlay auto-terminated by navigation path change (SPEC-HAL-236 INV-236-N1).
     OverlayReplaced,
 }
 
-/// Result of an orchestrated navigation dispatch.
+/// Outcome of the direct compatibility navigation-dispatch path.
+///
+/// Only an allowed or redirected prepared commit publishes path and surface changes.
+/// Refusals and retries retain the current host state; these observations do not
+/// replace an ordinary application coordinator's combined transaction result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrchestratedNavigationResult {
-    pub decision:            NavigationDecision,
-    pub current_node:        NavigationNodeId,
-    pub active_surface:      Option<CompositorSurfaceId>,
-    pub step_transition:     StepTransition,
+    /// Guard/commit decision, including unchanged-state refusal and retry outcomes.
+    pub decision: NavigationDecision,
+
+    /// Host's current node when the dispatch returns.
+    pub current_node: NavigationNodeId,
+
+    /// Published active surface, also exposed for an unchanged `NoOp` decision.
+    ///
+    /// Denied, unavailable, and retry outcomes deliberately report `None`.
+    pub active_surface: Option<CompositorSurfaceId>,
+
+    /// Common-prefix classification of the committed path change, or `NoOp`.
+    pub step_transition: StepTransition,
+
+    /// Surfaces terminated by this publication, each paired with its owner-level reason.
     pub terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
-    pub focus_transition:    Option<FocusTransition>,
+
+    /// Compatibility surface-focus change, if its old and new holders differ.
+    pub focus_transition: Option<FocusTransition>,
 }
 
 /// Owned navigation-only snapshot of one committed context (SPEC-HAL-246).
@@ -186,10 +261,19 @@ impl NavigationOrchestrationGeneration {
 /// Semantic lifecycle state owned by NavigationSurfaceOrchestrator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationSurfaceLifecycle {
+    /// Allocated for this owner and still awaiting activation.
     Created,
+
+    /// Current navigation entry after activation/publication.
     Active,
+
+    /// Retained ancestor entry outside the currently active navigation step.
     Inactive,
+
+    /// Lifecycle classification for a surface being retired by its owner.
     Terminating,
+
+    /// Terminal lifecycle classification after the surface is destroyed.
     Destroyed,
 }
 
@@ -219,32 +303,77 @@ struct NavigationSurfaceMechanics {
     live_preparation:  Option<u64>,
 }
 
+/// Refusal to prepare or perform a navigation-owned surface operation.
+///
+/// Failures leave the prepared host transition unpublished. Variants distinguish
+/// owner/generation mismatches, required application participation, overlay ownership,
+/// and compositor batch validation; callers must retain the original failure cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationSurfacePreparationError {
+    /// Another surface preparation already holds this owner's exclusive lease.
     Busy,
+
+    /// The supplied compositor differs from the orchestrator's bound compositor.
     WrongCompositor,
+
+    /// The captured orchestration generation is no longer current.
     StaleGeneration,
+
+    /// An application-participating host requires its domain transition guard.
     FrameProjectionGuardRequired,
+
+    /// The guard does not validate the current participation identity or admission state.
     FrameProjectionGuardMismatch,
+
+    /// The host state, complete-entry mapping, or active surface does not match the prepared transition.
     HostStateMismatch,
+
+    /// The path change would replace or remove the root entry.
     RootMutationForbidden,
+
+    /// A required owner surface no longer exists in the bound compositor.
     MissingSurface(CompositorSurfaceId),
+
+    /// A surface selected for retirement still has an overlay without a qualifying dismissal.
     ExternalOverlayAttached {
+        /// Navigation surface that cannot retire while its overlay remains attached.
         surface: CompositorSurfaceId,
+
+        /// Attached overlay missing the required dismissal testimony.
         overlay: CompositorSurfaceId,
     },
+
+    /// An overlay named by the prepared owner's exit testimony no longer exists.
     OverlayExitSurfaceMissing {
+        /// Owner identified by the prepared overlay-exit testimony.
         owner_id: OverlayOwnerId,
+
+        /// Stack identified by the prepared overlay-exit testimony.
         stack_id: OverlayStackId,
-        surface:  CompositorSurfaceId,
+
+        /// Missing overlay surface.
+        surface: CompositorSurfaceId,
     },
+
+    /// An overlay's mechanical parent does not belong to this root's navigation surfaces.
     OverlayExitSurfaceOutsideRoot {
+        /// Owner identified by the prepared overlay-exit testimony.
         owner_id: OverlayOwnerId,
+
+        /// Stack identified by the prepared overlay-exit testimony.
         stack_id: OverlayStackId,
-        surface:  CompositorSurfaceId,
+
+        /// Overlay whose parent is absent or belongs outside this root.
+        surface: CompositorSurfaceId,
     },
+
+    /// An exit surface is duplicated or also belongs to the compatibility overlay stack.
     OverlayExitOwnershipConflict(CompositorSurfaceId),
+
+    /// The compositor rejected the complete staged mutation batch.
     MechanicalBatch(SurfaceBatchPreparationError),
+
+    /// A checked orchestration generation or transition identity cannot advance.
     Exhausted,
 }
 
@@ -255,6 +384,9 @@ impl From<SurfaceBatchPreparationError> for NavigationSurfacePreparationError {
 }
 
 /// Opaque identity of the exact prepared lifecycle result that may be published.
+///
+/// Equality binds related prepared work to this exact lease. The value carries no
+/// publication authority; the application publication capability remains internal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceTransitionPublicationBinding {
     transition_identity: u64,
@@ -294,14 +426,15 @@ pub(crate) struct CommittedNavigationSurfaceTransition {
     pub focus_transition:    Option<FocusTransition>,
 }
 
-/// Bridges NavigationHost decisions to compositor surface mutations.
+/// Owns one navigation root's complete-entry mapping and compositor surface mechanics.
 ///
-/// Translates Allow/Deny/Redirect decisions from the navigation model layer
-/// into real compositor surface create/destroy/visibility changes, without
-/// violating compositor semantic-freedom (SPEC-HAL-150).
+/// `NavigationHost` owns state and guard decisions. This owner stages the matching
+/// surface delta; ordinary application coordination separately settles routing,
+/// projection bindings, overlays, and domain input focus before publication.
 ///
-/// NavigationHost is semantic-only (state + guard). This orchestrator is
-/// the sole owner of compositor surface lifecycle for navigation.
+/// Direct dispatch and the local overlay helpers are compatibility paths. Their
+/// surface-focus bookkeeping is not the domain's input-focus authority (SPEC-HAL-235).
+/// The compositor receives mechanical mutations without navigation semantics.
 pub struct NavigationSurfaceOrchestrator {
     nav_host:            NavigationHost,
     mechanics:           Rc<RefCell<NavigationSurfaceMechanics>>,
@@ -592,12 +725,24 @@ impl NavigationSurfaceOrchestrator {
         self.compositor_identity
     }
 
-    /// Create an orchestrator and its initially active root surface.
+    /// Create a standalone owner with the host's current step visible.
+    ///
+    /// Allocate a surface for each complete path entry, retain ancestors hidden, and
+    /// bind the owner to this compositor. This immediate constructor does not perform
+    /// application root admission; the root registry stages that separately.
     pub fn new(nav_host: NavigationHost, viewport: RectF, compositor: &mut Compositor, scene_key_allocator: Box<dyn SceneKeyAllocator>) -> Self {
         Self::new_with_z_base(nav_host, viewport, compositor, scene_key_allocator, 0)
     }
 
-    /// Bind an existing compositor surface as the root entry's surface.
+    /// Use an existing compositor surface for the root entry of a standalone owner.
+    ///
+    /// Update its bounds and z-index, allocate hidden descendant surfaces, and expose
+    /// only the host's current entry. The existing surface becomes part of this owner's
+    /// lifecycle mapping; it is not merely borrowed for rendering.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `root_surface` is absent from the supplied compositor.
     pub fn new_with_existing_root_surface(
         nav_host: NavigationHost,
         viewport: RectF,
@@ -611,6 +756,7 @@ impl NavigationSurfaceOrchestrator {
         let last_index = initial_path.len() - 1;
         let mut entry_surface_map = HashMap::new();
 
+        // Reuse only the root allocation; descendants receive their own scene keys.
         for (depth, entry) in initial_path.iter().enumerate() {
             let surface = if depth == 0 {
                 root_surface
@@ -618,8 +764,10 @@ impl NavigationSurfaceOrchestrator {
                 let scene_key = scene_key_allocator.allocate();
                 compositor.create_hidden_surface(depth as i32, viewport, scene_key)
             };
+
             compositor.set_surface_z_index(surface, depth as i32);
             compositor.set_surface_bounds(surface, viewport);
+
             let lifecycle = if depth == last_index {
                 compositor.set_surface_visibility(surface, SurfaceVisibility::Visible);
                 NavigationSurfaceLifecycle::Active
@@ -778,11 +926,19 @@ impl NavigationSurfaceOrchestrator {
     }
 
     /// Compatibility dispatch lowered through the prepared host and surface seams.
+    ///
+    /// Authorize and publish a standalone host/surface transition without guard context.
+    /// Refusals preserve state; preparation failures become `NavigationDecision::Retry`.
+    /// Application-participating hosts require the ordinary guarded coordinator path.
     pub fn dispatch(&mut self, intent: NavigationIntent, compositor: &mut Compositor) -> OrchestratedNavigationResult {
         self.dispatch_guarded(intent, compositor, None)
     }
 
-    /// Compatibility dispatch with opaque application guard context.
+    /// Run direct compatibility dispatch with borrowed application guard context.
+    ///
+    /// The context is supplied only to host authorization; it is not retained. The same
+    /// standalone publication and retry behavior as `dispatch` applies, without granting
+    /// domain focus, overlay, routing, or projection-publication authority.
     pub fn dispatch_with_context(&mut self, intent: NavigationIntent, compositor: &mut Compositor, context: &dyn Any) -> OrchestratedNavigationResult {
         self.dispatch_guarded(intent, compositor, Some(context))
     }
@@ -851,12 +1007,15 @@ impl NavigationSurfaceOrchestrator {
         }
     }
 
-    /// Read-only: current active node.
+    /// Read the current host node, independently of compatibility overlay focus.
     pub fn current_node(&self) -> NavigationNodeId {
         self.nav_host.current()
     }
 
-    /// Compatibility lookup for the deepest current-path entry with this node ID.
+    /// Find the deepest current-path entry carrying this node ID.
+    ///
+    /// Repeated node IDs are resolved from the active end of the path. Use
+    /// `surface_for_entry` when entry parameters must participate in identity.
     pub fn surface_for_node(&self, node: NavigationNodeId) -> Option<CompositorSurfaceId> {
         let mechanics = self.mechanics.borrow();
         self.nav_host
@@ -868,17 +1027,22 @@ impl NavigationSurfaceOrchestrator {
             .map(|record| record.surface)
     }
 
-    /// Exact complete-entry to surface lookup.
+    /// Look up a surface by complete entry identity, including its parameters.
+    ///
+    /// Return `None` when the entry is absent from this owner's current mapping.
     pub fn surface_for_entry(&self, entry: &NavigationEntry) -> Option<CompositorSurfaceId> {
         self.mechanics.borrow().entry_surface_map.get(entry).map(|record| record.surface)
     }
 
-    /// Read-only: reference to underlying NavigationHost.
+    /// Borrow the underlying navigation host without changing its state.
     pub fn nav_host(&self) -> &NavigationHost {
         &self.nav_host
     }
 
-    /// Mutable access to NavigationHost (for set_guard/clear_guard).
+    /// Borrow the underlying host, including its guard-configuration APIs.
+    ///
+    /// This does not synchronize a separate host mutation with compositor mechanics or
+    /// grant application publication authority; coordinated transitions use prepared work.
     pub fn nav_host_mut(&mut self) -> &mut NavigationHost {
         &mut self.nav_host
     }
@@ -910,10 +1074,15 @@ impl NavigationSurfaceOrchestrator {
         self.nav_host.path_entries().len()
     }
 
+    /// Read the checked generation of this owner's published surface/mapping state.
     pub fn orchestration_generation(&self) -> NavigationOrchestrationGeneration {
         self.mechanics.borrow().generation
     }
 
+    /// Read a lifecycle classification from the current navigation-entry mapping.
+    ///
+    /// Compatibility overlays are outside this lookup. Retired entries are removed,
+    /// so a destroyed surface is not retained here merely to expose `Destroyed`.
     pub fn surface_lifecycle(&self, surface: CompositorSurfaceId) -> Option<NavigationSurfaceLifecycle> {
         let mechanics = self.mechanics.borrow();
         mechanics
@@ -923,36 +1092,54 @@ impl NavigationSurfaceOrchestrator {
             .map(|record| record.lifecycle)
     }
 
-    /// Read-only: currently focused compositor surface (SPEC-HAL-235).
-    /// Always follows the active navigation surface.
+    /// Read the compatibility surface-focus holder recorded by this owner.
+    ///
+    /// A local overlay can replace the active navigation surface as that holder. This
+    /// observation is not the domain coordinator's current input-focus target.
     pub fn focused_surface(&self) -> Option<CompositorSurfaceId> {
         self.mechanics.borrow().focused_surface
     }
 
-    /// Open an overlay surface above the active navigation surface (SPEC-HAL-236).
-    /// Overlay is pushed onto the LIFO overlay stack. Focus transfers to overlay.
+    /// Open a visible overlay on the local compatibility stack.
+    ///
+    /// Equivalent to `try_open_overlay` followed by an expectation of success. This
+    /// helper does not perform domain overlay/focus admission.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fallible compatibility operation refuses the mutation.
     pub fn open_overlay(&mut self, kind: OverlayKind, compositor: &mut Compositor) -> CompositorSurfaceId {
         self.try_open_overlay(kind, compositor)
             .expect("legacy overlay mutation attempted while orchestration was busy")
     }
 
+    /// Create a compatibility overlay above the current active navigation surface.
+    ///
+    /// Capture its host surface and stack depth, reject an active preparation or foreign
+    /// compositor, then allocate/show the overlay and advance the checked generation.
+    /// Record it as the compatibility focus holder. `kind` remains a local semantic label.
     pub fn try_open_overlay(&mut self, kind: OverlayKind, compositor: &mut Compositor) -> Result<CompositorSurfaceId, NavigationSurfacePreparationError> {
         let (host_surface, depth, next_generation) = {
             let mechanics = self.mechanics.borrow();
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
+
             let host_surface = mechanics.active_surface.ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
             let next_generation = mechanics.generation.checked_next().ok_or(NavigationSurfacePreparationError::Exhausted)?;
             (host_surface, mechanics.overlay_stack.len(), next_generation)
         };
+
+        // Validate the compositor before allocating or exposing a compatibility overlay.
         if compositor.identity() != self.compositor_identity {
             return Err(NavigationSurfacePreparationError::WrongCompositor);
         }
+
         let scene_key = self.scene_key_allocator.allocate();
         let z = self.z_base + OVERLAY_Z_OFFSET + depth as i32;
         let surface_id = compositor.create_hidden_surface(z, self.viewport, scene_key);
         compositor.set_surface_visibility(surface_id, SurfaceVisibility::Visible);
+
         let mut mechanics = self.mechanics.borrow_mut();
         mechanics.overlay_stack.push(NavigationOverlayRecord {
             surface: surface_id,
@@ -961,16 +1148,29 @@ impl NavigationSurfaceOrchestrator {
         });
         mechanics.focused_surface = Some(surface_id);
         mechanics.generation = next_generation;
+
         Ok(surface_id)
     }
 
-    /// Close an overlay surface. Destroyed through the lifecycle choke point (SPEC-HAL-234).
-    /// Returns the terminated surface and reason, or None if surface not in overlay stack.
+    /// Close one member of the local compatibility overlay stack.
+    ///
+    /// Return the destroyed surface/reason, or `None` for an unknown member when the
+    /// fallible operation permits the lookup. This is not a domain-coordinated dismissal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `try_close_overlay` refuses the compatibility mutation.
     pub fn close_overlay(&mut self, surface_id: CompositorSurfaceId, compositor: &mut Compositor) -> Option<(CompositorSurfaceId, SurfaceTerminationReason)> {
         self.try_close_overlay(surface_id, compositor)
             .expect("legacy overlay mutation attempted while orchestration was busy")
     }
 
+    /// Destroy one recorded compatibility overlay and restore its local focus holder.
+    ///
+    /// While no preparation is active, an unknown stack member returns `Ok(None)` before
+    /// compositor validation. For a known member, validate the compositor and destruction
+    /// before removing its record; focus then follows the remaining top overlay or active
+    /// navigation surface. Removal need not target the topmost member.
     pub fn try_close_overlay(
         &mut self,
         surface_id: CompositorSurfaceId,
@@ -981,12 +1181,16 @@ impl NavigationSurfaceOrchestrator {
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
+
             let Some(position) = mechanics.overlay_stack.iter().position(|record| record.surface == surface_id) else {
                 return Ok(None);
             };
+
             let next_generation = mechanics.generation.checked_next().ok_or(NavigationSurfacePreparationError::Exhausted)?;
             (position, next_generation)
         };
+
+        // A missing stack member was already handled; validate the real destruction owner.
         if compositor.identity() != self.compositor_identity {
             return Err(NavigationSurfacePreparationError::WrongCompositor);
         }
@@ -994,22 +1198,29 @@ impl NavigationSurfaceOrchestrator {
         if !compositor.destroy_surface(surface_id) {
             return Err(NavigationSurfacePreparationError::MissingSurface(surface_id));
         }
+
+        // Publish bookkeeping only after the compositor confirms destruction.
         let mut mechanics = self.mechanics.borrow_mut();
         mechanics.overlay_stack.remove(position);
         mechanics.focused_surface = mechanics.overlay_stack.last().map(|record| record.surface).or(mechanics.active_surface);
         mechanics.generation = next_generation;
+
         Ok(Some((surface_id, SurfaceTerminationReason::OverlayClosed)))
     }
 
-    /// Read-only: topmost overlay surface (SPEC-HAL-236).
+    /// Read the topmost surface in this owner's compatibility overlay stack.
     pub fn active_overlay(&self) -> Option<CompositorSurfaceId> {
         self.mechanics.borrow().overlay_stack.last().map(|record| record.surface)
     }
 
+    /// Read the semantic label of the topmost compatibility overlay, if any.
     pub fn active_overlay_kind(&self) -> Option<OverlayKind> {
         self.mechanics.borrow().overlay_stack.last().map(|record| record.kind)
     }
 
+    /// Read the navigation host surface captured when a compatibility overlay opened.
+    ///
+    /// Return `None` when this owner has no stack record for the supplied overlay.
     pub fn overlay_host_surface(&self, overlay: CompositorSurfaceId) -> Option<CompositorSurfaceId> {
         self.mechanics
             .borrow()
@@ -1019,7 +1230,7 @@ impl NavigationSurfaceOrchestrator {
             .map(|record| record.host_surface)
     }
 
-    /// Read-only: number of overlays in the stack (SPEC-HAL-236).
+    /// Count the retained members of the local compatibility overlay stack.
     pub fn overlay_stack_depth(&self) -> usize {
         self.mechanics.borrow().overlay_stack.len()
     }
@@ -1042,7 +1253,16 @@ impl NavigationSurfaceOrchestrator {
         NavigationSurfaceOrchestratorHandle::project_mechanics(&mechanics)
     }
 
-    /// Prepare the complete surface delta for one already-authorized host commit.
+    /// Stage the surface delta for an already-authorized prepared host commit.
+    ///
+    /// Validate the complete current entry mapping, compositor identity, and captured
+    /// generation before acquiring the exclusive preparation lease. New allocations stay
+    /// hidden; live mapping and visibility are not published by this method.
+    ///
+    /// This unguarded entry is for standalone hosts. Application-participating hosts must
+    /// use their coordinator's guarded preparation; attached external overlays also require
+    /// the owner's coordinated exit testimony. Dropping or aborting the result discards
+    /// its new hidden allocations and releases its lease without committing the host.
     pub fn prepare_navigation_surface_transition<'a>(
         &mut self,
         host_commit: &PreparedNavigationCommit,
@@ -1513,7 +1733,12 @@ impl NavigationSurfaceOrchestrator {
     }
 }
 
-/// Exclusive prepared ordinary navigation-surface lifecycle transition.
+/// Exclusive staged surface delta paired with one prepared navigation-host commit.
+///
+/// Owns the validated compositor batch, new hidden allocations, and the orchestrator's
+/// preparation lease. Read methods expose preparation testimony without publishing it.
+/// The ordinary application owner controls the internal publication capability; abort
+/// or `Drop` removes only newly staged allocations and leaves live owner state intact.
 pub struct PreparedNavigationSurfaceTransition<'a> {
     mechanics:                      Rc<RefCell<NavigationSurfaceMechanics>>,
     batch:                          Option<PreparedSurfaceBatch<'a>>,
@@ -1534,6 +1759,9 @@ pub struct PreparedNavigationSurfaceTransition<'a> {
 }
 
 impl PreparedNavigationSurfaceTransition<'_> {
+    /// Read the identity/generation binding of this exact preparation.
+    ///
+    /// The binding is testimony for related prepared work, not a publication capability.
     pub fn publication_binding(&self) -> SurfaceTransitionPublicationBinding {
         SurfaceTransitionPublicationBinding {
             transition_identity: self.transition_identity,
@@ -1541,26 +1769,40 @@ impl PreparedNavigationSurfaceTransition<'_> {
         }
     }
 
+    /// Borrow the newly allocated hidden surfaces owned by this preparation.
+    ///
+    /// Reused path surfaces and a retained App window surface are not new allocations.
     pub fn staged_surfaces(&self) -> &[CompositorSurfaceId] {
         &self.staged_surfaces
     }
 
+    /// Read the navigation surface selected as active by a successful publication.
     pub fn next_active_surface(&self) -> CompositorSurfaceId {
         self.new_active.expect("prepared navigation transition must publish one active surface")
     }
 
+    /// Read current compositor visibility while the prepared batch holds the compositor.
+    ///
+    /// Despite the method name, this delegates to the batch's current-surface lookup;
+    /// it does not predict the visibility requested by the pending mutation batch.
     pub fn staged_surface_visibility(&self, surface: CompositorSurfaceId) -> Option<SurfaceVisibility> {
         self.batch.as_ref().and_then(|batch| batch.surface_visibility(surface))
     }
 
+    /// Borrow the surfaces/reasons scheduled for termination by publication.
     pub fn terminating_surfaces(&self) -> &[(CompositorSurfaceId, SurfaceTerminationReason)] {
         &self.terminated_surfaces
     }
 
+    /// Read the common-prefix path-change classification of this preparation.
     pub fn step_transition(&self) -> StepTransition {
         self.step_transition
     }
 
+    /// Discard the staged batch and new hidden allocations, then release this lease.
+    ///
+    /// The host commit is not consumed here. Dropping the preparation performs the same
+    /// surface cleanup without publishing its replacement mapping or focus bookkeeping.
     pub fn abort(mut self) {
         self.abort_inner();
     }
@@ -1569,9 +1811,11 @@ impl PreparedNavigationSurfaceTransition<'_> {
         assert_eq!(capability.binding, self.publication_binding(), "surface publication capability does not match prepared transition");
         assert_eq!(capability.participation, self.frame_projection_participation, "surface publication capability does not prove frame participation");
 
+        // Mechanical publication precedes replacement of the owner's committed mapping.
         let batch = self.batch.take().expect("prepared surface batch is single-use");
         let _ = batch.commit();
 
+        // Surface focus is compatibility bookkeeping; domain focus is settled by its owner.
         let focus_transition = Self::derive_focus_transition(self.old_focused, self.new_focused);
         let mut mechanics = self.mechanics.borrow_mut();
         assert_eq!(mechanics.live_preparation, Some(self.transition_identity), "prepared surface transition lost its exclusive lease");
@@ -1587,6 +1831,7 @@ impl PreparedNavigationSurfaceTransition<'_> {
 
         self.completed = true;
         self.staged_surfaces.clear();
+
         CommittedNavigationSurfaceTransition {
             active_surface: self.new_active,
             step_transition: self.step_transition,
@@ -1608,17 +1853,23 @@ impl PreparedNavigationSurfaceTransition<'_> {
         if self.completed {
             return;
         }
+
+        // Discard the batch before reclaiming only allocations created by this preparation.
         if let Some(batch) = self.batch.take() {
             let compositor = batch.abort();
+
             for surface in self.staged_surfaces.drain(..) {
                 let removed = compositor.destroy_surface(surface);
                 debug_assert!(removed, "hidden staged surface disappeared before abort");
             }
         }
+
+        // Release only this preparation's lease; a different live identity is not ours.
         let mut mechanics = self.mechanics.borrow_mut();
         if mechanics.live_preparation == Some(self.transition_identity) {
             mechanics.live_preparation = None;
         }
+
         self.completed = true;
     }
 }
