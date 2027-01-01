@@ -838,14 +838,18 @@ impl std::ops::Deref for DirectTarget3D {
 fn direct_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     direct_bind_layout_stage(device, wgpu::ShaderStages::FRAGMENT)
 }
+
 fn direct_bind_layout_stage(device: &wgpu::Device, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label:   Some("R025 exact group3 b0..b5"),
         entries: &direct_bind_entries(visibility),
     })
 }
+
 fn direct_bind_entries(visibility: wgpu::ShaderStages) -> Vec<wgpu::BindGroupLayoutEntry> {
     let mut entries = Vec::new();
+
+    // Light608 and Shadow1984 occupy the first two uniform bindings.
     for (binding, size) in [(0, 608), (1, 1984)] {
         entries.push(wgpu::BindGroupLayoutEntry {
             binding,
@@ -858,6 +862,8 @@ fn direct_bind_entries(visibility: wgpu::ShaderStages) -> Vec<wgpu::BindGroupLay
             count: None,
         });
     }
+
+    // Each depth array is followed by its own comparison sampler.
     for (binding, dimension) in [(2, wgpu::TextureViewDimension::D2Array), (4, wgpu::TextureViewDimension::CubeArray)] {
         entries.push(wgpu::BindGroupLayoutEntry {
             binding,
@@ -876,13 +882,19 @@ fn direct_bind_entries(visibility: wgpu::ShaderStages) -> Vec<wgpu::BindGroupLay
             count: None,
         });
     }
+
     entries
 }
+
 fn indirect_bind_layout(device: &wgpu::Device, profile: super::indirect::Presence3D) -> wgpu::BindGroupLayout {
     indirect_bind_layout_stage(device, profile, wgpu::ShaderStages::FRAGMENT)
 }
+
 fn indirect_bind_layout_stage(device: &wgpu::Device, profile: super::indirect::Presence3D, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayout {
+    // Include direct-light bindings only when the selected profile has D.
     let mut entries = if profile.direct() { direct_bind_entries(visibility) } else { Vec::new() };
+
+    // Keep the per-draw Indirect112 block at its prescribed binding.
     entries.push(wgpu::BindGroupLayoutEntry {
         binding: 6,
         visibility,
@@ -893,6 +905,8 @@ fn indirect_bind_layout_stage(device: &wgpu::Device, profile: super::indirect::P
         },
         count: None,
     });
+
+    // Only E profiles bind the environment assets and their filtering sampler.
     if profile.environment() {
         for (binding, view_dimension) in [
             (7, wgpu::TextureViewDimension::Cube),
@@ -917,6 +931,7 @@ fn indirect_bind_layout_stage(device: &wgpu::Device, profile: super::indirect::P
             count: None,
         });
     }
+
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label:   Some("R026 exact selected D/E/G group3"),
         entries: &entries,
