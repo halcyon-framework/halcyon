@@ -3434,12 +3434,16 @@ impl Viewport3D {
         let active_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         #[cfg(any(test, feature = "test-harness"))]
         let coarse_active_start = self.pbr_coarse_timing.as_ref().map(|_| std::time::Instant::now());
+
+        // Resolve current target compatibility before changing retained preparation state.
         let surface_id = metrics.surface_id;
         let key = self.key_for(surface_id, physical_render_extent);
         let initial_origin = self.requested.view.pose().translation();
         self.targets.entry(surface_id).or_insert_with(|| Viewport3DTargetState::new(initial_origin));
 
         let mut publication_changed = false;
+
+        // Retire browser work whose captured attempt no longer matches this target.
         #[cfg(target_arch = "wasm32")]
         let retire_browser_attempt = self.targets.get(&surface_id).is_some_and(|target| {
             target
@@ -3447,23 +3451,30 @@ impl Viewport3D {
                 .as_ref()
                 .is_some_and(|pending| !pending.attempt.compatible(self, key, metrics))
         });
+
         {
             let Some(target) = self.targets.get_mut(&surface_id) else {
                 return CustomRenderPreparationOutcome::default();
             };
+
             #[cfg(target_arch = "wasm32")]
             if retire_browser_attempt {
                 drop(target.browser_material_preparation.take());
                 target.status.requested = None;
             }
+
             target.last_metrics = Some(*metrics);
+
+            // Incompatible targets cannot retain their previous sampleable resources.
             if target.key.is_some_and(|current| current != key) {
                 publication_changed = target.sampleable_texture_id().is_some();
                 target.retire_incompatible();
             }
+
             target.composition_coverage = Some(physical_composition_coverage);
         }
 
+        // Progress existing material capacity only for the already requested preparation.
         let mut capacity_progress_error = None;
         if let Some(target) = self.targets.get_mut(&surface_id) {
             #[cfg(target_arch = "wasm32")]
@@ -3473,6 +3484,7 @@ impl Viewport3D {
                 .map_or(target.render_origin, |pending| pending.origin);
             #[cfg(not(target_arch = "wasm32"))]
             let capacity_origin = target.render_origin;
+
             let compatible = match &self.requested.source {
                 RequestedSource3D::Material(source) => target
                     .material_capacity
@@ -3480,9 +3492,11 @@ impl Viewport3D {
                     .is_none_or(|pool| pool.matches(source, capacity_origin, (physical_render_extent.width, physical_render_extent.height))),
                 _ => false,
             };
+
             if !compatible {
                 drop(target.material_capacity.take());
             }
+
             // Progress belongs to this already requested preparation, not an
             // idle maintenance cadence or a new semantic render request.
             if !target.requested_matches(key, &self.requested) || target.material_failure.is_some() {
@@ -3493,6 +3507,8 @@ impl Viewport3D {
                 }
             }
         }
+
+        // Observe actual release/resource counters for budget-bound retry eligibility.
         let dynamic_release_revision = self.context.dynamic_storage_release_revision();
         let material_capacity = if matches!(self.requested.source, RequestedSource3D::Material(_)) {
             self.context
@@ -3507,6 +3523,9 @@ impl Viewport3D {
         } else {
             None
         };
+
+        // Browser work follows its own revision; other targets recheck source/effect epochs,
+        // budget/capacity changes, back-buffer writability and retained front availability.
         let needs_attempt = self
             .targets
             .get(&surface_id)
@@ -3515,6 +3534,7 @@ impl Viewport3D {
                 if let Some(pending) = &target.browser_material_preparation {
                     return pending.work.revision() != pending.observed_revision;
                 }
+
                 !target.requested_matches(key, &self.requested)
                     || (self.spatial_hud_typography.is_some()
                         && self.spatial_hud_request.is_some()
@@ -3559,15 +3579,19 @@ impl Viewport3D {
                     || (target.status.committed.is_some() && target.sampleable_texture_id().is_none())
             })
             .unwrap_or(true);
+
         if !needs_attempt {
             #[cfg(feature = "render-audit")]
             cadence_audit::record_unchanged_preparation();
             return self.preparation_outcome_for(surface_id, publication_changed);
         }
+
+        // Record this attempt's dependency revisions before reserving another request.
         if let Some(target) = self.targets.get_mut(&surface_id) {
             if self.spatial_hud_typography.is_some() && self.spatial_hud_request.is_some() {
                 target.last_spatial_hud_attempt = self.spatial_hud_epoch;
             }
+
             target.last_reveal_attempt_revision = self.reveal_frame_revision;
             target.last_outline_attempt_revision = self.outline_revision;
             target.last_dynamic_budget_attempt_revision = dynamic_release_revision;
@@ -3575,6 +3599,7 @@ impl Viewport3D {
             target.last_capacity_ready_attempt = target.material_capacity.as_ref().map_or(0, |pool| pool.ready_revision());
         }
 
+        // A resumed browser attempt keeps its request serial and existing request lease.
         #[cfg(target_arch = "wasm32")]
         let resumed_serial = self
             .targets
@@ -3583,6 +3608,7 @@ impl Viewport3D {
             .map(|p| p.attempt.tuple.material().expect("captured material attempt").request_serial);
         #[cfg(not(target_arch = "wasm32"))]
         let resumed_serial = None;
+
         let request_serial = match resumed_serial.map_or_else(|| self.allocate_request_serial(), Ok) {
             Ok(serial) => serial,
             Err(_) => {
@@ -3592,6 +3618,7 @@ impl Viewport3D {
             }
         };
 
+        // Capture the same immutable tuple and render intent for the resumed attempt.
         #[cfg(target_arch = "wasm32")]
         let resumed = self.targets.get(&surface_id).and_then(|target| target.browser_material_preparation.as_ref());
         #[cfg(target_arch = "wasm32")]
@@ -3600,18 +3627,23 @@ impl Viewport3D {
             .or_else(|| self.requested_tuple(request_serial, key));
         #[cfg(not(target_arch = "wasm32"))]
         let requested_tuple = self.requested_tuple(request_serial, key);
+
         let Some(requested_tuple) = requested_tuple else {
             return self.preparation_outcome_for(surface_id, publication_changed);
         };
+
         #[cfg(target_arch = "wasm32")]
         let (render_requested, render_intent) = resumed
             .map(|pending| (pending.attempt.requested.clone(), pending.attempt.intent))
             .unwrap_or_else(|| (self.requested.clone(), self.pbr_request_intent));
         #[cfg(not(target_arch = "wasm32"))]
         let (render_requested, render_intent) = (self.requested.clone(), self.pbr_request_intent);
+
         #[cfg(target_arch = "wasm32")]
         let new_browser_attempt = (resumed_serial.is_none() && matches!(render_requested.source, RequestedSource3D::Material(_)))
             .then(|| BrowserMaterialAttempt3D::new(self, requested_tuple.clone(), *metrics));
+
+        // Reserve pending request capacity only for a new attempt.
         let mut _pending_request = match resumed_serial.map_or_else(|| self.context.reserve_pending_request().map(Some), |_| Ok(None)) {
             Ok(lease) => lease,
             Err(error) => {
@@ -3620,18 +3652,23 @@ impl Viewport3D {
                     target.status.requested = Some(requested_tuple);
                     target.record_failure(request_serial, error.into());
                 }
+
                 return self.preparation_outcome_for(surface_id, publication_changed);
             }
         };
+
+        // Keep the new requested tuple distinct from any lawful last-good commit.
         let committed_tuple = requested_tuple.clone();
         {
             let Some(target) = self.targets.get_mut(&surface_id) else {
                 return CustomRenderPreparationOutcome::default();
             };
+
             target.key = Some(key);
             target.status.requested = Some(requested_tuple);
             target.status.failure = None;
             target.status.state = Viewport3DLifecycleState::ReadyWithoutCommit;
+
             #[cfg(target_arch = "wasm32")]
             if matches!(self.requested.source, RequestedSource3D::Material(_)) && target.has_sampleable_front() {
                 // This state still describes the old committed tuple. The new
@@ -3639,6 +3676,8 @@ impl Viewport3D {
                 target.status.state = Viewport3DLifecycleState::Committed;
             }
         }
+
+        // Reserve publication capacity before starting or resuming render work.
         let _pending_publication = match self.context.reserve_pending_publication() {
             Ok(lease) => lease,
             Err(error) => {
@@ -3647,14 +3686,18 @@ impl Viewport3D {
                     drop(target.browser_material_preparation.take());
                     target.record_failure(request_serial, error.into());
                 }
+
                 #[cfg(target_arch = "wasm32")]
                 self.wake_browser_material_successor(surface_id, key);
                 return self.preparation_outcome_for(surface_id, publication_changed);
             }
         };
+
+        // New browser work owns captured attempt metadata and the reserved request lease.
         #[cfg(target_arch = "wasm32")]
         if matches!(self.requested.source, RequestedSource3D::Material(_)) {
             let target = self.targets.get_mut(&surface_id).expect("requested material target");
+
             if target.browser_material_preparation.is_none() {
                 let attempt_metadata = match self
                     .context
@@ -3666,6 +3709,7 @@ impl Viewport3D {
                         return self.preparation_outcome_for(surface_id, publication_changed);
                     }
                 };
+
                 let work = match super::gpu_preparation::GpuPreparation3D::new(&self.context, _pending_request.take().expect("new request reservation")) {
                     Ok(work) => work,
                     Err(error) => {
@@ -3673,6 +3717,7 @@ impl Viewport3D {
                         return self.preparation_outcome_for(surface_id, publication_changed);
                     }
                 };
+
                 target.browser_material_preparation = Some(BrowserMaterialPreparation3D {
                     work,
                     attempt: new_browser_attempt.expect("new immutable material attempt"),
@@ -3682,14 +3727,18 @@ impl Viewport3D {
                     prepared: None,
                 });
             }
+
             let pending = target.browser_material_preparation.as_mut().unwrap();
             pending.observed_revision = pending.work.revision();
         }
+
+        // Render HDR/material work through its existing target owner and preserve Pending.
         if let Some(source) = render_requested.source.hdr_source().cloned() {
             #[cfg(any(test, feature = "test-harness"))]
             let render_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
             #[cfg(any(test, feature = "test-harness"))]
             let coarse_render_start = self.pbr_coarse_timing.as_ref().map(|_| std::time::Instant::now());
+
             let result = if let Some(error) = capacity_progress_error {
                 self.targets.get_mut(&surface_id).expect("requested target").material_failure = Some(error.clone());
                 Err((match error {
@@ -3700,20 +3749,25 @@ impl Viewport3D {
             } else {
                 self.render_private_hdr_target(surface_id, physical_render_extent, &source, &render_requested, render_intent)
             };
+
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), render_start) {
                 t.render_total += start.elapsed();
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_render_start) {
                 t.render_total += start.elapsed();
             }
+
             match result {
                 Ok(()) => {
                     #[cfg(any(test, feature = "test-harness"))]
                     let publication_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
                     #[cfg(any(test, feature = "test-harness"))]
                     let coarse_publication_start = self.pbr_coarse_timing.as_ref().map(|_| std::time::Instant::now());
+
+                    // Commit the successfully rendered tuple and finish the browser attempt.
                     let target = self.targets.get_mut(&surface_id).expect("prepared HDR target");
                     target.status.committed = Some(committed_tuple);
                     target.status.failure = None;
@@ -3721,19 +3775,27 @@ impl Viewport3D {
                     target.status.state = Viewport3DLifecycleState::Committed;
                     #[cfg(target_arch = "wasm32")]
                     drop(target.browser_material_preparation.take());
+
+                    // Reveal readiness follows this successful target preparation.
                     if let Some(reveal) = self.object_reveal.as_mut() {
                         reveal.target_ready = true;
                     }
+
+                    // Retire legacy resources only after a material tuple commits.
                     if matches!(target.status.committed, Some(RetainedSourceTuple3D::Material(_))) {
                         if let Some(mut old) = target.resources.take() {
                             old.retire();
                         }
                     }
+
                     #[cfg(test)]
                     audit::record_publication();
                     #[cfg(target_arch = "wasm32")]
                     self.wake_browser_material_successor(surface_id, key);
+
                     let outcome = self.preparation_outcome_for(surface_id, true);
+
+                    // Preserve the existing detailed/coarse probes around this publication.
                     #[cfg(any(test, feature = "test-harness"))]
                     if let (Some(t), Some(start), Some(active)) = (self.pbr_coarse_timing.as_mut(), coarse_publication_start, coarse_active_start) {
                         t.publication = start.elapsed();
@@ -3754,6 +3816,7 @@ impl Viewport3D {
                             t.complete = true;
                         }
                     }
+
                     #[cfg(any(test, feature = "test-harness"))]
                     if let (Some(t), Some(start), Some(active)) = (self.pbr_timing.as_mut(), publication_start, active_start) {
                         t.publication += start.elapsed();
@@ -3802,16 +3865,20 @@ impl Viewport3D {
                             );
                         }
                     }
+
                     return outcome;
                 }
                 Err(error) => {
+                    // Pending retains its preparation outcome without a terminal error.
                     let Some(error) = super::gpu_preparation::hdr_failure(error) else {
                         return self.preparation_outcome_for(surface_id, publication_changed);
                     };
+
                     let target = self.targets.get_mut(&surface_id).expect("requested HDR target");
                     #[cfg(target_arch = "wasm32")]
                     drop(target.browser_material_preparation.take());
                     target.record_hdr_failure(request_serial, error);
+
                     if target.material_failure.is_some() {
                         // Observe capacity after candidate rollback so its own
                         // temporary release cannot create a per-frame retry loop.
@@ -3822,12 +3889,15 @@ impl Viewport3D {
                             .map(|u| (u.admitted_shader_modules, u.resident_pipeline_variants, u.resident_geometry_bytes, u.resident_texture_bytes));
                         target.last_dynamic_budget_attempt_revision = self.context.dynamic_storage_release_revision();
                     }
+
                     #[cfg(target_arch = "wasm32")]
                     self.wake_browser_material_successor(surface_id, key);
                     return self.preparation_outcome_for(surface_id, publication_changed);
                 }
             }
         }
+
+        // Other source families continue through the existing retained raster path.
         {
             let Some(target) = self.targets.get_mut(&surface_id) else {
                 return CustomRenderPreparationOutcome::default();
