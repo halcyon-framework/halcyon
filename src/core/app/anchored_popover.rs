@@ -750,21 +750,26 @@ impl AppRoot {
         if self.composition_window != WindowId::PRIMARY {
             return;
         }
+
+        // Revalidate occurrence ownership before considering anchor and focus state.
         if let Some(c) = tree.anchored_popover.current.as_ref() {
             let host_ok = c.live(tree)
                 && current_mount(tree, &c.host) == Some(self.root_node)
                 && current_mount(tree, &c.base) == self.base_screen_node
                 && self.modals.is_empty()
                 && !self.context.nav_queue.iter().any(|cmd| matches!(cmd, NavCommand::OpenModal(_)));
+
             if !host_ok {
                 request_close(tree, PopoverCloseReason::HostUnavailable);
             }
         }
+
         if let Some(c) = tree.anchored_popover.current.as_ref() {
             if !matches!(c.status.get(), PopoverStatus::Closed(_)) {
                 let anchor_ok = current_mount(tree, &c.anchor)
                     .zip(current_mount(tree, &c.host))
                     .is_some_and(|(anchor, host)| anchor_eligible(tree, anchor, host));
+
                 if !anchor_ok {
                     request_close(tree, PopoverCloseReason::AnchorUnavailable);
                 } else if c.status.get() == PopoverStatus::Open
@@ -777,23 +782,29 @@ impl AppRoot {
                 }
             }
         }
+
         // The first Layout can establish geometry, but focus must precede the
         // next ordinary Update publication consumed by stock widget paint.
         // Pending output requests that existing deferred turn, never a late G1.
         settle_focus(tree, router, state, text);
+
         let closed = tree
             .anchored_popover
             .current
             .as_ref()
             .is_some_and(|c| matches!(c.status.get(), PopoverStatus::Closed(_)));
+
         if !closed {
             return;
         }
+
         let c = tree.anchored_popover.current.take().unwrap();
         let body = c.body_node(tree);
+
         if let Some(body) = body {
             let restore = state.focus_manager.focused().is_some_and(|id| tree.is_descendant_of_node(id, body));
             router.retire_anchored_popover_interaction(tree, body, state, text);
+
             if restore && c.status.get() != PopoverStatus::Closed(PopoverCloseReason::FocusLeft) && self.modals.is_empty() {
                 if let Some(previous) = c.previous_focus.as_ref().and_then(|m| current_mount(tree, m)) {
                     if anchor_eligible(tree, previous, self.root_node) && focus_target(tree, previous) == tree.node(previous).map(|n| n.id) {
@@ -801,8 +812,10 @@ impl AppRoot {
                     }
                 }
             }
+
             tree.remove_node(body);
         }
+
         if self.pending_widget_teardowns.is_empty() && self.modals.stack.iter().all(|modal| modal.mounted_node.is_some()) {
             self.publish_modal_composition(tree);
         } else {
@@ -827,17 +840,21 @@ pub(super) fn consume_sequence_tail(
             .consumed
             .retain(|press| press.window != *window_id || press.domain != state.focus_manager.interaction_domain_id);
     }
+
     let index = input
         .press
         .as_ref()
         .and_then(|press| tree.anchored_popover.consumed.iter().position(|old| Rc::ptr_eq(old, press)));
+
     let Some(index) = index else {
         tree.anchored_popover
             .consumed
             .retain(|press| press.state.get() != crate::core::event::PhysicalPressState::Completed);
         return false;
     };
+
     let press = input.press.as_ref().unwrap();
+
     if matches!(
         input.event(),
         FusedInputEvent::PointerUp { .. }
@@ -846,6 +863,7 @@ pub(super) fn consume_sequence_tail(
             | FusedInputEvent::TouchCancel { .. }
     ) {
         tree.anchored_popover.consumed.remove(index);
+
         // A consumed Down need not have installed a session. Its late terminal
         // cannot cancel a different, newer press sharing the numeric pointer.
         if press.window == input.event().window_id()
@@ -859,6 +877,7 @@ pub(super) fn consume_sequence_tail(
             router.cancel_pointer_session_with_tree(tree, press.pointer, CancellationReason::SystemCancel, state);
         }
     }
+
     input.finish_delivery(true);
     true
 }
@@ -869,19 +888,25 @@ pub(super) fn pointer_input(app: &AppRoot, tree: &mut WidgetTree, state: &mut In
     if app.composition_window != WindowId::PRIMARY || input.event().window_id() != WindowId::PRIMARY {
         return None;
     }
+
     if !app.modals.is_empty() {
         request_close(tree, PopoverCloseReason::HostUnavailable);
         return None;
     }
+
     let c = tree.anchored_popover.current.as_ref()?;
+
     if c.status.get() != PopoverStatus::Open {
         return None;
     }
+
     let host = current_mount(tree, &c.host)?;
+
     if !c.live(tree) || !anchor_eligible(tree, current_mount(tree, &c.anchor)?, host) {
         request_close(tree, PopoverCloseReason::AnchorUnavailable);
         return None;
     }
+
     let pointer = input.press.as_ref().map_or_else(
         || match input.event() {
             FusedInputEvent::TouchDown { pointer_id, .. }
@@ -892,9 +917,11 @@ pub(super) fn pointer_input(app: &AppRoot, tree: &mut WidgetTree, state: &mut In
         },
         |press| press.pointer,
     );
+
     if !matches!(input.event(), FusedInputEvent::Scroll { .. }) && state.pointer_capture_manager.is_captured(pointer) {
         return Some(false);
     }
+
     if !geometry_current(tree, c) {
         // Unadmitted geometry grants no consuming authority. Existing captured
         // routing above and the exact receipts already consumed remain owners.
@@ -905,22 +932,30 @@ pub(super) fn pointer_input(app: &AppRoot, tree: &mut WidgetTree, state: &mut In
         FusedInputEvent::PointerDown { pos, .. } | FusedInputEvent::TouchDown { pos, .. } | FusedInputEvent::Scroll { pos, .. } => Some(*pos),
         _ => None,
     };
+
+    // Higher window foreground and body targets keep ordinary delivery.
+    // Outside presses retain this occurrence's original physical sequence.
     if let Some(point) = point {
         let hit = tree.hit_test_for_routing_in_root(point.x, point.y, Some(host));
+
         if hit
             .as_ref()
             .is_some_and(|(hit, _)| tree.modal_band(hit.widget_id) == Some(ModalPaintBand::WindowForeground))
         {
             return Some(false);
         }
+
         let inside = hit.as_ref().is_some_and(|(hit, _)| tree.is_descendant_of_node(hit.widget_id, body)) || c.geometry.is_some_and(|g| g.body.contains(point));
+
         if inside {
             return Some(false);
         }
+
         if matches!(input.event(), FusedInputEvent::Scroll { .. }) {
             state.clear_wheel_scroll_capture();
             return Some(true);
         }
+
         if matches!(
             input.event(),
             FusedInputEvent::PointerDown {
@@ -933,13 +968,16 @@ pub(super) fn pointer_input(app: &AppRoot, tree: &mut WidgetTree, state: &mut In
         ) {
             // An input without native session provenance cannot acquire ownership.
             let Some(press) = input.press.as_ref() else { return Some(true) };
+
             tree.dismiss_nonmodal_popup_for_press_in_root(point, hit.map(|(h, _)| h.widget_id), Some(body));
             tree.anchored_popover.consumed.push(press.clone());
             request_close(tree, PopoverCloseReason::OutsidePress);
             return Some(true);
         }
+
         return Some(true);
     }
+
     if state.focus_manager.focused().is_some_and(|id| tree.is_descendant_of_node(id, body)) {
         Some(false)
     } else {
@@ -947,6 +985,7 @@ pub(super) fn pointer_input(app: &AppRoot, tree: &mut WidgetTree, state: &mut In
     }
 }
 
+// Existing child Escape ownership precedes closure of the generic occurrence.
 pub(super) fn escape(
     tree: &mut WidgetTree,
     router: &mut EventRouter,
@@ -957,7 +996,9 @@ pub(super) fn escape(
     if !admitted(tree) {
         return false;
     }
+
     let body = tree.anchored_popover.current.as_ref().unwrap().body_node(tree).unwrap();
+
     if let Some(owner) = tree.anchored_popover_stock_owner(body) {
         if let Some(key) = input.event().key_event() {
             if router.offer_anchored_popover_child_escape(tree, owner, key, state, text) {
@@ -965,5 +1006,6 @@ pub(super) fn escape(
             }
         }
     }
+
     request_close(tree, PopoverCloseReason::Escape)
 }
