@@ -1424,20 +1424,22 @@ impl InputFusion {
         self.pointer_state.current_pos = position;
         self.pointer_state.device = device;
 
-        // Check for drag start/update
+        // Continue the active drag, or promote the first eligible button press.
         if let Some(ref drag) = self.pointer_state.active_drag {
-            // SPEC-HAL-036 Phase 3: Coalesce drag updates instead of immediate emit
-            // Extract values before calling method to avoid borrow conflict
+            // SPEC-HAL-036: Retain the active drag's origin and button in the coalesced update.
+            // End the immutable borrow before mutating the pending stream.
             let origin = drag.origin;
             let button = drag.button;
             self.coalesce_drag_update(time, origin, position, delta, button);
-            // Update last_pos after coalescing
+
+            // Advance the drag position after queuing this update.
             if let Some(ref mut drag) = self.pointer_state.active_drag {
                 drag.last_pos = position;
             }
         } else {
-            // Check if any button press should start a drag
+            // Button order decides which eligible press becomes the active drag.
             let mut drag_started = false;
+
             for (idx, drag_state) in self.pointer_state.drag_state.iter().enumerate() {
                 if let (Some(press_pos), Some(_press_time)) = (drag_state.press_pos, drag_state.press_time) {
                     let distance = position.distance(press_pos);
@@ -1445,7 +1447,7 @@ impl InputFusion {
                         // SPEC-HAL-036: Flush pending pointer before drag start
                         self.flush_pending_pointer(out);
 
-                        // Start drag
+                        // Emit the start/update pair with this button's held physical press.
                         let button = match idx {
                             0 => PointerButton::Primary,
                             1 => PointerButton::Secondary,
@@ -1482,7 +1484,7 @@ impl InputFusion {
                             last_pos: position,
                         });
 
-                        // Clear drag state for this button
+                        // Retire only this button's candidate; other presses remain pending.
                         self.pointer_state.drag_state[idx] = ButtonDragState::default();
                         drag_started = true;
                         break;
@@ -1573,7 +1575,6 @@ impl InputFusion {
                 tracing::debug!("[FUSION {}] PointerDown device={:?} button={:?}", self.fusion_id, device, button);
 
                 self.pointer_state.buttons.set(button, true);
-
                 self.pointer_state.drag_state[idx] = ButtonDragState {
                     press_pos:  Some(position),
                     press_time: Some(time),
@@ -1614,6 +1615,7 @@ impl InputFusion {
                             self.physical_presses[idx].clone(),
                             self.incoming_native.clone(),
                         );
+
                         self.pointer_state.active_drag = None;
                     }
                 }
