@@ -1,3 +1,10 @@
+//! Owner-local overlay stacks and coordinated domain activation, focus and projection.
+//!
+//! Lifecycle ports retain frame descriptors and restoration-token ownership. The
+//! domain coordinator orders their prepared transitions with the existing focus owner;
+//! copied identifiers, bindings and surface projections carry no mutation capability.
+//! Compositor surface lifetime remains with its mechanical owner.
+
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -17,41 +24,78 @@ use crate::{
     },
 };
 
+/// Caller-supplied identity for an overlay lifecycle owner.
+///
+/// Coordinator registration validates uniqueness; wrapping an integer creates no owner
+/// or registration claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OverlayOwnerId(pub u64);
 
+/// Identifier of one stack within its overlay lifecycle owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OverlayStackId(pub u64);
 
+/// Identifier of one frame, unique across a lifecycle owner's retained stacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OverlayFrameId(pub u64);
 
+/// Router-testimony policy captured when an overlay owner is registered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayActivationAdmission {
+    /// Use domain/coordinator admission without requiring or validating router testimony.
     DomainLocal,
+
+    /// Require matching coordinator/domain/owner registration and coverage of requested focus domains.
     RouterEligibilityRequired,
 }
 
+/// Disposition of owner-local frame records when an active stack is deactivated.
+///
+/// Surface lifetime remains with its mechanical owner; this value does not itself
+/// destroy compositor surfaces or unregister the overlay owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayDisposition {
+    /// Deactivate the current stack while retaining its owner-local frames for later activation.
     Suspend,
+
+    /// Remove the dismissed active frames from retained stacks and drop stacks left empty.
     Dismiss,
 }
 
+/// Local active-stack observation from a lifecycle port.
+///
+/// Registration and preparation availability are separate state; an inactive observation
+/// alone does not establish that the owner can accept another operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayOwnerLifecycleState {
+    /// The port currently retains no active stack.
     Inactive,
-    Active { stack_id: OverlayStackId },
+
+    /// The port retains an active stack, including during its prepared deactivation.
+    Active {
+        /// Owner-local identity of the currently retained active stack.
+        stack_id: OverlayStackId,
+    },
 }
 
+/// One owner-local frame's focus-domain and compositor-surface identities.
+///
+/// Construction stores the supplied identities; graph/surface admission and lifetime
+/// remain with their corresponding owners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverlayFrameDescriptor {
-    pub frame_id:        OverlayFrameId,
+    /// Frame identity, unique across this owner's retained stack descriptors.
+    pub frame_id: OverlayFrameId,
+
+    /// Focus domain assigned to this frame; it must be unique within its stack.
     pub focus_domain_id: FocusDomainId,
-    pub surface_id:      SurfaceId,
+
+    /// Compositor surface assigned to this frame, unique across this owner's retained stacks.
+    pub surface_id: SurfaceId,
 }
 
 impl OverlayFrameDescriptor {
+    /// Store one frame descriptor without creating or validating its graph/surface resources.
     pub const fn new(frame_id: OverlayFrameId, focus_domain_id: FocusDomainId, surface_id: SurfaceId) -> Self {
         Self {
             frame_id,
@@ -61,29 +105,55 @@ impl OverlayFrameDescriptor {
     }
 }
 
+/// Owner-local stack described in activation order from bottom frame to top.
+///
+/// The constructor retains the supplied order without validating emptiness or identity
+/// collisions; lifecycle-port construction/registration performs those checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverlayStackDescriptor {
-    pub stack_id:            OverlayStackId,
+    /// Owner-local identity used to select this retained stack.
+    pub stack_id: OverlayStackId,
+
+    /// Frame descriptors in bottom-to-top activation order.
     pub frames_bottom_first: Vec<OverlayFrameDescriptor>,
 }
 
 impl OverlayStackDescriptor {
+    /// Retain a stack ID and its caller-ordered frame descriptors without port admission.
     pub fn new(stack_id: OverlayStackId, frames_bottom_first: Vec<OverlayFrameDescriptor>) -> Self {
         Self { stack_id, frames_bottom_first }
     }
 }
 
+/// Owned surface projection of a currently active overlay stack.
+///
+/// Logical frame order is bottom first. This copied view supplies no focus, lifecycle,
+/// or compositor mutation authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverlayProjection {
-    pub owner_id:              OverlayOwnerId,
-    pub stack_id:              OverlayStackId,
+    /// Lifecycle owner that supplied the active stack projection.
+    pub owner_id: OverlayOwnerId,
+
+    /// Owner-local identity of the projected active stack.
+    pub stack_id: OverlayStackId,
+
+    /// Active frame surfaces in bottom-to-top logical order.
     pub surfaces_bottom_first: Vec<SurfaceId>,
 }
 
+/// Published owner/stack association and its coordinator-issued binding generation.
+///
+/// This copied observation is scoped to the registered interaction domain from which
+/// it was read; it is not a transition guard or publication capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveOverlayStackBinding {
-    pub owner_id:   OverlayOwnerId,
-    pub stack_id:   OverlayStackId,
+    /// Lifecycle owner recorded by this active domain binding.
+    pub owner_id: OverlayOwnerId,
+
+    /// Owner-local stack selected by this binding.
+    pub stack_id: OverlayStackId,
+
+    /// Generation issued for this binding within its registered interaction domain.
     pub generation: u64,
 }
 
@@ -193,6 +263,12 @@ struct OverlayOwnerLifecycle {
     registration:                      PortRegistration,
 }
 
+/// Shared lifecycle state for one overlay owner and its retained stack descriptors.
+///
+/// Clones share registration, active stack, preparation reservations and focus-restoration
+/// tokens. Public construction and inactive-stack registration validate descriptors;
+/// activation, nested push/pop and deactivation are coordinated with domain focus through
+/// the registered coordinator. The port does not create graph nodes or GPU surfaces.
 #[derive(Debug, Clone)]
 pub struct OverlayOwnerLifecyclePort {
     owner_id:              OverlayOwnerId,
@@ -201,31 +277,45 @@ pub struct OverlayOwnerLifecyclePort {
 }
 
 impl OverlayOwnerLifecyclePort {
+    /// Create an unregistered, inactive owner from caller-supplied stack descriptors.
+    ///
+    /// Each supplied stack must be nonempty and have a unique owner-local stack ID. Frame
+    /// and surface IDs must be unique across the owner; focus domains must be unique within
+    /// each stack. An owner may start with no stacks. Graph/surface existence remains the
+    /// responsibility of their owners; coordinator registration is a separate operation.
     pub fn new(owner_id: OverlayOwnerId, interaction_domain_id: InteractionDomainId, stacks: Vec<OverlayStackDescriptor>) -> Result<Self, OverlayDomainError> {
         let mut by_id = HashMap::with_capacity(stacks.len());
         let mut frame_ids = HashSet::new();
         let mut surfaces = HashSet::new();
+
+        // Frame and surface identities span the owner; focus-domain uniqueness is stack-local.
         for stack in stacks {
             if stack.frames_bottom_first.is_empty() {
                 return Err(OverlayDomainError::EmptyStack(stack.stack_id));
             }
+
             if by_id.contains_key(&stack.stack_id) {
                 return Err(OverlayDomainError::DuplicateStack(stack.stack_id));
             }
+
             let mut focus_domains = HashSet::new();
             for frame in &stack.frames_bottom_first {
                 if !frame_ids.insert(frame.frame_id) {
                     return Err(OverlayDomainError::DuplicateFrame(frame.frame_id));
                 }
+
                 if !focus_domains.insert(frame.focus_domain_id) {
                     return Err(OverlayDomainError::DuplicateFocusDomain(frame.focus_domain_id));
                 }
+
                 if !surfaces.insert(frame.surface_id) {
                     return Err(OverlayDomainError::DuplicateSurface(frame.surface_id));
                 }
             }
+
             by_id.insert(stack.stack_id, stack);
         }
+
         Ok(Self {
             owner_id,
             interaction_domain_id,
@@ -240,14 +330,17 @@ impl OverlayOwnerLifecyclePort {
         })
     }
 
+    /// Read the caller-supplied identity of this lifecycle owner.
     pub const fn owner_id(&self) -> OverlayOwnerId {
         self.owner_id
     }
 
+    /// Read the interaction domain to which this port belongs.
     pub const fn interaction_domain_id(&self) -> InteractionDomainId {
         self.interaction_domain_id
     }
 
+    /// Observe the retained active stack without inferring registration or preparation readiness.
     pub fn lifecycle_state(&self) -> OverlayOwnerLifecycleState {
         match self.inner.borrow().active.as_ref() {
             Some(active) => OverlayOwnerLifecycleState::Active { stack_id: active.stack_id },
@@ -256,14 +349,21 @@ impl OverlayOwnerLifecyclePort {
     }
 
     /// Register an owner-local stack while no stack or lifecycle preparation is active.
+    ///
+    /// Validate and retain a new owner-local stack. Require a new stack ID and frame/surface
+    /// IDs absent across retained stacks, with focus domains unique within the new stack.
+    /// Only insert the descriptor after every validation succeeds.
     pub fn register_inactive_stack(&self, stack: OverlayStackDescriptor) -> Result<(), OverlayDomainError> {
         let mut owner = self.inner.borrow_mut();
+
         if owner.preparation.is_some() || owner.active.is_some() {
             return Err(OverlayDomainError::OwnerBusy(self.owner_id));
         }
+
         if stack.frames_bottom_first.is_empty() {
             return Err(OverlayDomainError::EmptyStack(stack.stack_id));
         }
+
         if owner.stacks.contains_key(&stack.stack_id) {
             return Err(OverlayDomainError::DuplicateStack(stack.stack_id));
         }
@@ -274,27 +374,35 @@ impl OverlayOwnerLifecyclePort {
             .flat_map(|existing| existing.frames_bottom_first.iter())
             .map(|frame| frame.frame_id)
             .collect::<HashSet<_>>();
+
         let existing_surfaces = owner
             .stacks
             .values()
             .flat_map(|existing| existing.frames_bottom_first.iter())
             .map(|frame| frame.surface_id)
             .collect::<HashSet<_>>();
+
         let mut frame_ids = HashSet::new();
         let mut focus_domains = HashSet::new();
         let mut surfaces = HashSet::new();
+
+        // Check the whole incoming stack before publishing it into the retained owner map.
         for frame in &stack.frames_bottom_first {
             if existing_frame_ids.contains(&frame.frame_id) || !frame_ids.insert(frame.frame_id) {
                 return Err(OverlayDomainError::DuplicateFrame(frame.frame_id));
             }
+
             if !focus_domains.insert(frame.focus_domain_id) {
                 return Err(OverlayDomainError::DuplicateFocusDomain(frame.focus_domain_id));
             }
+
             if existing_surfaces.contains(&frame.surface_id) || !surfaces.insert(frame.surface_id) {
                 return Err(OverlayDomainError::DuplicateSurface(frame.surface_id));
             }
         }
+
         owner.stacks.insert(stack.stack_id, stack);
+
         Ok(())
     }
 
@@ -327,16 +435,21 @@ impl OverlayOwnerLifecyclePort {
         if owner.registration != PortRegistration::Registered(coordinator_identity) {
             return Err(OverlayDomainError::OwnerNotRegistered(self.owner_id));
         }
+
         if owner.preparation.is_some() {
             return Err(OverlayDomainError::OwnerBusy(self.owner_id));
         }
+
         if owner.active.is_some() {
             return Err(OverlayDomainError::OwnerAlreadyActive(self.owner_id));
         }
+
         let stack = owner.stacks.get(&stack_id).cloned().ok_or(OverlayDomainError::UnknownStack(stack_id))?;
         let generation = owner.next_preparation_generation;
         owner.next_preparation_generation = generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
+
         owner.preparation = Some(OwnerPreparation::Activation(generation));
+
         Ok(PreparedOwnerActivation {
             port: self.clone(),
             generation,
@@ -350,22 +463,30 @@ impl OverlayOwnerLifecyclePort {
         if owner.registration != PortRegistration::Registered(coordinator_identity) {
             return Err(OverlayDomainError::OwnerNotRegistered(self.owner_id));
         }
+
         if owner.preparation.is_some() {
             return Err(OverlayDomainError::OwnerBusy(self.owner_id));
         }
+
         let generation = owner.next_preparation_generation;
         let next_preparation_generation = generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
         let active = owner.active.as_mut().ok_or(OverlayDomainError::OwnerInactive(self.owner_id))?;
+
         if active.stack_id != stack_id {
             return Err(OverlayDomainError::ActiveBindingMismatch(self.interaction_domain_id));
         }
+
+        // The prepared deactivation owns the restoration tokens until commit or matching abort.
         let tokens_top_first = active
             .tokens_top_first
             .take()
             .expect("active overlay owner must hold focus tokens outside preparation");
+
         let surfaces_top_first = active.frames_bottom_first.iter().rev().map(|frame| frame.surface_id).collect();
+
         owner.next_preparation_generation = next_preparation_generation;
         owner.preparation = Some(OwnerPreparation::Deactivation(generation));
+
         Ok(PreparedOwnerDeactivation {
             port: self.clone(),
             generation,
@@ -386,9 +507,11 @@ impl OverlayOwnerLifecyclePort {
         if owner.registration != PortRegistration::Registered(coordinator_identity) {
             return Err(OverlayDomainError::OwnerNotRegistered(self.owner_id));
         }
+
         if owner.preparation.is_some() {
             return Err(OverlayDomainError::OwnerBusy(self.owner_id));
         }
+
         let frame = owner
             .stacks
             .values()
@@ -396,16 +519,21 @@ impl OverlayOwnerLifecyclePort {
             .find(|frame| frame.frame_id == frame_id)
             .copied()
             .ok_or(OverlayDomainError::UnknownFrame(frame_id))?;
+
         let active = owner.active.as_ref().ok_or(OverlayDomainError::OwnerInactive(self.owner_id))?;
         if active.stack_id != stack_id {
             return Err(OverlayDomainError::ActiveBindingMismatch(self.interaction_domain_id));
         }
+
         if active.frames_bottom_first.iter().any(|active_frame| active_frame.frame_id == frame_id) {
             return Err(OverlayDomainError::FrameAlreadyActive(frame_id));
         }
+
         let generation = owner.next_preparation_generation;
         owner.next_preparation_generation = generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
+
         owner.preparation = Some(OwnerPreparation::NestedPush(generation));
+
         Ok(PreparedOwnerNestedPush {
             port: self.clone(),
             generation,
@@ -420,30 +548,39 @@ impl OverlayOwnerLifecyclePort {
         if owner.registration != PortRegistration::Registered(coordinator_identity) {
             return Err(OverlayDomainError::OwnerNotRegistered(self.owner_id));
         }
+
         if owner.preparation.is_some() {
             return Err(OverlayDomainError::OwnerBusy(self.owner_id));
         }
+
         let generation = owner.next_preparation_generation;
         let next_preparation_generation = generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
         let active = owner.active.as_mut().ok_or(OverlayDomainError::OwnerInactive(self.owner_id))?;
+
         if active.stack_id != stack_id {
             return Err(OverlayDomainError::ActiveBindingMismatch(self.interaction_domain_id));
         }
+
         if active.frames_bottom_first.len() <= 1 {
             return Err(OverlayDomainError::CannotPopRootFrame(stack_id));
         }
+
+        // A nested pop consumes only the top frame and its corresponding restoration token.
         let frame = *active.frames_bottom_first.last().expect("non-empty active overlay stack must have a top frame");
         let token = active
             .tokens_top_first
             .as_mut()
             .expect("active overlay owner must hold focus tokens outside preparation")
             .remove(0);
+
         let remaining_focus_domains = active.frames_bottom_first[..active.frames_bottom_first.len() - 1]
             .iter()
             .map(|frame| frame.focus_domain_id)
             .collect();
+
         owner.next_preparation_generation = next_preparation_generation;
         owner.preparation = Some(OwnerPreparation::NestedPop(generation));
+
         Ok(PreparedOwnerNestedPop {
             port: self.clone(),
             generation,
@@ -471,15 +608,20 @@ impl OverlayOwnerLifecyclePort {
         if owner.registration != PortRegistration::Registered(coordinator_identity) {
             return Err(OverlayDomainError::OwnerNotRegistered(self.owner_id));
         }
+
         if owner.preparation.is_some() {
             return Err(OverlayDomainError::OwnerBusy(self.owner_id));
         }
+
         if owner.active.is_some() {
             return Err(OverlayDomainError::OwnerAlreadyActive(self.owner_id));
         }
+
         let generation = owner.next_preparation_generation;
         owner.next_preparation_generation = generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
+
         owner.preparation = Some(OwnerPreparation::Unregistration(generation));
+
         Ok(generation)
     }
 
@@ -488,15 +630,19 @@ impl OverlayOwnerLifecyclePort {
         if owner.registration != PortRegistration::Registered(coordinator_identity) {
             return Err(OverlayDomainError::OwnerNotRegistered(self.owner_id));
         }
+
         if owner.preparation != Some(OwnerPreparation::Deactivation(deactivation_generation))
             || owner.active.is_none()
             || owner.unregistration_after_deactivation.is_some()
         {
             return Err(OverlayDomainError::OwnerBusy(self.owner_id));
         }
+
         let generation = owner.next_preparation_generation;
         owner.next_preparation_generation = generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
+
         owner.unregistration_after_deactivation = Some(generation);
+
         Ok(generation)
     }
 
@@ -506,6 +652,7 @@ impl OverlayOwnerLifecyclePort {
             owner.unregistration_after_deactivation = None;
             return;
         }
+
         if owner.preparation == Some(OwnerPreparation::Unregistration(generation)) {
             owner.preparation = None;
         }
@@ -520,6 +667,7 @@ impl OverlayOwnerLifecyclePort {
         );
         assert_eq!(owner.preparation, Some(OwnerPreparation::Unregistration(generation)), "overlay owner unregistration changed after preparation");
         assert!(owner.active.is_none(), "overlay owner became active after unregistration preparation");
+
         owner.preparation = None;
         owner.registration = PortRegistration::Unregistered;
     }
@@ -542,12 +690,15 @@ impl PreparedOwnerActivation {
         let mut owner = self.port.inner.borrow_mut();
         assert_eq!(owner.preparation, Some(OwnerPreparation::Activation(self.generation)), "overlay owner activation changed after preparation");
         assert!(owner.active.is_none(), "overlay owner became active after preparation");
+
+        // Focus activation returns bottom-first tokens; retained restoration consumes top first.
         tokens_bottom_first.reverse();
         owner.active = Some(ActiveOwnerStack {
             stack_id:            self.stack.stack_id,
             frames_bottom_first: self.stack.frames_bottom_first.clone(),
             tokens_top_first:    Some(tokens_bottom_first),
         });
+
         owner.preparation = None;
         self.committed = true;
     }
@@ -558,6 +709,7 @@ impl Drop for PreparedOwnerActivation {
         if self.committed {
             return;
         }
+
         let mut owner = self.port.inner.borrow_mut();
         if owner.preparation == Some(OwnerPreparation::Activation(self.generation)) {
             owner.preparation = None;
@@ -588,16 +740,19 @@ impl PreparedOwnerNestedPush {
     fn commit(mut self, mut tokens_bottom_first: Vec<FocusRestorationToken>) {
         assert_eq!(tokens_bottom_first.len(), 1, "one nested overlay frame must produce one focus token");
         let token = tokens_bottom_first.pop().expect("nested overlay focus token count was validated");
+
         let mut owner = self.port.inner.borrow_mut();
         assert_eq!(owner.preparation, Some(OwnerPreparation::NestedPush(self.generation)), "overlay nested push changed after preparation");
         let active = owner.active.as_mut().expect("prepared nested push must remain active");
         assert_eq!(active.stack_id, self.stack_id, "active overlay stack changed after nested push preparation");
+
         active.frames_bottom_first.push(self.frame);
         active
             .tokens_top_first
             .as_mut()
             .expect("active overlay owner must retain focus tokens")
             .insert(0, token);
+
         owner.preparation = None;
         self.committed = true;
     }
@@ -608,6 +763,7 @@ impl Drop for PreparedOwnerNestedPush {
         if self.committed {
             return;
         }
+
         let mut owner = self.port.inner.borrow_mut();
         if owner.preparation == Some(OwnerPreparation::NestedPush(self.generation)) {
             owner.preparation = None;
@@ -637,6 +793,7 @@ impl PreparedOwnerNestedPop {
         let active = owner.active.as_mut().expect("prepared nested pop must remain active");
         assert_eq!(active.stack_id, self.stack_id, "active overlay stack changed after nested pop preparation");
         assert_eq!(active.frames_bottom_first.last(), Some(&self.frame), "active overlay top frame changed after nested pop preparation");
+
         active.frames_bottom_first.pop();
         self.token.take();
         owner.preparation = None;
@@ -649,6 +806,7 @@ impl Drop for PreparedOwnerNestedPop {
         if self.committed {
             return;
         }
+
         let mut owner = self.port.inner.borrow_mut();
         if owner.preparation == Some(OwnerPreparation::NestedPop(self.generation)) {
             let active = owner.active.as_mut().expect("aborted nested pop must restore an active owner");
@@ -675,6 +833,7 @@ impl PreparedOwnerDeactivation {
 
     fn commit(mut self, disposition: OverlayDisposition) {
         let mut owner = self.port.inner.borrow_mut();
+
         assert_eq!(owner.preparation, Some(OwnerPreparation::Deactivation(self.generation)), "overlay owner deactivation changed after preparation");
         let dismissed_frame_ids = {
             let active = owner.active.as_ref().expect("prepared overlay deactivation must remain semantically active");
@@ -682,14 +841,18 @@ impl PreparedOwnerDeactivation {
             assert!(active.tokens_top_first.is_none(), "prepared deactivation tokens returned before commit");
             (disposition == OverlayDisposition::Dismiss).then(|| active.frames_bottom_first.iter().map(|frame| frame.frame_id).collect::<HashSet<_>>())
         };
+
+        // Publish owner-local disposition; domain focus is committed by the coordinator.
         self.tokens_top_first.take();
         owner.active = None;
+
         if let Some(dismissed_frame_ids) = dismissed_frame_ids {
             for stack in owner.stacks.values_mut() {
                 stack.frames_bottom_first.retain(|frame| !dismissed_frame_ids.contains(&frame.frame_id));
             }
             owner.stacks.retain(|_, stack| !stack.frames_bottom_first.is_empty());
         }
+
         owner.preparation = owner.unregistration_after_deactivation.take().map(OwnerPreparation::Unregistration);
         self.committed = true;
     }
@@ -700,6 +863,7 @@ impl Drop for PreparedOwnerDeactivation {
         if self.committed {
             return;
         }
+
         let mut owner = self.port.inner.borrow_mut();
         if owner.preparation == Some(OwnerPreparation::Deactivation(self.generation)) {
             let active = owner.active.as_mut().expect("aborted overlay deactivation must restore active owner state");
