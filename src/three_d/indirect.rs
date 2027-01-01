@@ -568,6 +568,7 @@ pub(crate) struct GiSource3D {
     pub(crate) second_transport: u64,
     pub(crate) lobes:            [[f32; 3]; 6],
 }
+
 // The registry must not retain Context3D through snapshot -> context -> registry.
 // A live source lease retains the full captured dependencies; the registry's
 // immutable payload keeps qualified weak identities and a weak lease cache.
@@ -586,6 +587,7 @@ struct GiRecord3D {
     lobes:               [[f32; 3]; 6],
     leased:              Mutex<Weak<GiSource3D>>,
 }
+
 impl GiRecord3D {
     fn from_source(s: GiSource3D) -> Self {
         Self {
@@ -604,16 +606,23 @@ impl GiRecord3D {
             leased:              Mutex::new(Weak::new()),
         }
     }
+
     fn lease(&self) -> Result<Arc<GiSource3D>, PbrError3D> {
+        // Reuse the live immutable source through the registry's weak cache.
         let mut cache = self.leased.lock().map_err(|_| PbrError3D::Lock("G generation lease"))?;
+
         if let Some(s) = cache.upgrade() {
             return Ok(s);
         }
+
+        // Expired snapshot/model/light/environment dependencies refuse the lease.
         let retired = || error("G dependency lifetime", "original snapshot/model/light/environment has retired");
         let snapshot = self.snapshot.upgrade().ok_or_else(retired)?;
         let model = self.model.upgrade().ok_or_else(retired)?;
         let direct = self.direct.as_ref().map(|v| v.upgrade().ok_or_else(retired)).transpose()?;
         let environment = self.environment.as_ref().map(|v| v.upgrade().ok_or_else(retired)).transpose()?;
+
+        // A live source captures strong dependencies while the registry keeps weak identities.
         let source = Arc::new(GiSource3D {
             identity:         self.identity,
             revision:         self.revision,
@@ -632,26 +641,38 @@ impl GiRecord3D {
             second_transport: self.trace[2],
             lobes:            self.lobes,
         });
+
+        // Cache the source weakly so the registry cannot keep its context alive.
         *cache = Arc::downgrade(&source);
+
         Ok(source)
     }
 }
+
 #[derive(Clone, Debug)]
 pub(crate) struct GiHandle3D(ControlledResourceKey3D);
+
 #[derive(Clone)]
 pub(crate) struct GiLease3D {
     pub(crate) source: Arc<GiSource3D>,
     _ownership:        ControlledResourceLease3D,
 }
+
 impl Context3D {
     pub(crate) fn register_gi_source(&self, source: GiSource3D, previous: Option<&GiHandle3D>) -> Result<GiHandle3D, PbrError3D> {
+        // Validate the original transport record before admitting a GI generation.
         source.evidence.validate()?;
+
         let SourceDerivation3D::StaticTransport { first, second, .. } = source.evidence.derivation.as_ref() else {
             return Err(error("G derivation", "missing original transport field/two applications"));
         };
+
+        // WORLD lobes must match the two retained transport observations.
         if (0..6).any(|l| (0..3).any(|c| source.lobes[l][c] != (first[l][c] + second[l][c]) as f32)) {
             return Err(error("G derivation", "WORLD lobes do not match L1+L2 excluding L0"));
         }
+
+        // Require attributable patch, visibility and transport records with bounded lobes.
         if [
             source.identity,
             source.revision,
@@ -668,9 +689,13 @@ impl Context3D {
         {
             return Err(error("G source", "missing two-step transport/patch/currentness record or invalid WORLD lobes"));
         }
+
+        // The captured source snapshot must belong to this context.
         if !self.same_resource_family(&source.dependencies.snapshot.context) {
             return Err(super::Context3DError::ContextMismatch.into());
         }
+
+        // Successors retain source identity and advance the immutable revision.
         if let Some(old) = previous {
             let old = self
                 .lease_controlled_source(&old.0, ControlledResourceKind3D::StaticIrradiance)?
@@ -679,10 +704,14 @@ impl Context3D {
                 return Err(error("G successor", "immutable source revision must advance"));
             }
         }
+
+        // Size the retained source, registry record and producer data before registration.
         let source_evidence_bytes = source.evidence.retained_bytes()?;
         let bytes = ((std::mem::size_of::<GiSource3D>() + std::mem::size_of::<GiRecord3D>()) as u64)
             .checked_add(source_evidence_bytes)
             .ok_or(error("G bytes", "retained generation size overflow"))?;
+
+        // Register one immutable record with weak dependency identities.
         Ok(GiHandle3D(self.register_controlled_source(
             ControlledResourceKind3D::StaticIrradiance,
             Arc::new(GiRecord3D::from_source(source)),
@@ -690,15 +719,18 @@ impl Context3D {
             previous.map(|p| &p.0),
         )?))
     }
+
     pub(crate) fn lease_gi_source(&self, handle: &GiHandle3D) -> Result<GiLease3D, PbrError3D> {
         let ownership = self.lease_controlled_source(&handle.0, ControlledResourceKind3D::StaticIrradiance)?;
         let source = ownership.source::<GiRecord3D>()?.lease()?;
         Ok(GiLease3D { source, _ownership: ownership })
     }
+
     pub(crate) fn retire_gi_source(&self, handle: &GiHandle3D) -> Result<(), PbrError3D> {
         self.retire_controlled_source(&handle.0, ControlledResourceKind3D::StaticIrradiance)?;
         Ok(())
     }
+
     pub(crate) fn retire_environment_asset(&self, handle: &EnvironmentHandle3D) -> Result<(), PbrError3D> {
         self.retire_controlled_source(&handle.key, handle.role.kind())?;
         Ok(())
