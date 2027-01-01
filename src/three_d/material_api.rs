@@ -1684,26 +1684,51 @@ impl Context3D {
     }
 }
 
+/// World-space directional-light input for the existing direct-light contract.
 #[derive(Debug, Clone, Copy)]
 pub struct PbrDirectionalLight3D {
+    /// World-space direction from the surface toward the directional source.
     pub surface_to_source: [f64; 3],
-    pub irradiance:        [f32; 3],
-    pub shadow_far_m:      f64,
+
+    /// Linear RGB irradiance of the directional source.
+    pub irradiance: [f32; 3],
+
+    /// Directional shadow distance in meters.
+    pub shadow_far_m: f64,
 }
+
+/// World-space point-light input with physical radius and range in meters.
 #[derive(Debug, Clone, Copy)]
 pub struct PbrPointLight3D {
-    pub position:  WorldPoint3,
+    /// World-space position of the point source.
+    pub position: WorldPoint3,
+
+    /// Linear RGB intensity of the point source.
     pub intensity: [f32; 3],
-    pub radius_m:  f64,
-    pub range_m:   f64,
+
+    /// Source radius in meters used by the existing attenuation contract.
+    pub radius_m: f64,
+
+    /// Finite source range in meters.
+    pub range_m: f64,
 }
+
+/// Point-light source with a world-space spot direction and angular cone.
 #[derive(Debug, Clone, Copy)]
 pub struct PbrSpotLight3D {
-    pub point:            PbrPointLight3D,
+    /// Point-source position, intensity, radius and range of this spot.
+    pub point: PbrPointLight3D,
+
+    /// World-space direction from the spot emitter into the scene.
     pub emitter_to_scene: [f64; 3],
-    pub inner_radians:    f64,
-    pub outer_radians:    f64,
+
+    /// Inner cone angle in radians.
+    pub inner_radians: f64,
+
+    /// Outer cone angle in radians.
+    pub outer_radians: f64,
 }
+
 impl From<PbrPointLight3D> for d::PointLight3D {
     fn from(v: PbrPointLight3D) -> Self {
         Self {
@@ -1714,20 +1739,38 @@ impl From<PbrPointLight3D> for d::PointLight3D {
         }
     }
 }
+
+/// Producer-identified inputs for one direct-light capture.
 #[derive(Debug, Clone)]
 pub struct PbrDirectDescriptor3D {
-    pub identity:              u64,
-    pub revision:              u64,
+    /// Producer identity of the complete direct-light source.
+    pub identity: u64,
+
+    /// Revision of the captured direct-light source.
+    pub revision: u64,
+
+    /// Physical meters represented by one scene-space unit.
     pub meters_per_scene_unit: f64,
-    pub directional:           Option<PbrDirectionalLight3D>,
-    pub points:                Arc<[PbrPointLight3D]>,
-    pub spots:                 Arc<[PbrSpotLight3D]>,
+
+    /// Optional directional source; absence remains distinct from zero irradiance.
+    pub directional: Option<PbrDirectionalLight3D>,
+
+    /// Ordered point sources, with at most four admitted slots.
+    pub points: Arc<[PbrPointLight3D]>,
+
+    /// Ordered spot sources, with at most four admitted slots.
+    pub spots: Arc<[PbrSpotLight3D]>,
 }
+
 /// Immutable captured direct input. Complete scene admission performs the R-025
 /// validation against the exact captured geometry/model and complete HDR bound.
 #[derive(Clone)]
 pub struct PbrDirectSource3D(Arc<d::DirectSource3D>);
+
 impl PbrDirectSource3D {
+    /// Capture immutable light inputs and their exact snapshot/model associations.
+    /// This bounds point/spot counts and converts inputs; complete R-025 and HDR
+    /// qualification remains with scene admission.
     pub fn capture(input: PbrDirectDescriptor3D, snapshot: &PbrSnapshot3D, model: &PbrModelState3D) -> PbrSourceResult3D<Self> {
         if input.points.len() > 4 || input.spots.len() > 4 {
             return Err(PbrSourceError3D::Direct {
@@ -1756,34 +1799,62 @@ impl PbrDirectSource3D {
             model:                 model.0.clone(),
         })))
     }
+
+    /// Return the captured direct-source identity and revision.
     pub fn identity(&self) -> (u64, u64) {
         (self.0.identity, self.0.revision)
     }
+
+    /// Return whether both handles refer to the same direct-source allocation.
     pub fn same_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
+/// Producer-identified HDR exposure and complete scene radiance bound.
 #[derive(Debug, Clone, Copy)]
 pub struct PbrHdrSource3D {
-    pub identity:    u64,
-    pub revision:    u64,
+    /// Producer identity of the captured HDR source.
+    pub identity: u64,
+
+    /// Revision of the captured HDR source.
+    pub revision: u64,
+
+    /// Finite exposure in EV, from -16 through 16.
     pub exposure_ev: f32,
+
     /// Producer's complete material+direct+emission+E/G nonnegative RGB envelope.
     pub maximum_rgb: [f32; 3],
 }
+
+/// Complete PBR scene inputs with independent direct, environment and GI presence.
 #[derive(Clone)]
 pub struct PbrSceneDescriptor3D {
+    /// Exact structural snapshot captured by this scene.
     pub snapshot: PbrSnapshot3D,
-    pub model:    PbrModelState3D,
-    pub hdr:      PbrHdrSource3D,
-    pub samples:  super::SampleCount3D,
-    pub direct:   Option<PbrDirectSource3D>,
+
+    /// Placement state associated with the captured snapshot.
+    pub model: PbrModelState3D,
+
+    /// Exposure and complete nonnegative RGB envelope for this scene.
+    pub hdr: PbrHdrSource3D,
+
+    /// Requested supported sample count.
+    pub samples: super::SampleCount3D,
+
+    /// Optional direct-light source with the same captured scene associations.
+    pub direct: Option<PbrDirectSource3D>,
+
+    /// Optional indirect source whose environment and GI inputs have independent presence.
     pub indirect: Option<PbrIndirectSource3D>,
 }
+
+/// Context-validated PBR scene with captured geometry, placement, lighting and HDR inputs.
 #[derive(Debug, Clone)]
 pub struct PbrScene3D(pub(crate) Arc<p::MaterialSceneSource3D>);
+
 impl PbrScene3D {
+    /// Return the HDR source values captured by this scene.
     pub fn hdr(&self) -> PbrHdrSource3D {
         PbrHdrSource3D {
             identity:    self.0.hdr.identity,
@@ -1792,32 +1863,50 @@ impl PbrScene3D {
             maximum_rgb: self.0.hdr.maximum_rgb,
         }
     }
+
+    /// Return the captured direct-light source when present.
     pub fn direct(&self) -> Option<PbrDirectSource3D> {
         self.0.direct.as_ref().map(|s| PbrDirectSource3D(s.clone()))
     }
+
+    /// Return the captured indirect source when present.
     pub fn indirect(&self) -> Option<PbrIndirectSource3D> {
         self.0.indirect.as_ref().map(|s| PbrIndirectSource3D(s.clone()))
     }
+
+    /// Return the identity and revision of this scene's captured HDR source.
     pub fn identity(&self) -> (u64, u64) {
         (self.0.hdr.identity, self.0.hdr.revision)
     }
+
+    /// Return a handle to this scene's exact captured snapshot.
     pub fn snapshot(&self) -> PbrSnapshot3D {
         PbrSnapshot3D(self.0.snapshot.clone())
     }
+
+    /// Return a handle to this scene's exact captured model state.
     pub fn model(&self) -> PbrModelState3D {
         PbrModelState3D(self.0.model.clone())
     }
+
+    /// Return whether both handles refer to the same scene allocation.
     pub fn same_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+
+    /// Return direct-light, environment and GI presence, in that order.
     pub fn presence(&self) -> (bool, bool, bool) {
         (self.0.direct.is_some(), self.0.indirect.as_ref().is_some_and(|i| i.environment.is_some()), self.0.indirect.as_ref().is_some_and(|i| i.gi.is_some()))
     }
+
+    /// Return the admitted per-pixel sample count.
     pub fn samples(&self) -> u32 {
         self.0.samples
     }
 }
+
 impl Context3D {
+    /// Validate complete scene associations, source inputs and the HDR bound through this Context.
     pub fn admit_pbr_scene(&self, input: PbrSceneDescriptor3D) -> PbrSourceResult3D<PbrScene3D> {
         let source = p::MaterialSceneSource3D {
             snapshot:             input.snapshot.0,
