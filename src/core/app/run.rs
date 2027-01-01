@@ -2148,6 +2148,7 @@ impl App {
                             .with_max_inner_size(child_logical_size)
                             .with_resizable(false)
                             .with_enabled_buttons(winit::window::WindowButtons::MINIMIZE | winit::window::WindowButtons::CLOSE);
+
                         let child_window = match elwt.create_window(attrs) {
                             Ok(child_window) => Arc::new(child_window),
                             Err(err) => {
@@ -2168,10 +2169,12 @@ impl App {
                                 continue;
                             }
                         };
+
                         let child_size = child_window.inner_size();
                         let child_viewport = RectF::new(0.0, 0.0, child_size.width as f32 / child_scale_factor, child_size.height as f32 / child_scale_factor);
                         let child_surface = renderer.create_surface_for_window(child_window.clone());
                         let surface_id = compositor.create_surface(1, child_viewport, shared_scene_key_allocator.allocate_key());
+
                         match renderer.register_render_target(surface_id, child_surface, (child_size.width, child_size.height), child_scale_factor) {
                             Ok(()) => {
                                 app_root.context.ui_scale.set_target(
@@ -2181,6 +2184,7 @@ impl App {
                                     child_scale_factor,
                                     UiScaleTargetOutput::Pending,
                                 );
+
                                 lifecycle.borrow_mut().register_window(request.id);
                                 lifecycle.borrow_mut().activate_window(request.id);
                                 runtime_child_windows.insert(
@@ -2203,6 +2207,7 @@ impl App {
                                         retained: None,
                                     },
                                 );
+
                                 app_root.context.signal_bus.enqueue(crate::core::signal_bus::SignalEnvelope::window_to_window(
                                     request.id,
                                     request.parent,
@@ -2212,6 +2217,7 @@ impl App {
                                         data: b"opened".to_vec(),
                                     },
                                 ));
+
                                 child_window.request_redraw();
                                 window.request_redraw();
                                 ticker.notify_reason(FrameReason::Forced);
@@ -2240,6 +2246,7 @@ impl App {
                             &mut interaction_domains,
                             &mut renderer,
                         );
+
                         // SPEC-HAL-162 INV-LIFE-007 runs retained window teardown before signal delivery.
                         super::window_views::retire_native_windows(
                             &mut app_root,
@@ -2270,13 +2277,16 @@ impl App {
                                 .map(|child| child.window_id),
                         );
                         recipients.sort_by_key(|id| id.0);
+
                         for target in recipients {
                             use crate::core::signal_bus::SignalTarget;
+
                             let eligible = match envelope.target {
                                 SignalTarget::Window(id) => target == id,
                                 SignalTarget::Domain(id) => interaction_domains.domain_for_window(target) == Some(id),
                                 SignalTarget::BroadcastWindows | SignalTarget::BroadcastDomains => true,
                             } && lifecycle.borrow().is_window_alive(target);
+
                             if eligible {
                                 handled_signal |= app_root
                                     .with_window_composition(target, &mut widget_tree, |root, tree| root.deliver_signal_modal_first(&envelope, tree))
@@ -2284,6 +2294,7 @@ impl App {
                             }
                         }
                     }
+
                     if handled_signal {
                         ticker.notify_reason(FrameReason::Forced);
                     }
@@ -2322,6 +2333,7 @@ impl App {
                         interaction_domains.primary_state_mut(),
                         renderer.text_engine_mut(),
                     );
+
                     let active = interaction_domains.active_window();
                     app_root.settle_chrome_commands(&mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(), active, window.as_ref());
 
@@ -2345,13 +2357,16 @@ impl App {
                             if let Some(choice) = browser_text.as_ref().and_then(|text| text.choice()) {
                                 choice.clear(&widget_tree);
                             }
+
                             let previous_size = browser.visible_size;
                             browser.restore_canvas_focus = true;
                             browser.retire_session(browser_text.as_ref());
                             browser.pending_paste = None;
+
                             if previous_size.is_some() {
                                 constraints = browser_input_constraints(physical_size, platform_density, scale, None);
                             }
+
                             app_root.close_all_modals();
                             app_root.screens.mark_top_rebuild();
                         }
@@ -2380,6 +2395,7 @@ impl App {
                         ) {
                             return;
                         }
+
                         exit_primary_native_app(
                             elwt,
                             window.as_ref(),
@@ -2391,6 +2407,7 @@ impl App {
                             engine_conformance.as_ref(),
                             "application_shutdown",
                         );
+
                         return;
                     }
 
@@ -2399,6 +2416,7 @@ impl App {
                     debug_assert_eq!(native_navigation_source.as_ref().expect("live primary source").compositor_identity(), compositor.identity());
                     #[cfg(target_arch = "wasm32")]
                     debug_assert_eq!(nav_orchestrator.compositor_identity(), compositor.identity());
+
                     let _ = pull_navigation_frame_projection(
                         FrameProjectionRuntimeAccess::new(
                             &mut projection_bindings,
@@ -2434,7 +2452,9 @@ impl App {
                         interaction_domains.primary_state_mut(),
                         renderer.text_engine_mut(),
                     );
+
                     app_root.rebuild_active_view(&mut widget_tree);
+
                     app_root.reconcile_anchored_popover(
                         &mut widget_tree,
                         &mut event_router,
@@ -2449,10 +2469,12 @@ impl App {
                         .and_then(|node| widget_tree.concrete_mount(node.id))
                         .expect("primary host mount");
                     let removed_widget_ids = widget_tree.drain_pending_removals_for_host(&primary_mount, true);
+
                     if !removed_widget_ids.is_empty() {
                         for widget_id in &removed_widget_ids {
                             transition_layer.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(widget_id.0));
                         }
+
                         let domain_state = interaction_domains.primary_state_mut();
                         event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
                         #[cfg(all(target_os = "macos", debug_assertions))]
@@ -2462,21 +2484,24 @@ impl App {
 
                         // Focus recovery: if the focused widget was destroyed by rebuild,
                         // remember its position in the focus chain, rebuild the chain on the
-                        // new tree, and re-focus the widget at the same index.
+                        // updated tree, and re-focus the widget at the same index.
                         if let Some(focused_id) = domain_state.focus_manager.focused() {
                             if removed_widget_ids.contains(&focused_id) {
                                 let old_index = domain_state.focus_manager.focus_chain_index(focused_id);
                                 event_router.clear_focus(&mut widget_tree, domain_state);
                                 domain_state.focus_manager.rebuild_focus_chain(&widget_tree, active_root);
+
                                 let target = old_index
                                     .and_then(|idx| domain_state.focus_manager.focus_chain_at(idx))
                                     .or_else(|| domain_state.focus_manager.focus_chain_at(0));
+
                                 if let Some(target_id) = target {
                                     event_router.request_focus_for_widget(&mut widget_tree, target_id, domain_state);
                                 }
                             }
                         }
                     }
+
                     let relative_facts = interaction_domains
                         .domain_for_window(WindowId::PRIMARY)
                         .map(|interaction_domain_id| RelativePointerWindowFacts {
@@ -2485,11 +2510,13 @@ impl App {
                             focused_window_id: interaction_domains.active_window(),
                             client_bounds: compositor.viewport(),
                         });
+
                     {
                         let domain_state = interaction_domains.primary_state_mut();
                         let _semantic_cancelled = event_router.drain_relative_pointer_semantic_cancels(&mut widget_tree, domain_state, relative_facts);
                         let gate = EventRouter::relative_ingress_gate(domain_state);
                         input_fusion.reconcile_relative_ingress(gate.as_ref());
+
                         #[cfg(all(target_os = "macos", debug_assertions))]
                         if _semantic_cancelled {
                             if let Some(recorder) = engine_conformance.as_ref() {
@@ -2497,8 +2524,10 @@ impl App {
                             }
                         }
                     }
+
                     // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
                     let removed_node_ids = widget_tree.drain_pending_node_removals();
+
                     if !removed_node_ids.is_empty() {
                         app_root.context.signals.remove_subscribers(&removed_node_ids);
                     }
@@ -2506,6 +2535,7 @@ impl App {
                     // Sync focus scopes with modal state
                     //
                     let modal_nodes = app_root.modal_mounted_nodes();
+
                     {
                         let domain_state = interaction_domains.primary_state_mut();
                         event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes, domain_state);
