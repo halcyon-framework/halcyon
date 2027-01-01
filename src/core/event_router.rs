@@ -218,7 +218,10 @@ impl ProjectedKeyboardTarget {
         let logical_item_id = hit.logical_item_id?;
         let owner_id = tree.widget_id_for_node(owner)?;
         let projection_owner = tree.concrete_mount(owner_id)?;
+
+        // Retain a separate recipient mount only when the hit names another container.
         let recipient = if hit.container_id == owner_id { None } else { Some(tree.concrete_mount(hit.container_id)?) };
+
         Some(Self {
             projection_owner,
             recipient,
@@ -231,6 +234,7 @@ impl ProjectedKeyboardTarget {
     }
 
     fn focused_owner_in_scope(&self, tree: &WidgetTree, root: Option<NodeId>, focused: Option<TreeWidgetId>) -> Option<NodeId> {
+        // Continuation requires the original recipient to remain the actual focus owner.
         if focused != Some(self.recipient().owner()) {
             return None;
         }
@@ -240,13 +244,19 @@ impl ProjectedKeyboardTarget {
             if !mount.is_live() || !tree.owns_mount_tree(mount) {
                 return None;
             }
-            tree.find_node_by_widget_id(mount.owner())
-                .filter(|&node| root.is_none_or(|root| tree.is_descendant_or_same(node, root)) && tree.participates_in_frame(node) && tree.focus_branch_visible(node))
+
+            // Resolve the surviving node within this input root and visible frame.
+            tree.find_node_by_widget_id(mount.owner()).filter(|&node| {
+                root.is_none_or(|root| tree.is_descendant_or_same(node, root)) && tree.participates_in_frame(node) && tree.focus_branch_visible(node)
+            })
         };
+
+        // Qualify the projection owner independently from an optional separate recipient.
         let owner = participating_node(&self.projection_owner)?;
         if let Some(recipient) = &self.recipient {
             participating_node(recipient)?;
         }
+
         Some(owner)
     }
 }
@@ -3651,15 +3661,20 @@ impl EventRouter {
     fn dispatch_projected_keyboard(&mut self, tree: &mut WidgetTree, root: Option<NodeId>, domain_state: &mut InteractionDomainState, key: &KeyEvent) -> bool {
         use crate::core::input_projection::ProjectedAction;
 
+        // Resolve the existing continuation against current mounts and projection.
         let Some(target) = self.projected_keyboard_target.as_ref() else {
             return false;
         };
+
         let activation = matches!(key.key_code, KeyCode::Enter | KeyCode::Space);
         let focused = domain_state.focus_manager.focused();
+
+        // Query the current installed snapshot through the qualified owner and recipient.
         let hit = target.focused_owner_in_scope(tree, root, focused).and_then(|owner| {
             tree.projected_keyboard_hit(owner, target.recipient().owner(), |projection| {
                 // SPEC-HAL-131C INV-PROJECTION-KEY-2 starts from the item's current entry, which can move or lose its widget.
                 let current = projection.logical_entry_by_id(target.logical_item_id)?;
+
                 if activation {
                     return Some(current);
                 }
@@ -3676,26 +3691,34 @@ impl EventRouter {
                     KeyCode::PageDown => index.saturating_add(PAGE_STEP).min(last_index()?),
                     _ => return None,
                 };
+
+                // Resolve the chosen logical entry without reusing another item's realization.
                 projection.logical_entry_by_index(next_index)
             })
         });
+
+        // A missing current owner, item or target ends this continuation.
         let Some(hit) = hit else {
             self.projected_keyboard_target = None;
             return false;
         };
 
         let action = if activation { ProjectedAction::Activate } else { ProjectedAction::Focus };
+
         if !self.dispatch_projected_input_with_key(tree, &hit, action, domain_state, activation.then_some(key)) {
             // SPEC-HAL-131C INV-PROJECTION-KEY-2 clears continuation when dispatch refuses the key.
             self.projected_keyboard_target = None;
             return false;
         }
+
+        // Only an accepted focus move retargets the continuation's logical identity.
         if !activation
             && let Some(target) = &mut self.projected_keyboard_target
             && let Some(id) = hit.logical_item_id
         {
             target.logical_item_id = id;
         }
+
         true
     }
 
