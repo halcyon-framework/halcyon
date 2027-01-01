@@ -9658,8 +9658,10 @@ fn trace_native_layout_transition_members(
     if !tracing::enabled!(target: "halcyon::native_layout_transition_pacer", tracing::Level::TRACE) {
         return;
     }
+
     for (owner, state) in active.iter() {
         use crate::core::animation::AnimationSample;
+
         let (status, progress) = match layer.timeline().sample::<f32>(state.handle) {
             AnimationSample::Active(value) => ("Active", value),
             AnimationSample::Completed(value) => ("Completed", value),
@@ -9667,6 +9669,8 @@ fn trace_native_layout_transition_members(
             AnimationSample::Missing => ("Missing", 0.0),
             AnimationSample::TypeMismatch => ("TypeMismatch", 0.0),
         };
+
+        // Snapshot stored, canonical and painted geometry for this owner.
         let current = tree.layout_transition_store().get_current(*owner);
         let canonical = tree.find_by_id(*owner).and_then(|node| tree.get_absolute_paint_rect(node));
         let painted = painted_rects.and_then(|rects| rects.get(owner).copied().or(canonical));
@@ -9682,6 +9686,7 @@ fn trace_native_layout_transition_members(
         ]
         .iter()
         .all(|value| value.is_finite());
+
         tracing::trace!(target: "halcyon::native_layout_transition_pacer",
             event = "member", phase, attempt_sequence, frame_number,
             owner = owner.0, handle = state.handle.id.0, status, progress = f64::from(progress),
