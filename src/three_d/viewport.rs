@@ -1053,9 +1053,11 @@ impl Viewport3DTargetState {
             RetainedSourceTuple3D::Material(_) => true,
             RetainedSourceTuple3D::Legacy(tuple) => tuple.request_kind.hdr_source().is_some(),
         };
+
         if hdr_family {
             return self.hdr.as_ref().filter(|hdr| hdr.is_live()).map(HdrOutput3D::texture_id);
         }
+
         self.resources.as_ref().and_then(Viewport3DTargetResources::texture_id)
     }
 
@@ -1095,20 +1097,29 @@ impl Viewport3DTargetState {
     fn retire_incompatible(&mut self) {
         #[cfg(target_arch = "wasm32")]
         drop(self.browser_material_preparation.take());
+
+        // Release this target's optional presentation state.
         self.spatial_hud = None;
         self.spatial_hud_failure = None;
         self.outline = None;
         self.outline_failure = None;
         self.presence = None;
+
+        // Release this target's material preparation and capacity ownership.
         drop(self.material_capacity.take());
         drop(self.material_capacity_budget.take());
         drop(self.material.take());
         self.material_failure = None;
+
+        // Release the output and retire baseline target resources through their owners.
         drop(self.hdr.take());
         self.hdr_failure = None;
+
         if let Some(mut resources) = self.resources.take() {
             resources.retire();
         }
+
+        // Clear incompatible committed state while leaving the requested observation untouched.
         self.key = None;
         self.status.state = Viewport3DLifecycleState::IncompatibleTarget;
         self.status.committed = None;
@@ -1121,11 +1132,14 @@ impl Viewport3DTargetState {
     fn record_failure(&mut self, request_serial: Viewport3DRequestSerial, error: Viewport3DError) {
         #[cfg(feature = "render-audit")]
         cadence_audit::record_failed_preparation();
+
+        // Classify the failure from the existing sampleable-front custody.
         self.status.state = if self.has_sampleable_front() {
             Viewport3DLifecycleState::FailedWithLastGood
         } else {
             Viewport3DLifecycleState::ReadyWithoutCommit
         };
+
         self.status.failure = Some(Viewport3DFailure { request_serial, error });
         self.status.device_failure = None;
     }
@@ -1138,6 +1152,8 @@ impl Viewport3DTargetState {
         } else {
             Viewport3DLifecycleState::ReadyWithoutCommit
         };
+
+        // Only a Context error has an existing public error projection here.
         self.status.failure = if let HdrError3D::Context(ref cause) = error {
             Some(Viewport3DFailure {
                 request_serial: serial,
@@ -1146,29 +1162,43 @@ impl Viewport3DTargetState {
         } else {
             None
         };
+
+        // Retain the original HDR cause alongside the optional public projection.
         self.hdr_failure = Some((serial, error));
     }
 
     fn mark_terminal(&mut self, failure: GpuDeviceFailure) {
         #[cfg(target_arch = "wasm32")]
         drop(self.browser_material_preparation.take());
+
+        // Release this target's optional presentation state.
         self.spatial_hud = None;
         self.spatial_hud_failure = None;
+
+        // Record withdrawal bookkeeping before dropping optional target state.
         self.terminal_publication_withdrawal_pending |= self.outline.is_some();
         self.outline = None;
         self.outline_failure = None;
         self.terminal_publication_withdrawal_pending |= self.presence.is_some();
         self.presence = None;
+
+        // Release this target's material preparation and capacity ownership.
         drop(self.material_capacity.take());
         drop(self.material_capacity_budget.take());
         drop(self.material.take());
         self.material_failure = None;
+
+        // Record required front withdrawal before releasing the current output.
         self.terminal_publication_withdrawal_pending |= self.has_sampleable_front();
         drop(self.hdr.take());
         self.hdr_failure = None;
+
+        // Retire the target's baseline resource owner.
         if let Some(mut resources) = self.resources.take() {
             resources.retire();
         }
+
+        // Record terminal status and retain the device-failure observation.
         self.status.state = Viewport3DLifecycleState::TerminalDeviceFailure;
         self.status.failure = None;
         self.status.device_failure = Some(failure);
@@ -1182,20 +1212,29 @@ impl Viewport3DTargetState {
     fn retire(&mut self, state: Viewport3DLifecycleState) {
         #[cfg(target_arch = "wasm32")]
         drop(self.browser_material_preparation.take());
+
+        // Release this target's optional presentation state.
         self.spatial_hud = None;
         self.spatial_hud_failure = None;
         self.outline = None;
         self.outline_failure = None;
         self.presence = None;
+
+        // Release this target's material preparation and capacity ownership.
         drop(self.material_capacity.take());
         drop(self.material_capacity_budget.take());
         drop(self.material.take());
         self.material_failure = None;
+
+        // Release the output before retiring baseline target resources.
         drop(self.hdr.take());
         self.hdr_failure = None;
+
         if let Some(mut resources) = self.resources.take() {
             resources.retire();
         }
+
+        // Clear request/front observations after releasing target-owned resources.
         self.key = None;
         self.status.state = state;
         self.status.requested = None;
