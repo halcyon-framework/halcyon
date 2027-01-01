@@ -1539,6 +1539,7 @@ impl PbrGeometrySource3D {
     pub(crate) fn certified_frames(&self) -> Option<&[PbrCheckedFrame3D]> {
         self.certified.as_ref().map(|c| c.frames.as_ref())
     }
+
     pub(super) fn certificate_metadata_bytes(&self) -> u64 {
         self.certified.as_ref().map_or(0, |c| c.metadata_bytes)
     }

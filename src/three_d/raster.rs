@@ -1933,6 +1933,8 @@ impl MaterialSceneUploads3D {
         for write in self.environment {
             write.commit(queue);
         }
+
+        // Queue complete geometry streams before publishing their generation caches.
         for upload in self.geometry {
             queue.write_buffer(&upload.gpu.vertex, 0, &upload.vertices);
             if let Some(index) = &upload.gpu.index {
@@ -1941,6 +1943,8 @@ impl MaterialSceneUploads3D {
             if let Some(face) = &upload.gpu.face {
                 queue.write_buffer(face, 0, &upload.faces);
             }
+
+            // Preserve weak expanded-cache ownership and strong ordinary-cache ownership.
             if upload.gpu.face.is_some() {
                 if let Ok(mut cache) = upload.source.direct_gpu.lock() {
                     if cache.as_ref().and_then(std::sync::Weak::upgrade).is_none() {
@@ -1953,6 +1957,7 @@ impl MaterialSceneUploads3D {
                 }
             }
         }
+
         for upload in self.legacy_geometry {
             upload.commit(queue);
         }
@@ -3941,10 +3946,12 @@ fn prepare_material_scene_with_reveal(
                     raster: class,
                     ..
                 } => {
+                    // Use the captured geometry generation for this candidate's local sharing.
                     let key = geometry.handle.0.slot_generation();
                     let mesh = if let Some(mesh) = geometry_map.get(&key) {
                         Arc::clone(mesh)
                     } else {
+                        // Keep the existing ordinary and expanded geometry caches separate.
                         let cached = if source.direct.is_some() {
                             geometry
                                 .data
@@ -3956,18 +3963,25 @@ fn prepare_material_scene_with_reveal(
                         } else {
                             geometry.data.gpu.lock().map_err(|_| PbrError3D::Lock("PBR geometry cache"))?.clone()
                         };
+
                         let mesh = if let Some(mesh) = cached {
                             mesh
                         } else {
+                            // Direct lighting uses the expanded 52-byte vertex and 12-byte face streams.
                             let expanded = source.direct.is_some();
+
                             let (pre_staging, pre_residency) = if expanded {
                                 let count = geometry.data.source.element_count() as u64;
                                 let bytes = count.checked_mul(64).ok_or(PbrError3D::Association("D expanded geometry bytes overflow"))?;
                                 validate_budget(PolicyBudget3D::MeshVertices, count, u64::from(p.max_vertices_per_mesh))?;
                                 validate_budget(PolicyBudget3D::MeshBytes, bytes, p.max_mesh_bytes)?;
+
+                                // Each expanded stream must fit the captured hard buffer limit.
                                 if count * 52 > context.limits().hard.max_buffer_size || count * 12 > context.limits().hard.max_buffer_size {
                                     return Err((PbrError3D::Association("D expanded buffer exceeds Device limit")).into());
                                 }
+
+                                // Reserve the complete expanded upload and retained CPU/GPU charges before packing.
                                 upload.consume(bytes)?;
                                 let cpu = bytes
                                     .checked_mul(2)
@@ -3977,6 +3991,8 @@ fn prepare_material_scene_with_reveal(
                             } else {
                                 (None, None)
                             };
+
+                            // Pack either expanded direct-light streams or the canonical vertex stream.
                             let (vertices, faces) = if expanded {
                                 let count = geometry.data.source.element_count() as u64;
                                 validate_budget(PolicyBudget3D::MeshVertices, count, u64::from(p.max_vertices_per_mesh))?;
@@ -3985,6 +4001,8 @@ fn prepare_material_scene_with_reveal(
                             } else {
                                 (bytemuck::cast_slice(&geometry.data.source.pack()?).to_vec(), Vec::new())
                             };
+
+                            // Expanded triangles keep no index buffer; ordinary geometry retains its source index format.
                             let (mut indices, index_format) = if expanded {
                                 (Vec::new(), None)
                             } else {
@@ -3994,6 +4012,8 @@ fn prepare_material_scene_with_reveal(
                                     super::GeometryIndices::U32(v) => (bytemuck::cast_slice(v.as_ref()).to_vec(), Some(wgpu::IndexFormat::Uint32)),
                                 }
                             };
+
+                            // Keep four-byte index alignment and the complete mesh byte charge.
                             let padded = indices.len().checked_add(3).ok_or(PbrError3D::Association("PBR index alignment overflow"))? / 4 * 4;
                             indices.resize(padded, 0);
                             let bytes = (vertices.len() as u64)
@@ -4003,9 +4023,13 @@ fn prepare_material_scene_with_reveal(
                                     operation: "charging PBR mesh storage",
                                 })?;
                             validate_budget(PolicyBudget3D::MeshBytes, bytes, p.max_mesh_bytes)?;
+
+                            // Only ordinary streams still need to spend their upload allowance here.
                             if !expanded {
                                 upload.consume(bytes)?;
                             }
+
+                            // Keep CPU staging and GPU residency charges with the new buffers.
                             let staging = match pre_staging {
                                 Some(s) => s,
                                 None => context.reserve_dynamic_storage(0, 0, 0, bytes)?,
@@ -4014,6 +4038,8 @@ fn prepare_material_scene_with_reveal(
                                 Some(r) => r,
                                 None => context.reserve_controlled_geometry_bytes(bytes)?,
                             };
+
+                            // Allocate uninitialized vertex, optional face and optional index buffers.
                             let vertex =
                                 create_buffer("R024 exact52 vertex stream", vertices.len() as u64, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST);
                             let face = if faces.is_empty() {
@@ -4030,6 +4056,8 @@ fn prepare_material_scene_with_reveal(
                             } else {
                                 Some(create_buffer("R024 qualified indices", indices.len() as u64, wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST))
                             };
+
+                            // Attach the committed residency charge to the assembled buffers.
                             let mesh = Arc::new(PbrGeometryGpu3D {
                                 vertex,
                                 face,
@@ -4043,6 +4071,8 @@ fn prepare_material_scene_with_reveal(
                                 index_format,
                                 _charge: reserved.commit(),
                             });
+
+                            // Defer queue writes and source-cache publication to the existing upload commit.
                             uploads.geometry.push(PbrGeometryUpload3D {
                                 source: geometry.data.clone(),
                                 gpu: mesh.clone(),
@@ -4053,6 +4083,8 @@ fn prepare_material_scene_with_reveal(
                             });
                             mesh
                         };
+
+                        // Share the same retained mesh with later packets in this candidate.
                         geometry_map.insert(key, mesh.clone());
                         mesh
                     };
