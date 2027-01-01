@@ -6269,9 +6269,11 @@ impl EventRouter {
                 delta,
                 ..
             } => {
+                // Resolve this motion against the current window facts and relative lease.
                 let Some(facts) = self.relative_window_facts.get() else {
                     return;
                 };
+
                 let Some(binding) = domain_state
                     .relative_pointer_authority
                     .as_ref()
@@ -6279,6 +6281,8 @@ impl EventRouter {
                 else {
                     return;
                 };
+
+                // The binding must still own hard capture and its committed gesture session.
                 if domain_state.pointer_capture_manager.current_capture_with_mode(pointer_id) != Some((binding.capture_owner(), CaptureMode::Hard))
                     || domain_state.gesture_registry.committed_gesture(pointer_id) != Some(binding.winning_candidate_id())
                     || domain_state.gesture_registry.session_id(pointer_id) != Some(binding.gesture_session_id())
@@ -6286,15 +6290,20 @@ impl EventRouter {
                     self.cancel_active_relative_with_tree(tree, domain_state, RelativePointerCancellationReason::CaptureLost, None);
                     return;
                 }
+
+                // A missing capture owner retires the existing relative lease.
                 if tree.find_node_by_widget_id(binding.capture_owner()).is_none() {
                     self.cancel_active_relative_with_tree(tree, domain_state, RelativePointerCancellationReason::OwnerUnmounted, None);
                     return;
                 }
+
                 let event_kind = "RelativePointerMotion";
                 self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
                 self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
                 self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
                 self.dispatch_to_widget(
                     tree,
@@ -6306,6 +6315,7 @@ impl EventRouter {
                     None,
                 );
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
                 self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
@@ -6335,6 +6345,7 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
+                // A winning touch Scroll or Drag receives this sample before ordinary pointer motion.
                 if touch_motion.is_some_and(|motion| {
                     self.route_active_touch_scroll(tree, motion, root, false, domain_state) || self.route_active_touch_drag(tree, motion, false, domain_state)
                 }) {
@@ -6372,11 +6383,13 @@ impl EventRouter {
                             modifiers:    self.current_modifiers,
                             pointer_type: input_pointer_type,
                         };
+
                         // Compute local coords relative to captured widget
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             pointer_event.local_pos = (pos.x + scroll_offset.0 - abs_rect.x, pos.y + scroll_offset.1 - abs_rect.y);
                         }
+
                         self.route_to_widget(tree, captured_id, &Event::Pointer(pointer_event), text_engine_ptr, domain_state, None);
                     }
                 } else if let Some((hit_result, route_origin)) = hit_result {
@@ -6399,6 +6412,7 @@ impl EventRouter {
                         modifiers:    self.current_modifiers,
                         pointer_type: input_pointer_type,
                     };
+
                     let event_path = self.build_event_path(tree, target_id);
                     self.dispatch_pointer_event(tree, &event_path, pointer_event, route_origin, text_engine_ptr, domain_state, None);
                 } else {
@@ -6409,19 +6423,24 @@ impl EventRouter {
                     }
                 }
 
+                // Resolve touch requests after ordinary motion, then deliver to a newly winning Drag.
                 if let Some(motion) = touch_motion {
                     Self::request_touch_drag(tree, motion, domain_state);
                 }
                 let scroll = touch_motion.and_then(|motion| Self::request_touch_scroll(tree, motion, root, domain_state));
                 self.resolve_gesture_requests(tree, pointer_id, domain_state, scroll);
+
                 if let Some(motion) = touch_motion {
                     self.route_active_touch_drag(tree, motion, false, domain_state);
                 }
+
+                // Retire the pending Tap when this sample no longer passes its distance test.
                 if let Some(motion) = touch_motion
                     && !(motion.position.distance(motion.origin) < crate::core::input_fusion::DRAG_DISTANCE_THRESHOLD)
                 {
                     domain_state.gesture_registry.take_touch_tap(motion.press);
                 }
+
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // ===== PHASE 4: PostProcess =====
@@ -6945,13 +6964,16 @@ impl EventRouter {
                     if let Some(owner) = domain_state.native_geometry.as_mut() {
                         owner.qualify_start_hit(Some(captured_id));
                     }
+
                     let mut local_event = pointer_event.clone();
+
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             local_event.local_pos = (origin.x + scroll_offset.0 - abs_rect.x, origin.y + scroll_offset.1 - abs_rect.y);
                         }
                     }
+
                     self.route_to_widget(tree, captured_id, &Event::Pointer(local_event), text_engine_ptr, domain_state, None);
 
                     // SPEC-HAL-241: Check if captured widget wants to initiate drag-and-drop
@@ -6961,6 +6983,7 @@ impl EventRouter {
                                 .get_rect(node_id)
                                 .map(|r| crate::core::math::Size::new(r.width, r.height))
                                 .unwrap_or(crate::core::math::Size::new(100.0, 30.0));
+
                             domain_state
                                 .drag_drop
                                 .start(DragSession::new(captured_id, payload, Point::new(origin.x, origin.y), source_size));
@@ -6968,18 +6991,23 @@ impl EventRouter {
                     }
                 } else if let Some((hit_result, route_origin)) = tree.hit_test_for_routing_in_root(origin.x, origin.y, root) {
                     let target_id = hit_result.widget_id;
+
                     if let Some(owner) = domain_state.native_geometry.as_mut() {
                         owner.qualify_start_hit(Some(target_id));
                     }
+
                     let event_path = self.build_event_path(tree, target_id);
                     self.dispatch_pointer_event(tree, &event_path, pointer_event, route_origin, text_engine_ptr, domain_state, None);
                 } else if let Some(owner) = domain_state.native_geometry.as_mut() {
                     owner.qualify_start_hit(None);
                 }
+
+                // Retire a tentative native operation that did not become ready at this start.
                 if let Some(owner) = domain_state.native_geometry.as_mut()
                     && owner.tentative_id().is_some() && !owner.ready_for_commit()
                 {
                     owner.retire_tentative(&mut domain_state.gesture_registry);
+
                     if !domain_state.gesture_registry.has_candidates(pointer_id) && !domain_state.pointer_capture_manager.is_captured(pointer_id) {
                         domain_state.gesture_registry.clear_candidates(pointer_id);
                     }
@@ -7024,12 +7052,14 @@ impl EventRouter {
 
                 if let Some(captured_id) = captured_id {
                     let mut local_event = pointer_event.clone();
+
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             local_event.local_pos = (current.x + scroll_offset.0 - abs_rect.x, current.y + scroll_offset.1 - abs_rect.y);
                         }
                     }
+
                     self.route_to_widget(tree, captured_id, &Event::Pointer(local_event), text_engine_ptr, domain_state, None);
                 }
 
@@ -7053,6 +7083,7 @@ impl EventRouter {
                                 }
                             }
                         }
+
                         // Enter new target
                         if let Some(new_id) = new_target {
                             if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
@@ -7061,9 +7092,11 @@ impl EventRouter {
                                 }
                             }
                         }
+
                         let session = domain_state.drag_drop.session_mut().unwrap();
                         session.current_target = new_target;
                     }
+
                     // Update current position
                     let session = domain_state.drag_drop.session_mut().unwrap();
                     session.current_pos = Point::new(current.x, current.y);
@@ -7083,11 +7116,14 @@ impl EventRouter {
             } => {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "DragEnd";
+
+                // Settle explicit cancellation of the matching relative operation before drag routing.
                 let relative_drag = domain_state
                     .relative_pointer_authority
                     .as_ref()
                     .and_then(|authority| authority.active())
                     .is_some_and(|activation| activation.binding().pointer_button() == button);
+
                 if relative_drag && cancelled {
                     self.cancel_active_relative_with_tree(
                         tree,
@@ -7124,24 +7160,28 @@ impl EventRouter {
 
                     if let Some(captured_id) = captured_id {
                         let mut local_event = pointer_event.clone();
+
                         if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
                             if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                                 local_event.local_pos = (current.x + scroll_offset.0 - abs_rect.x, current.y + scroll_offset.1 - abs_rect.y);
                             }
                         }
+
                         self.route_to_widget(tree, captured_id, &Event::Pointer(local_event), text_engine_ptr, domain_state, None);
                     }
                 }
-                // Cancelled absolute drags skip Up and commit resolution; terminal cancellation runs in PostProcess.
 
+                // Cancelled absolute drags skip Up and commit resolution; terminal cancellation runs in PostProcess.
                 if !cancelled || relative_drag {
                     self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
                 }
+
                 // SPEC-HAL-241: End drag-and-drop session
                 if domain_state.drag_drop.active() {
                     // Deliver drop payload via begin_fade_out (keeps session alive for ghost)
                     let had_target = domain_state.drag_drop.session().and_then(|s| s.current_target);
+
                     if let Some(payload) = domain_state.drag_drop.begin_fade_out() {
                         if !cancelled {
                             if let Some(target_id) = had_target {
@@ -7176,12 +7216,14 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: DragEnd teardown outside PostProcess"
                 );
+
                 if !relative_drag && cancelled {
                     self.cancel_pointer_session_with_tree(tree, pointer_id, CancellationReason::SystemCancel, domain_state);
                 } else if !relative_drag {
                     self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
                     domain_state.pointer_capture_manager.cancel_capture(PointerId::MOUSE);
                     domain_state.pointer_capture.release();
+
                     domain_state.gesture_registry.clear_candidates(PointerId::MOUSE);
                 }
 
@@ -7249,6 +7291,7 @@ impl EventRouter {
                             modifiers:    self.current_modifiers,
                             pointer_type: PointerType::Mouse,
                         };
+
                         let event_path = self.build_event_path(tree, scroll_widget_id);
                         self.dispatch_pointer_event(tree, &event_path, pointer_event, route_origin, text_engine_ptr, domain_state, animation.take());
                     } else {
