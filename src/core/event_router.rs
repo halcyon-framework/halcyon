@@ -2416,15 +2416,19 @@ impl EventRouter {
         let owner = hit.widget_id;
         let node_id = tree.find_node_by_widget_id(owner)?;
         let node = tree.node(node_id)?;
+
+        // Qualify scope, availability and composite readiness before asking for a semantic target.
         if root.is_some_and(|root| !tree.is_descendant_of_node(owner, root))
             || !Self::gesture_owner_available(tree, owner)
             || !tree.composite_choice_input_ready(node)
         {
             return None;
         }
+
         let popup = (origin == PointerRouteOrigin::Overlay)
             .then(|| tree.combo_popup_input_geometry(owner))
             .flatten();
+
         let target = node.widget.touch_target(TouchHit {
             local_position: Point::new(hit.local_pos.0, hit.local_pos.1),
             size: crate::core::math::Size::new(hit.absolute_bounds.2, hit.absolute_bounds.3),
@@ -2432,6 +2436,8 @@ impl EventRouter {
             origin,
             popup,
         })?;
+
+        // Keep the current mount and geometry for release-time comparison.
         Some(PendingTouchTap {
             mount: tree.concrete_mount(owner)?,
             target,
@@ -2482,9 +2488,12 @@ impl EventRouter {
     fn touch_dismissal_at(tree: &WidgetTree, position: Point, target: Option<TreeWidgetId>, root: Option<NodeId>) -> Option<PendingTouchTap> {
         let node_id = tree.touch_dismissible_popup_in_root(position, target, root)?;
         let node = tree.node(node_id)?;
+
         if root.is_some_and(|root| !tree.is_descendant_of_node(node.id, root)) {
             return None;
         }
+
+        // Dismissal is still tied to this popup mount and its current geometry.
         Some(PendingTouchTap {
             mount:          tree.concrete_mount(node.id)?,
             target:         crate::core::event::TouchTarget::DismissPopup,
@@ -2531,11 +2540,17 @@ impl EventRouter {
         {
             return None;
         }
+
+        // Measure the axis from the original Down using a finite displacement.
         let delta = Point::new(motion.position.x - motion.origin.x, motion.position.y - motion.origin.y);
+
         if !delta.x.is_finite() || !delta.y.is_finite() {
             return None;
         }
+
         let axis = if delta.y.abs() >= delta.x.abs() { GestureAxis::Vertical } else { GestureAxis::Horizontal };
+
+        // Search registered mounts in reverse order with this sample's chosen axis.
         let (candidate, _) = state.gesture_registry.touch_scroll_mounts(pointer).iter().rev().find(|(_, mount)| {
             mount.is_live()
                 && root.is_none_or(|root| tree.is_descendant_of_node(mount.owner(), root))
@@ -2561,11 +2576,15 @@ impl EventRouter {
         {
             return;
         }
+
         let Some((candidate, mount, axis)) = state.gesture_registry.touch_drag(motion.press) else {
             return;
         };
+
         let (dx, dy) = (motion.position.x - motion.origin.x, motion.position.y - motion.origin.y);
         let dominant = if dy.abs() >= dx.abs() { GestureAxis::Vertical } else { GestureAxis::Horizontal };
+
+        // Admit the request only for a matching axis and a live, available owner.
         if (*axis == GestureAxis::Any || *axis == dominant) && mount.is_live() && Self::gesture_owner_available(tree, mount.owner()) {
             state.gesture_registry.push_commit_request(motion.press.pointer, *candidate);
         }
