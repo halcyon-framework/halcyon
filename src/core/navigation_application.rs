@@ -1,3 +1,18 @@
+//! Application-level navigation and root lifecycle transactions.
+//!
+//! Joins host history, root surfaces, domain routing, overlays and central focus
+//! through their existing owners (SPEC-HAL-237, SPEC-HAL-246 and SPEC-HAL-248).
+//! Standalone navigation omits root routing; routed navigation, delegation and
+//! root/domain lifecycle remain explicitly scoped to one interaction domain.
+//!
+//! Navigation evaluates application guards before acquiring its domain token.
+//! Prepared commit or drop retains domain exclusion through complete publication
+//! or cleanup. Projection consumers are removed or replaced before a retiring
+//! source is destroyed.
+//!
+//! The coordinator does not own application policy, choose visual roots, derive
+//! routing from focus/visibility or certify native presentation.
+
 use std::{any::Any, collections::HashSet};
 
 use crate::{
@@ -230,15 +245,31 @@ impl From<NavigationDomainRouterError> for RoutedNavigationPreparationError {
     }
 }
 
+/// Refusal while preparing explicit delegation or return within one domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationDelegationError {
+    /// The interaction domain is not registered.
     UnknownInteractionDomain(InteractionDomainId),
+
+    /// A captured source or destination root is absent from the registry.
     RegistryRootUnavailable(NavigationRootId),
+
+    /// The destination root's current surface differs from its router focus association.
     RegistryFocusSurfaceMismatch(NavigationRootId),
+
+    /// The active overlay owner is not permitted by this delegation or return.
     ActivePeerOverlay(ActiveOverlayStackBinding),
+
+    /// Explicit overlay-surface exit or captured surface-generation validation failed.
     Surface(NavigationSurfacePreparationError),
+
+    /// Domain exclusion or the explicit owner's overlay/focus exit was refused.
     Overlay(OverlayDomainError),
+
+    /// Destination focus activation was refused.
     Focus(FocusAuthorityError),
+
+    /// Root eligibility, cycle checks, LIFO return or router reservation was refused.
     Router(NavigationDomainRouterError),
 }
 
@@ -1118,6 +1149,15 @@ impl NavigationApplicationCoordinator {
         })
     }
 
+    /// Prepare explicit delegation from the effective source to one eligible target root.
+    ///
+    /// Both roots remain in this interaction domain. The router checks current
+    /// source, target eligibility and cycles; registry surfaces must match its
+    /// captured destination association. An active source overlay uses the supplied
+    /// disposition and an explicit surface exit; an already active destination
+    /// overlay is retained. Any unrelated active owner is refused.
+    /// One token covers all prepared routing, focus and optional surface work.
+    /// No host navigation guard or history commit is performed by this operation.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_delegation<'compositor, 'focus>(
         &self,
@@ -1132,9 +1172,12 @@ impl NavigationApplicationCoordinator {
         if interaction_domains.state(interaction_domain_id).is_none() {
             return Err(NavigationDelegationError::UnknownInteractionDomain(interaction_domain_id));
         }
+
         let guard = self.overlay_domains.begin_domain_transition(interaction_domain_id)?;
         let prepared_router = self.navigation_domains.prepare_delegation_guarded(&guard, source_root, target_root)?;
         let frame = prepared_router.frame();
+
+        // Retain the source generation and validate the captured destination surface.
         let source_generation = registry
             .root(frame.source_root)
             .map(|root| root.orchestration_generation())
@@ -1142,11 +1185,14 @@ impl NavigationApplicationCoordinator {
         let target_root_orchestrator = registry
             .root(frame.target_root)
             .ok_or(NavigationDelegationError::RegistryRootUnavailable(frame.target_root))?;
+
         if target_root_orchestrator.surface_for_node(target_root_orchestrator.current_node())
             != Some(prepared_router.destination_focus_binding().navigation_surface_id)
         {
             return Err(NavigationDelegationError::RegistryFocusSurfaceMismatch(frame.target_root));
         }
+
+        // Prepare focus or the explicit source-overlay exit for this destination.
         let target_focus_domain = prepared_router.destination_focus_binding().focus_domain_id;
         let active_overlay = self.overlay_domains.active_binding_guarded(&guard)?;
         let (focus_transition, surface_exit) = match active_overlay {
@@ -1166,6 +1212,7 @@ impl NavigationApplicationCoordinator {
                     source_overlay_disposition,
                     target_focus_domain,
                 )?;
+
                 let surface_exit = registry
                     .root_mut(frame.source_root)
                     .ok_or(NavigationDelegationError::RegistryRootUnavailable(frame.source_root))?
@@ -1175,6 +1222,7 @@ impl NavigationApplicationCoordinator {
             Some(active) if active.owner_id == prepared_router.target_owner_id() => (PreparedNavigationContextFocus::RetainedDestinationOverlay, None),
             Some(active) => return Err(NavigationDelegationError::ActivePeerOverlay(active)),
         };
+
         Ok(PreparedNavigationDelegation {
             application: self.clone(),
             router: Some(prepared_router),
@@ -1185,6 +1233,14 @@ impl NavigationApplicationCoordinator {
         })
     }
 
+    /// Prepare return through the current top delegation frame of this domain.
+    ///
+    /// The router checks the suspended source and current target, and the registry
+    /// revalidates the captured source surface/focus association. An active target
+    /// overlay uses the supplied disposition and explicit surface exit; any other
+    /// active overlay owner is refused. This path does not retain a destination
+    /// overlay or choose another frame. Commit or drop keeps the same domain token
+    /// until all prepared participants have published or been abandoned.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_delegation_return<'compositor, 'focus>(
         &self,
@@ -1197,9 +1253,12 @@ impl NavigationApplicationCoordinator {
         if interaction_domains.state(interaction_domain_id).is_none() {
             return Err(NavigationDelegationError::UnknownInteractionDomain(interaction_domain_id));
         }
+
         let guard = self.overlay_domains.begin_domain_transition(interaction_domain_id)?;
         let prepared_router = self.navigation_domains.prepare_delegation_return_guarded(&guard)?;
         let frame = prepared_router.frame();
+
+        // Retain the target generation and validate the captured return destination.
         let target_generation = registry
             .root(frame.target_root)
             .map(|root| root.orchestration_generation())
@@ -1207,11 +1266,14 @@ impl NavigationApplicationCoordinator {
         let source_root_orchestrator = registry
             .root(frame.source_root)
             .ok_or(NavigationDelegationError::RegistryRootUnavailable(frame.source_root))?;
+
         if source_root_orchestrator.surface_for_node(source_root_orchestrator.current_node())
             != Some(prepared_router.destination_focus_binding().navigation_surface_id)
         {
             return Err(NavigationDelegationError::RegistryFocusSurfaceMismatch(frame.source_root));
         }
+
+        // Prepare focus or the explicit target-overlay exit for the return.
         let source_focus_domain = prepared_router.destination_focus_binding().focus_domain_id;
         let active_overlay = self.overlay_domains.active_binding_guarded(&guard)?;
         let (focus_transition, surface_exit) = match active_overlay {
@@ -1231,6 +1293,7 @@ impl NavigationApplicationCoordinator {
                     target_overlay_disposition,
                     source_focus_domain,
                 )?;
+
                 let surface_exit = registry
                     .root_mut(frame.target_root)
                     .ok_or(NavigationDelegationError::RegistryRootUnavailable(frame.target_root))?
@@ -1239,6 +1302,7 @@ impl NavigationApplicationCoordinator {
             }
             Some(active) => return Err(NavigationDelegationError::ActivePeerOverlay(active)),
         };
+
         Ok(PreparedNavigationDelegationReturn {
             application: self.clone(),
             router: Some(prepared_router),
@@ -1853,6 +1917,11 @@ enum PreparedNavigationContextFocus<'focus> {
     RetainedDestinationOverlay,
 }
 
+/// Single-use prepared delegation with focus and optional source-overlay exit.
+///
+/// Routing, focus and optional surface work retain one domain token. Commit
+/// publishes the delegation frame after these participants; drop abandons the
+/// preparations before releasing the token.
 pub struct PreparedNavigationDelegation<'compositor, 'focus> {
     application:      NavigationApplicationCoordinator,
     router:           Option<PreparedDelegationPush>,
@@ -1863,15 +1932,25 @@ pub struct PreparedNavigationDelegation<'compositor, 'focus> {
 }
 
 impl PreparedNavigationDelegation<'_, '_> {
+    /// Return the source/target frame captured by this live preparation.
     pub fn frame(&self) -> DelegationFrame {
         self.router.as_ref().expect("prepared delegation router value is live").frame()
     }
 
+    /// Commit focus and any source-overlay surface exit, then publish the frame.
+    ///
+    /// Routing snapshots remain busy until the checked stack push and generation
+    /// publication finish. An existing destination overlay stays active without a
+    /// second focus plan; token release follows the complete logical commit.
     pub fn commit(mut self) -> CommittedNavigationDelegation {
         let guard = self.guard.as_ref().expect("prepared delegation guard is live");
+
+        // Keep optimistic snapshots busy until all participant effects are complete.
         self.application
             .navigation_domains
             .begin_delegation_commit_guarded(guard, self.router.as_mut().expect("prepared delegation router value is live"));
+
+        // Commit the prepared focus result without disturbing a retained destination overlay.
         match self.focus_transition.take().expect("prepared delegation focus result is live") {
             PreparedNavigationContextFocus::Activation(prepared) => {
                 FocusResolver::new().commit_focus_domain_activation(guard.focus_capability(), prepared);
@@ -1881,16 +1960,20 @@ impl PreparedNavigationDelegation<'_, '_> {
             }
             PreparedNavigationContextFocus::RetainedDestinationOverlay => {}
         }
+
         let terminated_surfaces = self.surface_exit.take().map_or_else(Vec::new, |prepared| {
             let publication = SurfaceTransitionPublicationCapability::for_overlay_exit(prepared.publication_binding());
             prepared.commit_guarded(publication)
         });
+
         let frame = self.router.as_ref().expect("prepared delegation router value is live").frame();
         self.application
             .navigation_domains
             .finish_delegation_commit_guarded(guard, self.router.take().expect("prepared delegation router value is live"));
+
         self.completed = true;
         self.guard.take();
+
         CommittedNavigationDelegation { frame, terminated_surfaces }
     }
 }
@@ -1900,6 +1983,7 @@ impl Drop for PreparedNavigationDelegation<'_, '_> {
         if self.completed {
             return;
         }
+
         self.router.take();
         self.surface_exit.take();
         self.focus_transition.take();
@@ -1907,6 +1991,7 @@ impl Drop for PreparedNavigationDelegation<'_, '_> {
     }
 }
 
+/// Logical frame and explicit surface-termination facts from committed delegation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommittedNavigationDelegation {
     frame:               DelegationFrame,
@@ -1914,15 +1999,22 @@ pub struct CommittedNavigationDelegation {
 }
 
 impl CommittedNavigationDelegation {
+    /// Return the delegation frame pushed by the consumed transaction.
     pub const fn frame(&self) -> DelegationFrame {
         self.frame
     }
 
+    /// Borrow surface/reason records from the optional committed source-overlay exit.
     pub fn terminated_surfaces(&self) -> &[(crate::compositor::SurfaceId, SurfaceTerminationReason)] {
         &self.terminated_surfaces
     }
 }
 
+/// Single-use prepared return through one captured top delegation frame.
+///
+/// Routing, destination focus and optional target-overlay exit retain one domain
+/// token. Commit consumes that frame; drop abandons its preparations before
+/// releasing the token.
 pub struct PreparedNavigationDelegationReturn<'compositor, 'focus> {
     application:      NavigationApplicationCoordinator,
     router:           Option<PreparedDelegationReturn>,
@@ -1933,15 +2025,24 @@ pub struct PreparedNavigationDelegationReturn<'compositor, 'focus> {
 }
 
 impl PreparedNavigationDelegationReturn<'_, '_> {
+    /// Return the top source/target frame captured for this return.
     pub fn frame(&self) -> DelegationFrame {
         self.router.as_ref().expect("prepared delegation-return router value is live").frame()
     }
 
+    /// Commit return focus and any target-overlay exit before publishing the pop.
+    ///
+    /// Routing snapshots remain busy until the captured top frame is removed and
+    /// the checked generation is published. This return cannot retain a destination
+    /// overlay; token release follows the complete logical commit.
     pub fn commit(mut self) -> CommittedNavigationDelegationReturn {
         let guard = self.guard.as_ref().expect("prepared delegation-return guard is live");
+
+        // Keep optimistic snapshots busy until all return participants are committed.
         self.application
             .navigation_domains
             .begin_delegation_return_commit_guarded(guard, self.router.as_mut().expect("prepared delegation-return router value is live"));
+
         match self.focus_transition.take().expect("prepared delegation-return focus result is live") {
             PreparedNavigationContextFocus::Activation(prepared) => {
                 FocusResolver::new().commit_focus_domain_activation(guard.focus_capability(), prepared);
@@ -1953,16 +2054,20 @@ impl PreparedNavigationDelegationReturn<'_, '_> {
                 unreachable!("delegation return cannot retain a target overlay")
             }
         }
+
         let terminated_surfaces = self.surface_exit.take().map_or_else(Vec::new, |prepared| {
             let publication = SurfaceTransitionPublicationCapability::for_overlay_exit(prepared.publication_binding());
             prepared.commit_guarded(publication)
         });
+
         let frame = self.router.as_ref().expect("prepared delegation-return router value is live").frame();
         self.application
             .navigation_domains
             .finish_delegation_return_commit_guarded(guard, self.router.take().expect("prepared delegation-return router value is live"));
+
         self.completed = true;
         self.guard.take();
+
         CommittedNavigationDelegationReturn { frame, terminated_surfaces }
     }
 }
@@ -1972,6 +2077,7 @@ impl Drop for PreparedNavigationDelegationReturn<'_, '_> {
         if self.completed {
             return;
         }
+
         self.router.take();
         self.surface_exit.take();
         self.focus_transition.take();
@@ -1979,6 +2085,7 @@ impl Drop for PreparedNavigationDelegationReturn<'_, '_> {
     }
 }
 
+/// Logical frame and explicit surface-termination facts from committed return.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommittedNavigationDelegationReturn {
     frame:               DelegationFrame,
@@ -1986,10 +2093,12 @@ pub struct CommittedNavigationDelegationReturn {
 }
 
 impl CommittedNavigationDelegationReturn {
+    /// Return the delegation frame removed by the consumed return transaction.
     pub const fn frame(&self) -> DelegationFrame {
         self.frame
     }
 
+    /// Borrow surface/reason records from the optional committed target-overlay exit.
     pub fn terminated_surfaces(&self) -> &[(crate::compositor::SurfaceId, SurfaceTerminationReason)] {
         &self.terminated_surfaces
     }
