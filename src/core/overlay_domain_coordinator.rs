@@ -1176,9 +1176,11 @@ impl OverlayDomainCoordinator {
         owner_id: OverlayOwnerId,
     ) -> Result<PreparedOverlayOwnerUnregistration, OverlayDomainError> {
         self.validated_state(guard)?;
+
         let owner = {
             let mut state = self.inner.borrow_mut();
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if owner.port.interaction_domain_id != guard.domain_id {
                 return Err(OverlayDomainError::OwnerDomainMismatch {
                     owner_id,
@@ -1186,6 +1188,7 @@ impl OverlayDomainCoordinator {
                     actual: guard.domain_id,
                 });
             }
+
             if state
                 .domains
                 .get(&guard.domain_id)
@@ -1194,11 +1197,15 @@ impl OverlayDomainCoordinator {
             {
                 return Err(OverlayDomainError::OwnerAlreadyActive(owner_id));
             }
+
             if !state.retiring_owners.insert(owner_id) {
                 return Err(OverlayDomainError::OwnerBusy(owner_id));
             }
+
             owner
         };
+
+        // Shared-port admission can still fail after the coordinator retirement claim was reserved.
         let generation = match owner.port.reserve_unregistration(guard.coordinator_identity) {
             Ok(generation) => generation,
             Err(error) => {
@@ -1206,6 +1213,7 @@ impl OverlayDomainCoordinator {
                 return Err(error);
             }
         };
+
         Ok(PreparedOverlayOwnerUnregistration {
             coordinator: self.clone(),
             coordinator_identity: guard.coordinator_identity,
@@ -1280,20 +1288,26 @@ impl OverlayDomainCoordinator {
         focus_retirement: &PreparedOverlayCompleteDomainRetirement,
     ) -> Result<PreparedOverlayOwnerUnregistration, OverlayDomainError> {
         self.assert_prepared_transition(guard, focus_retirement.coordinator_identity, focus_retirement.domain_id, focus_retirement.guard_generation);
+
         let owner_id = focus_retirement.binding.owner_id;
         let owner = {
             let mut state = self.inner.borrow_mut();
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if !Rc::ptr_eq(&owner.port.inner, &focus_retirement.owner.port.inner)
                 || state.domains.get(&guard.domain_id).and_then(|domain| domain.active_binding) != Some(focus_retirement.binding)
             {
                 return Err(OverlayDomainError::PreparedValueMismatch);
             }
+
             if !state.retiring_owners.insert(owner_id) {
                 return Err(OverlayDomainError::OwnerBusy(owner_id));
             }
+
             owner
         };
+
+        // Pair follow-on unregistration with this exact pending deactivation generation.
         let generation = match owner
             .port
             .reserve_unregistration_after_deactivation(guard.coordinator_identity, focus_retirement.owner.generation)
@@ -1304,6 +1318,7 @@ impl OverlayDomainCoordinator {
                 return Err(error);
             }
         };
+
         Ok(PreparedOverlayOwnerUnregistration {
             coordinator: self.clone(),
             coordinator_identity: guard.coordinator_identity,
@@ -1318,10 +1333,13 @@ impl OverlayDomainCoordinator {
 
     pub(crate) fn commit_owner_unregistration(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedOverlayOwnerUnregistration) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         let mut state = self.inner.borrow_mut();
         assert!(state.retiring_owners.remove(&prepared.owner_id), "overlay owner retirement reservation changed after preparation");
+
         let removed = state.owners.remove(&prepared.owner_id).expect("prepared overlay owner must remain registered");
         assert!(Rc::ptr_eq(&removed.port.inner, &prepared.port.inner), "overlay owner lifecycle port changed after unregistration preparation");
+
         prepared.port.commit_unregistration(state.identity, prepared.generation);
         prepared.committed = true;
     }
@@ -1350,23 +1368,28 @@ impl OverlayDomainCoordinator {
     #[cfg(test)]
     pub(crate) fn prepare_domain_unregistration(&self, guard: &DomainTransitionGuardToken) -> Result<PreparedOverlayDomainUnregistration, OverlayDomainError> {
         self.validated_state(guard)?;
+
         let mut state = self.inner.borrow_mut();
         let domain = state
             .domains
             .get(&guard.domain_id)
             .expect("validated transition guard domain must remain registered");
+
         if domain.active_binding.is_some() {
             return Err(OverlayDomainError::DomainHasActiveStack(guard.domain_id));
         }
+
         if state.owners.values().any(|owner| owner.port.interaction_domain_id == guard.domain_id)
             || state.reserved_owners.values().any(|domain_id| *domain_id == guard.domain_id)
             || !state.retiring_owners.is_empty()
         {
             return Err(OverlayDomainError::DomainHasRegisteredOwners(guard.domain_id));
         }
+
         if !state.retiring_domains.insert(guard.domain_id) {
             return Err(OverlayDomainError::Busy(guard.domain_id));
         }
+
         Ok(PreparedOverlayDomainUnregistration {
             coordinator:          self.clone(),
             coordinator_identity: guard.coordinator_identity,
@@ -1383,6 +1406,7 @@ impl OverlayDomainCoordinator {
         active_focus_retirement: Option<&PreparedOverlayCompleteDomainRetirement>,
     ) -> Result<PreparedOverlayDomainUnregistration, OverlayDomainError> {
         self.validated_state(guard)?;
+
         let mut prepared_owner_ids = HashSet::new();
         for prepared in owner_unregistrations {
             if prepared.coordinator_identity != guard.coordinator_identity
@@ -1393,22 +1417,28 @@ impl OverlayDomainCoordinator {
                 return Err(OverlayDomainError::PreparedValueMismatch);
             }
         }
+
         let mut state = self.inner.borrow_mut();
         let domain = state
             .domains
             .get(&guard.domain_id)
             .expect("validated transition guard domain must remain registered");
+
+        // Every registered owner needs a matching retirement reservation; new registrations must be absent.
         let registered_owner_ids = state
             .owners
             .iter()
             .filter_map(|(owner_id, owner)| (owner.port.interaction_domain_id == guard.domain_id).then_some(*owner_id))
             .collect::<HashSet<_>>();
+
         if registered_owner_ids != prepared_owner_ids
             || prepared_owner_ids.iter().any(|owner_id| !state.retiring_owners.contains(owner_id))
             || state.reserved_owners.values().any(|domain_id| *domain_id == guard.domain_id)
         {
             return Err(OverlayDomainError::DomainHasRegisteredOwners(guard.domain_id));
         }
+
+        // An active binding must exit through the same guarded focus preparation.
         match (domain.active_binding, active_focus_retirement) {
             (None, None) => {}
             (Some(binding), Some(prepared))
@@ -1419,9 +1449,11 @@ impl OverlayDomainCoordinator {
                     && prepared_owner_ids.contains(&binding.owner_id) => {}
             _ => return Err(OverlayDomainError::PreparedValueMismatch),
         }
+
         if !state.retiring_domains.insert(guard.domain_id) {
             return Err(OverlayDomainError::Busy(guard.domain_id));
         }
+
         Ok(PreparedOverlayDomainUnregistration {
             coordinator:          self.clone(),
             coordinator_identity: guard.coordinator_identity,
@@ -1433,13 +1465,17 @@ impl OverlayDomainCoordinator {
 
     pub(crate) fn commit_domain_unregistration(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedOverlayDomainUnregistration) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         let mut state = self.inner.borrow_mut();
         assert!(state.retiring_domains.remove(&prepared.domain_id), "overlay domain retirement reservation changed after preparation");
+
         let domain = state
             .domains
             .remove(&prepared.domain_id)
             .expect("prepared overlay domain must remain registered");
+
         assert!(domain.active_binding.is_none(), "overlay domain became active after unregistration preparation");
+
         prepared.committed = true;
     }
 
@@ -2122,6 +2158,7 @@ impl OverlayDomainCoordinator {
         if disposition != OverlayDisposition::Dismiss {
             return Err(OverlayDomainError::RetirementRequiresDismiss(owner_id));
         }
+
         self.prepare_deactivate_for_focus_graph_mutation_inner(
             guard,
             interaction_domains,
@@ -2144,6 +2181,7 @@ impl OverlayDomainCoordinator {
         let (owner, binding) = {
             let state = self.validated_state(guard)?;
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if owner.port.interaction_domain_id != guard.domain_id {
                 return Err(OverlayDomainError::OwnerDomainMismatch {
                     owner_id,
@@ -2151,17 +2189,22 @@ impl OverlayDomainCoordinator {
                     actual: guard.domain_id,
                 });
             }
+
             let binding = state
                 .domains
                 .get(&guard.domain_id)
                 .and_then(|domain| domain.active_binding)
                 .ok_or(OverlayDomainError::OwnerInactive(owner_id))?;
+
             if binding.owner_id != owner_id {
                 return Err(OverlayDomainError::ActiveBindingMismatch(guard.domain_id));
             }
+
             (owner, binding)
         };
+
         let owner_prepared = owner.port.begin_deactivation(guard.coordinator_identity, binding.stack_id)?;
+
         let manager = &interaction_domains
             .state(guard.domain_id)
             .ok_or(OverlayDomainError::UnknownInteractionDomain(guard.domain_id))?
@@ -2172,6 +2215,7 @@ impl OverlayDomainCoordinator {
             retiring_focus_domains,
             owner_prepared.tokens_top_first(),
         )?;
+
         Ok(PreparedOverlayCompleteDomainRetirement {
             coordinator_identity: guard.coordinator_identity,
             domain_id: guard.domain_id,
@@ -2189,18 +2233,23 @@ impl OverlayDomainCoordinator {
         prepared: PreparedOverlayCompleteDomainRetirement,
     ) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         let PreparedOverlayCompleteDomainRetirement { binding, owner, focus, .. } = prepared;
+
+        // Owner disposition precedes complete focus retirement; clearing the binding is last.
         owner.commit(OverlayDisposition::Dismiss);
         let manager = &mut interaction_domains
             .state_mut(guard.domain_id)
             .expect("prepared complete focus retirement domain must remain registered")
             .focus_manager;
         FocusResolver::new().commit_complete_focus_domain_retirement(&guard.capability, manager, focus);
+
         let mut state = self.inner.borrow_mut();
         let domain = state
             .domains
             .get_mut(&guard.domain_id)
             .expect("prepared complete overlay retirement domain must remain registered");
+
         assert_eq!(domain.active_binding, Some(binding), "active overlay binding changed after complete domain retirement preparation");
         domain.active_binding = None;
     }
