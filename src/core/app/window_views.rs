@@ -958,6 +958,7 @@ pub(super) struct WindowCloseProgress {
     pub failure: Option<WindowViewFailure>,
 }
 
+// Use this attachment's text scale, restoring the caller's scale on normal return.
 pub(super) fn with_attachment_text_scale<R>(renderer: &mut WgpuRenderer, scale: f32, apply: impl FnOnce(&mut WgpuRenderer) -> R) -> R {
     let previous = renderer.text_engine_mut().scale();
     renderer.text_engine_mut().set_scale(scale);
@@ -980,6 +981,8 @@ pub(super) enum WindowRetirementStage {
 impl WindowComposition {
     fn exchange(&mut self, root: &mut AppRoot) {
         use std::mem::swap;
+
+        // Exchange attachment-local payload; keep the AppContext object and tree shared.
         swap(&mut self.screens, &mut root.screens);
         swap(&mut self.modals, &mut root.modals);
         swap(&mut self.shortcuts, &mut root.shortcuts);
@@ -1006,6 +1009,8 @@ impl AppRoot {
         if !Rc::ptr_eq(&origin.handle.app, &self.context.window_views.app) || !self.context.window_views.lifecycle.borrow().is_window_alive(origin.handle.id) {
             return false;
         }
+
+        // Require the original Screen/modal entry to remain in its own stack.
         let matches = |screens: &ScreenStack, modals: &ModalStack| {
             if origin.modal {
                 modals.stack.iter().any(|entry| entry.action_lifetime == origin.entry)
@@ -1013,6 +1018,7 @@ impl AppRoot {
                 screens.stack.iter().any(|entry| entry.action_lifetime == origin.entry)
             }
         };
+
         if origin.handle.id == WindowId::PRIMARY {
             matches(&self.screens, &self.modals)
         } else {
@@ -1029,6 +1035,7 @@ impl AppRoot {
         tree: &'a mut WidgetTree,
     ) -> Option<crate::core::frame_projection_binding_registry::FrameProjectionWindowAccess<'a>> {
         use crate::core::frame_projection_binding_registry::FrameProjectionWindowAccess;
+
         let (host, domain) = if window == WindowId::PRIMARY {
             let host = tree.node(self.root_node).and_then(|node| tree.concrete_mount(node.id))?;
             (host, InteractionDomainId::PRIMARY)
@@ -1036,6 +1043,8 @@ impl AppRoot {
             let composition = self.window_compositions.get(&window.0)?;
             (composition.host.clone(), composition.domain)
         };
+
+        // Carry the explicit concrete host into the existing physical-window access view.
         Some(FrameProjectionWindowAccess::for_retained_host(window, domain, compositor, tree, host))
     }
 
@@ -1056,29 +1065,44 @@ impl AppRoot {
         apply: impl FnOnce(&mut Self, &mut WidgetTree) -> R,
     ) -> Option<R> {
         assert_eq!(self.composition_window, WindowId::PRIMARY, "INV-411-COMPOSITION-NESTING");
+
+        // Keep the primary path direct, without exchanging composition payload.
         if window == WindowId::PRIMARY {
             return Some(apply(self, tree));
         }
+
         let mut composition = self.window_compositions.remove(&window.0)?;
+
+        // Refuse a stale concrete mount without losing its saved composition payload.
         if tree.concrete_mount(composition.host.owner()).as_ref() != Some(&composition.host) {
             self.window_compositions.insert(window.0, composition);
             return None;
         }
+
+        // Select this attachment's composition for the synchronous callback.
         composition.exchange(self);
         self.composition_window = window;
+
         let result = apply(self, tree);
+
+        // Restore primary-facing fields after normal callback completion.
         self.composition_window = WindowId::PRIMARY;
         composition.exchange(self);
         self.window_compositions.insert(window.0, composition);
+
         Some(result)
     }
 
     pub(super) fn add_window_composition(&mut self, window: WindowId, domain: InteractionDomainId, host: NodeId, tree: &WidgetTree) {
         assert_ne!(window, WindowId::PRIMARY);
+
+        // Capture the exact concrete mount supplied for this attachment.
         let host_mount = tree
             .node(host)
             .and_then(|node| tree.concrete_mount(node.id))
             .expect("INV-411-HOST: admitted concrete ScreenHost");
+
+        // This insertion must be fresh for the attachment identity.
         assert!(
             self.window_compositions
                 .insert(
@@ -1112,12 +1136,17 @@ impl AppRoot {
     }
 
     fn binding_is_current(&self, binding: &WindowContextBinding) -> bool {
+        // Match the selected composition before inspecting its stack.
         if binding.handle.id != self.composition_window {
             return false;
         }
+
+        // Lifecycle admission remains with the existing registry.
         if !self.context.window_views.lifecycle.borrow().is_window_alive(self.composition_window) {
             return false;
         }
+
+        // Select the top entry of the binding's own Screen or modal stack.
         if binding.modal {
             self.modals.stack.last().is_some_and(|entry| entry.action_lifetime == binding.entry)
         } else {
@@ -1128,19 +1157,27 @@ impl AppRoot {
     pub(super) fn take_local_commands(&mut self) -> Vec<WindowLocalCommand> {
         let mut commands = Vec::new();
         let pending = std::mem::take(&mut self.context.window_views.commands);
+
+        // Inspect one taken batch; retain work belonging to other attachments.
         for command in pending {
             let binding = match &command {
                 WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => binding,
             };
+
+            // Discard work whose destination is no longer lifecycle-Alive.
             if !self.context.window_views.lifecycle.borrow().is_window_alive(binding.handle.id) {
                 continue;
             }
+
+            // Leave other live attachments' work in the existing queue.
             if binding.handle.id != self.composition_window {
                 self.context.window_views.commands.push_back(command);
                 continue;
             }
+
             commands.push(command);
         }
+
         commands
     }
 
@@ -1148,12 +1185,15 @@ impl AppRoot {
         let binding = match &command {
             WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => binding,
         };
+
         // Earlier commands in this very batch may have retired the entry.
         if !self.binding_is_current(binding) {
             return None;
         }
+
         match command {
             WindowLocalCommand::Navigate(_, nav) => Some(nav),
+            // Rebuild updates the local entry and produces no navigation command.
             WindowLocalCommand::Rebuild(binding, modal) => {
                 let entry = if modal { self.modals.stack.last_mut() } else { self.screens.stack.last_mut() };
                 if let Some(entry) = entry.filter(|entry| entry.action_lifetime == binding.entry) {
@@ -1170,10 +1210,13 @@ impl AppRoot {
 pub(super) fn take_window_open_request(root: &mut AppRoot) -> Option<WindowOpenRequest> {
     while let Some(request) = root.context.window_views.opens.pop_front() {
         let window = request.handle.id;
+
+        // Queued cancellation precedes this request's native acquisition and mount.
         if root.context.window_views.closes.remove(&window) {
             drop(request);
             root.context.publish_window_status(window, WindowViewStatus::Closed);
         } else if !root.window_origin_is_live(&request.origin) {
+            // A retired origin cannot acquire a fresh attachment through this request.
             drop(request);
             root.context.publish_window_status(
                 window,
@@ -1186,6 +1229,7 @@ pub(super) fn take_window_open_request(root: &mut AppRoot) -> Option<WindowOpenR
             return Some(request);
         }
     }
+
     None
 }
 
