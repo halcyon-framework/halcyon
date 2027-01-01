@@ -4113,6 +4113,7 @@ impl App {
                     let Some(active_window) = interaction_domains.active_window() else {
                         return;
                     };
+
                     let focused = if active_window == WindowId::PRIMARY {
                         primary_startup_complete && primary_os_focused
                     } else {
@@ -4122,13 +4123,17 @@ impl App {
                             .and_then(|child| child.retained.as_ref())
                             .is_some_and(|view| view.startup_complete && view.os_focused && view.closing.is_none())
                     };
+
                     if !focused {
                         return;
                     }
+
                     let Some(domain) = interaction_domains.domain_for_window(active_window) else {
                         return;
                     };
+
                     let gate = interaction_domains.state(domain).and_then(EventRouter::relative_ingress_gate);
+
                     #[cfg(debug_assertions)]
                     if active_window == WindowId::PRIMARY {
                         if let (Some(recorder), Some(gate)) = (engine_conformance.as_ref(), gate) {
@@ -4141,6 +4146,7 @@ impl App {
                             );
                         }
                     }
+
                     if let Some(raw) = crate::platform::relative_pointer_macos::relative_motion_from_device_event(
                         gate,
                         Some(active_window),
@@ -4156,6 +4162,7 @@ impl App {
                             gate.as_ref(),
                             &mut fused_events,
                         );
+
                         ticker.notify_reason(FrameReason::Input);
                         pending_render = true;
                     }
@@ -4173,6 +4180,7 @@ impl App {
                     #[cfg(not(target_arch = "wasm32"))]
                     native_redraw_admission.request_work();
                     ticker.notify_reason(FrameReason::Forced);
+
                     #[cfg(target_os = "ios")]
                     if let Some(reply) = ios_choice.take_reply() {
                         deferred_scale_input.push_back(DeferredAppInput::HostChoice(reply));
@@ -4182,6 +4190,7 @@ impl App {
                     if !primary_startup_complete {
                         return;
                     }
+
                     // Coalesced input redraw: at most one request_redraw per vsync cadence.
                     if pending_render {
                         pending_render = false;
@@ -4234,11 +4243,13 @@ impl App {
                                         } else {
                                             16 // Conservative default
                                         };
+
                                         // Advance from tick, not now (prevents drift)
                                         next_frame_tick = Some(tick + Duration::from_millis(interval_ms));
                                     }
                                 }
                             }
+
                             return;
                         }
 
@@ -4248,6 +4259,7 @@ impl App {
                             window.request_redraw();
                             linux_continuous_redraw_latch = false;
                         }
+
                         return;
                     }
 
@@ -4259,6 +4271,7 @@ impl App {
                         let continuous_input = event_router.continuous_frames_requested();
                         let pacer_due = !continuous_input
                             && continuous_frame_pacer.take_due(Instant::now(), animation_needed || app_root.context.local_commands.has_work(None));
+
                         if continuous_input || pacer_due {
                             #[cfg(not(target_arch = "wasm32"))]
                             native_redraw_admission.request_work();
@@ -4272,6 +4285,7 @@ impl App {
                 _ => {}
             }
         };
+
         Ok(event_handler)
     }
 }
