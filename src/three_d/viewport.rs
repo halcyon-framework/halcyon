@@ -4906,25 +4906,34 @@ impl CustomRenderParticipant for Viewport3D {
                 ..PbrCoarseTiming3D::default()
             };
         }
+
         #[cfg(any(test, feature = "test-harness"))]
         let coarse_start = self.pbr_coarse_timing.as_ref().map(|_| std::time::Instant::now());
+
         let mut result = (|| {
             #[cfg(feature = "render-audit")]
             cadence_audit::record_custom_preparation();
             self.current_prepared_surface = Some(metrics.surface_id);
+
+            // Device retirement is terminal before any target preparation.
             if let Some(failure) = self.context.device_failure() {
                 #[cfg(feature = "render-audit")]
                 cadence_audit::record_failed_preparation();
                 return self.prepare_terminal_device(metrics, failure);
             }
+
+            // A retired private HDR owner withdraws every retained target.
             if self.requested.source.hdr_source().is_some() && self.context.gpu_resources().is_ok_and(|gpu| !gpu.private_hdr_owner_live()) {
                 let mut withdrew = false;
                 for target in self.targets.values_mut() {
                     withdrew |= target.status.committed.is_some();
                     target.retire(Viewport3DLifecycleState::Retired);
                 }
+
                 return CustomRenderPreparationOutcome::new(withdrew);
             }
+
+            // Active targets choose full-first or preview preparation; inactive targets withdraw preview.
             let mut presence_changed = false;
             let outcome = match metrics.activity {
                 CustomRenderActivity::Active {
@@ -4932,6 +4941,7 @@ impl CustomRenderParticipant for Viewport3D {
                     physical_composition_coverage,
                 } => {
                     let key = self.key_for(metrics.surface_id, physical_render_extent);
+
                     // A target that never showed this proxy has no spectral
                     // endpoint to transition from. Try the admitted full source first.
                     let full_first = self.presence.as_ref().is_some_and(|occurrence| {
@@ -4945,6 +4955,8 @@ impl CustomRenderParticipant for Viewport3D {
                             })
                     });
                     let full_outcome = full_first.then(|| self.prepare_active_target(metrics, physical_render_extent, physical_composition_coverage));
+
+                    // Full-first bypass needs the exact current source, view, target and request serial.
                     let matching_full = full_first
                         && self.targets.get(&metrics.surface_id).is_some_and(|target| {
                             target.status.state == Viewport3DLifecycleState::Committed
@@ -4960,16 +4972,21 @@ impl CustomRenderParticipant for Viewport3D {
                                         && target.status.requested_material().is_some_and(|r| r.request_serial == tuple.request_serial)
                                 })
                         });
+
                     if matching_full {
                         if let Some(target) = self.targets.get_mut(&metrics.surface_id) {
                             target.presence = None;
                         }
                     } else {
                         presence_changed = self.prepare_loading_presence(metrics, physical_render_extent);
+
+                        // A proxy-only occurrence has no canonical request to prepare yet.
                         if matches!(self.requested.source, RequestedSource3D::PresencePending) {
                             return self.preparation_outcome_for(metrics.surface_id, presence_changed);
                         }
                     }
+
+                    // Reuse a full-first outcome instead of preparing the target a second time.
                     full_outcome.unwrap_or_else(|| self.prepare_active_target(metrics, physical_render_extent, physical_composition_coverage))
                 }
                 CustomRenderActivity::Inactive => {
@@ -4979,6 +4996,8 @@ impl CustomRenderParticipant for Viewport3D {
                     self.prepare_inactive_target(metrics)
                 }
             };
+
+            // Recheck Device state after preparation before publishing its outcome.
             match self.context.device_failure() {
                 Some(failure) => {
                     #[cfg(feature = "render-audit")]
@@ -4988,6 +5007,7 @@ impl CustomRenderParticipant for Viewport3D {
                     self.prepare_terminal_device(metrics, failure)
                 }
                 None => {
+                    // Propagate retained full-source failure into its loading occurrence.
                     let full_failure = self.targets.get(&metrics.surface_id).and_then(|target| {
                         target.material_failure.as_ref().map(|e| e.to_string()).or_else(|| {
                             target
@@ -4997,6 +5017,7 @@ impl CustomRenderParticipant for Viewport3D {
                                 .map(|(_, e)| e.to_string())
                         })
                     });
+
                     if let (Some(occurrence), Some(error)) = (self.presence.as_mut().filter(|p| p.full.is_some()), full_failure) {
                         occurrence.failure = Some(super::LoadingPresenceError3D::Resource(error));
                         if let Some(target) = self.targets.get_mut(&metrics.surface_id) {
@@ -5004,6 +5025,7 @@ impl CustomRenderParticipant for Viewport3D {
                         }
                         presence_changed = true;
                     }
+
                     if let Some(occurrence) = self.presence.as_mut().filter(|p| p.full.is_some()) {
                         // Canonical image completion is a lawful image-owner wake,
                         // not a timer or a consumer cross-thread callback.
@@ -5021,6 +5043,8 @@ impl CustomRenderParticipant for Viewport3D {
                             }
                         }
                     }
+
+                    // Notify Outline Update once for this newly prepared target.
                     if let Some(outline) = self.targets.get_mut(&metrics.surface_id).and_then(|t| t.outline.as_mut()) {
                         if !outline.notified {
                             outline.notified = true;
@@ -5030,6 +5054,8 @@ impl CustomRenderParticipant for Viewport3D {
                             }
                         }
                     }
+
+                    // Combine optional publication changes with the retained target outcome.
                     if self.presence.is_some() || self.outline_request.is_some() {
                         self.preparation_outcome_for(metrics.surface_id, presence_changed || outcome.front_publication_changed)
                     } else {
@@ -5038,6 +5064,7 @@ impl CustomRenderParticipant for Viewport3D {
                 }
             }
         })();
+
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_start) {
             t.preparation_total = start.elapsed();
@@ -5053,13 +5080,17 @@ impl CustomRenderParticipant for Viewport3D {
                     })
             });
         }
+
+        // Attach the optional HUD companion after the final target outcome is known.
         self.prepare_spatial_hud_publication(metrics, &mut result);
+
         result
     }
 }
 
 impl Widget for Viewport3D {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        // Settle optional presentation through the existing Update owner.
         if std::mem::take(&mut self.spatial_hud_queued) {
             if self.spatial_hud_request.is_some() && self.spatial_hud_typography.is_none() {
                 cx.invalidate_layout();
@@ -5067,24 +5098,34 @@ impl Widget for Viewport3D {
                 cx.invalidate_paint();
             }
         }
+
         self.update_pbr_outline(cx);
         self.update_loading_presence(cx);
+
+        // Cancel retired reveal handles through this same Update phase.
         if let Some(handle) = self.retired_reveal_handle.take() {
             cx.cancel_animation(handle);
         }
+
+        // A retired Device withdraws reveal ownership and its animation handle.
         if self.context.device_failure().is_some() {
             if let Some(reveal) = self.object_reveal.take() {
                 if let Some(handle) = reveal.handle {
                     cx.cancel_animation(handle);
                 }
             }
+
             return;
         }
+
         let Some(reveal) = self.object_reveal.as_mut() else {
             return;
         };
+
+        // Read progress from the admitted Timeline before rearming a pending request.
         let previous = reveal.progress;
         let mut changed = std::mem::take(&mut reveal.queued);
+
         if let Some(handle) = reveal.handle {
             match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::Active(p)) | Some(AnimationSample::Completed(p)) if p.is_finite() && (0.0..=1.0).contains(&p) => {
@@ -5101,11 +5142,15 @@ impl Widget for Viewport3D {
                 }
             }
         }
+
+        // Disable completes immediately; an enabled reveal waits for a prepared target.
         if reveal.pending && (!reveal.request.enabled || reveal.target_ready) {
             if let Some(handle) = reveal.handle.take() {
                 cx.cancel_animation(handle);
             }
+
             reveal.pending = false;
+
             if !reveal.request.enabled {
                 reveal.progress = 1.0;
             } else if reveal.progress < 1.0 {
@@ -5120,6 +5165,8 @@ impl Widget for Viewport3D {
                 }
             }
         }
+
+        // Changed progress advances the existing paint revision with checked overflow.
         if reveal.progress != previous || changed {
             if let Some(next) = self.reveal_frame_revision.checked_add(1) {
                 self.reveal_frame_revision = next;
