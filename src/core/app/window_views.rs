@@ -1250,12 +1250,15 @@ pub(super) fn admit_retained_windows(
     image_wake: Option<crate::platform::window::AppWakeProxy>,
 ) {
     use crate::core::frame_projection_binding_registry::{FrameProjectionAuthorityAccess, FrameProjectionBinding, ScreenHostProjectionKey};
+
     while let Some(request) = take_window_open_request(root) {
         let window_id = request.handle.id;
         let fail = |root: &mut AppRoot, kind, message: String| {
             root.context
                 .publish_window_status(window_id, WindowViewStatus::Failed(WindowViewFailure { kind, message }));
         };
+
+        // Request a hidden native window before acquiring its render target.
         let attrs = winit::window::Window::default_attributes()
             .with_title(request.options.title.clone())
             .with_inner_size(winit::dpi::LogicalSize::new(request.options.width as f64, request.options.height as f64))
@@ -1270,6 +1273,8 @@ pub(super) fn admit_retained_windows(
                 continue;
             }
         };
+
+        // Read native density before resolving the target's effective scale.
         let density = window.scale_factor() as f32;
         let scale = match crate::utils::coords::effective_scale_factor(density, root.context.ui_scale.admitted().get()) {
             Ok(scale) => scale,
@@ -1280,8 +1285,11 @@ pub(super) fn admit_retained_windows(
                 continue;
             }
         };
+
         let size = window.inner_size();
         let viewport = RectF::new(0.0, 0.0, size.width as f32 / scale, size.height as f32 / scale);
+
+        // Surface acquisition stays with the renderer.
         let surface = match renderer.try_create_surface_for_window(window.clone()) {
             Ok(surface) => surface,
             Err(error) => {
@@ -1291,6 +1299,8 @@ pub(super) fn admit_retained_windows(
                 continue;
             }
         };
+
+        // Bind compositor identity before registering the acquired render target.
         let surface_id = compositor.create_surface(1, viewport, allocator.allocate_key());
         if let Err(error) = renderer.register_render_target(surface_id, surface, (size.width, size.height), scale) {
             compositor.destroy_surface(surface_id);
@@ -1299,6 +1309,8 @@ pub(super) fn admit_retained_windows(
             fail(root, WindowViewFailureKind::RenderTargetCreation, format!("{error:?}"));
             continue;
         }
+
+        // Track acquired resources for staged retirement.
         let mut state = NativeWindowView::new(&root.context.theme);
         #[cfg(target_os = "macos")]
         {
@@ -1307,6 +1319,8 @@ pub(super) fn admit_retained_windows(
         }
         state.acquired_target = true;
         state.cache.image_wake = image_wake.clone();
+
+        // Register interaction and lifecycle identities before installing the host.
         let domain = domains.register_window(window_id);
         state.acquired_domain = Some(domain);
         {
@@ -1314,6 +1328,8 @@ pub(super) fn admit_retained_windows(
             assert!(life.register_window(window_id), "INV-411-ID: duplicate window lifecycle");
             assert!(life.register_domain(domain), "INV-411-ID: duplicate domain lifecycle");
         }
+
+        // Add a fresh ScreenHost subtree below the one shared topology.
         let host = tree.add_child(topology, Box::new(crate::widgets::screen_host::ScreenHost::new()), None, 0);
         state.acquired_host = Some(host);
         tree.observe_host_allocation(host, Constraints::loose(Size::new(viewport.width, viewport.height)), scale);
@@ -1321,17 +1337,22 @@ pub(super) fn admit_retained_windows(
         root.context
             .ui_scale
             .set_target(surface_id, density, (size.width, size.height), scale, UiScaleTargetOutput::Pending);
+
+        // Admit the existing coordinator records and physical projection binding.
+        // This scope releases its transition guard before Screen callbacks run.
         let admission = (|| -> Result<(), String> {
             coordinator
                 .overlay_domains()
                 .register_domain(domains, domain)
                 .map_err(|error| format!("{error:?}"))?;
             state.acquired_overlay_domain = true;
+
             coordinator
                 .navigation_domains()
                 .register_domain(domains, domain)
                 .map_err(|error| format!("{error:?}"))?;
             state.acquired_navigation_domain = true;
+
             let guard = coordinator
                 .overlay_domains()
                 .begin_domain_transition(domain)
@@ -1346,8 +1367,11 @@ pub(super) fn admit_retained_windows(
                     &guard,
                 )
                 .map_err(|error| format!("{error:?}"))?;
+
             Ok(())
         })();
+
+        // Keep partial acquisitions in the existing retirement path on refusal.
         if let Err(message) = admission {
             let failure = WindowViewFailure {
                 kind: WindowViewFailureKind::AttachmentAdmission,
@@ -1360,33 +1384,49 @@ pub(super) fn admit_retained_windows(
                 assert!(life.activate_window(window_id));
                 assert!(life.activate_domain(domain));
             }
+
+            // Seed native metrics after lifecycle activation.
             root.context.window_views.seed_native_metrics(window_id, NativeTargetMetrics { size, density });
+
+            // Keep relative-pointer ownership local to this window and domain.
             #[cfg(target_os = "macos")]
             if let Some(domain_state) = domains.state_mut(domain) {
                 let platform = crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform::new(window_id, window.clone());
                 domain_state.relative_pointer_authority =
                     Some(Box::new(crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(window_id, domain, platform)));
             }
-            let mounted = root.with_window_composition(window_id, tree, |root, tree| {
-                root.mount_window_chrome(tree, &request.options.chrome, request.options.geometry, domain)?;
-                root.attach_ordinary_menu_host(tree);
-                root.push_screen(request.screen);
-                root.rebuild_active_view(tree);
-                root.index_screen_actions();
-                root.attach_geometry_domain(domains.state_mut(domain).expect("mounted domain"));
-                Ok::<(), WindowChromeError>(())
-            })
-            .expect("admitted attachment composition");
+
+            // Mount the Screen after the projection transition guard has ended.
+            let mounted = root
+                .with_window_composition(window_id, tree, |root, tree| {
+                    root.mount_window_chrome(tree, &request.options.chrome, request.options.geometry, domain)?;
+                    root.attach_ordinary_menu_host(tree);
+                    root.push_screen(request.screen);
+                    root.rebuild_active_view(tree);
+                    root.index_screen_actions();
+                    root.attach_geometry_domain(domains.state_mut(domain).expect("mounted domain"));
+                    Ok::<(), WindowChromeError>(())
+                })
+                .expect("admitted attachment composition");
+
+            // Typed mount refusal enters staged cleanup; Mounted is only a progress receipt.
             match mounted {
                 Ok(()) => root.context.publish_window_status(window_id, WindowViewStatus::Mounted),
                 Err(error) => {
-                    begin_window_retirement(&mut root.context, window_id, &mut state, Some(WindowViewFailure {
-                        kind: WindowViewFailureKind::AttachmentAdmission,
-                        message: error.to_string(),
-                    }));
+                    begin_window_retirement(
+                        &mut root.context,
+                        window_id,
+                        &mut state,
+                        Some(WindowViewFailure {
+                            kind:    WindowViewFailureKind::AttachmentAdmission,
+                            message: error.to_string(),
+                        }),
+                    );
                 }
             }
         }
+
+        // Retain the window, resource identities and progress for runtime or staged cleanup.
         children.insert(
             window.id(),
             RuntimeChildWindow {
