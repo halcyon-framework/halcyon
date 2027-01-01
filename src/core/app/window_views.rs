@@ -1467,25 +1467,35 @@ pub(super) fn settle_retained_window_commands(
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
+
+    // Settle live attachments in stable WindowId order.
     for (window, key) in order {
         let child = children.get_mut(&key).expect("owned native view");
         let view = child.retained.as_mut().expect("retained native view");
+
         if view.closing.is_some() {
             continue;
         }
+
+        // Resolve this window's live input domain before reducing its commands.
         let active_window = domains.active_window();
         let Some(state) = domains.resolve_window_mut(window) else {
             continue;
         };
+
+        // Reduce under the attachment's text scale and composition.
         renderer.text_engine_mut().set_scale(child.scale_factor);
         root.with_window_composition(window, tree, |root, tree| {
             root.observe_action_window(active_window);
+
             // The same ordinary post-route reducer cutoff as Primary. Owned
             // form values must settle before this Screen's retained update,
             // even when no semantic command was emitted by the field edit.
             root.flush_pending_actions_with_composite_editors(tree, &mut view.router, state, renderer.text_engine_mut());
             root.process_nav_queue_with_actions(tree, &mut view.router, state, renderer.text_engine_mut());
             root.settle_chrome_commands(tree, &mut view.router, state, active_window, &child.window);
+
+            // Ask the base Screen only after input and navigation have settled.
             if root.context.window_views.closes.remove(&window) {
                 // The active base, not an incidental top modal, owns veto.
                 let decision = if let Some(mut entry) = root.screens.pop_entry() {
@@ -1497,12 +1507,14 @@ pub(super) fn settle_retained_window_commands(
                         tree:              Some(tree),
                         composite_editors: None,
                     };
+
                     let decision = entry.screen.window_close_requested(&mut cx);
                     root.screens.push_entry(entry);
                     decision
                 } else {
                     WindowCloseDecision::Close
                 };
+
                 if decision == WindowCloseDecision::Close {
                     begin_window_retirement(&mut root.context, window, view, None);
                 } else {
@@ -1511,6 +1523,7 @@ pub(super) fn settle_retained_window_commands(
             }
         });
     }
+
     renderer.text_engine_mut().set_scale(original_scale);
 }
 
@@ -1526,14 +1539,18 @@ fn retire_window_projections(
     domain: InteractionDomainId,
 ) -> Result<(), String> {
     use crate::core::frame_projection_binding_registry::FrameProjectionAuthorityAccess;
+
     let overlay = coordinator.overlay_domains();
     let guard = overlay.begin_domain_transition(domain).map_err(|error| format!("{error:?}"))?;
+
     let mut keys: Vec<_> = bindings
         .domain_consumers(&guard, domain)
         .map_err(|error| format!("{error:?}"))?
         .into_iter()
         .collect();
     keys.sort_by_key(|key| (key.window_id.0, key.node_id.0));
+
+    // Prepare every removal before committing any consumer.
     let resolver = crate::core::focus_authority::FocusResolver::new();
     let mut prepared = Vec::with_capacity(keys.len());
     for key in keys {
@@ -1546,10 +1563,13 @@ fn retire_window_projections(
             .map_err(|error| format!("{error:?}"))?;
         prepared.push((key.window_id, mutation));
     }
+
+    // Commit only after the complete domain set prepared successfully.
     for (id, mutation) in prepared {
         let mut window = root.projection_window_access(id, compositor, tree).expect("prepared host stays live");
         bindings.commit_remove_or_replace_guarded(&mut window, &guard, mutation);
     }
+
     Ok(())
 }
 
@@ -1573,11 +1593,13 @@ pub(super) fn retire_attachment_owners(
     loop {
         let stage = view.closing.as_ref().expect("closing progress").stage;
         let domain = view.acquired_domain;
+
         match stage {
             WindowRetirementStage::Projection => {
                 if let Some(domain) = domain.filter(|_| view.acquired_overlay_domain) {
                     retire_window_projections(root, tree, compositor, domains, coordinator, bindings, domain)?;
                 }
+
                 view.closing.as_mut().unwrap().stage = WindowRetirementStage::Input;
             }
             WindowRetirementStage::Input => {
@@ -1595,6 +1617,7 @@ pub(super) fn retire_attachment_owners(
                     );
                     view.router.clear_focus_with_text_engine(tree, state, Some(&mut *text_engine));
                 }
+
                 view.deferred_input.clear();
                 view.closing.as_mut().unwrap().stage = WindowRetirementStage::Overlay;
             }
@@ -1602,13 +1625,16 @@ pub(super) fn retire_attachment_owners(
                 if let Some(domain) = domain.filter(|_| view.acquired_overlay_domain) {
                     quiesce_window_overlay(domains, coordinator, domain)?;
                 }
+
                 view.closing.as_mut().unwrap().stage = WindowRetirementStage::Content;
             }
             WindowRetirementStage::Content => {
                 root.with_window_composition(window, tree, leave_composition_entries);
+
                 if let Some(host) = view.acquired_host {
                     tree.remove_node(host);
                 }
+
                 view.closing.as_mut().unwrap().stage = WindowRetirementStage::RemovedOwners;
             }
             WindowRetirementStage::RemovedOwners => {
@@ -1617,10 +1643,13 @@ pub(super) fn retire_attachment_owners(
                     for owner in &removed {
                         transitions.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(owner.0));
                     }
+
+                    // Deliver removed identities while the matching domain still exists.
                     if let Some(state) = domain.and_then(|domain| domains.state_mut(domain)) {
                         view.router.on_widgets_destroyed(&removed, state);
                     }
                 }
+
                 view.closing.as_mut().unwrap().stage = WindowRetirementStage::Domain;
             }
             WindowRetirementStage::Domain => {
@@ -1631,6 +1660,7 @@ pub(super) fn retire_attachment_owners(
                             .map_err(|error| format!("{error:?}"))?
                             .commit();
                     } else {
+                        // Partial admission has no navigation-domain transaction for these owners.
                         if view.acquired_overlay_domain {
                             let overlay = coordinator.overlay_domains();
                             let guard = overlay.begin_domain_transition(domain).map_err(|error| format!("{error:?}"))?;
@@ -1639,10 +1669,13 @@ pub(super) fn retire_attachment_owners(
                                 .map_err(|error| format!("{error:?}"))?;
                             overlay.commit_domain_unregistration(&guard, prepared);
                         }
+
                         let prepared = domains.prepare_domain_unregistration(domain).ok_or("partial domain retirement refused")?;
                         domains.commit_domain_unregistration(prepared);
                     }
                 }
+
+                // Release composition storage and queued destinations after domain retirement.
                 root.window_compositions.remove(&window.0);
                 root.context.window_views.commands.retain(|command| {
                     let binding = match command {
@@ -1680,9 +1713,13 @@ pub(super) fn retire_native_windows(
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
+
+    // Advance closing attachments in the same stable physical-window order.
     for (window, key) in order {
         let child = children.get_mut(&key).expect("closing native view");
         let view = child.retained.as_mut().expect("closing retained view");
+
+        // Reach the owner cutoff before releasing physical resources.
         let result = (|| -> Result<bool, String> {
             with_attachment_text_scale(renderer, child.scale_factor, |renderer| {
                 retire_attachment_owners(
@@ -1699,18 +1736,22 @@ pub(super) fn retire_native_windows(
                     transitions,
                 )
             })?;
+
             if view.acquired_target {
                 if let Some(mut staging) = view.cache.sdf_material_staging.take() {
                     drop(std::mem::take(&mut view.cache));
                     staging.retire_at_native_exit(renderer);
                 }
+
                 renderer.unregister_render_target(child.surface_id).map_err(|error| format!("{error:?}"))?;
                 compositor.destroy_surface(child.surface_id);
                 root.context.ui_scale.remove_target(child.surface_id);
                 view.acquired_target = false;
             }
+
             return Ok(true);
         })();
+
         match result {
             Ok(true) => {
                 root.context.window_views.closes.remove(&window);
@@ -1718,17 +1759,22 @@ pub(super) fn retire_native_windows(
                 let view = child.retained.as_mut().expect("retained attachment");
                 let failure = view.closing.as_ref().unwrap().failure.clone();
                 let domain = view.acquired_domain;
+
                 #[cfg(target_os = "macos")]
                 drop(view.startup_presentation.take());
+
                 // Release the OS window after its target and authority owners,
                 // and only then publish the terminal lifecycle/receipt.
                 drop(child);
+
                 let mut life = root.context.window_views.lifecycle.borrow_mut();
                 if let Some(domain) = domain {
                     life.finalize_domain_teardown(domain);
                 }
+
                 life.finalize_window_teardown(window);
                 drop(life);
+
                 root.context
                     .publish_window_status(window, failure.map_or(WindowViewStatus::Closed, WindowViewStatus::Failed));
             }
@@ -1754,12 +1800,16 @@ pub(super) fn retire_native_windows(
 
 fn leave_composition_entries(root: &mut AppRoot, tree: &mut WidgetTree) {
     let mut entries = Vec::new();
+
+    // Drain entries before callbacks, keeping their authority-bearing storage alive.
     while let Some(entry) = root.modals.stack.pop() {
         entries.push((true, entry));
     }
+
     while let Some(entry) = root.screens.stack.pop() {
         entries.push((false, entry));
     }
+
     for (modal, mut entry) in entries {
         if entry.entered {
             let mut cx = ScreenContext {
@@ -1773,6 +1823,7 @@ fn leave_composition_entries(root: &mut AppRoot, tree: &mut WidgetTree) {
             entry.screen.on_leave(&mut cx);
             entry.entered = false;
         }
+
         if modal {
             root.modals.stack.insert(0, entry);
         } else {
@@ -1788,6 +1839,7 @@ fn quiesce_window_overlay(
 ) -> Result<(), String> {
     let overlay = coordinator.overlay_domains();
     let guard = overlay.begin_domain_transition(domain).map_err(|error| format!("{error:?}"))?;
+
     if let Some(active) = overlay.active_binding_guarded(&guard).map_err(|error| format!("{error:?}"))? {
         if overlay.owner_admission_guarded(&guard, active.owner_id).map_err(|error| format!("{error:?}"))?
             == crate::core::overlay_domain_coordinator::OverlayActivationAdmission::DomainLocal
@@ -1798,6 +1850,7 @@ fn quiesce_window_overlay(
             overlay.commit_deactivation(&guard, prepared);
         }
     }
+
     Ok(())
 }
 
@@ -1830,6 +1883,7 @@ pub(super) fn shutdown_native_window_views(
             life.begin_window_teardown(WindowId::PRIMARY);
             life.begin_domain_teardown(InteractionDomainId::PRIMARY);
         }
+
         *progress = Some(WindowCloseProgress {
             stage:   WindowRetirementStage::Projection,
             failure: None,
@@ -1837,11 +1891,15 @@ pub(super) fn shutdown_native_window_views(
         root.context
             .publish_window_status(WindowId::PRIMARY, WindowViewStatus::Closing { failure: None });
     }
+
+    // Cancel requests that never mounted before retiring acquired attachments.
     while let Some(request) = root.context.window_views.opens.pop_front() {
         let window = request.handle.id;
         drop(request);
         root.context.publish_window_status(window, WindowViewStatus::Closed);
     }
+
+    // Separate retained attachments from legacy scene-only children.
     let mut scene_only = Vec::new();
     for (key, child) in children.iter_mut() {
         if let Some(view) = child.retained.as_mut() {
@@ -1850,24 +1908,33 @@ pub(super) fn shutdown_native_window_views(
             scene_only.push(*key);
         }
     }
+
+    // A target refusal must keep the scene-only child available for later cleanup.
     for key in scene_only {
         if let Some(child) = children.remove(&key) {
             let life = &root.context.window_views.lifecycle;
             life.borrow_mut().begin_window_teardown(child.window_id);
+
             if let Err(error) = renderer.unregister_render_target(child.surface_id) {
                 tracing::error!(?error, "scene-only target shutdown refused");
                 children.insert(key, child);
                 return false;
             }
+
             compositor.destroy_surface(child.surface_id);
             root.context.ui_scale.remove_target(child.surface_id);
             life.borrow_mut().finalize_window_teardown(child.window_id);
         }
     }
+
+    // Retained children use the same staged protocol as an ordinary close.
     retire_native_windows(root, tree, children, domains, renderer, compositor, coordinator, registry, bindings, transitions);
+
     if !children.is_empty() {
         return false;
     }
+
+    // Advance the primary only after every child has left the attachment set.
     let result = (|| -> Result<(), String> {
         loop {
             match progress.as_ref().unwrap().stage {
@@ -1904,7 +1971,9 @@ pub(super) fn shutdown_native_window_views(
                     for owner in &removed {
                         transitions.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(owner.0));
                     }
+
                     primary_router.on_widgets_destroyed(&removed, domains.primary_state_mut());
+
                     let nodes = tree.drain_pending_node_removals();
                     root.context.signals.remove_subscribers(&nodes);
                     progress.as_mut().unwrap().stage = WindowRetirementStage::Domain;
@@ -1912,19 +1981,23 @@ pub(super) fn shutdown_native_window_views(
                 WindowRetirementStage::Domain => {
                     crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator::retire_standalone(primary_source, compositor)
                         .map_err(|error| format!("{error:?}"))?;
+
                     coordinator
                         .prepare_domain_retirement(domains, registry, compositor, bindings, Vec::new(), InteractionDomainId::PRIMARY)
                         .map_err(|error| format!("{error:?}"))?
                         .commit();
+
                     root.screens.stack.clear();
                     root.modals.stack.clear();
                     progress.as_mut().unwrap().stage = WindowRetirementStage::Physical;
                 }
                 WindowRetirementStage::Physical => {
                     renderer.unregister_render_target(primary_surface).map_err(|error| format!("{error:?}"))?;
+
                     // The standalone source has retired its actual navigation
                     // surface. It is not destroyed again as a physical target.
                     root.context.ui_scale.remove_target(primary_surface);
+
                     let failure = progress.as_ref().unwrap().failure.clone();
                     physical_primary.finish_when_released(failure.map_or(WindowViewStatus::Closed, WindowViewStatus::Failed));
                     return Ok(());
@@ -1932,6 +2005,7 @@ pub(super) fn shutdown_native_window_views(
             }
         }
     })();
+
     match result {
         Ok(()) => true,
         Err(message) => {
@@ -1948,6 +2022,7 @@ pub(super) fn shutdown_native_window_views(
                     },
                 );
             }
+
             false
         }
     }
@@ -1957,6 +2032,8 @@ pub(super) fn begin_window_retirement(app: &mut AppContext, window: WindowId, vi
     if view.closing.is_some() {
         return;
     }
+
+    // Record Closing before exposing staged owner-cleanup progress.
     {
         let mut life = app.window_views.lifecycle.borrow_mut();
         life.begin_window_teardown(window);
@@ -1964,10 +2041,12 @@ pub(super) fn begin_window_retirement(app: &mut AppContext, window: WindowId, vi
             life.begin_domain_teardown(domain);
         }
     }
+
     view.closing = Some(WindowCloseProgress {
         stage:   WindowRetirementStage::Projection,
         failure: failure.clone(),
     });
+
     app.window_views.native_metrics.remove(&window);
     app.publish_window_status(window, WindowViewStatus::Closing { failure });
 }
