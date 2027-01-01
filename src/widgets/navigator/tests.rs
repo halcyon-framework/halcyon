@@ -494,6 +494,129 @@ fn navigator_routed_enter_denial_and_final_guard_replacement() {
 }
 
 #[test]
+fn navigator_up_alt_only_declines_without_state_effects_and_plain_shift_keep_reducer() {
+    use crate::core::{
+        event::{Event, EventPhase},
+        widget::EventContext,
+    };
+
+    for theme in [Theme::dark(), Theme::light()] {
+        let mut fixture = Fixture::new(Provider::new(1, 50), theme);
+        let host = NavigationHost::new(entry(1));
+        host.execute(NavigationIntent::NavigateTo(entry(2)), None, None).unwrap();
+        let sink = navigator_navigation_sink();
+        let source = fixture.state.borrow().source.source.clone();
+        fixture.bind(&host, source, sink.clone());
+        fixture.frame();
+
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.policy.interaction_model = SelectionInteractionModel::Transactional;
+            state.selection.set_interaction_model(SelectionInteractionModel::Transactional);
+        }
+
+        fixture.click(Point::new(20.0, 20.0));
+        let mode = fixture.domains.primary_state().keyboard_mode;
+
+        {
+            let mut state = fixture.state.borrow_mut();
+            assert!(state.selection.begin_transaction());
+            assert!(state.select(RowId::from_raw(13), false, false));
+            assert!(state.select(RowId::from_raw(16), false, true));
+            state.pending_events.clear();
+            state.paint_changed = false;
+        }
+
+        let before = fixture.snapshot();
+        let focus = fixture.domains.primary_state().focus_manager.focused();
+        let facts = {
+            let state = fixture.state.borrow();
+            format!(
+                "{:?}/{:?}/{:?}/{:?}/{:?}/{:?}",
+                state.focused, state.hovered, state.pending_events, state.paint_changed, state.layout_changed, state.body_layout_changed
+            )
+        };
+        let scroll = fixture.tree.widget_handle::<ScrollArea>(fixture.scroll).unwrap();
+        let scroll_before = fixture.tree.read_widget(&scroll, |area| format!("{:?}", area.scroll_container())).unwrap();
+        let intents = sink.borrow().clone();
+        for repeat in [false, true] {
+            let down = || FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                key_code: KeyCode::Up,
+                physical_key: PhysicalKeyCode::ArrowUp,
+                reservation: None,
+                modifiers: Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+                repeat,
+            };
+
+            let node = fixture.tree.resolve_widget(&fixture.nav).unwrap();
+            let owner = fixture.tree.widget_id_for_node(node).unwrap();
+            let mut context = EventContext::new(owner, &mut fixture.tree, fixture.router.frame_time_ms(), std::ptr::null_mut(), None, None, false, false, mode);
+
+            // Observe the actual target return, then route a distinct fresh input sample.
+            assert!(!fixture.tree.node_mut(node).unwrap().widget_mut().handle_event(
+                &mut context,
+                &Event::Key(down().key_event().unwrap()),
+                EventPhase::Target
+            ));
+
+            fixture.route(down());
+
+            assert_eq!(fixture.snapshot(), before);
+            assert_eq!(fixture.domains.primary_state().focus_manager.focused(), focus);
+            assert_eq!(fixture.domains.primary_state().keyboard_mode, mode);
+            let state = fixture.state.borrow();
+            assert_eq!(
+                format!(
+                    "{:?}/{:?}/{:?}/{:?}/{:?}/{:?}",
+                    state.focused, state.hovered, state.pending_events, state.paint_changed, state.layout_changed, state.body_layout_changed
+                ),
+                facts
+            );
+            assert_eq!(*sink.borrow(), intents);
+            assert_eq!(fixture.tree.read_widget(&scroll, |area| format!("{:?}", area.scroll_container())).unwrap(), scroll_before);
+        }
+
+        for shift in [false, true] {
+            let (mut expected, row, oracle) = {
+                let state = fixture.state.borrow();
+                let current = state.source.locate(state.selection.focus_key.unwrap()).unwrap();
+                let row = state.source.row_at(current - state.columns).unwrap();
+                (state.selection.clone(), row, state.source.selection_oracle(&state.selection, row, shift).unwrap())
+            };
+
+            reduce_ordered_selection(
+                &mut expected,
+                if shift {
+                    OrderedSelectionAction::ExtendTo { key: row }
+                } else {
+                    OrderedSelectionAction::Select { key: row }
+                },
+                &oracle,
+            );
+
+            fixture.route(FusedInputEvent::KeyDown {
+                window_id:    WindowId::PRIMARY,
+                time:         web_time::Instant::now(),
+                key_code:     KeyCode::Up,
+                physical_key: PhysicalKeyCode::ArrowUp,
+                reservation:  None,
+                modifiers:    Modifiers { shift, ..Default::default() },
+                repeat:       false,
+            });
+
+            assert_eq!(format!("{:?}", fixture.state.borrow().selection), format!("{expected:?}"));
+            assert_eq!(fixture.state.borrow().selection.focus_key, Some(row));
+            assert_eq!(*sink.borrow(), intents);
+        }
+    }
+}
+
+#[test]
 fn navigator_routed_double_click_emits_one_complete_intent() {
     let source = Provider::new(100, 50);
     let handle: NavigatorDataSourceHandle = Rc::new(RefCell::new(source.clone()));

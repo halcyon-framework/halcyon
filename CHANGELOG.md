@@ -13,6 +13,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.331.1-beta] - 2026-12-31
+
+- Leave exact Alt-only Up unclaimed in Navigator so the existing application action route can handle structural Up without moving rows.
+- Expose application-owned Up in the Breadcrumbs and Navigator examples through their managed actions, Windows/Linux Alt+Up bindings, visible controls and action palette, with live root availability.
+
 ## [0.331.0-beta] - 2026-12-31
 
 - Replace Navigator host references and node-only hooks with complete location/source projections and dedicated semantic intent sinks.

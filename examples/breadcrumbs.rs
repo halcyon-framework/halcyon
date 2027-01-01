@@ -16,7 +16,9 @@ use halcyon::{
     },
     prelude::{LocalCommandEmitter, LocalCommandProjection, LocalCommandWork, LocalCommands},
     runtime::{
-        actions::{ActionClaim, ActionDefinition, ActionFacts, ActionId, ActionKey, ActionOutcome, ActionRefusal, ActionRequest, ActionSubject},
+        actions::{
+            ActionAvailability, ActionClaim, ActionDefinition, ActionFacts, ActionId, ActionKey, ActionOutcome, ActionRefusal, ActionRequest, ActionSubject,
+        },
         binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern},
     },
     widgets::{
@@ -260,6 +262,23 @@ const ACTIONS: &[ActionDefinition] = &[
     UP.definition("breadcrumbs.up", "Up", "Open the preceding declared level", "Navigation"),
 ];
 
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+fn up_binding() -> Binding {
+    Binding {
+        pattern:   InputPattern {
+            key:   BindingKey::Logical(KeyCode::Up),
+            ctrl:  false,
+            alt:   true,
+            shift: false,
+            meta:  false,
+        },
+        action_id: UP.id(),
+        layer:     BindingLayer::App,
+        priority:  BindingPriority::Normal,
+        tag:       Some("breadcrumbs.sample"),
+    }
+}
+
 struct BreadcrumbsExample {
     locations: Locations,
     host:      NavigationHost,
@@ -285,9 +304,9 @@ impl BreadcrumbsExample {
     }
 
     fn action(&self, request: &ActionRequest) -> Option<Command> {
-        if NEXT.arguments(request).is_some() && self.locations.deeper(&self.host.control_projection().current).is_some() {
+        if NEXT.arguments(request).is_some() {
             Some(Command::Deeper)
-        } else if UP.arguments(request).is_some() && self.host.control_projection().can_navigate_up {
+        } else if UP.arguments(request).is_some() {
             Some(Command::Up)
         } else {
             None
@@ -301,32 +320,61 @@ impl Screen for BreadcrumbsExample {
     }
 
     fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+        // Separate this owner's malformed requests from another provider's action.
+        let Some(command) = self.action(request) else {
+            return if request.id() == NEXT.id() || request.id() == UP.id() {
+                ActionClaim::Rejected(ActionRefusal::InvalidRequest)
+            } else {
+                ActionClaim::Absent
+            };
+        };
+
+        // An explicit subject must identify the action claimed above.
         if subject.is_some_and(|subject| subject.value::<ActionId>() != Some(&request.id())) {
             return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
         }
-        if self.action(request).is_some() {
-            ActionClaim::present(ActionSubject::new(request.id()), ActionFacts::enabled())
-        } else {
-            ActionClaim::Absent
+
+        let available = match command {
+            Command::Up => self.host.control_projection().can_navigate_up,
+            Command::Deeper => self.locations.deeper(&self.host.control_projection().current).is_some(),
+            _ => unreachable!("only managed sample commands are parsed"),
+        };
+
+        if !available && matches!(command, Command::Deeper) {
+            return ActionClaim::Absent;
         }
+
+        let facts = if available { ActionFacts::enabled() } else { ActionFacts::disabled(None) };
+
+        ActionClaim::present(ActionSubject::new(request.id()), facts)
     }
 
     fn execute_action(&mut self, _: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
-        let Some(command) = self.action(request) else {
-            return ActionOutcome::Rejected(ActionRefusal::Absent);
+        let facts = match self.evaluate_action(request, Some(subject)) {
+            ActionClaim::Present { facts, .. } => facts,
+            ActionClaim::Absent => return ActionOutcome::Rejected(ActionRefusal::Absent),
+            ActionClaim::Rejected(reason) => return ActionOutcome::Rejected(reason),
         };
-        if subject.value::<ActionId>() != Some(&request.id()) {
-            return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
+
+        match facts.availability {
+            ActionAvailability::Enabled => {}
+            ActionAvailability::Disabled(reason) => return ActionOutcome::Rejected(ActionRefusal::Disabled(reason)),
+            ActionAvailability::Hidden => return ActionOutcome::Rejected(ActionRefusal::Hidden),
         }
+
         let Some(emitter) = &self.emitter else {
             return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
         };
-        emitter.emit(command);
+
+        emitter.emit(if request.id() == UP.id() { Command::Up } else { Command::Deeper });
+
         ActionOutcome::Handled
     }
 
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         cx.app.registry.binding_registry.remove_by_tag("breadcrumbs.sample");
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        cx.app.registry.binding_registry.add(up_binding());
         for (key, action) in [('n', NEXT), ('b', UP)] {
             for (key, shift) in [(key, false), (key.to_ascii_uppercase(), true)] {
                 cx.app.registry.binding_registry.add(Binding {
@@ -351,14 +399,17 @@ impl Screen for BreadcrumbsExample {
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         let Some(view) = &self.view else { return };
+
         if let Some(id) = self.sink.take()
             && let Some(emitter) = &self.emitter
         {
             emitter.emit(Command::Crumb(id));
         }
+
         let host = &self.host;
         let locations = &self.locations;
         let commands = &mut self.commands;
+        let mut navigation_committed = false;
         let report = commands.settle(cx, |work, cx| {
             let (project, message) = match work {
                 LocalCommandWork::ProjectOnly => (true, "Current location is committed."),
@@ -370,9 +421,12 @@ impl Screen for BreadcrumbsExample {
                     let Some(intent) = locations.intent(host, command) else {
                         return LocalCommandProjection::Complete;
                     };
+
                     match host.execute(intent, None, None) {
-                        Ok(NavigationOutcome::Committed { redirected: true }) => (true, "Opened the available location."),
-                        Ok(NavigationOutcome::Committed { redirected: false }) => (true, "Location updated."),
+                        Ok(NavigationOutcome::Committed { redirected }) => {
+                            navigation_committed = true;
+                            (true, if redirected { "Opened the available location." } else { "Location updated." })
+                        }
                         Ok(NavigationOutcome::Denied) => (false, "This navigation was not allowed."),
                         Ok(NavigationOutcome::Unavailable) => (false, "That location is unavailable."),
                         Ok(NavigationOutcome::NoOp) => (false, "Already at this location."),
@@ -380,11 +434,14 @@ impl Screen for BreadcrumbsExample {
                     }
                 }
             };
+
             let Some(tree) = cx.tree.as_deref_mut() else {
                 return LocalCommandProjection::Refused;
             };
+
             let result = if project { view.project(tree, locations, &host.control_projection()) } else { Ok(()) }
                 .and_then(|_| tree.set_label_text(&view.outcome, message).map(|_| ()).map_err(|error| error.to_string()));
+
             match result {
                 Ok(()) => LocalCommandProjection::Complete,
                 Err(error) => {
@@ -393,6 +450,11 @@ impl Screen for BreadcrumbsExample {
                 }
             }
         });
+
+        if navigation_committed {
+            cx.invalidate_actions();
+        }
+
         if let Err(error) = report {
             tracing::error!(?error, "Location command refused");
         }

@@ -816,7 +816,15 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
         if phase != EventPhase::Target {
             return false;
         }
+
+        if matches!(event, Event::Key(key) if key.is_down && key.key_code == KeyCode::Up
+            && key.modifiers.alt && !key.modifiers.ctrl && !key.modifiers.meta && !key.modifiers.shift)
+        {
+            return false;
+        }
+
         let mut state = self.state.borrow_mut();
+
         if !state.source.current() {
             return false;
         }

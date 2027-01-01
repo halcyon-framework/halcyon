@@ -1,5 +1,10 @@
 // Navigator Demo — bounded browsing over one million provider-owned identities.
 
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+use halcyon::{
+    core::event::{BindingKey, KeyCode},
+    runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern},
+};
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
@@ -16,6 +21,9 @@ use halcyon::{
         NavigationState,
     },
     prelude::{LocalCommandEmitter, LocalCommandProjection, LocalCommandWork, LocalCommands},
+    runtime::actions::{
+        ActionAvailability, ActionClaim, ActionDefinition, ActionFacts, ActionId, ActionKey, ActionOutcome, ActionRefusal, ActionRequest, ActionSubject,
+    },
     widgets::{
         button::Button,
         flex::Flex,
@@ -312,8 +320,78 @@ impl NavigatorScreen {
     }
 }
 
+const UP: ActionKey<()> = ActionKey::unit(ActionId(31001));
+const ACTIONS: &[ActionDefinition] = &[UP.definition("navigator.up", "Up", "Open the parent collection", "Navigation")];
+
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+fn up_binding() -> Binding {
+    Binding {
+        pattern:   InputPattern {
+            key:   BindingKey::Logical(KeyCode::Up),
+            ctrl:  false,
+            alt:   true,
+            shift: false,
+            meta:  false,
+        },
+        action_id: UP.id(),
+        layer:     BindingLayer::App,
+        priority:  BindingPriority::Normal,
+        tag:       Some("navigator.sample"),
+    }
+}
+
 impl Screen for NavigatorScreen {
+    fn action_definitions(&self) -> &[ActionDefinition] {
+        ACTIONS
+    }
+
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+        // Other providers retain ownership of their operations.
+        if request.id() != UP.id() {
+            return ActionClaim::Absent;
+        }
+
+        // This owner's Up request and explicit subject must both match.
+        if UP.arguments(request).is_none() || subject.is_some_and(|subject| subject.value::<ActionId>() != Some(&UP.id())) {
+            return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+        }
+
+        let facts = if self.host.control_projection().can_navigate_up {
+            ActionFacts::enabled()
+        } else {
+            ActionFacts::disabled(None)
+        };
+
+        ActionClaim::present(ActionSubject::new(UP.id()), facts)
+    }
+
+    fn execute_action(&mut self, _: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
+        let facts = match self.evaluate_action(request, Some(subject)) {
+            ActionClaim::Present { facts, .. } => facts,
+            ActionClaim::Absent => return ActionOutcome::Rejected(ActionRefusal::Absent),
+            ActionClaim::Rejected(reason) => return ActionOutcome::Rejected(reason),
+        };
+
+        match facts.availability {
+            ActionAvailability::Enabled => {}
+            ActionAvailability::Disabled(reason) => return ActionOutcome::Rejected(ActionRefusal::Disabled(reason)),
+            ActionAvailability::Hidden => return ActionOutcome::Rejected(ActionRefusal::Hidden),
+        }
+
+        let Some(emitter) = &self.emitter else {
+            return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
+        };
+
+        emitter.emit(Command::Navigate(NavigationIntent::NavigateUp));
+
+        ActionOutcome::Handled
+    }
+
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        cx.app.registry.binding_registry.remove_by_tag("navigator.sample");
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        cx.app.registry.binding_registry.add(up_binding());
+
         let emitter = cx.bind_local_commands(&mut self.commands).expect("Navigator commands");
         let projection = self.host.control_projection();
         let binding =
@@ -419,18 +497,25 @@ impl Screen for NavigatorScreen {
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         let (Some(view), Some(emitter)) = (&self.view, &self.emitter) else { return };
+
         while let Some(intent) = self.navigation.borrow_mut().pop_front() {
             emitter.emit(Command::Navigate(intent));
         }
+
         let host = &self.host;
         let sources = &self.sources;
+        let mut navigation_committed = false;
         let report = self.commands.settle(cx, |work, cx| {
+            // Projection needs the active tree supplied by this Screen.
             let Some(tree) = cx.tree.as_deref_mut() else {
                 return LocalCommandProjection::Refused;
             };
+
+            // The retained Navigator must still resolve in that tree.
             if tree.read_widget(&view.navigator, |_| ()).is_err() {
                 return LocalCommandProjection::Refused;
             }
+
             let (project, message) = match work {
                 LocalCommandWork::ProjectOnly => (true, "Current collection is committed."),
                 LocalCommandWork::Command(Command::Palette) => {
@@ -451,23 +536,34 @@ impl Screen for NavigatorScreen {
                     };
                 }
                 LocalCommandWork::Command(Command::Navigate(intent)) => match host.execute(intent.clone(), None, None) {
-                    Ok(NavigationOutcome::Committed { .. }) => (true, "Collection opened."),
+                    Ok(NavigationOutcome::Committed { .. }) => {
+                        navigation_committed = true;
+                        (true, "Collection opened.")
+                    }
                     Ok(NavigationOutcome::Denied) => (false, "The guard refused this collection. Your selection is retained."),
                     Ok(NavigationOutcome::Unavailable) => (false, "Navigation is unavailable here."),
                     Ok(NavigationOutcome::NoOp) => (false, "Already at this collection."),
                     Err(_) => (false, "Navigation could not complete. Try again."),
                 },
             };
+
             let projection = host.control_projection();
+
             if project && !view.project(tree, projection.clone(), sources.resolve(&projection.current)) {
                 return LocalCommandProjection::Refused;
             }
+
             if tree.set_label_text(&view.feedback, message).is_ok() {
                 LocalCommandProjection::Complete
             } else {
                 LocalCommandProjection::Refused
             }
         });
+
+        if navigation_committed {
+            cx.invalidate_actions();
+        }
+
         if let Err(error) = report {
             tracing::error!(?error, "Navigator command settlement refused");
         }

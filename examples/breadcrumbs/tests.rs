@@ -16,6 +16,146 @@ use halcyon::{
     runtime::binding_registry::BindingRegistry,
 };
 
+fn up_projection(app: &mut halcyon::core::app::AppRoot, tree: &mut WidgetTree) -> Vec<String> {
+    app.rebuild_active_view(tree);
+    app.flush_pending_actions_all(tree);
+
+    tree.iter_nodes()
+        .filter_map(|(_, node)| node.widget().as_any().downcast_ref::<Label>().map(|label| label.text.clone()))
+        .collect()
+}
+
+#[test]
+fn breadcrumbs_up_managed_normal_binding_uses_mounted_owner_and_live_availability() {
+    use halcyon::{
+        core::app::{AppContext, AppRoot},
+        runtime::actions::{ActionAvailability, ActionExposure, ActionTarget},
+        widgets::screen_host::ScreenHost,
+    };
+    for theme in [Theme::dark(), Theme::light()] {
+        let example = BreadcrumbsExample::new();
+        example
+            .host
+            .execute(example.locations.intent(&example.host, Command::Compressor).unwrap(), None, None)
+            .unwrap();
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+        app.push_screen(Box::new(example));
+
+        assert!(up_projection(&mut app, &mut tree).iter().any(|text| text == "K-2102"));
+
+        for (key, shift, action) in [('n', false, NEXT.id()), ('N', true, NEXT.id()), ('b', false, UP.id()), ('B', true, UP.id())] {
+            assert_eq!(
+                app.context
+                    .registry
+                    .binding_registry
+                    .lookup_key(KeyCode::Character(key), PhysicalKeyCode::Unknown, Modifiers { shift, ..Default::default() }),
+                Some(action)
+            );
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            assert_ne!(
+                app.context.registry.binding_registry.lookup_key(
+                    KeyCode::Up,
+                    PhysicalKeyCode::ArrowUp,
+                    Modifiers {
+                        meta: true,
+                        ..Default::default()
+                    }
+                ),
+                Some(UP.id())
+            );
+            assert_eq!(app.context.registry.binding_registry.preferred_binding(UP.id()).unwrap().pattern.key, BindingKey::Logical(KeyCode::Character('b')));
+        }
+
+        let request = UP.request(());
+        assert_eq!(
+            app.screens
+                .current_mut()
+                .unwrap()
+                .evaluate_action(&request, Some(&ActionSubject::new(NEXT.id()))),
+            ActionClaim::Rejected(ActionRefusal::InvalidRequest)
+        );
+        assert_eq!(
+            app.screens
+                .current_mut()
+                .unwrap()
+                .evaluate_action(&ActionKey::unit(ActionId(99999)).request(()), None),
+            ActionClaim::Absent
+        );
+
+        let legacy = [NEXT.id(), UP.id()]
+            .into_iter()
+            .flat_map(|id| app.context.registry.binding_registry.effective_bindings(id).iter().copied())
+            .filter(|binding| matches!(binding.pattern.key, BindingKey::Logical(KeyCode::Character(_))))
+            .collect::<Vec<_>>();
+
+        app.context.registry.binding_registry.remove_by_tag("breadcrumbs.sample");
+        app.context.registry.binding_registry.add(up_binding());
+        for binding in legacy {
+            app.context.registry.binding_registry.add(Binding {
+                pattern:   binding.pattern,
+                action_id: binding.action_id,
+                layer:     binding.layer,
+                priority:  binding.priority,
+                tag:       Some("breadcrumbs.sample"),
+            });
+        }
+
+        let binding = app.context.registry.binding_registry.preferred_binding(UP.id()).unwrap();
+        assert_eq!((binding.pattern, binding.layer, binding.priority), (up_binding().pattern, BindingLayer::App, BindingPriority::Normal));
+        assert_eq!(binding.shortcut().to_display_string(), "Alt+Up");
+
+        let event = FusedInputEvent::KeyDown {
+            window_id:    WindowId::PRIMARY,
+            time:         web_time::Instant::now(),
+            key_code:     KeyCode::Up,
+            physical_key: PhysicalKeyCode::ArrowUp,
+            reservation:  None,
+            modifiers:    Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            repeat:       false,
+        };
+
+        assert!(app.handle_fused_input_modal_first(&event, &mut tree));
+        app.flush_pending_actions_all(&mut tree);
+        let first = up_projection(&mut app, &mut tree);
+        assert!(first.iter().any(|text| text == "Area"));
+        assert!(!first.iter().any(|text| text == "K-2102"));
+
+        app.flush_pending_actions_all(&mut tree);
+        assert!(up_projection(&mut app, &mut tree).iter().any(|text| text == "Area"));
+
+        assert_eq!(app.invoke_action(&mut tree, ActionExposure::new(request.clone(), ActionTarget::contextual())), ActionOutcome::Handled);
+        assert!(up_projection(&mut app, &mut tree).iter().any(|text| text == "Plant"));
+
+        let ActionClaim::Present { subject, facts } = app.screens.current_mut().unwrap().evaluate_action(&request, None) else {
+            panic!("root retains Up")
+        };
+
+        assert_eq!(subject.value::<ActionId>(), Some(&UP.id()));
+        assert_eq!(facts.availability, ActionAvailability::Disabled(None));
+
+        assert_eq!(
+            app.invoke_action(&mut tree, ActionExposure::new(request, ActionTarget::contextual())),
+            ActionOutcome::Rejected(ActionRefusal::Disabled(None))
+        );
+
+        assert!(app.handle_fused_input_modal_first(&event, &mut tree), "disabled ownership still claims the chord");
+        app.flush_pending_actions_all(&mut tree);
+        assert_eq!(
+            app.screens.current_mut().unwrap().evaluate_action(&UP.request(()), None),
+            ActionClaim::present(ActionSubject::new(UP.id()), ActionFacts::disabled(None))
+        );
+    }
+}
+
 #[test]
 fn breadcrumbs_location_history_and_up_preserve_complete_entries_and_guards() {
     let example = BreadcrumbsExample::new();
