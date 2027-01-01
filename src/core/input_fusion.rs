@@ -1309,12 +1309,16 @@ impl InputFusion {
         relative_gate: Option<&RelativePointerIngressGate>,
         out: &mut impl FusionOutput,
     ) {
+        // Relative samples use the supplied ingress gate; fusion does not own its lease.
         let Some(gate) = relative_gate.copied() else {
             return;
         };
+
+        // Match the lease, window, pointer and normalization epoch before retaining the sample.
         if !gate.admits(lease_id, window_id, pointer_id, normalization_epoch) {
             return;
         }
+
         let Ok(delta) = RelativeLogicalDelta::try_new(raw_delta.0, raw_delta.1) else {
             return;
         };
@@ -1324,10 +1328,14 @@ impl InputFusion {
                 && pending.normalization_epoch == normalization_epoch
                 && pending.window_id == window_id
                 && pending.pointer_id == pointer_id;
+
+            // Coalesce only within the original normalization stream.
             if same_stream {
+                // An older timestamp cannot extend this pending stream.
                 if time < pending.time {
                     return;
                 }
+
                 if let Ok(sum) = RelativeLogicalDelta::try_new(pending.delta.x() + delta.x(), pending.delta.y() + delta.y()) {
                     let pending = self.pending_relative_pointer.as_mut().expect("relative pending state was just observed");
                     pending.delta = sum;
@@ -1335,7 +1343,9 @@ impl InputFusion {
                     return;
                 }
 
+                // If accumulation is refused, emit the pending batch before starting another.
                 self.flush_pending_relative_pointer(out);
+
                 self.pending_relative_pointer = Some(PendingRelativePointerMotion {
                     press: self.current_physical_press(),
                     lease_id,
@@ -1349,7 +1359,9 @@ impl InputFusion {
             }
         }
 
+        // Start a new stream after the existing ordering-boundary flush.
         self.flush_impl(out);
+
         self.pending_relative_pointer = Some(PendingRelativePointerMotion {
             press: self.current_physical_press(),
             lease_id,
