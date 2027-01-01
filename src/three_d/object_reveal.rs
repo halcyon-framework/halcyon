@@ -55,10 +55,14 @@ impl Drop for PbrObjectRevealExtentPending3D {
     }
 }
 
+/// CPU extent verification refusal, kept distinct from a successful qualified extent.
 #[derive(Debug, thiserror::Error)]
 pub enum PbrObjectRevealExtentCpuError3D {
+    /// The caller's cancellation token was observed before the result was sealed.
     #[error("PBR object reveal extent cancelled")]
     Cancelled,
+
+    /// A typed refusal from the existing PBR source and resource owners.
     #[error(transparent)]
     Source(#[from] PbrSourceError3D),
 }
@@ -89,11 +93,20 @@ pub struct PbrObjectRevealExtent3D {
 /// Explicit whole-current-source request; geometry/semantics remain unchanged.
 #[derive(Debug, Clone)]
 pub struct PbrObjectRevealRequest3D {
-    pub source:           PbrScene3D,
+    /// The exact current whole-scene source; equal labels or revisions do not substitute for it.
+    pub source: PbrScene3D,
+
+    /// Nonzero viewport request revision; a changed request must advance it.
     pub request_revision: u64,
-    pub duration:         std::time::Duration,
-    pub enabled:          bool,
-    pub extent:           Option<PbrObjectRevealExtent3D>,
+
+    /// Caller-supplied duration; enabled requests require a nonzero value.
+    pub duration: std::time::Duration,
+
+    /// Selects reveal; false requests the ordinary fully visible endpoint.
+    pub enabled: bool,
+
+    /// Matching source-qualified extent, required only while reveal is enabled.
+    pub extent: Option<PbrObjectRevealExtent3D>,
 }
 
 #[derive(Clone)]
@@ -123,6 +136,7 @@ impl ObjectRevealTail3D {
         {
             return Err(PbrError3D::Association("unqualified Object128 reveal parameters"));
         }
+
         Ok(Self {
             progress,
             lower_axis,
@@ -177,17 +191,23 @@ struct Allocation {
 // a data-dependent hash table allocation on the UI owner.
 fn allocation_bytes(values: &mut Vec<Allocation>, scratch: &mut Vec<Allocation>) -> Result<usize, PbrSourceError3D> {
     scratch.resize(values.len(), Allocation::default());
+
+    // Sort immutable allocation descriptors by address without reading source arrays.
     for shift in (0..usize::BITS).step_by(8) {
         let mut buckets = [0usize; 256];
         for value in values.iter() {
             buckets[(value.address >> shift) & 255] += 1;
         }
+
+        // Convert byte frequencies into stable destination offsets.
         let mut start = 0;
         for count in &mut buckets {
             let n = *count;
             *count = start;
             start += n;
         }
+
+        // Scatter descriptors for this address byte, then reuse the existing scratch vector.
         for value in values.iter() {
             let bucket = &mut buckets[(value.address >> shift) & 255];
             scratch[*bucket] = *value;
@@ -195,35 +215,52 @@ fn allocation_bytes(values: &mut Vec<Allocation>, scratch: &mut Vec<Allocation>)
         }
         std::mem::swap(values, scratch);
     }
+
+    // Charge each unique physical Arc span once after the fixed address passes.
     let mut total = 0usize;
     let mut previous: Option<Allocation> = None;
     for &value in values.iter() {
         if previous.is_some_and(|p| p.address == value.address) {
+            // A repeated address must describe the same physical allocation span.
             if previous.unwrap().bytes != value.bytes {
                 return Err(refusal("reveal Arc allocation span mismatch"));
             }
+
             continue;
         }
+
         total = sum(total, sum(value.bytes, 2 * std::mem::size_of::<usize>())?)?;
         previous = Some(value);
     }
+
     Ok(total)
 }
 
 fn live_source(context: &Context3D, source: &PbrScene3D) -> Result<(), PbrSourceError3D> {
+    // Context-family identity is checked before any current source can be reused.
     if !context.same_resource_family(&source.0.snapshot.context) {
         return Err(Context3DError::ContextMismatch.into());
     }
+
+    // A failed Device cannot issue a new extent association.
     if context.device_failure().is_some() {
         return Err(refusal("reveal Device has failed"));
     }
+
+    // Require the actual snapshot/model pair and complete placement correspondence.
     if !Arc::ptr_eq(&source.0.snapshot, &source.0.model.snapshot) || source.0.snapshot.packets.len() != source.0.model.placements.len() {
         return Err(refusal("reveal source/model association mismatch"));
     }
+
     Ok(())
 }
 
 impl Context3D {
+    /// Captures a CPU-only extent job and its UI-owned pending association.
+    ///
+    /// Checks live whole-source identity and CPU/Context budgets before retaining source
+    /// arrays. Only packet descriptors, addresses and lengths are visited here; the
+    /// caller's existing CPU executor performs the referenced-corner traversal.
     pub fn begin_pbr_object_reveal_extent(
         &self,
         source: &PbrScene3D,
@@ -231,9 +268,12 @@ impl Context3D {
     ) -> Result<(PbrObjectRevealExtentCpuJob3D, PbrObjectRevealExtentPending3D), PbrSourceError3D> {
         live_source(self, source)?;
         let count = source.0.snapshot.packets.len();
+
         if count == 0 {
             return Err(refusal("reveal requires drawable PBR triangles"));
         }
+
+        // Preflight descriptor, result and sorting-scratch costs before retaining arrays.
         let rows = bytes(count, 2)?;
         let persistent = sum(
             bytes(count, std::mem::size_of::<CpuPacket>() + std::mem::size_of::<ControlledResourceLease3D>())?,
@@ -245,9 +285,13 @@ impl Context3D {
         )?;
         let scratch_bytes = bytes(rows, 2 * std::mem::size_of::<Allocation>())?;
         let peak = sum(persistent, scratch_bytes)?;
+
+        // The caller's CPU bound covers the simultaneous descriptor and scratch peak.
         if peak > maximum_cpu_bytes {
             return Err(cpu_budget(peak, maximum_cpu_bytes));
         }
+
+        // Reserve Context custody and scratch before allocating capture descriptors.
         let ticket = Arc::new(());
         let mut charge = self.reserve_normal_cpu_charge(persistent as u64, Arc::downgrade(&ticket))?;
         let _scratch_charge = self.reserve_dynamic_storage(0, 0, 0, scratch_bytes as u64)?;
@@ -258,14 +302,19 @@ impl Context3D {
             let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, material, .. } = packet else {
                 return Err(refusal("reveal requires a complete PBR-only source"));
             };
+
+            // Both geometry and material leases must belong to this Context.
             if !geometry.ownership.belongs_to(self) || !material.belongs_to(self) {
                 return Err(Context3DError::ContextMismatch.into());
             }
+
             let geometry = &geometry.data.source;
             let elements = if geometry.indices.is_indexed() { geometry.indices.len() } else { geometry.vertices.len() };
+
             if elements == 0 || elements % 3 != 0 {
                 return Err(refusal("reveal requires complete PBR triangles"));
             }
+
             allocations.push(Allocation {
                 address: Arc::as_ptr(&geometry.vertices) as *const () as usize,
                 bytes:   bytes(geometry.vertices.len(), std::mem::size_of::<super::geometry::PbrVertexSource3D>())?,
@@ -282,10 +331,15 @@ impl Context3D {
                 }),
             }
         }
+
+        // Add deduplicated source backing before admitting any strong worker captures.
         let physical = sum(peak, allocation_bytes(&mut allocations, &mut scratch)?)?;
+
         if physical > maximum_cpu_bytes {
             return Err(cpu_budget(physical, maximum_cpu_bytes));
         }
+
+        // Capture original CPU arrays and copy placements only after the full bound passes.
         let mut packets = vector(count)?;
         let mut escrow = vector(count)?;
         for (packet, &placement) in source.0.snapshot.packets.iter().zip(source.0.model.placements.iter()) {
@@ -299,7 +353,10 @@ impl Context3D {
             });
             escrow.push(geometry.ownership.clone());
         }
+
+        // Keep geometry retention escrow with the UI owner while the CPU ticket is live.
         self.escrow_reveal_geometry(&mut charge, escrow);
+
         Ok((
             PbrObjectRevealExtentCpuJob3D {
                 packets,
@@ -315,21 +372,31 @@ impl Context3D {
         ))
     }
 
+    /// Consumes the matching pending/result pair for the exact current source.
+    ///
+    /// Rechecks Context, source and one-use ticket, then retains the checked extent
+    /// without scanning vertices. Success supplies no rendered-front or display receipt.
     pub fn finish_pbr_object_reveal_extent(
         &self,
         pending: PbrObjectRevealExtentPending3D,
         result: PbrObjectRevealExtentCpuResult3D,
         current: &PbrScene3D,
     ) -> Result<PbrObjectRevealExtent3D, PbrSourceError3D> {
+        // Only the original UI Context family may consume this pending value.
         if !self.same_resource_family(&pending.context) {
             return Err(Context3DError::ContextMismatch.into());
         }
+
+        // Match both the exact current source and the unique job/result ticket.
         if !pending.source.same_identity(current) || !pending.ticket.as_ref().is_some_and(|t| Arc::ptr_eq(t, &result.ticket)) {
             return Err(refusal("stale/mismatched reveal extent result"));
         }
+
+        // Recheck source liveness before reserving the retained extent record.
         live_source(self, current)?;
         let retained = std::mem::size_of::<Extent>() + 2 * std::mem::size_of::<usize>();
         let charge = self.reserve_dynamic_storage(0, 0, 0, retained as u64)?;
+
         Ok(PbrObjectRevealExtent3D {
             inner: Arc::new(Extent {
                 source:  current.clone(),
@@ -344,23 +411,34 @@ impl Context3D {
 }
 
 impl PbrObjectRevealExtentCpuJob3D {
+    /// Consumes this job to derive checked world-space bounds of all referenced corners.
+    ///
+    /// Run on the caller's existing CPU executor. Cancellation is checked per packet,
+    /// per corner and before sealing; this method starts no worker or scheduler.
     pub fn verify(self, cancel: Arc<AtomicBool>) -> Result<PbrObjectRevealExtentCpuResult3D, PbrObjectRevealExtentCpuError3D> {
         let mut minimum = [f64::INFINITY; 3];
         let mut maximum = [f64::NEG_INFINITY; 3];
+
+        // Traverse every original packet and only its referenced triangle corners.
         for packet in &self.packets {
             if cancel.load(Ordering::Acquire) {
                 return Err(PbrObjectRevealExtentCpuError3D::Cancelled);
             }
+
+            // Use the copied placement to evaluate source-world coordinates in f64.
             let q = super::direct_shadow::orientation64(packet.placement.orientation());
             let s = packet.placement.scale();
             let scale = glam::DVec3::new(f64::from(s.x()), f64::from(s.y()), f64::from(s.z()));
             let t = packet.placement.translation();
             let translation = glam::DVec3::new(t.x(), t.y(), t.z());
             let count = if packet.indices.is_indexed() { packet.indices.len() } else { packet.vertices.len() };
+
             for corner in 0..count {
                 if cancel.load(Ordering::Acquire) {
                     return Err(PbrObjectRevealExtentCpuError3D::Cancelled);
                 }
+
+                // Resolve the original indexed or unindexed corner without rebuilding geometry.
                 let index = match &packet.indices {
                     GeometryIndices::Unindexed => corner,
                     GeometryIndices::U16(v) => usize::from(v[corner]),
@@ -372,26 +450,35 @@ impl PbrObjectRevealExtentCpuJob3D {
                     .ok_or_else(|| refusal("reveal index exceeds source vertices"))?
                     .position;
                 let world = q * (glam::DVec3::new(f64::from(p.x()), f64::from(p.y()), f64::from(p.z())) * scale) + translation;
+
                 if !world.is_finite() {
                     return Err(refusal("reveal source-world arithmetic is nonfinite").into());
                 }
+
                 for axis in 0..3 {
                     minimum[axis] = minimum[axis].min(world[axis]);
                     maximum[axis] = maximum[axis].max(world[axis]);
                 }
             }
         }
+
+        // Prefer Y, then X, then Z, requiring a genuine nondegenerate source-world span.
         let axis = [1usize, 0, 2]
             .into_iter()
             .find(|&i| maximum[i] > minimum[i])
             .ok_or_else(|| refusal("reveal source-world extent is degenerate"))?;
+
         if !(maximum[axis] - minimum[axis]).is_finite() {
             return Err(refusal("reveal source-world span is nonfinite").into());
         }
+
+        // Cancellation still refuses the result after the complete source traversal.
         if cancel.load(Ordering::Acquire) {
             return Err(PbrObjectRevealExtentCpuError3D::Cancelled);
         }
+
         drop(self.packets); // Last worker source references retire BEFORE its ticket.
+
         Ok(PbrObjectRevealExtentCpuResult3D {
             minimum,
             maximum,
@@ -420,9 +507,12 @@ impl PbrObjectRevealExtent3D {
         let k = self.inner.source.0.direct.as_ref().map_or(1.0, |d| d.meters_per_scene_unit);
         let lower = ((self.inner.minimum[i] - origin) * k) as f32;
         let span = ((self.inner.maximum[i] - self.inner.minimum[i]) * k) as f32;
+
+        // Refuse a source-world span that collapses in the current render-relative f32 frame.
         if lower + span <= lower {
             return Err(PbrError3D::Association("reveal extent collapses in render-relative f32 frame"));
         }
+
         ObjectRevealTail3D::checked(progress, lower, span, i as u32)
     }
 }
