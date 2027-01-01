@@ -1180,26 +1180,35 @@ impl QualifiedDirectSource3D {
     }
 
     pub(super) fn seed_slots(&self, context: &super::Context3D, holder_bytes: u64) -> Option<(Self, DynamicStorageLease3D, u64)> {
+        // Only an existing flat qualification is converted into per-slot custody.
         let QualifiedGeometry3D::Flat(flat) = &self.geometry else {
             return None;
         };
+
         let packets = &self.source.snapshot.packets;
         let placements = &self.source.model.placements;
+
+        // The slot representation requires original packet occurrences.
         if packets.is_empty() {
             return None;
         }
+
+        // Size the holder, table and per-occurrence payload before copying either representation.
         let directional = self.source.directional.is_some();
         let mut bytes = holder_bytes.checked_add(QualifiedDirectSlot3D::table_bytes(packets.len(), directional)?)?;
         for (index, (packet, placement)) in packets.iter().zip(placements.iter()).enumerate() {
             let (_, corners) = DirectSlotKey3D::new(index, packet, *placement)?;
             bytes = bytes.checked_add(QualifiedDirectSlot3D::bytes(corners, directional)?)?;
         }
+
         // Both representations coexist during the copy. Reserve before
         // allocating either the slot table or any per-slot payload.
         let mut charge = context.reserve_dynamic_storage(0, 0, 0, bytes).ok()?;
         let mut slots = Vec::with_capacity(packets.len());
         let mut triangles = flat.triangles.as_slice();
         let mut intervals = flat.metric_intervals.as_slice();
+
+        // Partition the captured arrays in original packet order without recomputing geometry.
         for (index, (packet, placement)) in packets.iter().zip(placements.iter()).enumerate() {
             let (key, corners) = DirectSlotKey3D::new(index, packet, *placement).expect("completed exact packet proof");
             let (slot_triangles, rest) = triangles.split_at(corners / 3);
@@ -1215,7 +1224,10 @@ impl QualifiedDirectSource3D {
                 &mut charge,
             ));
         }
+
         debug_assert!(triangles.is_empty() && intervals.is_empty());
+
+        // Return slot storage under the original source/radiance association and its new lease.
         Some((
             Self {
                 source:             self.source.clone(),

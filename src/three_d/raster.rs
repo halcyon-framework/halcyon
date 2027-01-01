@@ -1788,18 +1788,25 @@ fn material_group2_table<'a>(
     packing_reserve: u64,
 ) -> (Vec<MaterialGroup2Entry3D<'a>>, u64) {
     use super::snapshot::CommittedMaterialPacket3D::PbrMaterial;
+
+    // Index only the actual PBR material generations for this optional lookup.
     let generations = packets.iter().filter_map(|packet| match packet {
         PbrMaterial { material, .. } => Some(material.handle.0.slot_generation()),
         _ => None,
     });
     let count = generations.clone().count();
+
+    // Fewer than two PBR occurrences cannot share a binding.
     if count < 2 {
         return (Vec::new(), 0);
     }
+
+    // A table-layout miss leaves ordinary material binding creation available.
     let Ok(layout) = std::alloc::Layout::array::<MaterialGroup2Entry3D<'_>>(count) else {
         return (Vec::new(), 0);
     };
     let bytes = layout.size() as u64;
+
     // The table borrows the reserved packing space while only the original
     // packed arenas and offsets are live. It is gone before any upload or
     // capacity-ledger copy. Draw metadata and staging have separate charges.
@@ -1817,16 +1824,23 @@ fn material_group2_table<'a>(
     {
         return (Vec::new(), 0);
     }
+
+    // A scratch-allocation miss also keeps the ordinary binding path available.
     let mut groups = Vec::new();
     if groups.try_reserve_exact(count).is_err() {
         return (Vec::new(), 0);
     }
+
+    // Coalesce repeated generations while retaining their original identities.
     groups.extend(generations.map(|generation| MaterialGroup2Entry3D { generation, first_draw: None }));
     groups.sort_unstable_by_key(|entry| entry.generation);
     groups.dedup_by_key(|entry| entry.generation);
+
+    // Unique generations need no shared-binding lookup table.
     if groups.len() == count {
         return (Vec::new(), bytes);
     }
+
     (groups, bytes)
 }
 
@@ -3013,13 +3027,19 @@ impl MaterialScenePreparation3D {
     /// The current frame has already passed full qualification and all of its
     /// resource reservations. Seed only this new owner's basis for a successor.
     pub(super) fn seed_direct_slots(&mut self, context: &Context3D, #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut PbrPreparationTiming3D>) {
+        // This optional seed applies only to a new Object112 target with
+        // exclusive direct-state custody; other preparations retain their current route.
         let Self::New(next) = self else { return };
+
         if next.packed().object_binding_bytes != 112 {
             return;
         }
+
         let Some(direct) = next.retained.as_mut().and_then(|retained| retained.direct.as_mut()).and_then(Arc::get_mut) else {
             return;
         };
+
+        // Try the existing bounded CPU-slot seed before replacing the qualification.
         #[cfg(any(test, feature = "test-harness"))]
         let start = timing.as_ref().map(|_| std::time::Instant::now());
         let Some((source, charge, _bytes)) = direct
@@ -3029,6 +3049,8 @@ impl MaterialScenePreparation3D {
         else {
             return;
         };
+
+        // Install the immutable source and its CPU charge together.
         direct.qualified_source = Arc::new(RetainedQualifiedDirectSource3D { source, _cpu: charge });
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (timing, start) {
@@ -3154,6 +3176,7 @@ impl MaterialScenePreparation3D {
         let Self::New(next) = self else {
             unreachable!("selected capacity preparation")
         };
+
         next.capacity_slot
             .as_ref()
             .expect("selected capacity slot")
@@ -3176,22 +3199,30 @@ impl MaterialScenePreparation3D {
                 write_scene,
                 ..
             } => {
+                // Reused scene content needs no new encoder work.
                 if !*write_scene {
                     return;
                 }
+
                 let current = current.expect("validated retained material target");
                 if let Some(state) = current.retained() {
+                    // Upload only changed arenas; the retained material bindings and
+                    // geometry remain covered by the preparation's existing reuse checks.
                     if *view_changed {
                         current.queue.write_buffer(&state.uniforms.view, 0, &packed.view);
                     }
+
                     if *objects_changed {
                         current.queue.write_buffer(&state.uniforms.objects, 0, &packed.objects);
                     }
                 }
+
+                // Encode color with the prepared offsets and the retained target resources.
                 encode_material_scene(current.retained(), packed, encoder, scene, depth);
             }
         }
     }
+
     pub(crate) fn commit(self, target: &mut Option<PreparedMaterialScene3D>) {
         match self {
             Self::New(next) => {
