@@ -1707,25 +1707,35 @@ impl FocusManager {
     }
 
     pub(crate) fn restore_navigation_cue(&mut self, mount: Option<WidgetMountToken>) -> bool {
+        // Only a live focused occurrence can restore its dismissed navigation cue.
         let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live()) else {
             return false;
         };
+
+        // Dismissal belongs to this exact concrete occurrence.
         if self.dismissed_navigation_cue.as_ref() != Some(&mount) {
             return false;
         }
+
         self.dismissed_navigation_cue = None;
         true
     }
 
     // Input routing can change the cue independently of focus.
     pub(crate) fn note_keyboard_focus_cue(&mut self, mount: Option<WidgetMountToken>) -> bool {
+        // Ignore cue updates without a live focused occurrence.
         let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live()) else {
             return false;
         };
+
+        // Restore navigation presentation even when the keyboard cue already names this occurrence.
         let restored = self.restore_navigation_cue(Some(mount.clone()));
+
+        // An unchanged keyboard cue still reports any navigation-cue restoration.
         if self.keyboard_focus_cue.as_ref() == Some(&mount) {
             return restored;
         }
+
         self.keyboard_focus_cue = Some(mount);
         true
     }
