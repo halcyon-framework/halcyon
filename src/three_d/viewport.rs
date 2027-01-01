@@ -1610,15 +1610,19 @@ impl Viewport3D {
     }
 
     fn prepare_spatial_hud_publication(&mut self, metrics: &CustomRenderTargetMetrics, outcome: &mut CustomRenderPreparationOutcome) {
+        // Qualify a non-neutral Image before attaching its optional HUD companion.
         let texture_id = outcome
             .presentation_binding()
             .filter(|binding| !binding.canonical_over_neutral())
             .map(|binding| binding.texture_id());
         let previous = self.targets.get(&metrics.surface_id).and_then(|target| target.spatial_hud.clone());
         let prepared = texture_id.and_then(|id| self.qualified_spatial_hud(metrics, id));
+
         let Some(target) = self.targets.get_mut(&metrics.surface_id) else {
             return;
         };
+
+        // Attach through the existing outcome; refusal stays target-local.
         let mut published = false;
         if let Some(prepared) = &prepared {
             match outcome.attach_spatial_hud_companion(Arc::clone(prepared), *metrics) {
@@ -1626,10 +1630,12 @@ impl Viewport3D {
                 Err(error) => target.spatial_hud_failure = Some(error),
             }
         }
+
         let was_published = std::mem::replace(&mut target.spatial_hud_published, published);
         if !published {
             target.spatial_hud = None;
         }
+
         outcome.front_publication_changed |=
             was_published != published || published && prepared.as_ref().is_some_and(|new| previous.as_ref().is_none_or(|old| !Arc::ptr_eq(old, new)));
 
@@ -1648,11 +1654,17 @@ impl Viewport3D {
 
     fn qualified_spatial_hud(&mut self, metrics: &CustomRenderTargetMetrics, texture_id: u64) -> Option<Arc<super::spatial_hud::PreparedHud3D>> {
         use super::spatial_hud::{PreparedHud3D, project, refused};
+
+        // Require the admitted batch and typography before considering a target.
         let source = self.spatial_hud_request.as_ref()?;
         let typography = self.spatial_hud_typography.as_ref()?;
+
+        // Other optional presentations cannot lend their output to this HUD.
         if self.presence.is_some() || self.outline_request.is_some() {
             return None;
         }
+
+        // Resolve the target's complete committed request association.
         let target = self.targets.get_mut(&metrics.surface_id)?;
         let tuple = target.status.committed_material()?;
         let request = tuple.request_serial;
@@ -1660,6 +1672,8 @@ impl Viewport3D {
         let current_request = target.requested_matches(tuple.target_key, &self.requested) && target.status.requested_material()?.request_serial == request;
         #[cfg(target_arch = "wasm32")]
         let current_request = target.key == Some(tuple.target_key);
+
+        // Mount, source, view and HUD attempt must still identify this occurrence.
         if !self.presence_mounted
             || target.status.state != Viewport3DLifecycleState::Committed
             || !source.matches_source(&tuple.source)
@@ -1670,12 +1684,17 @@ impl Viewport3D {
             target.spatial_hud = None;
             return None;
         }
+
+        // Sample this exact canonical front with its matching depth program.
         let hdr = target.hdr.as_mut()?;
         if hdr.texture_id() != texture_id {
             return None;
         }
+
         let depth = hdr.hud_depth()?.clone();
         let program = self.spatial_hud_program.as_ref().filter(|program| program.samples == depth.samples)?.clone();
+
+        // Reuse a companion only while its complete publication identity matches.
         if let Some(prepared) = target.spatial_hud.as_ref().filter(|p| {
             p.request == request
                 && p.epoch == self.spatial_hud_epoch
@@ -1690,6 +1709,8 @@ impl Viewport3D {
         }) {
             return Some(prepared.clone());
         }
+
+        // Withdraw the old companion before projecting the current anchors.
         target.spatial_hud = None;
         let points = match project(source, tuple.view, target.render_origin, depth.extent, metrics) {
             Ok(points) => points,
@@ -1698,13 +1719,18 @@ impl Viewport3D {
                 return None;
             }
         };
+
+        // An entirely off-screen batch produces no optional companion.
         if points.iter().all(Option::is_none) {
             return None;
         }
+
+        // Pin the actual front before retaining the companion's input and storage.
         let Ok(front) = hdr.pin_front() else {
             target.spatial_hud_failure = Some(refused("current canonical front cannot be pinned"));
             return None;
         };
+
         let (material_storage, upload) = target.material.as_ref()?.hud_budget_base(target.material_capacity_budget.as_deref());
         let storage = material_storage.checked_add(hdr.tone_storage_bytes())?;
         let cpu_bytes = (std::mem::size_of::<PreparedHud3D>() + 2 * std::mem::size_of::<usize>()) as u64;
@@ -1715,6 +1741,8 @@ impl Viewport3D {
                 return None;
             }
         };
+
+        // Retain one charged immutable companion for this source, mount and target.
         let prepared = Arc::new(PreparedHud3D {
             context: self.context.clone(),
             source: source.clone(),
@@ -1733,6 +1761,7 @@ impl Viewport3D {
             _cpu: charge,
         });
         target.spatial_hud = Some(prepared.clone());
+
         Some(prepared)
     }
 
@@ -1817,28 +1846,38 @@ impl Viewport3D {
     }
 
     fn update_pbr_outline(&mut self, cx: &mut UpdateContext) {
+        // Consume queued publication work before checking the live optional request.
         let mut changed = std::mem::take(&mut self.outline_queued);
+
         let Some(request) = self.outline_request.as_ref() else {
             if changed {
                 cx.invalidate_paint();
             }
             return;
         };
+
+        // Retire results whose requested source or occurrence owner no longer matches.
         let source_matches = matches!(&self.requested.source, RequestedSource3D::Material(source)
             if request.selection.matches_source(source.source()));
+
         if !source_matches || !self.presence_mounted || self.presence.is_some() || self.context.device_failure().is_some() {
             for target in self.targets.values_mut() {
                 changed |= target.outline.take().is_some();
             }
+
             if changed {
                 cx.invalidate_paint();
             }
+
             return;
         }
+
+        // Revalidate the committed source, view and request independently for each target.
         for target in self.targets.values_mut() {
             let Some(outline) = target.outline.as_mut() else {
                 continue;
             };
+
             let valid = outline.epoch == request.epoch
                 && outline.mount == self.presence_mount
                 && target.status.committed_material().is_some_and(|tuple| {
@@ -1849,21 +1888,29 @@ impl Viewport3D {
                         && self.requested.matches_committed_material_view(tuple)
                         && request.selection.matches_source(&tuple.source)
                 });
+
+            // Drop stale target associations before touching canonical resources.
             if !valid {
                 target.outline = None;
                 changed = true;
                 continue;
             }
+
+            // A live HDR target is required to retain or create the immutable front pin.
             let Some(hdr) = target.hdr.as_mut() else {
                 target.outline = None;
                 changed = true;
                 continue;
             };
+
+            // Replaced front generations cannot reuse the previous Outline pin.
             if outline.pin.as_ref().is_some_and(|pin| !hdr.matches_pin(pin)) {
                 target.outline = None;
                 changed = true;
                 continue;
             }
+
+            // A busy front waits; other pin failures retire this optional output.
             if outline.pin.is_none() {
                 match hdr.pin_front() {
                     Ok(pin) => outline.pin = Some(pin),
@@ -1876,6 +1923,8 @@ impl Viewport3D {
                     }
                 }
             }
+
+            // Compose against the qualified tuple and its actual immutable front.
             let tuple = target.status.committed_material().expect("qualified complete canonical tuple");
             match outline.gpu.compose(&self.context, outline.pin.as_ref().expect("actual immutable pin"), tuple) {
                 Ok(rendered) => changed |= rendered,
@@ -1883,12 +1932,14 @@ impl Viewport3D {
                     if outline.pin.as_ref().is_some_and(|p| matches!(p.registered(), Ok(None))) {
                         continue;
                     }
+
                     target.outline_failure = Some(error);
                     target.outline = None;
                     changed = true;
                 }
             }
         }
+
         if changed {
             cx.invalidate_paint();
         }
