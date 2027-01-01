@@ -468,29 +468,57 @@ pub struct PbrOriginalGeometry3D {
     pub tangent_provenance: PbrTangentProvenance3D,
 }
 
+/// Producer-supplied witness of an original smooth-frame singularity.
+/// Used only by the explicit source-geometric certificate route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrSmoothSingularity3D {
+    /// One original ray lies in the cone of selected opposite-family rays.
     VertexInCone {
+        /// Select an original normal when true, or an original tangent when false.
         normal_vertex: bool,
-        vertex:        u8,
-        basis:         [u8; 3],
-        count:         u8,
-        antiparallel:  bool,
-    },
-    EdgePlanes {
-        normals:      [u8; 2],
-        tangents:     [u8; 2],
-        reverse_ray:  bool,
+
+        /// Selected corner index in the chosen family, from 0 through 2.
+        vertex: u8,
+
+        /// Opposite-family corner indices; only the first count entries participate.
+        basis: [u8; 3],
+
+        /// Number of distinct opposite-family basis rays, from 1 through 3.
+        count: u8,
+
+        /// Negate the opposite-family basis rays before testing cone membership.
         antiparallel: bool,
     },
+
+    /// A nonzero common ray of the selected normal and tangent edge cones.
+    EdgePlanes {
+        /// Two distinct original normal-corner indices, each from 0 through 2.
+        normals: [u8; 2],
+
+        /// Two distinct original tangent-corner indices, each from 0 through 2.
+        tangents: [u8; 2],
+
+        /// Reverse the common ray obtained from the two edge-plane normals.
+        reverse_ray: bool,
+
+        /// Negate the selected tangent rays before testing the common edge ray.
+        antiparallel: bool,
+    },
+
     /// Indices0..2 select original NORMAL;3..5 select original tangent corners.
     /// Strictly positive exact alternating cofactors prove the mixed dependence.
     MixedCone {
-        generators:           [u8; 4],
+        /// Four distinct ray indices spanning both original normal and tangent families.
+        generators: [u8; 4],
+
+        /// Reverse all alternating cofactor signs in the exact dependence witness.
         reverse_coefficients: bool,
-        antiparallel:         bool,
+
+        /// Use original tangent rays when true, or their negatives when false.
+        antiparallel: bool,
     },
 }
+
 impl From<PbrSmoothSingularity3D> for g::PbrSmoothSingularity3D {
     fn from(v: PbrSmoothSingularity3D) -> Self {
         match v {
@@ -530,55 +558,112 @@ impl From<PbrSmoothSingularity3D> for g::PbrSmoothSingularity3D {
         }
     }
 }
+
+/// Producer-supplied proof route for one triangle's render shading frame.
+/// The owner checks the declared route against original and packed source data.
 #[derive(Debug, Clone)]
 pub enum PbrFrameCertificate3D {
+    /// Use the existing normal/tangent cone bounds of frame mode A.
     OldCone,
+
     /// Row-major lower[3*i+j] encloses b dot(N_i cross T_j) for the actual
     /// packed render directions; all nine must remain at least1/16. The owner
     /// independently checks original normalization, packing and correspondence.
     AuthoredSmooth {
+        /// Finite separator direction for the nine packed normal/tangent cross products.
         separator: [f64; 3],
-        lower:     [f64; 9],
+
+        /// Conservative separator-projection lower bounds in row-major corner order.
+        lower: [f64; 9],
     },
+
+    /// Use frame mode C after the supplied witness proves original smooth-frame singularity.
+    /// The same witness is checked against raw originals and their normalized binary32 candidate.
     SourceGeometric {
+        /// Producer-supplied witness checked before deriving the geometric frame.
         singularity: PbrSmoothSingularity3D,
-        separator:   [f64; 3],
-        lower:       [f64; 9],
-    },
-    NormalOnly {
+
+        /// Separator for the source-derived packed frame's nine normal/tangent cross products.
         separator: [f64; 3],
-        lower:     [f64; 3],
+
+        /// Conservative separator-projection lower bounds in row-major corner order.
+        lower: [f64; 9],
+    },
+
+    /// Certify the three packed normals when the normal-map role is genuinely absent.
+    NormalOnly {
+        /// Finite separator direction for the three packed normal directions.
+        separator: [f64; 3],
+
+        /// Conservative separator-projection lower bounds for the three normal corners.
+        lower: [f64; 3],
     },
 }
+
+/// Source identity, original triangle ordinal and producer-declared frame certificate.
 #[derive(Debug, Clone)]
 pub struct PbrTriangleCertificate3D {
-    pub original:             PbrOriginalIdentity3D,
-    pub triangle:             usize,
+    /// Original geometry primitive and revision covered by this certificate.
+    pub original: PbrOriginalIdentity3D,
+
+    /// Zero-based triangle ordinal in the original element order.
+    pub triangle: usize,
+
+    /// Nonzero identity assigned to this certificate by its producer.
     pub certificate_identity: u64,
+
+    /// Nonzero revision of this producer certificate.
     pub certificate_revision: u64,
-    pub frame:                PbrFrameCertificate3D,
+
+    /// Explicit frame proof route and its supplied evidence.
+    pub frame: PbrFrameCertificate3D,
 }
+
+/// Complete original geometry, packed render data and bounded source-certificate capture.
 #[derive(Debug, Clone)]
 pub struct PbrGeometryDescriptor3D {
-    pub original:                   PbrOriginalGeometry3D,
-    pub render:                     Arc<[PbrVertex3D]>,
-    pub render_indices:             GeometryIndices,
+    /// Producer's original mesh-local geometry and tangent facts.
+    pub original: PbrOriginalGeometry3D,
+
+    /// Packed render vertices whose attributes are checked against the original source.
+    pub render: Arc<[PbrVertex3D]>,
+
+    /// Render element order, checked against original triangle and corner correspondence.
+    pub render_indices: GeometryIndices,
+
     /// ORIGINAL vertex index for each render vertex. Ordered triangle elements
     /// and original positions/UVs must agree, including duplicated seam corners.
-    pub render_vertex_sources:      Arc<[u32]>,
-    pub triangles:                  Arc<[PbrTriangleCertificate3D]>,
-    pub mapped:                     bool,
-    pub maximum_certificate_bytes:  u64,
+    pub render_vertex_sources: Arc<[u32]>,
+
+    /// Certificates in original triangle order, exactly one per original triangle.
+    pub triangles: Arc<[PbrTriangleCertificate3D]>,
+
+    /// Select the mapped frame contract; false requires genuine normal-role absence.
+    pub mapped: bool,
+
+    /// Maximum bytes allowed for the complete original/certificate capture.
+    pub maximum_certificate_bytes: u64,
+
+    /// Maximum finite source-verification items allowed for this capture.
+    /// Items include original vertices, original/render elements, render vertices and triangle records.
     pub maximum_verification_items: u64,
 }
+
+/// Context-admitted geometry handle with the existing resource-generation identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PbrGeometry3D(pub(crate) p::PbrGeometryHandle3D);
+
 impl PbrGeometry3D {
+    /// Return the admitted resource's generation key.
     pub fn resource_generation(&self) -> (u32, u64) {
         self.0.0.slot_generation()
     }
 }
+
 impl Context3D {
+    /// Validate and register certified geometry through this Context.
+    /// An optional previous handle is passed to the existing successor-registration owner;
+    /// bounded source conversion does not generate or repair input geometry.
     pub fn admit_pbr_geometry(&self, input: PbrGeometryDescriptor3D, previous: Option<&PbrGeometry3D>) -> PbrSourceResult3D<PbrGeometry3D> {
         p::budget(self, super::PolicyBudget3D::MeshVertices, input.render.len() as u64, u64::from(self.limits().policy.max_vertices_per_mesh))?;
         let temporary = conversion_bytes(&[
@@ -591,6 +676,8 @@ impl Context3D {
         let source = g::PbrGeometrySource3D::try_new_certified(render, indices, source)?;
         Ok(PbrGeometry3D(self.register_pbr_geometry(source, previous.map(|h| &h.0))?))
     }
+
+    /// Retire the captured geometry source through its owning Context.
     pub fn retire_pbr_geometry_source(&self, handle: &PbrGeometry3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_pbr_geometry(&handle.0)?)
     }
