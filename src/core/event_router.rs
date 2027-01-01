@@ -4251,26 +4251,35 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
+        // Hidden-focus retirement completes this call before a replacement is chosen.
         if self.retire_hidden_focus(tree, domain_state, text_engine) {
             return;
         }
+
+        // Availability may intentionally keep focus empty.
         if domain_state.focus_manager.availability_keeps_focus_empty() {
             return;
         }
+
+        // Resolve a visible active scope before checking its current focus.
         let Some(scope_root) = domain_state.focus_manager.active_scope() else {
             return;
         };
+
         if !tree.focus_branch_visible(scope_root) {
             return;
         }
 
+        // Preserve focus inside this scope; clear only an outside owner.
         if let Some(focused_id) = domain_state.focus_manager.focused() {
             if tree.is_descendant_of_node(focused_id, scope_root) {
                 return;
             }
+
             self.clear_focus(tree, domain_state);
         }
 
+        // Choose a replacement from the rebuilt scope-local focus chain.
         domain_state.focus_manager.rebuild_focus_chain(tree, scope_root);
         if let Some(target_id) = domain_state.focus_manager.focus_chain_at(0) {
             self.request_focus_for_widget(tree, target_id, domain_state);
