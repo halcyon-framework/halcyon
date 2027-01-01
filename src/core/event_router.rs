@@ -5927,14 +5927,19 @@ impl EventRouter {
         event: &crate::core::event::SessionQualifiedInput,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
+        // A replayed delivery cannot enter session preparation again.
         if event.is_replayed() {
             return false;
         }
+
+        // Press-free envelopes still require lineage validation and geometry retirement.
         let Some(press) = &event.press else {
             Self::assert_absolute_input_lineage(event.event(), false, domain_state);
             self.retire_invalid_absolute_geometry(tree, domain_state);
             return true;
         };
+
+        // The original press must belong to this registry, tree cutoff, domain and window.
         if !domain_state.gesture_registry.owns_press(press)
             || !tree.owns_geometry_cutoff(&press.cutoff)
             || press.domain != domain_state.focus_manager.interaction_domain_id
@@ -5942,36 +5947,50 @@ impl EventRouter {
         {
             return false;
         }
+
+        // Protected lineage also requires an unfinished current gesture session.
         if press.has_protected_lineage() {
             if press.state.get() == crate::core::event::PhysicalPressState::Completed
                 || domain_state.gesture_registry.session_id(press.pointer) != Some(press.session)
             {
                 return false;
             }
+
+            // Geometry retirement can complete the press; inspect its resulting state.
             self.retire_invalid_absolute_geometry(tree, domain_state);
             return press.state.get() != crate::core::event::PhysicalPressState::Completed;
         }
+
+        // Touch Down and later deliveries keep their existing state-specific admission.
         if press.pointer_type == PointerType::Touch {
             self.retire_invalid_absolute_geometry(tree, domain_state);
+
             if matches!(event.event(), FusedInputEvent::TouchDown { .. }) {
                 return domain_state.gesture_registry.can_install_press(press);
             }
+
             return match press.state.get() {
                 PhysicalPressState::Routed => domain_state
                     .gesture_registry
                     .physical_press(press.pointer)
                     .is_some_and(|live| std::rc::Rc::ptr_eq(press, &live)),
+
                 // A modal can consume Down before registration. AppRoot still
                 // owns that contact's dismissal shield through its terminal.
                 PhysicalPressState::Reserved => !press.eligible.get() && !domain_state.gesture_registry.has_session(press.pointer),
+
                 PhysicalPressState::Completed => false,
             };
         }
+
+        // Remaining Down events must still be installable before preparation completes.
         if matches!(event.event(), FusedInputEvent::PointerDown { .. } | FusedInputEvent::TouchDown { .. })
             && !domain_state.gesture_registry.can_install_press(press)
         {
             return false;
         }
+
+        // Retire invalid geometry before accepting the remaining event.
         self.retire_invalid_absolute_geometry(tree, domain_state);
         true
     }
