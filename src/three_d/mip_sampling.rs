@@ -1844,10 +1844,13 @@ fn normal_texel<const REUSE_BYTE_INTERVALS: bool>(
     scale: f32,
     bytes: &NormalByteIntervals3D,
 ) -> Result<[Interval; 3], PbrError3D> {
+    // Apply the authored address modes before reading the captured level bytes.
     let l = source.levels[level as usize];
     let x = normal_address(x, l.width, policy.u) as usize;
     let y = normal_address(y, l.height, policy.v) as usize;
     let p = &source.level_bytes(level as usize)?[(y * l.width as usize + x) * 4..][..4];
+
+    // Only X/Y use the original normal scale; the blue component stays unscaled.
     if REUSE_BYTE_INTERVALS {
         return Ok([
             bytes.scaled[usize::from(p[0])],
@@ -1855,6 +1858,7 @@ fn normal_texel<const REUSE_BYTE_INTERVALS: bool>(
             bytes.unscaled[usize::from(p[2])],
         ]);
     }
+
     // Only the cfg(test) reference instantiates the original scalar route.
     let mut q = [Interval::point(0.0); 3];
     for k in 0..3 {
@@ -1865,8 +1869,10 @@ fn normal_texel<const REUSE_BYTE_INTERVALS: bool>(
             q[k] = q[k].mul(Interval::point(f64::from(scale)));
         }
     }
+
     Ok(q)
 }
+
 fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bool, const REUSE_AXIS_WEIGHTS: bool>(
     source: &MipChainSource3D,
     branch: NormalBranch3D,
@@ -1886,18 +1892,23 @@ fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD:
     let l = source.levels[level as usize];
     let bx = x.index[level_index];
     let by = y.index[level_index];
+
+    // A nearest branch uses one addressed texel rather than bilinear weights.
     if !branch.linear {
         return normal_texel::<REUSE_BYTE_INTERVALS>(source, level, bx, by, policy, scale, bytes);
     }
+
     let cached = if REUSE_AXIS_WEIGHTS {
         [axis_weights[0][endpoints[0]], axis_weights[1][endpoints[1]]]
     } else {
         [None; 2]
     };
+
     // Preserve the original tx, ty, intersection and pair-check order. A hit
     // is already intersected; copying it must not apply another max/min.
     let tx = cached[0].unwrap_or_else(|| u.mul(Interval::point(f64::from(l.width))).sub(Interval::point(0.5 + bx as f64)));
     let ty = cached[1].unwrap_or_else(|| v.mul(Interval::point(f64::from(l.height))).sub(Interval::point(0.5 + by as f64)));
+
     // Intersection with the known ideal cell weight range tightens numerical
     // enclosures; no source coordinate or GPU result is clamped or altered.
     let tx = if cached[0].is_some() {
@@ -1916,15 +1927,18 @@ fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD:
             hi: ty.hi.min(1.0),
         }
     };
+
     if !tx.finite() || !ty.finite() || tx.lo > tx.hi || ty.lo > ty.hi {
         return Err(error("normal domain corner", "joint-cell weights not enclosed"));
     }
+
     if REUSE_AXIS_WEIGHTS {
         // No new endpoint entry becomes usable before this original pair is
         // valid, even when only the other axis was already cached.
         axis_weights[0][endpoints[0]] = Some(tx);
         axis_weights[1][endpoints[1]] = Some(ty);
     }
+
     // Weights are checked before a hit or the first a/b/c/d source access.
     // The caller owns this entry for one leaf and one fixed level/index pair.
     let [a, b, c, d] = if let Some(quad) = *quad_texels {
@@ -1942,6 +1956,8 @@ fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD:
         }
         quad
     };
+
+    // Preserve the original a/b/c/d interpolation order in both arithmetic routes.
     let one = Interval::point(1.0);
     if REUSE_AXIS_WEIGHTS {
         let complement_x = one.sub(tx);
@@ -1954,6 +1970,7 @@ fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD:
                 .add(d[k].mul(tx).mul(ty))
         }));
     }
+
     Ok(std::array::from_fn(|k| {
         a[k].mul(one.sub(tx))
             .mul(one.sub(ty))
@@ -2483,15 +2500,18 @@ pub(crate) enum MaterialTextureLease3D {
     V1(TextureLease),
     V2(MipChainLease3D),
 }
+
 #[derive(Clone)]
 pub(crate) enum MaterialSamplerLease3D {
     V1(SamplerLease),
     V2(MipSamplerLease3D),
 }
+
 pub(crate) enum MaterialTextureDescriptor3D<'a> {
     V1(&'a super::Texture3D),
     V2(&'a MipChainSource3D),
 }
+
 impl MaterialTextureDescriptor3D<'_> {
     pub(crate) fn texels(&self) -> &[u8] {
         match self {
@@ -2499,6 +2519,7 @@ impl MaterialTextureDescriptor3D<'_> {
             Self::V2(t) => &t.texels,
         }
     }
+
     pub(crate) fn format(&self) -> TextureFormat3D {
         match self {
             Self::V1(t) => t.format(),
@@ -2506,16 +2527,20 @@ impl MaterialTextureDescriptor3D<'_> {
         }
     }
 }
+
 #[derive(Clone, Copy)]
 pub(crate) struct MaterialResourceKey3D(u32, u64);
+
 impl MaterialResourceKey3D {
     pub(crate) fn slot(self) -> u32 {
         self.0
     }
+
     pub(crate) fn generation(self) -> u64 {
         self.1
     }
 }
+
 impl MaterialTextureLease3D {
     pub(crate) fn descriptor(&self) -> MaterialTextureDescriptor3D<'_> {
         match self {
@@ -2523,6 +2548,7 @@ impl MaterialTextureLease3D {
             Self::V2(t) => MaterialTextureDescriptor3D::V2(&t.source),
         }
     }
+
     pub(crate) fn handle(&self) -> MaterialResourceKey3D {
         match self {
             Self::V1(t) => MaterialResourceKey3D(t.handle().slot(), t.handle().generation()),
@@ -2533,6 +2559,7 @@ impl MaterialTextureLease3D {
         }
     }
 }
+
 impl MaterialSamplerLease3D {
     pub(crate) fn handle(&self) -> MaterialResourceKey3D {
         match self {
@@ -2544,14 +2571,17 @@ impl MaterialSamplerLease3D {
         }
     }
 }
+
 pub(super) enum MaterialTextureGpu3D {
     V1(TextureGpuLease),
     V2(Arc<MipGpu3D>),
 }
+
 pub(super) enum MaterialSamplerGpu3D {
     V1(SamplerGpuLease),
     V2(Arc<MipSamplerGpu3D>),
 }
+
 impl MaterialTextureGpu3D {
     pub(super) fn view(&self) -> &wgpu::TextureView {
         match self {
@@ -2559,6 +2589,7 @@ impl MaterialTextureGpu3D {
             Self::V2(t) => &t.view,
         }
     }
+
     pub(super) fn retained_clone(&self) -> Self {
         match self {
             Self::V1(t) => Self::V1(t.retained_clone()),
@@ -2566,6 +2597,7 @@ impl MaterialTextureGpu3D {
         }
     }
 }
+
 impl MaterialSamplerGpu3D {
     pub(super) fn sampler(&self) -> &wgpu::Sampler {
         match self {
@@ -2573,6 +2605,7 @@ impl MaterialSamplerGpu3D {
             Self::V2(t) => &t.sampler,
         }
     }
+
     pub(super) fn retained_clone(&self) -> Self {
         match self {
             Self::V1(t) => Self::V1(t.retained_clone()),
