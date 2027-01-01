@@ -184,43 +184,115 @@ impl<'a> PreparedOverlaySurfaceExitTestimony<'a> {
     }
 }
 
+/// Failures in overlay registration, guarded transitions, owner state, or focus preparation.
+///
+/// SPEC-HAL-236 keeps expected admission failures typed; commit methods assert that
+/// already-prepared coordinator, guard, binding, and reservation identities still match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OverlayDomainError {
+    /// The interaction domain already has a live transition or a retirement reservation.
     Busy(InteractionDomainId),
+
+    /// The requested interaction domain is absent from the required registry.
     UnknownInteractionDomain(InteractionDomainId),
+
+    /// The interaction domain is already registered, reserved, or being retired here.
     DuplicateInteractionDomain(InteractionDomainId),
+
+    /// The owner ID is already registered, reserved, or being retired here.
     DuplicateOwner(OverlayOwnerId),
+
+    /// The requested owner is not registered with this coordinator.
     UnknownOwner(OverlayOwnerId),
+
+    /// The owner's retained interaction domain differs from the supplied transition domain.
     OwnerDomainMismatch {
+        /// Owner whose retained domain was checked.
         owner_id: OverlayOwnerId,
+
+        /// Interaction domain retained by the owner.
         expected: InteractionDomainId,
-        actual:   InteractionDomainId,
+
+        /// Interaction domain supplied by the transition guard.
+        actual: InteractionDomainId,
     },
+
+    /// The owner already retains a descriptor with this stack ID.
     DuplicateStack(OverlayStackId),
+
+    /// The owner does not retain the requested stack.
     UnknownStack(OverlayStackId),
+
+    /// An overlay stack descriptor contains no frames.
     EmptyStack(OverlayStackId),
+
+    /// A retained frame ID is duplicated within the owner.
     DuplicateFrame(OverlayFrameId),
+
+    /// The owner does not retain the requested frame.
     UnknownFrame(OverlayFrameId),
+
+    /// The requested frame already participates in the active stack.
     FrameAlreadyActive(OverlayFrameId),
+
+    /// Popping would remove the active stack's bottom frame.
     CannotPopRootFrame(OverlayStackId),
+
+    /// A focus domain is duplicated where descriptor uniqueness is required.
     DuplicateFocusDomain(FocusDomainId),
+
+    /// A surface is duplicated within the owner's retained frame descriptors.
     DuplicateSurface(SurfaceId),
+
+    /// The shared owner port is already registered or reserved for registration.
     OwnerAlreadyRegistered(OverlayOwnerId),
+
+    /// The owner port is not registered with the requesting coordinator.
     OwnerNotRegistered(OverlayOwnerId),
+
+    /// The owner has a conflicting lifecycle operation or cannot be edited while active.
     OwnerBusy(OverlayOwnerId),
+
+    /// The requested operation requires an inactive owner.
     OwnerAlreadyActive(OverlayOwnerId),
+
+    /// The requested operation requires an active overlay stack.
     OwnerInactive(OverlayOwnerId),
+
+    /// The interaction domain already publishes an active overlay binding.
     ActiveStackConflict(InteractionDomainId),
+
+    /// The published active binding does not belong to the requested transition.
     ActiveBindingMismatch(InteractionDomainId),
+
+    /// Focus retirement was requested with a disposition other than Dismiss.
     RetirementRequiresDismiss(OverlayOwnerId),
+
+    /// Owner registrations or lifecycle reservations prevent interaction-domain retirement.
     DomainHasRegisteredOwners(InteractionDomainId),
+
+    /// An active overlay stack prevents interaction-domain retirement.
     DomainHasActiveStack(InteractionDomainId),
+
+    /// This owner's admission policy requires router eligibility testimony.
     MissingRouterEligibility(OverlayOwnerId),
+
+    /// The router-managed owner must be removed through the application lifecycle.
     ApplicationLifecycleRequired(OverlayOwnerId),
+
+    /// Router testimony does not match the coordinator, owner registration, or required focus domains.
     RouterEligibilityMismatch(OverlayOwnerId),
+
+    /// The transition token is foreign, stale, or no longer held for this domain.
     TransitionGuardMismatch,
+
+    /// The prepared value does not match the retained owner or active binding.
     PreparedValueMismatch,
+
+    /// The focus authority rejected capability issuance or the requested preparation.
     Focus(FocusAuthorityError),
+
+    /// A checked coordinator identity or lifecycle generation has no successor.
     Exhausted,
 }
 
@@ -907,16 +979,28 @@ struct CoordinatorState {
 
 static NEXT_COORDINATOR_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
+/// Shared coordinator for overlay ownership and one guarded transition per interaction domain.
+///
+/// Under SPEC-HAL-236, clones share registrations, reservations, and active bindings.
+/// The coordinator prepares owner and focus changes together, then publishes them
+/// under the original live guard. Owner ports retain frame descriptors; the focus
+/// authority owns focus state. Surface and application lifecycle publication remain
+/// with their respective owners.
 #[derive(Debug, Clone)]
 pub struct OverlayDomainCoordinator {
     inner: Rc<RefCell<CoordinatorState>>,
 }
 
 impl OverlayDomainCoordinator {
+    /// Create an empty coordinator with a checked process-local identity.
+    ///
+    /// Returns `OverlayDomainError::Exhausted` if the identity counter cannot advance.
+    /// Cloning the result shares its state; this constructor creates an independent coordinator.
     pub fn new() -> Result<Self, OverlayDomainError> {
         let identity = NEXT_COORDINATOR_IDENTITY
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
             .map_err(|_| OverlayDomainError::Exhausted)?;
+
         Ok(Self {
             inner: Rc::new(RefCell::new(CoordinatorState {
                 identity,
@@ -935,6 +1019,11 @@ impl OverlayDomainCoordinator {
         self.inner.borrow().identity
     }
 
+    /// Reserve registration of an existing interaction domain.
+    ///
+    /// Requires the domain to exist in interaction_domains and rejects duplicate or
+    /// retiring registrations. No active binding is published. Dropping the prepared
+    /// value releases its registration reservation.
     pub fn prepare_domain_registration(
         &self,
         interaction_domains: &InteractionDomains,
@@ -943,10 +1032,13 @@ impl OverlayDomainCoordinator {
         if interaction_domains.state(domain_id).is_none() {
             return Err(OverlayDomainError::UnknownInteractionDomain(domain_id));
         }
+
         let mut state = self.inner.borrow_mut();
+
         if state.domains.contains_key(&domain_id) || state.retiring_domains.contains(&domain_id) || !state.reserved_domains.insert(domain_id) {
             return Err(OverlayDomainError::DuplicateInteractionDomain(domain_id));
         }
+
         Ok(PreparedOverlayDomainRegistration {
             coordinator: self.clone(),
             domain_id,
@@ -954,9 +1046,15 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Publish a prepared interaction-domain registration with no active overlay.
+    ///
+    /// # Panics
+    /// Panics if the value belongs to another coordinator or its reservation changed.
     pub fn commit_domain_registration(&self, mut prepared: PreparedOverlayDomainRegistration) {
         self.assert_prepared_coordinator(&prepared.coordinator);
+
         let mut state = self.inner.borrow_mut();
+        // The reservation must still precede publication; it is consumed exactly once.
         assert!(state.reserved_domains.remove(&prepared.domain_id), "overlay domain reservation changed after preparation");
         assert!(
             state
@@ -975,15 +1073,22 @@ impl OverlayDomainCoordinator {
                 .is_none(),
             "overlay domain became registered after preparation"
         );
+
         prepared.committed = true;
     }
 
+    /// Register an existing interaction domain by preparing and committing its reservation.
     pub fn register_domain(&self, interaction_domains: &InteractionDomains, domain_id: InteractionDomainId) -> Result<(), OverlayDomainError> {
         let prepared = self.prepare_domain_registration(interaction_domains, domain_id)?;
         self.commit_domain_registration(prepared);
         Ok(())
     }
 
+    /// Reserve an owner port and its admission policy in a registered domain.
+    ///
+    /// Rejects a retiring domain, duplicate owner ID, conflicting shared-port registration,
+    /// or exhausted generation. Preparation reserves a registration generation without
+    /// publishing the owner. Abandoning it releases reservations without reusing that generation.
     pub fn prepare_owner_registration(
         &self,
         port: OverlayOwnerLifecyclePort,
@@ -993,20 +1098,26 @@ impl OverlayDomainCoordinator {
         if !state.domains.contains_key(&port.interaction_domain_id) {
             return Err(OverlayDomainError::UnknownInteractionDomain(port.interaction_domain_id));
         }
+
         if state.retiring_domains.contains(&port.interaction_domain_id) {
             return Err(OverlayDomainError::Busy(port.interaction_domain_id));
         }
+
         let registration_generation = state.next_owner_registration_generation;
         let next_registration_generation = registration_generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
+
         if state.owners.contains_key(&port.owner_id) || state.retiring_owners.contains(&port.owner_id) || state.reserved_owners.contains_key(&port.owner_id) {
             return Err(OverlayDomainError::DuplicateOwner(port.owner_id));
         }
+
         state.reserved_owners.insert(port.owner_id, port.interaction_domain_id);
         state.next_owner_registration_generation = next_registration_generation;
+
         if let Err(error) = port.reserve_registration(state.identity) {
             state.reserved_owners.remove(&port.owner_id);
             return Err(error);
         }
+
         Ok(PreparedOverlayOwnerRegistration {
             coordinator: self.clone(),
             port,
@@ -1016,15 +1127,24 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Publish the prepared owner registration and its captured admission policy.
+    ///
+    /// The shared port is registered before the coordinator exposes its owner record.
+    ///
+    /// # Panics
+    /// Panics if the coordinator, owner reservation, or shared-port preparation changed.
     pub fn commit_owner_registration(&self, mut prepared: PreparedOverlayOwnerRegistration) {
         self.assert_prepared_coordinator(&prepared.coordinator);
+
         let mut state = self.inner.borrow_mut();
         assert_eq!(
             state.reserved_owners.remove(&prepared.port.owner_id),
             Some(prepared.port.interaction_domain_id),
             "overlay owner reservation changed after preparation"
         );
+
         prepared.port.commit_registration(state.identity);
+
         assert!(
             state
                 .owners
@@ -1039,9 +1159,11 @@ impl OverlayDomainCoordinator {
                 .is_none(),
             "overlay owner became registered after preparation"
         );
+
         prepared.committed = true;
     }
 
+    /// Register an owner port by preparing and committing its admission and generation.
     pub fn register_owner(&self, port: OverlayOwnerLifecyclePort, admission: OverlayActivationAdmission) -> Result<(), OverlayDomainError> {
         let prepared = self.prepare_owner_registration(port, admission)?;
         self.commit_owner_registration(prepared);
@@ -1096,26 +1218,39 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Reserve owner removal after the supplied prepared focus-graph exit.
+    ///
+    /// Requires the same owner port, active binding, and live transition as focus_retirement.
+    /// The application lifecycle commits the coupled exit and unregistration; this method
+    /// only reserves the follow-on owner operation.
+    ///
+    /// # Panics
+    /// Panics if focus_retirement does not belong to the supplied live guard.
     pub fn prepare_owner_unregistration_after_focus_retirement_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
         focus_retirement: &PreparedOverlayFocusGraphTransition<'_>,
     ) -> Result<PreparedOverlayOwnerUnregistration, OverlayDomainError> {
         self.assert_prepared_transition(guard, focus_retirement.coordinator_identity, focus_retirement.domain_id, focus_retirement.guard_generation);
+
         let owner_id = focus_retirement.binding.owner_id;
         let owner = {
             let mut state = self.inner.borrow_mut();
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if !Rc::ptr_eq(&owner.port.inner, &focus_retirement.owner.port.inner)
                 || state.domains.get(&guard.domain_id).and_then(|domain| domain.active_binding) != Some(focus_retirement.binding)
             {
                 return Err(OverlayDomainError::PreparedValueMismatch);
             }
+
             if !state.retiring_owners.insert(owner_id) {
                 return Err(OverlayDomainError::OwnerBusy(owner_id));
             }
+
             owner
         };
+
         let generation = match owner
             .port
             .reserve_unregistration_after_deactivation(guard.coordinator_identity, focus_retirement.owner.generation)
@@ -1126,6 +1261,7 @@ impl OverlayDomainCoordinator {
                 return Err(error);
             }
         };
+
         Ok(PreparedOverlayOwnerUnregistration {
             coordinator: self.clone(),
             coordinator_identity: guard.coordinator_identity,
@@ -1190,6 +1326,11 @@ impl OverlayDomainCoordinator {
         prepared.committed = true;
     }
 
+    /// Unregister an inactive domain-local owner under a newly acquired domain guard.
+    ///
+    /// `RouterEligibilityRequired` owners return `ApplicationLifecycleRequired` because their
+    /// router and application references must retire through the application lifecycle.
+    /// Other admission, guard, and owner preparation failures are returned unchanged.
     pub fn unregister_owner(&self, owner_id: OverlayOwnerId) -> Result<(), OverlayDomainError> {
         let domain_id = {
             let state = self.inner.borrow();
@@ -1199,6 +1340,7 @@ impl OverlayDomainCoordinator {
             }
             owner.port.interaction_domain_id
         };
+
         let guard = self.begin_domain_transition(domain_id)?;
         let prepared = self.prepare_owner_unregistration(&guard, owner_id)?;
         self.commit_owner_unregistration(&guard, prepared);
@@ -1309,21 +1451,31 @@ impl OverlayDomainCoordinator {
         Ok(())
     }
 
+    /// Acquire the domain's non-reentrant transition token.
+    ///
+    /// Rejects an unknown or already-held domain and checked generation or capability
+    /// exhaustion. The returned token keeps this domain exclusively held until Drop;
+    /// its generation is not reused after release.
     pub fn begin_domain_transition(&self, domain_id: InteractionDomainId) -> Result<DomainTransitionGuardToken, OverlayDomainError> {
         let (identity, guard) = {
             let state = self.inner.borrow();
             let domain = state.domains.get(&domain_id).ok_or(OverlayDomainError::UnknownInteractionDomain(domain_id))?;
             (state.identity, domain.guard.clone())
         };
+
         let mut guard_state = guard.borrow_mut();
+
         if guard_state.held_generation.is_some() {
             return Err(OverlayDomainError::Busy(domain_id));
         }
+
         let generation = guard_state.next_generation;
         guard_state.next_generation = generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
         let capability = InteractionDomainTransitionCapability::issue(domain_id, generation)?;
+
         guard_state.held_generation = Some(generation);
         drop(guard_state);
+
         Ok(DomainTransitionGuardToken {
             coordinator_identity: identity,
             domain_id,
@@ -1333,6 +1485,13 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Prepare activation of a retained owner stack without publishing its binding.
+    ///
+    /// Requires a live matching guard and no active overlay binding in the domain.
+    /// `RouterEligibilityRequired` checks testimony against the owner registration and
+    /// all requested focus domains; `DomainLocal` requires no router testimony.
+    /// Owner preparation precedes focus preparation. A reserved binding generation remains
+    /// consumed if later preparation fails or is abandoned.
     pub fn prepare_activation<'a>(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1344,6 +1503,7 @@ impl OverlayDomainCoordinator {
         let owner = {
             let state = self.validated_state(guard)?;
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if owner.port.interaction_domain_id != guard.domain_id {
                 return Err(OverlayDomainError::OwnerDomainMismatch {
                     owner_id,
@@ -1351,24 +1511,32 @@ impl OverlayDomainCoordinator {
                     actual: guard.domain_id,
                 });
             }
+
             let domain = state
                 .domains
                 .get(&guard.domain_id)
                 .expect("validated transition guard domain must remain registered");
+
             if domain.active_binding.is_some() {
                 return Err(OverlayDomainError::ActiveStackConflict(guard.domain_id));
             }
+
             owner
         };
+
+        // Binding generations are reserved before owner/focus preparation and are never rewound.
         let binding_generation = self.reserve_binding_generation(guard)?;
         let owner_prepared = owner.port.begin_activation(guard.coordinator_identity, stack_id)?;
+
         let focus_domains = owner_prepared.focus_domains_bottom_first();
         self.validate_router_eligibility(&owner, guard.coordinator_identity, focus_domains.iter().copied().collect(), router_eligibility.as_ref())?;
+
         let manager = &mut interaction_domains
             .state_mut(guard.domain_id)
             .ok_or(OverlayDomainError::UnknownInteractionDomain(guard.domain_id))?
             .focus_manager;
         let focus_prepared = FocusResolver::new().prepare_overlay_focus_activation(&guard.capability, manager, &focus_domains)?;
+
         Ok(PreparedOverlayActivation {
             coordinator_identity: guard.coordinator_identity,
             domain_id: guard.domain_id,
@@ -1379,17 +1547,27 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Commit focus activation, then owner activation, then the domain's active binding.
+    ///
+    /// # Panics
+    /// Panics if the original guard is no longer live or prepared owner, focus, binding,
+    /// or generation invariants changed.
     pub fn commit_activation(&self, guard: &DomainTransitionGuardToken, prepared: PreparedOverlayActivation<'_>) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         let owner_id = prepared.owner.port.owner_id;
         let stack_id = prepared.owner.stack.stack_id;
+
+        // Activation publishes focus first so the owner receives the issued restoration tokens.
         let tokens = FocusResolver::new().commit_overlay_focus_activation(&guard.capability, prepared.focus);
         prepared.owner.commit(tokens);
+
         let mut state = self.inner.borrow_mut();
         let domain = state
             .domains
             .get_mut(&guard.domain_id)
             .expect("prepared activation domain must remain registered");
+
         assert!(domain.active_binding.is_none(), "active overlay binding appeared after preparation");
         assert_eq!(
             domain.next_binding_generation,
@@ -1399,6 +1577,7 @@ impl OverlayDomainCoordinator {
                 .expect("prepared overlay binding generation must have a successor"),
             "overlay binding generation changed after preparation"
         );
+
         domain.active_binding = Some(ActiveOverlayStackBinding {
             owner_id,
             stack_id,
@@ -1406,6 +1585,10 @@ impl OverlayDomainCoordinator {
         });
     }
 
+    /// Activate an owner's retained stack under a newly acquired domain guard.
+    ///
+    /// Uses the same admission and preparation checks as [`Self::prepare_activation`],
+    /// then commits the complete prepared owner and focus transition.
     pub fn activate_owner(
         &self,
         interaction_domains: &mut InteractionDomains,
@@ -1420,6 +1603,11 @@ impl OverlayDomainCoordinator {
         Ok(())
     }
 
+    /// Prepare adding a retained frame above the owner's active stack.
+    ///
+    /// Preserves lower active frames. Router-managed owners require eligibility for the
+    /// resulting focus-domain set. The requested frame must be retained by the owner and
+    /// not already active. A reserved binding generation is not returned on failure or abandonment.
     pub fn prepare_nested_frame_push<'a>(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1431,6 +1619,7 @@ impl OverlayDomainCoordinator {
         let (owner, binding) = {
             let state = self.validated_state(guard)?;
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if owner.port.interaction_domain_id != guard.domain_id {
                 return Err(OverlayDomainError::OwnerDomainMismatch {
                     owner_id,
@@ -1438,18 +1627,23 @@ impl OverlayDomainCoordinator {
                     actual: guard.domain_id,
                 });
             }
+
             let domain = state
                 .domains
                 .get(&guard.domain_id)
                 .expect("validated transition guard domain must remain registered");
             let binding = domain.active_binding.ok_or(OverlayDomainError::OwnerInactive(owner_id))?;
+
             if binding.owner_id != owner_id {
                 return Err(OverlayDomainError::ActiveBindingMismatch(guard.domain_id));
             }
+
             (owner, binding)
         };
+
         let next_binding_generation = self.reserve_binding_generation(guard)?;
         let owner_prepared = owner.port.begin_nested_push(guard.coordinator_identity, binding.stack_id, frame_id)?;
+
         let expected_focus_domains = {
             let lifecycle = owner.port.inner.borrow();
             let mut domains = lifecycle
@@ -1463,12 +1657,15 @@ impl OverlayDomainCoordinator {
             domains.insert(owner_prepared.frame.focus_domain_id);
             domains
         };
+
         self.validate_router_eligibility(&owner, guard.coordinator_identity, expected_focus_domains, router_eligibility.as_ref())?;
+
         let manager = &mut interaction_domains
             .state_mut(guard.domain_id)
             .ok_or(OverlayDomainError::UnknownInteractionDomain(guard.domain_id))?
             .focus_manager;
         let focus_prepared = FocusResolver::new().prepare_overlay_focus_activation(&guard.capability, manager, &[owner_prepared.frame.focus_domain_id])?;
+
         Ok(PreparedOverlayNestedFramePush {
             coordinator_identity: guard.coordinator_identity,
             domain_id: guard.domain_id,
@@ -1480,13 +1677,21 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Commit the nested frame's focus activation before publishing it in the owner.
+    ///
+    /// The domain binding advances only after both commits.
+    ///
+    /// # Panics
+    /// Panics if the live guard, prepared focus or owner state, or previous binding changed.
     pub fn commit_nested_frame_push(&self, guard: &DomainTransitionGuardToken, prepared: PreparedOverlayNestedFramePush<'_>) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         let tokens = FocusResolver::new().commit_overlay_focus_activation(&guard.capability, prepared.focus);
         prepared.owner.commit(tokens);
         self.commit_binding_generation(guard, prepared.binding, prepared.next_binding_generation);
     }
 
+    /// Push one retained frame onto the active owner stack under a fresh domain guard.
     pub fn push_nested_frame(
         &self,
         interaction_domains: &mut InteractionDomains,
@@ -1501,6 +1706,11 @@ impl OverlayDomainCoordinator {
         Ok(())
     }
 
+    /// Prepare removing the active top frame while retaining the bottom frame.
+    ///
+    /// Router-managed owners require eligibility for the remaining focus domains.
+    /// Prepares restoration from the removed frame's token. Abandoning the value returns
+    /// that token to the matching owner state; the reserved binding generation remains consumed.
     pub fn prepare_nested_frame_pop<'a>(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1511,6 +1721,7 @@ impl OverlayDomainCoordinator {
         let (owner, binding) = {
             let state = self.validated_state(guard)?;
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if owner.port.interaction_domain_id != guard.domain_id {
                 return Err(OverlayDomainError::OwnerDomainMismatch {
                     owner_id,
@@ -1518,24 +1729,31 @@ impl OverlayDomainCoordinator {
                     actual: guard.domain_id,
                 });
             }
+
             let domain = state
                 .domains
                 .get(&guard.domain_id)
                 .expect("validated transition guard domain must remain registered");
             let binding = domain.active_binding.ok_or(OverlayDomainError::OwnerInactive(owner_id))?;
+
             if binding.owner_id != owner_id {
                 return Err(OverlayDomainError::ActiveBindingMismatch(guard.domain_id));
             }
+
             (owner, binding)
         };
+
         let next_binding_generation = self.reserve_binding_generation(guard)?;
         let owner_prepared = owner.port.begin_nested_pop(guard.coordinator_identity, binding.stack_id)?;
+
         self.validate_router_eligibility(&owner, guard.coordinator_identity, owner_prepared.remaining_focus_domains.clone(), router_eligibility.as_ref())?;
+
         let manager = &mut interaction_domains
             .state_mut(guard.domain_id)
             .ok_or(OverlayDomainError::UnknownInteractionDomain(guard.domain_id))?
             .focus_manager;
         let focus_prepared = FocusResolver::new().prepare_restoration_token_refs(&guard.capability, manager, std::slice::from_ref(owner_prepared.token()))?;
+
         Ok(PreparedOverlayNestedFramePop {
             coordinator_identity: guard.coordinator_identity,
             domain_id: guard.domain_id,
@@ -1547,13 +1765,19 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Commit owner pop, submit its focus restoration, then advance the binding generation.
+    ///
+    /// # Panics
+    /// Panics if the live guard, prepared owner or focus state, or previous binding changed.
     pub fn commit_nested_frame_pop(&self, guard: &DomainTransitionGuardToken, prepared: PreparedOverlayNestedFramePop<'_>) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         prepared.owner.commit();
         FocusResolver::new().submit_restoration_tokens_guarded(&guard.capability, prepared.focus);
         self.commit_binding_generation(guard, prepared.binding, prepared.next_binding_generation);
     }
 
+    /// Pop the active top frame under a fresh guard, preserving the stack's bottom frame.
     pub fn pop_nested_frame(
         &self,
         interaction_domains: &mut InteractionDomains,
@@ -1567,6 +1791,11 @@ impl OverlayDomainCoordinator {
         Ok(())
     }
 
+    /// Prepare owner deactivation and restoration from its top-first focus tokens.
+    ///
+    /// Requires the matching active binding. `Suspend` retains frame descriptors; `Dismiss`
+    /// removes the active frames from retained stacks when committed. Preparation does
+    /// not unregister the owner or publish surface teardown.
     pub fn prepare_deactivation<'a>(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1577,6 +1806,7 @@ impl OverlayDomainCoordinator {
         let (owner, binding) = {
             let state = self.validated_state(guard)?;
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if owner.port.interaction_domain_id != guard.domain_id {
                 return Err(OverlayDomainError::OwnerDomainMismatch {
                     owner_id,
@@ -1584,22 +1814,28 @@ impl OverlayDomainCoordinator {
                     actual: guard.domain_id,
                 });
             }
+
             let binding = state
                 .domains
                 .get(&guard.domain_id)
                 .and_then(|domain| domain.active_binding)
                 .ok_or(OverlayDomainError::OwnerInactive(owner_id))?;
+
             if binding.owner_id != owner_id {
                 return Err(OverlayDomainError::ActiveBindingMismatch(guard.domain_id));
             }
+
             (owner, binding)
         };
+
         let owner_prepared = owner.port.begin_deactivation(guard.coordinator_identity, binding.stack_id)?;
+
         let manager = &mut interaction_domains
             .state_mut(guard.domain_id)
             .ok_or(OverlayDomainError::UnknownInteractionDomain(guard.domain_id))?
             .focus_manager;
         let focus_prepared = FocusResolver::new().prepare_restoration_token_refs(&guard.capability, manager, owner_prepared.tokens_top_first())?;
+
         Ok(PreparedOverlayDeactivation {
             coordinator_identity: guard.coordinator_identity,
             domain_id: guard.domain_id,
@@ -1611,8 +1847,13 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Apply the owner disposition, restore focus, then clear the active domain binding.
+    ///
+    /// # Panics
+    /// Panics if the original live guard, prepared owner or focus state, or active binding changed.
     pub fn commit_deactivation(&self, guard: &DomainTransitionGuardToken, prepared: PreparedOverlayDeactivation<'_>) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         let PreparedOverlayDeactivation {
             binding,
             disposition,
@@ -1620,17 +1861,24 @@ impl OverlayDomainCoordinator {
             focus,
             ..
         } = prepared;
+
+        // Exit applies owner disposition before submitting its retained restoration tokens.
         owner.commit(disposition);
         FocusResolver::new().submit_restoration_tokens_guarded(&guard.capability, focus);
+
         let mut state = self.inner.borrow_mut();
         let domain = state
             .domains
             .get_mut(&guard.domain_id)
             .expect("prepared deactivation domain must remain registered");
+
         assert_eq!(domain.active_binding, Some(binding), "active overlay binding changed after deactivation preparation");
         domain.active_binding = None;
     }
 
+    /// Deactivate an owner under a fresh domain guard using the requested disposition.
+    ///
+    /// Preparation and commit follow the same owner and focus ordering as the guarded methods.
     pub fn deactivate_owner(
         &self,
         interaction_domains: &mut InteractionDomains,
@@ -1644,6 +1892,11 @@ impl OverlayDomainCoordinator {
         Ok(())
     }
 
+    /// Prepare deactivation with an explicit destination focus domain.
+    ///
+    /// The focus authority validates the destination and the owner's top-first restoration
+    /// tokens. Owner disposition and focus exit remain unpublished until commit; this does
+    /// not unregister the owner or publish surface teardown.
     pub fn prepare_deactivation_to_domain<'a>(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1655,6 +1908,7 @@ impl OverlayDomainCoordinator {
         let (owner, binding) = {
             let state = self.validated_state(guard)?;
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if owner.port.interaction_domain_id != guard.domain_id {
                 return Err(OverlayDomainError::OwnerDomainMismatch {
                     owner_id,
@@ -1662,23 +1916,29 @@ impl OverlayDomainCoordinator {
                     actual: guard.domain_id,
                 });
             }
+
             let binding = state
                 .domains
                 .get(&guard.domain_id)
                 .and_then(|domain| domain.active_binding)
                 .ok_or(OverlayDomainError::OwnerInactive(owner_id))?;
+
             if binding.owner_id != owner_id {
                 return Err(OverlayDomainError::ActiveBindingMismatch(guard.domain_id));
             }
+
             (owner, binding)
         };
+
         let owner_prepared = owner.port.begin_deactivation(guard.coordinator_identity, binding.stack_id)?;
+
         let manager = &mut interaction_domains
             .state_mut(guard.domain_id)
             .ok_or(OverlayDomainError::UnknownInteractionDomain(guard.domain_id))?
             .focus_manager;
         let focus_prepared =
             FocusResolver::new().prepare_overlay_focus_exit_to_domain_refs(&guard.capability, manager, owner_prepared.tokens_top_first(), next_focus_domain)?;
+
         Ok(PreparedOverlayDeactivationToDomain {
             coordinator_identity: guard.coordinator_identity,
             domain_id: guard.domain_id,
@@ -1690,8 +1950,13 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Apply owner disposition, commit the explicit focus exit, then clear the binding.
+    ///
+    /// # Panics
+    /// Panics if the original live guard, prepared owner or focus state, or active binding changed.
     pub fn commit_deactivation_to_domain(&self, guard: &DomainTransitionGuardToken, prepared: PreparedOverlayDeactivationToDomain<'_>) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         let PreparedOverlayDeactivationToDomain {
             binding,
             disposition,
@@ -1699,17 +1964,26 @@ impl OverlayDomainCoordinator {
             focus,
             ..
         } = prepared;
+
         owner.commit(disposition);
         FocusResolver::new().commit_overlay_focus_exit_to_domain(&guard.capability, focus);
+
         let mut state = self.inner.borrow_mut();
         let domain = state
             .domains
             .get_mut(&guard.domain_id)
             .expect("compound overlay exit domain must remain registered");
+
         assert_eq!(domain.active_binding, Some(binding), "active overlay binding changed after compound exit preparation");
         domain.active_binding = None;
     }
 
+    /// Prepare an overlay exit together with a focus-domain graph mutation.
+    ///
+    /// Forwards parent-before-child additions, complete subtree removals, the optional
+    /// replacement active domain, and top-first restoration tokens to the focus authority.
+    /// The caller retains application and surface publication responsibility. No owner,
+    /// focus graph, or active binding is committed by this method.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_deactivate_for_focus_graph_mutation_guarded<'a>(
         &self,
@@ -1748,6 +2022,7 @@ impl OverlayDomainCoordinator {
         let (owner, binding) = {
             let state = self.validated_state(guard)?;
             let owner = state.owners.get(&owner_id).cloned().ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+
             if owner.port.interaction_domain_id != guard.domain_id {
                 return Err(OverlayDomainError::OwnerDomainMismatch {
                     owner_id,
@@ -1755,17 +2030,22 @@ impl OverlayDomainCoordinator {
                     actual: guard.domain_id,
                 });
             }
+
             let binding = state
                 .domains
                 .get(&guard.domain_id)
                 .and_then(|domain| domain.active_binding)
                 .ok_or(OverlayDomainError::OwnerInactive(owner_id))?;
+
             if binding.owner_id != owner_id {
                 return Err(OverlayDomainError::ActiveBindingMismatch(guard.domain_id));
             }
+
             (owner, binding)
         };
+
         let owner_prepared = owner.port.begin_deactivation(guard.coordinator_identity, binding.stack_id)?;
+
         let manager = &mut interaction_domains
             .state_mut(guard.domain_id)
             .ok_or(OverlayDomainError::UnknownInteractionDomain(guard.domain_id))?
@@ -1789,6 +2069,7 @@ impl OverlayDomainCoordinator {
                 optional_replacement_active_domain,
             )?,
         };
+
         Ok(PreparedOverlayFocusGraphTransition {
             coordinator_identity: guard.coordinator_identity,
             domain_id: guard.domain_id,
@@ -1800,6 +2081,11 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    /// Prepare a dismissing overlay exit and retirement of the specified focus subtrees.
+    ///
+    /// Returns `RetirementRequiresDismiss` for `Suspend`. The focus authority validates the
+    /// complete removals and optional replacement; the prepared transition also supplies
+    /// testimony for the application's dependent lifecycle preparations.
     pub fn prepare_deactivate_for_focus_retirement_guarded<'a>(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1812,6 +2098,7 @@ impl OverlayDomainCoordinator {
         if disposition != OverlayDisposition::Dismiss {
             return Err(OverlayDomainError::RetirementRequiresDismiss(owner_id));
         }
+
         self.prepare_deactivate_for_focus_graph_mutation_guarded(
             guard,
             interaction_domains,
@@ -1918,8 +2205,15 @@ impl OverlayDomainCoordinator {
         domain.active_binding = None;
     }
 
+    /// Commit owner disposition, then the focus graph mutation, then clear the binding.
+    ///
+    /// Application and surface lifecycle publication remain separate owner operations.
+    ///
+    /// # Panics
+    /// Panics if the original live guard, prepared owner or focus state, or active binding changed.
     pub fn commit_deactivate_for_focus_graph_mutation_guarded(&self, guard: &DomainTransitionGuardToken, prepared: PreparedOverlayFocusGraphTransition<'_>) {
         self.assert_prepared_transition(guard, prepared.coordinator_identity, prepared.domain_id, prepared.guard_generation);
+
         let PreparedOverlayFocusGraphTransition {
             binding,
             disposition,
@@ -1927,21 +2221,30 @@ impl OverlayDomainCoordinator {
             focus_graph,
             ..
         } = prepared;
+
+        // The owner exits before the prepared graph is committed; binding publication follows both.
         owner.commit(disposition);
         FocusResolver::new().commit_focus_domain_graph_mutation(&guard.capability, focus_graph);
+
         let mut state = self.inner.borrow_mut();
         let domain = state
             .domains
             .get_mut(&guard.domain_id)
             .expect("compound overlay graph domain must remain registered");
+
         assert_eq!(domain.active_binding, Some(binding), "active overlay binding changed after compound graph preparation");
         domain.active_binding = None;
     }
 
+    /// Commit a prepared focus-retirement exit through the graph-mutation commit path.
+    ///
+    /// # Panics
+    /// Panics under the same guard, owner, focus, and binding checks as that commit path.
     pub fn commit_deactivate_for_focus_retirement_guarded(&self, guard: &DomainTransitionGuardToken, prepared: PreparedOverlayFocusGraphTransition<'_>) {
         self.commit_deactivate_for_focus_graph_mutation_guarded(guard, prepared);
     }
 
+    /// Deactivate an owner to an explicit focus domain under a newly acquired guard.
     pub fn deactivate_owner_to_domain(
         &self,
         interaction_domains: &mut InteractionDomains,
@@ -1956,6 +2259,10 @@ impl OverlayDomainCoordinator {
         Ok(())
     }
 
+    /// Read the current active stack binding under the exact live domain guard.
+    ///
+    /// Returns None for an inactive domain. This is a snapshot, not owner or focus authority;
+    /// a foreign or stale guard returns `OverlayDomainError::TransitionGuardMismatch`.
     pub fn active_binding_guarded(&self, guard: &DomainTransitionGuardToken) -> Result<Option<ActiveOverlayStackBinding>, OverlayDomainError> {
         let state = self.validated_state(guard)?;
         Ok(state
@@ -1989,6 +2296,10 @@ impl OverlayDomainCoordinator {
         Ok(owner_ids)
     }
 
+    /// Project the currently active owner's frames under the exact live domain guard.
+    ///
+    /// Returns None for an inactive domain. The projection preserves bottom-first frame
+    /// order and does not transfer lifecycle, focus, or surface authority.
     pub fn active_projection_guarded(&self, guard: &DomainTransitionGuardToken) -> Result<Option<OverlayProjection>, OverlayDomainError> {
         let state = self.validated_state(guard)?;
         let binding = match state
@@ -2000,13 +2311,20 @@ impl OverlayDomainCoordinator {
             Some(binding) => binding,
             None => return Ok(None),
         };
+
         let owner = state
             .owners
             .get(&binding.owner_id)
             .expect("published overlay binding owner must remain registered");
+
         Ok(Some(owner.port.projection_for(binding.stack_id)))
     }
 
+    /// Read the generation of an owner's current coordinator registration.
+    ///
+    /// Returns `OverlayDomainError::UnknownOwner` when no registration exists.
+    /// The number is observation data, not a substitute for a live transition or router
+    /// eligibility testimony.
     pub fn owner_registration_generation(&self, owner_id: OverlayOwnerId) -> Result<u64, OverlayDomainError> {
         self.inner
             .borrow()
@@ -2031,13 +2349,17 @@ impl OverlayDomainCoordinator {
 
     fn validated_state<'a>(&'a self, guard: &DomainTransitionGuardToken) -> Result<std::cell::Ref<'a, CoordinatorState>, OverlayDomainError> {
         let state = self.inner.borrow();
+
         if state.identity != guard.coordinator_identity {
             return Err(OverlayDomainError::TransitionGuardMismatch);
         }
+
         let domain = state.domains.get(&guard.domain_id).ok_or(OverlayDomainError::TransitionGuardMismatch)?;
+
         if !Rc::ptr_eq(&domain.guard, &guard.guard) || domain.guard.borrow().held_generation != Some(guard.generation) {
             return Err(OverlayDomainError::TransitionGuardMismatch);
         }
+
         Ok(state)
     }
 
@@ -2051,7 +2373,9 @@ impl OverlayDomainCoordinator {
         if owner.admission == OverlayActivationAdmission::DomainLocal {
             return Ok(());
         }
+
         let testimony = testimony.ok_or(OverlayDomainError::MissingRouterEligibility(owner.port.owner_id))?;
+
         if testimony.coordinator_identity != coordinator_identity
             || testimony.interaction_domain_id != owner.port.interaction_domain_id
             || testimony.owner_id != owner.port.owner_id
@@ -2060,6 +2384,7 @@ impl OverlayDomainCoordinator {
         {
             return Err(OverlayDomainError::RouterEligibilityMismatch(owner.port.owner_id));
         }
+
         Ok(())
     }
 
@@ -2069,6 +2394,7 @@ impl OverlayDomainCoordinator {
             .domains
             .get_mut(&guard.domain_id)
             .expect("prepared nested transition domain must remain registered");
+
         assert_eq!(domain.active_binding, Some(previous), "active overlay binding changed after nested transition preparation");
         assert_eq!(
             domain.next_binding_generation,
@@ -2077,6 +2403,7 @@ impl OverlayDomainCoordinator {
                 .expect("prepared overlay binding generation must have a successor"),
             "overlay binding generation changed after nested transition preparation"
         );
+
         domain.active_binding = Some(ActiveOverlayStackBinding {
             generation: next_generation,
             ..previous
@@ -2085,13 +2412,16 @@ impl OverlayDomainCoordinator {
 
     fn reserve_binding_generation(&self, guard: &DomainTransitionGuardToken) -> Result<u64, OverlayDomainError> {
         self.validated_state(guard)?;
+
         let mut state = self.inner.borrow_mut();
         let domain = state
             .domains
             .get_mut(&guard.domain_id)
             .expect("validated transition guard domain must remain registered");
+
         let generation = domain.next_binding_generation;
         domain.next_binding_generation = generation.checked_add(1).ok_or(OverlayDomainError::Exhausted)?;
+
         Ok(generation)
     }
 
@@ -2108,11 +2438,21 @@ impl OverlayDomainCoordinator {
 }
 
 impl Default for OverlayDomainCoordinator {
+    /// Create an empty coordinator using its checked identity allocator.
+    ///
+    /// # Panics
+    /// Panics if coordinator identity space is exhausted. Use [`Self::new`] to handle
+    /// that failure as a typed result.
     fn default() -> Self {
         Self::new().expect("overlay coordinator identity space exhausted")
     }
 }
 
+/// Exclusive, non-reentrant transition ownership for one coordinator domain.
+///
+/// SPEC-HAL-236 requires the same live token for preparation and its commit. Drop
+/// releases only this held generation. Reading the domain or generation does not
+/// create another capability or keep a released transition alive.
 #[derive(Debug)]
 pub struct DomainTransitionGuardToken {
     coordinator_identity: u64,
@@ -2123,10 +2463,12 @@ pub struct DomainTransitionGuardToken {
 }
 
 impl DomainTransitionGuardToken {
+    /// Return the interaction domain held by this token.
     pub const fn interaction_domain_id(&self) -> InteractionDomainId {
         self.domain_id
     }
 
+    /// Return this held transition's generation as observation data.
     pub const fn generation(&self) -> u64 {
         self.generation
     }
@@ -2149,6 +2491,13 @@ impl Drop for DomainTransitionGuardToken {
     }
 }
 
+/// Router-issued eligibility bound to one overlay owner registration.
+///
+/// Captures the coordinator, interaction domain, owner registration, and eligible
+/// focus-domain set. Router-issued testimony holds its generation exclusion lease
+/// while the value exists. Activation preparation consumes the testimony and does
+/// not retain that lease in the resulting prepared overlay transition.
+/// The exposed router and root generations are observations, not independent authority.
 #[derive(Debug)]
 pub struct RouterEligibilityTestimony {
     coordinator_identity:          u64,
@@ -2217,15 +2566,21 @@ impl RouterEligibilityTestimony {
         }
     }
 
+    /// Return the router generation captured when this testimony was issued.
     pub const fn router_generation(&self) -> u64 {
         self.router_generation
     }
 
+    /// Return the root-binding generation captured when this testimony was issued.
     pub const fn root_binding_generation(&self) -> u64 {
         self.root_binding_generation
     }
 }
 
+/// Reserved interaction-domain registration awaiting coordinator commit.
+///
+/// Dropping an uncommitted value releases the domain ID reservation. It neither
+/// registers a domain nor publishes an active overlay binding.
 #[derive(Debug)]
 pub struct PreparedOverlayDomainRegistration {
     coordinator: OverlayDomainCoordinator,
@@ -2241,6 +2596,10 @@ impl Drop for PreparedOverlayDomainRegistration {
     }
 }
 
+/// Reserved owner registration with its captured admission policy and generation.
+///
+/// Dropping an uncommitted value releases both coordinator and shared-port
+/// reservations. Its checked registration generation is not reused.
 #[derive(Debug)]
 pub struct PreparedOverlayOwnerRegistration {
     coordinator:             OverlayDomainCoordinator,
@@ -2251,10 +2610,12 @@ pub struct PreparedOverlayOwnerRegistration {
 }
 
 impl PreparedOverlayOwnerRegistration {
+    /// Return the owner ID reserved by this preparation.
     pub const fn owner_id(&self) -> OverlayOwnerId {
         self.port.owner_id
     }
 
+    /// Return the interaction domain retained by the reserved owner port.
     pub const fn interaction_domain_id(&self) -> InteractionDomainId {
         self.port.interaction_domain_id
     }
@@ -2265,12 +2626,18 @@ impl Drop for PreparedOverlayOwnerRegistration {
         if self.committed {
             return;
         }
+
         let identity = self.coordinator.inner.borrow().identity;
         self.coordinator.inner.borrow_mut().reserved_owners.remove(&self.port.owner_id);
         self.port.abort_registration(identity);
     }
 }
 
+/// Reserved owner unregistration within one live domain transition.
+///
+/// The application lifecycle coordinates this reservation with focus and router
+/// retirement. Dropping an uncommitted value clears the retiring-owner marker and
+/// aborts the matching shared-port reservation; it does not unregister the owner.
 #[derive(Debug)]
 pub struct PreparedOverlayOwnerUnregistration {
     coordinator:          OverlayDomainCoordinator,
@@ -2288,11 +2655,16 @@ impl Drop for PreparedOverlayOwnerUnregistration {
         if self.committed {
             return;
         }
+
         self.coordinator.inner.borrow_mut().retiring_owners.remove(&self.owner_id);
         self.port.abort_unregistration(self.generation);
     }
 }
 
+/// Reserved interaction-domain removal used by the application lifecycle.
+///
+/// Construction and commit belong to the internal coordinated retirement path.
+/// Dropping an uncommitted value releases its retiring-domain reservation.
 #[derive(Debug)]
 pub struct PreparedOverlayDomainUnregistration {
     coordinator:          OverlayDomainCoordinator,
@@ -2310,6 +2682,11 @@ impl Drop for PreparedOverlayDomainUnregistration {
     }
 }
 
+/// Prepared owner-stack and focus activation for the original live domain guard.
+///
+/// Commit activates focus before the owner and publishes the active binding last.
+/// Dropping the value abandons the owner preparation without publishing activation;
+/// its reserved binding generation remains consumed.
 #[derive(Debug)]
 pub struct PreparedOverlayActivation<'a> {
     coordinator_identity: u64,
@@ -2320,6 +2697,11 @@ pub struct PreparedOverlayActivation<'a> {
     focus:                PreparedOverlayFocusActivation<'a>,
 }
 
+/// Prepared owner disposition and top-first focus restoration.
+///
+/// Commit applies the owner change before focus restoration and clears the binding
+/// last. Abandoning preparation returns its focus tokens to the matching owner state.
+/// The domain guard remains owned separately by the caller.
 #[derive(Debug)]
 pub struct PreparedOverlayDeactivation<'a> {
     coordinator_identity: u64,
@@ -2331,6 +2713,11 @@ pub struct PreparedOverlayDeactivation<'a> {
     focus:                PreparedFocusRestoration<'a>,
 }
 
+/// Prepared owner disposition and focus exit to an explicit domain.
+///
+/// Commit applies the owner change before the validated focus exit and clears the
+/// binding last. Dropping the value abandons preparation and returns retained tokens
+/// to the matching owner state; it does not publish surface teardown.
 #[derive(Debug)]
 pub struct PreparedOverlayDeactivationToDomain<'a> {
     coordinator_identity: u64,
@@ -2353,6 +2740,11 @@ impl PreparedOverlayDeactivationToDomain<'_> {
     }
 }
 
+/// Prepared overlay exit coupled to one focus-domain graph mutation.
+///
+/// The original live guard binds its owner preparation, focus preparation, and active
+/// binding. Commit applies owner disposition before the graph and clears the binding
+/// last. Dependent application and surface transitions require their own preparations.
 #[derive(Debug)]
 pub struct PreparedOverlayFocusGraphTransition<'a> {
     coordinator_identity: u64,
@@ -2394,6 +2786,10 @@ impl PreparedOverlayCompleteDomainRetirement {
 }
 
 impl PreparedOverlayFocusGraphTransition<'_> {
+    /// Borrow the prepared focus graph's testimony for dependent lifecycle preparation.
+    ///
+    /// This describes the pending mutation without committing it or transferring focus
+    /// authority. The returned testimony cannot outlive this prepared graph.
     pub fn focus_graph_testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
         self.focus_graph.testimony()
     }
@@ -2408,6 +2804,11 @@ impl PreparedOverlayFocusGraphTransition<'_> {
     }
 }
 
+/// Prepared retained-frame push and corresponding focus activation.
+///
+/// Commit activates the new focus before appending the owner frame and advances the
+/// binding last. Abandoning preparation preserves the active stack; its reserved
+/// binding generation remains consumed.
 #[derive(Debug)]
 pub struct PreparedOverlayNestedFramePush<'a> {
     coordinator_identity:    u64,
@@ -2419,6 +2820,11 @@ pub struct PreparedOverlayNestedFramePush<'a> {
     focus:                   PreparedOverlayFocusActivation<'a>,
 }
 
+/// Prepared top-frame pop with the removed frame's focus restoration token.
+///
+/// Commit updates the owner before focus restoration and advances the binding last.
+/// Dropping the value returns its token to the matching owner state; it does
+/// not pop the bottom frame or return the reserved binding generation.
 #[derive(Debug)]
 pub struct PreparedOverlayNestedFramePop<'a> {
     coordinator_identity:    u64,
