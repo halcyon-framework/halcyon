@@ -747,6 +747,7 @@ pub(crate) struct NormalCell3D {
     pub(crate) u_choice: u8,
     pub(crate) v_choice: u8,
 }
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NormalWitness3D {
     /// Mathematical unit interpretation of this finite nonzero direction;
@@ -754,6 +755,7 @@ pub(crate) struct NormalWitness3D {
     pub(crate) direction: [f64; 3],
     pub(crate) lower:     f64,
 }
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NormalBox3D {
     /// Octree Morton prefix, at most20 levels/60 bits, in u,v,fractional LOD.
@@ -761,12 +763,14 @@ pub(crate) struct NormalBox3D {
     pub(crate) depth:   u8,
     pub(crate) witness: NormalWitness3D,
 }
+
 #[derive(Debug, Clone)]
 pub(crate) struct NormalException3D {
     pub(crate) cell:   NormalCell3D,
     /// Sorted, prefix-free complete partition of this cell, not sample points.
     pub(crate) leaves: Arc<[NormalBox3D]>,
 }
+
 #[derive(Clone)]
 pub(crate) struct NormalDomainCertificate3D {
     pub(crate) identity:               u64,
@@ -782,6 +786,7 @@ pub(crate) struct NormalDomainCertificate3D {
     pub(crate) exceptions:             Arc<[NormalException3D]>,
     pub(crate) digest:                 [u8; 32],
 }
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NormalDomainSummary3D {
     pub(crate) cells:                  u64,
@@ -790,6 +795,7 @@ pub(crate) struct NormalDomainSummary3D {
     pub(crate) minimum_projection:     f64,
     pub(crate) maximum_interval_width: f64,
 }
+
 struct VerifiedNormalDomain3D {
     certificate:    Arc<NormalDomainCertificate3D>,
     sampler:        MipSamplerLease3D,
@@ -809,10 +815,12 @@ pub(super) struct NormalCpuControl3D<'a> {
 // cancellation uses its own release/acquire flag. This can safely be inspected
 // by the owning proof tests while the same kernel is executing.
 pub(super) struct NormalCpuWorkObservation3D(AtomicU64);
+
 impl NormalCpuWorkObservation3D {
     pub(super) fn get(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }
+
     pub(super) fn set(&self, work: u64) {
         self.0.store(work, Ordering::Relaxed);
     }
@@ -825,12 +833,14 @@ impl<'a> NormalCpuControl3D<'a> {
             work:   NormalCpuWorkObservation3D(AtomicU64::new(0)),
         }
     }
+
     pub(super) fn synchronous() -> Self {
         Self {
             cancel: None,
             work:   NormalCpuWorkObservation3D(AtomicU64::new(0)),
         }
     }
+
     pub(super) fn checkpoint(&self) -> Result<(), NormalCpuFailure3D> {
         if self.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
             Err(NormalCpuFailure3D::Cancelled)
@@ -845,16 +855,19 @@ pub(super) enum NormalCpuFailure3D {
     Cancelled,
     Source(PbrError3D),
 }
+
 impl From<PbrError3D> for NormalCpuFailure3D {
     fn from(error: PbrError3D) -> Self {
         Self::Source(error)
     }
 }
+
 impl From<super::Context3DError> for NormalCpuFailure3D {
     fn from(error: super::Context3DError) -> Self {
         Self::Source(error.into())
     }
 }
+
 impl NormalCpuFailure3D {
     pub(super) fn synchronous(self) -> PbrError3D {
         match self {
@@ -907,11 +920,13 @@ impl NormalDomainCertificate3D {
             observed_metadata: None,
         }
     }
+
     pub(crate) fn computed_digest(&self) -> [u8; 32] {
         self.cpu_body()
             .computed_digest(&NormalCpuControl3D::synchronous())
             .expect("uncancelled checksum has no fallible source operation")
     }
+
     fn metadata_bytes(&self) -> Result<u64, PbrError3D> {
         self.cpu_body()
             .metadata_bytes(&NormalCpuControl3D::synchronous())
@@ -932,8 +947,12 @@ impl NormalCpuCertificate3D {
     /// Admission separately recomputes every supplied inequality and coverage.
     pub(super) fn computed_digest(&self, control: &NormalCpuControl3D<'_>) -> Result<[u8; 32], NormalCpuFailure3D> {
         use sha2::{Digest, Sha256};
+
+        // Start the canonical source-body stream with its versioned domain separator.
         let mut h = Sha256::new();
         h.update(b"R028 common-UV domain corners v1");
+
+        // Hash original provenance, exact sampler association and declared proof bounds in order.
         let p = &self.source.provenance;
         let (slot, generation) = (self.sampler_slot, self.sampler_generation);
         for n in [
@@ -967,12 +986,15 @@ impl NormalCpuCertificate3D {
         ] {
             h.update(n.to_le_bytes());
         }
+
+        // Bind every supplied level descriptor before the original and derived byte content.
         for level in self.source.levels.iter() {
             control.checkpoint()?;
             for n in [u64::from(level.width), u64::from(level.height), level.offset, level.bytes] {
                 h.update(n.to_le_bytes());
             }
         }
+
         // SHA update chunk boundaries do not alter the canonical byte stream.
         for bytes in [&p.original, &self.source.texels] {
             for chunk in bytes.chunks(4096) {
@@ -980,6 +1002,8 @@ impl NormalCpuCertificate3D {
                 h.update(chunk);
             }
         }
+
+        // Witnesses and complete exception partitions are part of the same canonical stream.
         let witness = |h: &mut Sha256, w: NormalWitness3D| {
             for x in w.direction.into_iter().chain([w.lower]) {
                 h.update(x.to_bits().to_le_bytes());
@@ -1010,13 +1034,17 @@ impl NormalCpuCertificate3D {
                 witness(&mut h, leaf.witness);
             }
         }
+
         control.checkpoint()?;
         Ok(h.finalize().into())
     }
+
     pub(super) fn metadata_bytes(&self, control: &NormalCpuControl3D<'_>) -> Result<u64, NormalCpuFailure3D> {
         if let Some(bytes) = self.observed_metadata {
             return Ok(bytes);
         }
+
+        // Count fixed certificate ownership and the complete exception table first.
         let mut bytes = (std::mem::size_of::<NormalDomainCertificate3D>()
             + std::mem::size_of::<VerifiedNormalDomain3D>()
             + std::mem::size_of::<MipChainSource3D>()
@@ -1028,6 +1056,8 @@ impl NormalCpuCertificate3D {
                     .ok_or(error("normal certificate bytes", "exception storage overflow"))?,
             )
             .ok_or(error("normal certificate bytes", "storage overflow"))?;
+
+        // Include each retained leaf array and its allocation metadata.
         for e in self.exceptions.iter() {
             control.checkpoint()?;
             bytes = bytes
@@ -1039,9 +1069,12 @@ impl NormalCpuCertificate3D {
                 )
                 .ok_or(error("normal certificate bytes", "storage overflow"))?;
         }
+
+        // The complete retained body must fit its declared metadata bound.
         if bytes > self.maximum_metadata_bytes {
             return Err(error("normal certificate bytes", "declared retained storage bound exceeded").into());
         }
+
         Ok(bytes)
     }
 }
@@ -1061,6 +1094,7 @@ fn normal_association(
     same_sampler: bool,
     limits: NormalCpuLimits3D,
 ) -> Result<(), PbrError3D> {
+    // Bind the normal role, original scale bits, source referent and exact sampler policy.
     if source.role != MipRole3D::Normal
         || source.format != TextureFormat3D::Rgba8Unorm
         || !scale.is_finite()
@@ -1074,6 +1108,8 @@ fn normal_association(
     {
         return Err(error("normal certificate association", "wrong role/source/sampler/scale or missing certificate generation"));
     }
+
+    // Require the sampler's original image, extent and requested complete-chain semantics.
     let base = source.levels[0];
     if actual_policy.image_identity != source.provenance.image_identity
         || actual_policy.image_revision != source.provenance.content_revision
@@ -1082,15 +1118,19 @@ fn normal_association(
     {
         return Err(error("normal sampler", "image/extent/complete-chain association mismatch"));
     }
+
+    // Enforce actual Device dimensions and policy caps before verification work.
     if base.width > limits.hard_dimension || base.height > limits.hard_dimension {
         return Err(error("normal Device extent", "exceeds actual Device dimensions"));
     }
+
     super::context::validate_policy_budget(
         super::PolicyBudget3D::TextureDimension2D,
         u64::from(base.width.max(base.height)),
         u64::from(limits.policy_dimension),
     )?;
     super::context::validate_policy_budget(super::PolicyBudget3D::TextureBytes, source.texels.len() as u64, limits.texture_bytes)?;
+
     Ok(())
 }
 
@@ -1169,14 +1209,21 @@ pub(super) fn verify_normal_cpu_source(
     // predicates. Its observation stays bound to this immutable HAL body.
     certificate.digest = certificate.computed_digest(control)?;
     certificate.observed_digest = Some(certificate.digest);
+
+    // Validate the immutable chain and its sampler association before source-domain verification.
     let source = certificate.source.clone();
     source.validate_structure_cpu(control)?;
     normal_association(&source, actual_policy, scale, &certificate, true, limits)?;
+
+    // Retain the checked metadata cost for this same certificate body.
     let metadata_bytes = certificate.metadata_bytes(control)?;
     certificate.observed_metadata = Some(metadata_bytes);
+
+    // Check workspace arithmetic before running the complete source-domain verifier.
     let base = source.levels[0];
     normal_workspace_bytes(base.width, base.height, source.levels.len())?;
     let summary = verify_normal_domain_cpu::<true, true, true, true>(&source, &actual_policy, scale, &certificate, control)?;
+
     // This is an observation, not an earlier refusal: insert_mip_chain used
     // exactly this predicate only after successor and byte validation.
     let mut negative_normal = false;
@@ -1184,6 +1231,7 @@ pub(super) fn verify_normal_cpu_source(
         control.checkpoint()?;
         negative_normal |= chunk.chunks_exact(4).any(|p| p[2] < 128);
     }
+
     control.checkpoint()?;
     Ok(NormalCpuVerified3D {
         certificate,
@@ -1203,11 +1251,14 @@ impl Context3D {
         sampler: &MipSamplerHandle3D,
         previous: Option<&MipChainHandle3D>,
     ) -> Result<MipChainHandle3D, PbrError3D> {
+        // Revalidate the live sampler generation before retaining the successful CPU result.
         let live = self.lease_mip_sampler(sampler)?;
         let body = &verified.certificate;
         if live.source != body.policy || sampler.0.slot_generation() != (body.sampler_slot, body.sampler_generation) {
             return Err(error("normal certificate association", "wrong role/source/sampler/scale or missing certificate generation"));
         }
+
+        // Rebuild the handle-bearing certificate from the verified immutable body.
         let certificate = Arc::new(NormalDomainCertificate3D {
             identity:               body.identity,
             revision:               body.revision,
@@ -1222,6 +1273,8 @@ impl Context3D {
             exceptions:             body.exceptions.clone(),
             digest:                 body.digest,
         });
+
+        // Hand the verified summary and observed BLUE classification to the existing chain owner.
         self.insert_mip_chain_observed(
             body.source.as_ref().clone(),
             previous,
@@ -1243,6 +1296,7 @@ impl Context3D {
         certificate: Arc<NormalDomainCertificate3D>,
         previous: Option<&MipChainHandle3D>,
     ) -> Result<MipChainHandle3D, PbrError3D> {
+        // Check the original chain and exact live sampler/scale association first.
         source.validate_structure()?;
         let s = self.lease_mip_sampler(sampler)?;
         normal_association(
@@ -1257,14 +1311,21 @@ impl Context3D {
                 texture_bytes:    self.limits().policy.max_texture_bytes,
             },
         )?;
+
+        // Calculate retained certificate cost before reserving verifier workspace.
         let base = source.levels[0];
         let metadata_bytes = certificate.metadata_bytes()?;
+
         // Bound the two joint-axis vectors and branch vector BEFORE allocating
         // verifier scratch; fixed-size scalar/corner arithmetic stays on stack.
         let workspace = normal_workspace_bytes(base.width, base.height, source.levels.len())?;
         let scratch = self.reserve_dynamic_storage(0, 0, 0, workspace)?;
+
+        // Hold scratch custody through the complete synchronous source-domain verification.
         let summary = verify_normal_domain::<true, true, true, true>(&source, &s.source, normal_scale, &certificate)?;
         drop(scratch);
+
+        // Retain the checked certificate and sampler through ordinary chain admission.
         self.insert_mip_chain(
             source,
             previous,
