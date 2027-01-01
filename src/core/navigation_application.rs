@@ -40,6 +40,11 @@ use crate::{
     },
 };
 
+/// Optimistic routed target with its host and surface generations.
+///
+/// The snapshot binds one domain, root and routing/focus-port decision to the
+/// captured host mechanics. It pins no state and grants no commit permission;
+/// guarded preparation must revalidate it before publication.
 #[derive(Debug, Clone)]
 pub struct RoutedNavigationSnapshot {
     routing:                  RouterRoutedNavigationSnapshot,
@@ -48,27 +53,37 @@ pub struct RoutedNavigationSnapshot {
 }
 
 impl RoutedNavigationSnapshot {
+    /// Return the interaction domain captured by this routing decision.
     pub fn interaction_domain_id(&self) -> InteractionDomainId {
         self.routing.interaction_domain_id
     }
 
+    /// Return the single root selected by the captured routing decision.
     pub fn root_id(&self) -> NavigationRootId {
         self.routing.root_id
     }
 
+    /// Borrow that root's captured host/history mechanics for candidate resolution.
     pub fn host_snapshot(&self) -> &NavigationMechanicsSnapshot {
         &self.host
     }
 
+    /// Return the captured surface-lifecycle generation used for revalidation.
     pub fn orchestration_generation(&self) -> NavigationOrchestrationGeneration {
         self.orchestration_generation
     }
 }
 
+/// Result of capturing one coherent routed navigation candidate.
 #[derive(Debug, Clone)]
 pub enum RoutedNavigationSnapshotResult {
+    /// One target whose routing, host and surface observations passed revalidation.
     Snapshot(RoutedNavigationSnapshot),
+
+    /// No eligible explicitly scoped or effective root is available in this domain.
     RoutingUnavailable,
+
+    /// A read was unavailable or became unstable; reacquire the complete snapshot.
     Retry,
 }
 
@@ -145,17 +160,37 @@ impl From<OverlayDomainError> for StandaloneNavigationPreparationError {
     }
 }
 
+/// Refusal while preparing a routed host, focus, binding and surface transaction.
 #[derive(Debug)]
 pub enum RoutedNavigationPreparationError {
+    /// The captured root is absent from the supplied registry.
     RegistryRootUnavailable(NavigationRootId),
+
+    /// Both focus-domain addition and complete-subtree removal slices are empty.
     EmptyFocusGraphChange,
+
+    /// An active domain overlay requires an explicit overlay-exit variant.
     ActiveOverlayRequiresExit(ActiveOverlayStackBinding),
+
+    /// The active overlay belongs to a peer rather than the captured root owner.
     ActivePeerOverlay(ActiveOverlayStackBinding),
+
+    /// Host authorization, generation or exclusive preparation admission failed.
     Host(NavigationPreparationError),
+
+    /// Surface preparation or captured surface-generation validation failed.
     Surface(NavigationSurfacePreparationError),
+
+    /// Domain exclusion or the explicit owner's overlay preparation failed.
     Overlay(OverlayDomainError),
+
+    /// The focus capability, domain or requested graph/activation change was refused.
     Focus(FocusAuthorityError),
+
+    /// The root's surface/domain association or owned-focus membership was refused.
     FocusBinding(NavigationRootFocusBindingError),
+
+    /// The captured route, binding generation or root claim preparation was refused.
     Router(NavigationDomainRouterError),
 }
 
@@ -534,6 +569,13 @@ impl NavigationApplicationCoordinator {
         })
     }
 
+    /// Capture one optimistic routed target and its host/surface versions.
+    ///
+    /// An explicit root selects only that eligible non-suspended root. Otherwise
+    /// the router uses its delegated target, then its primed root, or reports
+    /// routing unavailability. Focus and visibility never select a fallback.
+    /// Registry/host reads and routing generations are rechecked before a
+    /// snapshot is returned. This read takes no domain token and pins no state.
     pub fn route_snapshot(
         &self,
         registry: &NavigationRootRegistry,
@@ -547,26 +589,34 @@ impl NavigationApplicationCoordinator {
             }
             RoutedNavigationCandidate::Retry => return RoutedNavigationSnapshotResult::Retry,
         };
+
         let Some(root) = registry.root(routing.root_id) else {
             return RoutedNavigationSnapshotResult::Retry;
         };
+
         let host = match root.nav_host().snapshot() {
             Ok(snapshot) => snapshot,
             Err(_) => return RoutedNavigationSnapshotResult::Retry,
         };
+
         let orchestration_generation = root.orchestration_generation();
 
+        // Revalidate the same routing decision before accepting its host/surface snapshot.
         let second_routing = self.navigation_domains.route_snapshot(interaction_domain_id, explicitly_scoped_root);
+
         if second_routing != RoutedNavigationCandidate::Snapshot(routing.clone()) {
             return RoutedNavigationSnapshotResult::Retry;
         }
+
         let Some(second_root) = registry.root(routing.root_id) else {
             return RoutedNavigationSnapshotResult::Retry;
         };
+
         let second_host_generation = match second_root.nav_host().snapshot() {
             Ok(snapshot) => snapshot.generation(),
             Err(_) => return RoutedNavigationSnapshotResult::Retry,
         };
+
         if second_host_generation != host.generation() || second_root.orchestration_generation() != orchestration_generation {
             return RoutedNavigationSnapshotResult::Retry;
         }
@@ -578,6 +628,14 @@ impl NavigationApplicationCoordinator {
         })
     }
 
+    /// Resolve and authorize an intent for the captured routed target.
+    ///
+    /// Call before acquiring a domain transition token. Revalidates routing,
+    /// root residency and host/surface generations before evaluating the root's
+    /// application guard. A changed observation returns
+    /// [`NavigationAuthorizationResult::Retry`].
+    /// The opaque context and optional context generation belong to the caller;
+    /// authorization grants candidate permission, not execution or delegation.
     pub fn authorize_routed_navigation(
         &self,
         registry: &NavigationRootRegistry,
@@ -587,24 +645,39 @@ impl NavigationApplicationCoordinator {
         guard_context_generation: Option<NavigationGuardContextGeneration>,
     ) -> NavigationAuthorizationResult {
         let scoped_root = snapshot.routing.explicitly_scoped.then_some(snapshot.routing.root_id);
+
+        // Reject a changed routing decision before reaching the target host.
         if self.navigation_domains.route_snapshot(snapshot.routing.interaction_domain_id, scoped_root)
             != RoutedNavigationCandidate::Snapshot(snapshot.routing.clone())
         {
             return NavigationAuthorizationResult::Retry;
         }
+
         let Some(root) = registry.root(snapshot.routing.root_id) else {
             return NavigationAuthorizationResult::Retry;
         };
+
         let current_host_generation = match root.nav_host().snapshot() {
             Ok(current) => current.generation(),
             Err(_) => return NavigationAuthorizationResult::Retry,
         };
+
+        // Host and surface generations must still belong to this captured target.
         if current_host_generation != snapshot.host.generation() || root.orchestration_generation() != snapshot.orchestration_generation {
             return NavigationAuthorizationResult::Retry;
         }
+
         root.nav_host().authorize(&snapshot.host, intent, context, guard_context_generation)
     }
 
+    /// Prepare navigation into an existing registered, root-owned focus domain.
+    ///
+    /// Acquires the domain token once, revalidates the captured route and
+    /// host/surface/context generations, and prepares host, surface, association,
+    /// focus activation and router work. An active overlay requires an explicit
+    /// exit variant. Use the graph variant when focus membership must change.
+    /// No application guard runs here; commit or drop retains the same token
+    /// until all prepared publication or cleanup is complete.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_routed_navigation<'compositor, 'focus>(
         &self,
@@ -620,6 +693,8 @@ impl NavigationApplicationCoordinator {
         let focus_binding_port = self
             .navigation_domains
             .focus_binding_port_for_routed_snapshot_guarded(&guard, &snapshot.routing)?;
+
+        // Overlay exit requires its explicit compound variant; do not silently close a stack.
         if let Some(active_overlay) = self.overlay_domains.active_binding_guarded(&guard)? {
             return Err(RoutedNavigationPreparationError::ActiveOverlayRequiresExit(active_overlay));
         }
@@ -627,22 +702,30 @@ impl NavigationApplicationCoordinator {
         let root = registry
             .root_mut(snapshot.routing.root_id)
             .ok_or(RoutedNavigationPreparationError::RegistryRootUnavailable(snapshot.routing.root_id))?;
+
+        // Preparation must retain the captured surface generation.
         if root.orchestration_generation() != snapshot.orchestration_generation {
             return Err(RoutedNavigationPreparationError::Surface(NavigationSurfacePreparationError::StaleGeneration));
         }
+
         let host_commit = root.prepare_host_commit_guarded(authorization, snapshot.host.generation(), current_guard_context_generation, &guard)?;
         let surface_transition = root.prepare_navigation_surface_transition_guarded(&host_commit, snapshot.orchestration_generation, compositor, &guard)?;
+
+        // Bind the future active surface to the explicitly supplied focus domain.
         let binding_replacement = focus_binding_port.prepare_replace_guarded(
             &guard,
             snapshot.routing.focus_binding.navigation_surface_id,
             surface_transition.next_active_surface(),
             target_focus_domain,
         )?;
+
+        // Central focus authority prepares activation; association alone is not focus.
         let focus_manager = &mut interaction_domains
             .state_mut(snapshot.routing.interaction_domain_id)
             .ok_or(FocusAuthorityError::CapabilityMismatch)?
             .focus_manager;
         let focus_activation = FocusResolver::new().prepare_focus_domain_activation(guard.focus_capability(), focus_manager, target_focus_domain)?;
+
         let router_commit = self
             .navigation_domains
             .prepare_routed_navigation_guarded(&guard, &snapshot.routing, binding_replacement.testimony())?;
@@ -660,6 +743,13 @@ impl NavigationApplicationCoordinator {
         })
     }
 
+    /// Prepare navigation with one focus-graph and root-membership change.
+    ///
+    /// Addition and complete-subtree removal slices cannot both be empty.
+    /// The next focus domain and optional active-domain replacement must satisfy
+    /// the prepared graph and root-owned association checks; no replacement is
+    /// inferred. An active overlay requires the combined overlay/graph variant.
+    /// All participants prepare under one token before any visible publication.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_routed_navigation_with_focus_graph<'compositor, 'focus>(
         &self,
@@ -677,10 +767,13 @@ impl NavigationApplicationCoordinator {
         if focus_domain_additions.is_empty() && complete_focus_subtree_removals.is_empty() {
             return Err(RoutedNavigationPreparationError::EmptyFocusGraphChange);
         }
+
         let guard = self.overlay_domains.begin_domain_transition(snapshot.routing.interaction_domain_id)?;
         let focus_binding_port = self
             .navigation_domains
             .focus_binding_port_for_routed_snapshot_guarded(&guard, &snapshot.routing)?;
+
+        // Overlay exit requires its explicit compound variant; do not silently close a stack.
         if let Some(active_overlay) = self.overlay_domains.active_binding_guarded(&guard)? {
             return Err(RoutedNavigationPreparationError::ActiveOverlayRequiresExit(active_overlay));
         }
@@ -688,11 +781,16 @@ impl NavigationApplicationCoordinator {
         let root = registry
             .root_mut(snapshot.routing.root_id)
             .ok_or(RoutedNavigationPreparationError::RegistryRootUnavailable(snapshot.routing.root_id))?;
+
+        // Preparation must retain the captured surface generation.
         if root.orchestration_generation() != snapshot.orchestration_generation {
             return Err(RoutedNavigationPreparationError::Surface(NavigationSurfacePreparationError::StaleGeneration));
         }
+
         let host_commit = root.prepare_host_commit_guarded(authorization, snapshot.host.generation(), current_guard_context_generation, &guard)?;
         let surface_transition = root.prepare_navigation_surface_transition_guarded(&host_commit, snapshot.orchestration_generation, compositor, &guard)?;
+
+        // Prepare the single focus graph before deriving owned-domain testimony.
         let focus_manager = &mut interaction_domains
             .state_mut(snapshot.routing.interaction_domain_id)
             .ok_or(FocusAuthorityError::CapabilityMismatch)?
@@ -705,6 +803,8 @@ impl NavigationApplicationCoordinator {
             vec![],
             optional_replacement_active_domain,
         )?;
+
+        // Use the exact prepared graph for the root's owned-domain/current-surface change.
         let binding_change = focus_binding_port.prepare_owned_domain_change_guarded(
             &guard,
             snapshot.routing.focus_binding.generation,
@@ -716,6 +816,8 @@ impl NavigationApplicationCoordinator {
                 next_focus_domain,
             )),
         )?;
+
+        // Reserve root claims from the same graph and binding preparation.
         let router_commit = self.navigation_domains.prepare_root_focus_membership_change_guarded(
             &guard,
             snapshot.routing.root_id,
@@ -737,6 +839,12 @@ impl NavigationApplicationCoordinator {
         })
     }
 
+    /// Prepare navigation together with an explicit exit from this root's overlay.
+    ///
+    /// Requires an active stack owned by the captured root; absent or peer-owned
+    /// activity is refused. The supplied disposition and existing target focus
+    /// domain feed one overlay/focus exit, association replacement and host/surface
+    /// transaction. No peer stack is consumed or implicitly reactivated.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_routed_navigation_with_overlay_exit<'compositor, 'focus>(
         &self,
@@ -753,13 +861,18 @@ impl NavigationApplicationCoordinator {
         let focus_binding_port = self
             .navigation_domains
             .focus_binding_port_for_routed_snapshot_guarded(&guard, &snapshot.routing)?;
+
+        // An explicit exit requires the currently active stack of this routed owner.
         let active_overlay = self
             .overlay_domains
             .active_binding_guarded(&guard)?
             .ok_or(OverlayDomainError::OwnerInactive(snapshot.routing.overlay_owner_id))?;
+
+        // Never consume a peer owner's active overlay as this root's exit.
         if active_overlay.owner_id != snapshot.routing.overlay_owner_id {
             return Err(RoutedNavigationPreparationError::ActivePeerOverlay(active_overlay));
         }
+
         let overlay_exit = self.overlay_domains.prepare_deactivation_to_domain(
             &guard,
             interaction_domains,
@@ -771,9 +884,12 @@ impl NavigationApplicationCoordinator {
         let root = registry
             .root_mut(snapshot.routing.root_id)
             .ok_or(RoutedNavigationPreparationError::RegistryRootUnavailable(snapshot.routing.root_id))?;
+
+        // Preparation must retain the captured surface generation.
         if root.orchestration_generation() != snapshot.orchestration_generation {
             return Err(RoutedNavigationPreparationError::Surface(NavigationSurfacePreparationError::StaleGeneration));
         }
+
         let host_commit = root.prepare_host_commit_guarded(authorization, snapshot.host.generation(), current_guard_context_generation, &guard)?;
         let surface_transition = root.prepare_navigation_surface_transition_with_overlay_exit(
             &host_commit,
@@ -782,12 +898,15 @@ impl NavigationApplicationCoordinator {
             overlay_exit.surface_exit_testimony(),
             &guard,
         )?;
+
+        // Bind the future active surface to the explicitly supplied focus domain.
         let binding_replacement = focus_binding_port.prepare_replace_guarded(
             &guard,
             snapshot.routing.focus_binding.navigation_surface_id,
             surface_transition.next_active_surface(),
             target_focus_domain,
         )?;
+
         let router_commit = self
             .navigation_domains
             .prepare_routed_navigation_guarded(&guard, &snapshot.routing, binding_replacement.testimony())?;
@@ -805,6 +924,13 @@ impl NavigationApplicationCoordinator {
         })
     }
 
+    /// Prepare one combined owner-overlay exit and focus-graph navigation change.
+    ///
+    /// Requires a nonempty addition/removal change and this root's active stack.
+    /// One compound overlay/focus preparation supplies both graph and surface-exit
+    /// testimony; it is not paired with a second independent focus plan.
+    /// The next focus domain, optional active replacement, binding and root claims
+    /// are checked against that exact graph before the transaction can publish.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_routed_navigation_with_overlay_and_focus_graph<'compositor, 'focus>(
         &self,
@@ -823,17 +949,24 @@ impl NavigationApplicationCoordinator {
         if focus_domain_additions.is_empty() && complete_focus_subtree_removals.is_empty() {
             return Err(RoutedNavigationPreparationError::EmptyFocusGraphChange);
         }
+
         let guard = self.overlay_domains.begin_domain_transition(snapshot.routing.interaction_domain_id)?;
         let focus_binding_port = self
             .navigation_domains
             .focus_binding_port_for_routed_snapshot_guarded(&guard, &snapshot.routing)?;
+
+        // An explicit exit requires the currently active stack of this routed owner.
         let active_overlay = self
             .overlay_domains
             .active_binding_guarded(&guard)?
             .ok_or(OverlayDomainError::OwnerInactive(snapshot.routing.overlay_owner_id))?;
+
+        // Never consume a peer owner's active overlay as this root's exit.
         if active_overlay.owner_id != snapshot.routing.overlay_owner_id {
             return Err(RoutedNavigationPreparationError::ActivePeerOverlay(active_overlay));
         }
+
+        // Use one combined overlay/focus-graph preparation, not a second focus plan.
         let overlay_graph = self.overlay_domains.prepare_deactivate_for_focus_graph_mutation_guarded(
             &guard,
             interaction_domains,
@@ -847,9 +980,12 @@ impl NavigationApplicationCoordinator {
         let root = registry
             .root_mut(snapshot.routing.root_id)
             .ok_or(RoutedNavigationPreparationError::RegistryRootUnavailable(snapshot.routing.root_id))?;
+
+        // Preparation must retain the captured surface generation.
         if root.orchestration_generation() != snapshot.orchestration_generation {
             return Err(RoutedNavigationPreparationError::Surface(NavigationSurfacePreparationError::StaleGeneration));
         }
+
         let host_commit = root.prepare_host_commit_guarded(authorization, snapshot.host.generation(), current_guard_context_generation, &guard)?;
         let surface_transition = root.prepare_navigation_surface_transition_with_overlay_exit(
             &host_commit,
@@ -858,6 +994,8 @@ impl NavigationApplicationCoordinator {
             overlay_graph.surface_exit_testimony(),
             &guard,
         )?;
+
+        // Use the exact prepared graph for the root's owned-domain/current-surface change.
         let binding_change = focus_binding_port.prepare_owned_domain_change_guarded(
             &guard,
             snapshot.routing.focus_binding.generation,
@@ -869,6 +1007,8 @@ impl NavigationApplicationCoordinator {
                 next_focus_domain,
             )),
         )?;
+
+        // Reserve root claims from the same graph and binding preparation.
         let router_commit = self.navigation_domains.prepare_root_focus_membership_change_guarded(
             &guard,
             snapshot.routing.root_id,
@@ -2032,6 +2172,11 @@ impl CommittedStandaloneNavigation {
     }
 }
 
+/// Single-use routed navigation with an existing-domain focus activation.
+///
+/// Holds the router, focus, association, host and surface preparations under one
+/// domain token. Commit publishes their complete result; drop abandons these
+/// preparations before releasing the token.
 pub struct PreparedRoutedNavigationTransaction<'compositor, 'focus> {
     application:         NavigationApplicationCoordinator,
     router_commit:       Option<PreparedRoutedNavigationRouterCommit>,
@@ -2045,6 +2190,7 @@ pub struct PreparedRoutedNavigationTransaction<'compositor, 'focus> {
 }
 
 impl PreparedRoutedNavigationTransaction<'_, '_> {
+    /// Borrow the surface IDs staged by this still-live preparation.
     pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
         self.surface_transition
             .as_ref()
@@ -2052,6 +2198,7 @@ impl PreparedRoutedNavigationTransaction<'_, '_> {
             .staged_surfaces()
     }
 
+    /// Return the surface this prepared transition will make active on commit.
     pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
         self.surface_transition
             .as_ref()
@@ -2059,24 +2206,37 @@ impl PreparedRoutedNavigationTransaction<'_, '_> {
             .next_active_surface()
     }
 
+    /// Commit focus and association before host history and surface publication.
+    ///
+    /// Keeps optimistic routing snapshots busy until all participant commits
+    /// finish, then publishes the prepared router generation and releases the
+    /// domain token. The application guard is not reevaluated.
     pub fn commit(mut self) -> CommittedRoutedNavigation {
         let guard = self.guard.as_ref().expect("prepared routed-navigation guard is live");
+
         self.application
             .navigation_domains
             .begin_routed_navigation_commit_guarded(guard, self.router_commit.as_mut().expect("prepared routed router commit is live"));
+
+        // Publish the prepared focus/binding result before host or surface retirement.
         FocusResolver::new()
             .commit_focus_domain_activation(guard.focus_capability(), self.focus_activation.take().expect("prepared routed focus activation is live"));
         self.focus_binding_port
             .commit_replace_guarded(guard, self.binding_replacement.take().expect("prepared routed focus binding replacement is live"));
+
         let outcome = self.host_commit.take().expect("prepared routed host commit is live").commit();
         let surface_transition = self.surface_transition.take().expect("prepared routed surface transition is live");
         let publication = SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
+
+        // Publish one checked routing generation only after all participant commits.
         self.application
             .navigation_domains
             .finish_routed_navigation_commit_guarded(guard, self.router_commit.take().expect("prepared routed router commit is live"));
+
         self.completed = true;
         self.guard.take();
+
         CommittedRoutedNavigation { outcome, surface_transition }
     }
 }
@@ -2086,6 +2246,7 @@ impl Drop for PreparedRoutedNavigationTransaction<'_, '_> {
         if self.completed {
             return;
         }
+
         self.router_commit.take();
         self.focus_activation.take();
         self.binding_replacement.take();
@@ -2095,6 +2256,11 @@ impl Drop for PreparedRoutedNavigationTransaction<'_, '_> {
     }
 }
 
+/// Single-use routed navigation with an explicit owner-overlay exit.
+///
+/// The prepared overlay/focus exit, association, host, surface and router work
+/// share one domain token. Drop abandons the preparations without publishing
+/// navigation or releasing the token ahead of their cleanup.
 pub struct PreparedRoutedNavigationOverlayExitTransaction<'compositor, 'focus> {
     application:         NavigationApplicationCoordinator,
     router_commit:       Option<PreparedRoutedNavigationRouterCommit>,
@@ -2108,6 +2274,7 @@ pub struct PreparedRoutedNavigationOverlayExitTransaction<'compositor, 'focus> {
 }
 
 impl PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
+    /// Borrow the surface IDs staged by this still-live preparation.
     pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
         self.surface_transition
             .as_ref()
@@ -2115,6 +2282,7 @@ impl PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
             .staged_surfaces()
     }
 
+    /// Return the surface this prepared transition will make active on commit.
     pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
         self.surface_transition
             .as_ref()
@@ -2122,11 +2290,18 @@ impl PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
             .next_active_surface()
     }
 
+    /// Commit the owner-overlay/focus exit and association before host/surfaces.
+    ///
+    /// Finishes the prepared router generation only after every participant
+    /// commits, then releases the domain token without reevaluating the guard.
     pub fn commit(mut self) -> CommittedRoutedNavigation {
         let guard = self.guard.as_ref().expect("prepared routed overlay guard is live");
+
         self.application
             .navigation_domains
             .begin_routed_navigation_commit_guarded(guard, self.router_commit.as_mut().expect("prepared routed overlay router commit is live"));
+
+        // Publish the prepared focus/binding result before host or surface retirement.
         self.application
             .overlay_domains
             .commit_deactivation_to_domain(guard, self.overlay_exit.take().expect("prepared routed overlay exit is live"));
@@ -2136,15 +2311,20 @@ impl PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
                 .take()
                 .expect("prepared routed overlay focus binding replacement is live"),
         );
+
         let outcome = self.host_commit.take().expect("prepared routed overlay host commit is live").commit();
         let surface_transition = self.surface_transition.take().expect("prepared routed overlay surface transition is live");
         let publication = SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
+
+        // Publish one checked routing generation only after all participant commits.
         self.application
             .navigation_domains
             .finish_routed_navigation_commit_guarded(guard, self.router_commit.take().expect("prepared routed overlay router commit is live"));
+
         self.completed = true;
         self.guard.take();
+
         CommittedRoutedNavigation { outcome, surface_transition }
     }
 }
@@ -2154,6 +2334,7 @@ impl Drop for PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
         if self.completed {
             return;
         }
+
         self.router_commit.take();
         self.binding_replacement.take();
         self.surface_transition.take();
@@ -2163,6 +2344,11 @@ impl Drop for PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
     }
 }
 
+/// Single-use navigation with one combined overlay/focus-graph preparation.
+///
+/// Holds that graph, root-owned association/claim changes and host/surface work
+/// under one domain token. Drop abandons the prepared participants before
+/// releasing the token; no second focus plan is introduced.
 pub struct PreparedRoutedNavigationOverlayFocusGraphTransaction<'compositor, 'focus> {
     application:        NavigationApplicationCoordinator,
     router_commit:      Option<PreparedRootFocusMembershipChange>,
@@ -2176,6 +2362,7 @@ pub struct PreparedRoutedNavigationOverlayFocusGraphTransaction<'compositor, 'fo
 }
 
 impl PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
+    /// Borrow the surface IDs staged by this still-live preparation.
     pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
         self.surface_transition
             .as_ref()
@@ -2183,6 +2370,7 @@ impl PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
             .staged_surfaces()
     }
 
+    /// Return the surface this prepared transition will make active on commit.
     pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
         self.surface_transition
             .as_ref()
@@ -2190,11 +2378,18 @@ impl PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
             .next_active_surface()
     }
 
+    /// Commit the combined overlay/graph and root claims before host/surfaces.
+    ///
+    /// Keeps routing snapshots busy through the complete publication, then
+    /// publishes the prepared router generation and releases the domain token.
     pub fn commit(mut self) -> CommittedRoutedNavigation {
         let guard = self.guard.as_ref().expect("prepared routed overlay graph guard is live");
+
         self.application
             .navigation_domains
             .begin_root_focus_membership_commit_guarded(guard, self.router_commit.as_mut().expect("prepared routed overlay graph router commit is live"));
+
+        // Publish the prepared focus/binding result before host or surface retirement.
         self.application
             .overlay_domains
             .commit_deactivate_for_focus_graph_mutation_guarded(guard, self.overlay_graph.take().expect("prepared routed overlay focus graph is live"));
@@ -2203,6 +2398,7 @@ impl PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
         self.application
             .navigation_domains
             .apply_root_focus_membership_commit_guarded(guard, self.router_commit.as_mut().expect("prepared routed overlay graph router commit is live"));
+
         let outcome = self.host_commit.take().expect("prepared routed overlay graph host commit is live").commit();
         let surface_transition = self
             .surface_transition
@@ -2210,11 +2406,15 @@ impl PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
             .expect("prepared routed overlay graph surface transition is live");
         let publication = SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
+
+        // Publish one checked routing generation only after all participant commits.
         self.application
             .navigation_domains
             .finish_root_focus_membership_commit_guarded(guard, self.router_commit.take().expect("prepared routed overlay graph router commit is live"));
+
         self.completed = true;
         self.guard.take();
+
         CommittedRoutedNavigation { outcome, surface_transition }
     }
 }
@@ -2224,6 +2424,7 @@ impl Drop for PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
         if self.completed {
             return;
         }
+
         self.router_commit.take();
         self.binding_change.take();
         self.surface_transition.take();
@@ -2233,22 +2434,34 @@ impl Drop for PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
     }
 }
 
+/// Owned host outcome and surface facts from a committed routed transaction.
+///
+/// These logical commit facts do not certify native presentation or scanout.
 #[derive(Debug, Clone)]
 pub struct CommittedRoutedNavigation {
-    pub outcome:        NavigationOutcome,
+    /// Host outcome produced by the consumed prepared navigation commit.
+    pub outcome: NavigationOutcome,
+
     surface_transition: CommittedNavigationSurfaceTransition,
 }
 
 impl CommittedRoutedNavigation {
+    /// Return the active surface reported by the committed surface transition.
     pub fn active_surface(&self) -> Option<crate::compositor::SurfaceId> {
         self.surface_transition.active_surface
     }
 
+    /// Borrow the exact surface/reason records terminated by this transaction.
     pub fn terminated_surfaces(&self) -> &[(crate::compositor::SurfaceId, crate::core::navigation_orchestrator::SurfaceTerminationReason)] {
         &self.surface_transition.terminated_surfaces
     }
 }
 
+/// Single-use routed navigation with a prepared focus-graph membership change.
+///
+/// Holds the focus graph, root-owned association/claims, host and surface work
+/// under one domain token. Drop abandons these participants before releasing
+/// the token without publishing a navigation result.
 pub struct PreparedRoutedNavigationFocusGraphTransaction<'compositor, 'focus> {
     application:        NavigationApplicationCoordinator,
     router_commit:      Option<PreparedRootFocusMembershipChange>,
@@ -2262,6 +2475,7 @@ pub struct PreparedRoutedNavigationFocusGraphTransaction<'compositor, 'focus> {
 }
 
 impl PreparedRoutedNavigationFocusGraphTransaction<'_, '_> {
+    /// Borrow the surface IDs staged by this still-live preparation.
     pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
         self.surface_transition
             .as_ref()
@@ -2269,6 +2483,7 @@ impl PreparedRoutedNavigationFocusGraphTransaction<'_, '_> {
             .staged_surfaces()
     }
 
+    /// Return the surface this prepared transition will make active on commit.
     pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
         self.surface_transition
             .as_ref()
@@ -2276,11 +2491,18 @@ impl PreparedRoutedNavigationFocusGraphTransaction<'_, '_> {
             .next_active_surface()
     }
 
+    /// Commit the focus graph and root association/claims before host/surfaces.
+    ///
+    /// Completes every participant while routing snapshots are busy, then
+    /// publishes the prepared router generation and releases the domain token.
     pub fn commit(mut self) -> CommittedRoutedNavigation {
         let guard = self.guard.as_ref().expect("prepared routed graph guard is live");
+
         self.application
             .navigation_domains
             .begin_root_focus_membership_commit_guarded(guard, self.router_commit.as_mut().expect("prepared routed graph router commit is live"));
+
+        // Publish the prepared focus/binding result before host or surface retirement.
         FocusResolver::new()
             .commit_focus_domain_graph_mutation(guard.focus_capability(), self.focus_graph.take().expect("prepared routed focus graph is live"));
         self.focus_binding_port
@@ -2288,15 +2510,20 @@ impl PreparedRoutedNavigationFocusGraphTransaction<'_, '_> {
         self.application
             .navigation_domains
             .apply_root_focus_membership_commit_guarded(guard, self.router_commit.as_mut().expect("prepared routed graph router commit is live"));
+
         let outcome = self.host_commit.take().expect("prepared routed graph host commit is live").commit();
         let surface_transition = self.surface_transition.take().expect("prepared routed graph surface transition is live");
         let publication = SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
+
+        // Publish one checked routing generation only after all participant commits.
         self.application
             .navigation_domains
             .finish_root_focus_membership_commit_guarded(guard, self.router_commit.take().expect("prepared routed graph router commit is live"));
+
         self.completed = true;
         self.guard.take();
+
         CommittedRoutedNavigation { outcome, surface_transition }
     }
 }
@@ -2306,6 +2533,7 @@ impl Drop for PreparedRoutedNavigationFocusGraphTransaction<'_, '_> {
         if self.completed {
             return;
         }
+
         self.router_commit.take();
         self.focus_graph.take();
         self.binding_change.take();
