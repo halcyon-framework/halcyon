@@ -122,25 +122,42 @@ impl fmt::Debug for FlatViewport3DLinkId {
 /// Immediate publication admission is pending, never setter/GPU success.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlatViewport3DPublicationStatus {
+    /// The complete candidate is pending the engine cutoff; no setter or renderer success is implied.
     AcceptedForCutoff,
 }
 
 /// The original qualified mechanical association that ceased to be current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlatViewport3DStaleReason {
+    /// The original producer mount lifetime ended.
     SourceMountEnded,
+
+    /// The original recipient mount lifetime ended.
     TargetMountEnded,
+
+    /// Both original endpoint mount lifetimes ended.
     BothMountsEnded,
+
+    /// The current producer no longer matches the original concrete mount.
     SourceQualificationChanged,
+
+    /// The current recipient no longer matches the original concrete mount.
     TargetQualificationChanged,
+
+    /// The qualified recipient no longer has the Viewport3D widget type.
     RecipientTypeChanged,
+
+    /// The link's exclusive request-writer authority is no longer active.
     WriterAuthorityEnded,
 }
 
 /// Explicit lifetime termination, kept distinct from stale qualification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlatViewport3DRetirementReason {
+    /// The lawful application owner explicitly retired the link.
     Explicit,
+
+    /// The application-level transfer owner shut down.
     ApplicationShutdown,
 }
 
@@ -149,24 +166,39 @@ pub enum FlatViewport3DRetirementReason {
 /// Normal checked-setter results never produce this category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlatViewport3DIndeterminateCause {
+    /// The mechanical transfer outcome was unavailable.
     MechanicalOutcomeUnavailable,
 }
 
 /// Six terminal mechanical transfer outcomes, not renderer lifecycle states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlatViewport3DTransferOutcome {
+    /// The checked setter installed a changed complete request; no renderer commit is implied.
     Transferred,
+
+    /// The checked complete request matched the existing tuple and caused no replacement.
     Unchanged,
+
+    /// The checked request was rejected with its actual viewport error.
     Rejected(Viewport3DError),
+
+    /// Original link or endpoint qualification changed; retains the concrete cause.
     Stale(FlatViewport3DStaleReason),
+
+    /// The owner retired the link; retains the explicit lifetime cause.
     Retired(FlatViewport3DRetirementReason),
+
+    /// The outcome could not be established; retains the original typed cause.
     Indeterminate(FlatViewport3DIndeterminateCause),
 }
 
 /// Pending admission and terminal settlement remain explicitly distinct.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlatViewport3DTransferStage {
+    /// The admitted complete candidate is still pending cutoff.
     AcceptedForCutoff,
+
+    /// Exactly one terminal mechanical outcome is retained for readback.
     Settled(FlatViewport3DTransferOutcome),
 }
 
@@ -177,35 +209,83 @@ pub enum FlatViewport3DTransferStage {
 /// boundary and requalified by the application before semantic use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlatViewport3DLinkResult {
-    pub link:          FlatViewport3DLinkId,
-    pub source:        TreeWidgetId,
-    pub target:        TreeWidgetId,
-    pub correlation:   u64,
+    /// Original application/tree/concrete-mount qualified link identity.
+    pub link: FlatViewport3DLinkId,
+
+    /// Original tree-managed producer identity copied from the link.
+    pub source: TreeWidgetId,
+
+    /// Original tree-managed recipient identity copied from the link.
+    pub target: TreeWidgetId,
+
+    /// Producer-supplied correlation copied unchanged from the admitted candidate.
+    pub correlation: u64,
+
+    /// View revision copied from the candidate, including pending or rejected attempts.
     pub view_revision: Viewport3DViewRevision,
-    pub stage:         FlatViewport3DTransferStage,
-    pub cutoff_frame:  Option<AppFrameAttemptId>,
+
+    /// Current pending admission or retained terminal mechanical outcome.
+    pub stage: FlatViewport3DTransferStage,
+
+    /// Engine frame-attempt ID when supplied by cutoff; otherwise absent.
+    pub cutoff_frame: Option<AppFrameAttemptId>,
 }
 
 /// Typed admission/readback refusals; none erase an earlier admitted result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlatViewport3DTransferError {
+    /// The application did not supply the bounded transfer capability.
     Disabled,
+
+    /// The context has no engine-projected current Update owner.
     NotEngineUpdate,
+
+    /// The finite application-level reservation storage could not be allocated.
     AllocationFailed,
+
+    /// Every reserved link/result slot is occupied, including retained unconsumed results.
     CapacityExhausted,
+
+    /// The application's non-wrapping link identity sequence is exhausted.
     IdentityExhausted,
+
+    /// The supplied link belongs to another application transfer owner.
     ForeignApplication,
+
+    /// No retained reservation matches the supplied qualified link identity.
     UnknownLink,
+
+    /// Producer and recipient name the same tree-managed widget.
     SameEndpoint,
+
+    /// The producer has no current concrete mount in the supplied tree.
     MissingSource,
+
+    /// The recipient has no current concrete mount or retained tree node.
     MissingTarget,
+
+    /// The recipient is not an ordinary flat Viewport3D.
     WrongTarget,
+
+    /// The recipient already has incompatible exclusive writer ownership.
     WriterConflict,
+
+    /// The supplied link or its writer authority is retired.
     Retired,
+
+    /// Original endpoint qualification is stale; retains the concrete cause.
     Stale(FlatViewport3DStaleReason),
+
+    /// This link already owns an admitted candidate awaiting cutoff.
     CandidatePending,
+
+    /// This link's terminal result must be consumed before another candidate is admitted.
     ResultUnconsumed,
+
+    /// The current engine Update owner is not this link's producer.
     WrongSource,
+
+    /// The application-level transfer owner has shut down.
     ApplicationShutdown,
 }
 
@@ -250,11 +330,13 @@ impl LinkEntry {
         let was_active = !self.retired;
         self.retired = true;
         self.id.writer.retire();
+
         if let Some(candidate) = self.pending.take() {
             // INV-354-G1-SETTLEMENT: pending and unconsumed are exclusive.
             debug_assert!(self.result.is_none());
             self.result = Some(self.receipt(&candidate, FlatViewport3DTransferStage::Settled(outcome), cutoff_frame));
         }
+
         was_active
     }
 
@@ -282,7 +364,9 @@ impl FlatViewport3DTransfers {
         slots
             .try_reserve_exact(capacity.get())
             .map_err(|_| FlatViewport3DTransferError::AllocationFailed)?;
+
         slots.resize_with(capacity.get(), || None);
+
         Ok(Self {
             application: Arc::new(()),
             slots,
@@ -320,30 +404,45 @@ impl FlatViewport3DTransfers {
         source: TreeWidgetId,
         target: TreeWidgetId,
     ) -> Result<FlatViewport3DLinkId, FlatViewport3DTransferError> {
+        // Settle old endpoint lifetimes before admitting another writer.
         self.settle_lifetimes();
+
+        // Application shutdown closes all further link admission.
         if self.shutdown {
             return Err(FlatViewport3DTransferError::ApplicationShutdown);
         }
+
+        // A producer cannot be its own recipient.
         if source == target {
             return Err(FlatViewport3DTransferError::SameEndpoint);
         }
+
+        // Resolve both current concrete mounts before reserving writer ownership.
         let source_mount = tree.concrete_mount(source).ok_or(FlatViewport3DTransferError::MissingSource)?;
         let target_mount = tree.concrete_mount(target).ok_or(FlatViewport3DTransferError::MissingTarget)?;
+
+        // One target mount can have only one active link writer.
         if self.slots.iter().flatten().any(|entry| !entry.retired && entry.id.target_mount == target_mount) {
             return Err(FlatViewport3DTransferError::WriterConflict);
         }
+
+        // Reserve a bounded slot and a fresh non-wrapping link identity.
         let index = self
             .slots
             .iter()
             .position(Option::is_none)
             .ok_or(FlatViewport3DTransferError::CapacityExhausted)?;
         let sequence = self.next_sequence.ok_or(FlatViewport3DTransferError::IdentityExhausted)?;
+
+        // Resolve the concrete recipient before issuing its writer authority.
         let target_node = tree.find_by_id(target).ok_or(FlatViewport3DTransferError::MissingTarget)?;
         let viewport = tree
             .node_mut(target_node)
             .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Viewport3D>())
             .ok_or(FlatViewport3DTransferError::WrongTarget)?;
         let writer = FlatViewport3DWriterAuthority::new(source_mount.clone(), target_mount.clone());
+
+        // A failed target claim retires the just-issued authority before returning.
         if let Err(error) = viewport.claim_flat_viewport3d_writer(writer.clone()) {
             writer.retire();
             return Err(match error {
@@ -351,6 +450,7 @@ impl FlatViewport3DTransfers {
                 _ => FlatViewport3DTransferError::WriterConflict,
             });
         }
+
         let id = FlatViewport3DLinkId {
             application: self.application.clone(),
             sequence,
@@ -360,6 +460,7 @@ impl FlatViewport3DTransfers {
             target_mount,
             writer,
         };
+
         self.next_sequence = sequence.checked_add(1);
         self.slots[index] = Some(LinkEntry {
             id:      id.clone(),
@@ -368,6 +469,7 @@ impl FlatViewport3DTransfers {
             retired: false,
         });
         self.active_links += 1;
+
         Ok(id)
     }
 
@@ -375,15 +477,21 @@ impl FlatViewport3DTransfers {
         self.settle_lifetimes();
         let index = self.index(id)?;
         let entry = self.slots[index].as_mut().ok_or(FlatViewport3DTransferError::UnknownLink)?;
+
         if entry.retired {
             return Err(FlatViewport3DTransferError::Retired);
         }
+
+        // Retire pending work without replacing an earlier terminal receipt.
         if entry.retire(FlatViewport3DTransferOutcome::Retired(FlatViewport3DRetirementReason::Explicit), None) {
             self.active_links -= 1;
         }
+
+        // The reservation survives until no pending work or unconsumed receipt remains.
         if entry.can_release() {
             self.slots[index] = None;
         }
+
         Ok(())
     }
 
@@ -403,10 +511,13 @@ impl FlatViewport3DTransfers {
         self.settle_lifetimes();
         let index = self.index(id)?;
         let entry = self.slots[index].as_mut().ok_or(FlatViewport3DTransferError::UnknownLink)?;
+
+        // Consume only a terminal result; pending admission remains intact.
         let result = entry.result.take();
         if entry.can_release() {
             self.slots[index] = None;
         }
+
         Ok(result)
     }
 
@@ -424,26 +535,41 @@ impl FlatViewport3DTransfers {
         sample_count: SampleCount3D,
     ) -> Result<FlatViewport3DPublicationStatus, FlatViewport3DTransferError> {
         self.settle_lifetimes();
+
+        // Application shutdown closes all further publication admission.
         if self.shutdown {
             return Err(FlatViewport3DTransferError::ApplicationShutdown);
         }
+
         let index = self.index(id)?;
         let entry = self.slots[index].as_mut().ok_or(FlatViewport3DTransferError::UnknownLink)?;
+
+        // Only the original active link can accept new work.
         if entry.retired || !entry.id.writer.is_active() {
             return Err(FlatViewport3DTransferError::Retired);
         }
+
+        // A pending candidate must reach cutoff before another admission.
         if entry.pending.is_some() {
             return Err(FlatViewport3DTransferError::CandidatePending);
         }
+
+        // A terminal result must be consumed before its reservation is reused.
         if entry.result.is_some() {
             return Err(FlatViewport3DTransferError::ResultUnconsumed);
         }
+
+        // The current engine Update owner must be this link's producer.
         if current_owner != entry.id.source {
             return Err(FlatViewport3DTransferError::WrongSource);
         }
+
+        // The producer must retain its original live concrete mount.
         if !current_source.is_some_and(|source| source.is_live() && *source == entry.id.source_mount) {
             return Err(FlatViewport3DTransferError::Stale(FlatViewport3DStaleReason::SourceQualificationChanged));
         }
+
+        // Store the complete immutable candidate only after every refusal check.
         entry.pending = Some(PendingRequest {
             correlation,
             view_revision,
@@ -452,6 +578,7 @@ impl FlatViewport3DTransfers {
             model,
             sample_count,
         });
+
         Ok(FlatViewport3DPublicationStatus::AcceptedForCutoff)
     }
 
@@ -459,19 +586,29 @@ impl FlatViewport3DTransfers {
     /// traversal has released all widget borrows and before Layout.
     pub(crate) fn cutoff(&mut self, tree: &mut WidgetTree, frame: Option<AppFrameAttemptId>) {
         self.settle_lifetimes();
+
+        // Skip cutoff work when no live transfer can execute.
         if !self.has_active() || self.shutdown {
             return;
         }
+
         for slot in &mut self.slots {
+            // Empty slots have no ownership or result obligation.
             let Some(entry) = slot.as_mut() else {
                 continue;
             };
+
+            // Cutoff operates only on live reservations from this tree lineage.
             if entry.retired || !tree.owns_mount_tree(&entry.id.source_mount) {
                 continue;
             }
+
+            // No pending candidate means no setter call for this reservation.
             let Some(candidate) = entry.pending.take() else {
                 continue;
             };
+
+            // Requalify both concrete mounts and writer authority after traversal.
             let qualification = if tree.concrete_mount(entry.id.source).as_ref() != Some(&entry.id.source_mount) {
                 Some(FlatViewport3DStaleReason::SourceQualificationChanged)
             } else if tree.concrete_mount(entry.id.target).as_ref() != Some(&entry.id.target_mount) {
@@ -481,6 +618,8 @@ impl FlatViewport3DTransfers {
             } else {
                 None
             };
+
+            // Settle the candidate from checked transfer or exact stale qualification.
             let mut changed_target = None;
             let outcome = if let Some(reason) = qualification {
                 entry.retired = true;
@@ -519,10 +658,13 @@ impl FlatViewport3DTransfers {
                 self.active_links -= 1;
                 FlatViewport3DTransferOutcome::Stale(FlatViewport3DStaleReason::TargetQualificationChanged)
             };
+
             // The synchronous checked Result is definitive. It is never
             // converted to Indeterminate, a renderer commit or a display claim.
             debug_assert!(entry.result.is_none());
             entry.result = Some(entry.receipt(&candidate, FlatViewport3DTransferStage::Settled(outcome), frame));
+
+            // Only a changed accepted request invalidates the recipient's paint.
             if let Some(target_node) = changed_target {
                 tree.mark_paint_dirty(target_node);
             }
@@ -535,8 +677,10 @@ impl FlatViewport3DTransfers {
         if self.shutdown {
             return;
         }
+
         self.settle_lifetimes();
         self.shutdown = true;
+
         for slot in &mut self.slots {
             if let Some(entry) = slot.as_mut() {
                 entry.retire(FlatViewport3DTransferOutcome::Retired(FlatViewport3DRetirementReason::ApplicationShutdown), None);
@@ -545,6 +689,8 @@ impl FlatViewport3DTransfers {
                 }
             }
         }
+
+        // No link remains active while terminal receipts can still occupy their reservations.
         self.active_links = 0;
     }
 
@@ -552,6 +698,8 @@ impl FlatViewport3DTransfers {
         if !Arc::ptr_eq(&self.application, &id.application) {
             return Err(FlatViewport3DTransferError::ForeignApplication);
         }
+
+        // Resolve locally, preserving stale or retired causes when the identity is absent.
         self.slots
             .iter()
             .position(|slot| slot.as_ref().is_some_and(|entry| entry.id == *id))
@@ -571,6 +719,8 @@ impl FlatViewport3DTransfers {
             let Some(entry) = slot.as_mut() else {
                 continue;
             };
+
+            // Retire each live identity once when its original mount or authority ends.
             if !entry.retired {
                 let reason = stale_reason(&entry.id).or_else(|| (!entry.id.writer.is_active()).then_some(FlatViewport3DStaleReason::WriterAuthorityEnded));
                 if let Some(reason) = reason {
@@ -579,6 +729,8 @@ impl FlatViewport3DTransfers {
                     }
                 }
             }
+
+            // A retained terminal receipt keeps its reservation occupied until consumption.
             if entry.can_release() {
                 *slot = None;
             }
