@@ -1795,6 +1795,8 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 // ScrollArea alone interprets the allocation's vertical translation contract.
 fn focus_scroll_allocation(tree: &WidgetTree, focus: NodeId) -> Option<(NodeId, RectF)> {
     let mut rect = tree.get_absolute_paint_rect(focus)?;
+
+    // A composed tab strip reveals its roving tab's primary region.
     if let Some(bar) = tree
         .node(focus)
         .and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>())
@@ -1803,9 +1805,12 @@ fn focus_scroll_allocation(tree: &WidgetTree, focus: NodeId) -> Option<(NodeId, 
         if !bar.navigation_enabled() {
             return None;
         }
+
         let primary = bar.roving_target().and_then(|id| bar.primary_rect(id))?;
         rect = primary.translate(rect.x, rect.y);
     }
+
+    // Use the nearest ScrollArea's paint origin for the reveal allocation.
     let mut current = tree.parent(focus);
     while let Some(id) = current {
         let node = tree.node(id)?;
@@ -1813,8 +1818,10 @@ fn focus_scroll_allocation(tree: &WidgetTree, focus: NodeId) -> Option<(NodeId, 
             let origin = tree.get_absolute_paint_rect(id)?;
             return Some((id, RectF::new(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height)));
         }
+
         current = node.parent;
     }
+
     None
 }
 
@@ -3898,10 +3905,14 @@ pub(crate) fn settle_ui_scale_for_frame(
     targets: &[(crate::compositor::SurfaceId, f32, (u32, u32))],
     refresh_metrics: bool,
 ) -> Result<Option<Vec<(crate::compositor::SurfaceId, f32, RectF)>>, UiScaleRejection> {
+    // Prepare all target metrics before changing normalization or admitting the request.
     let pending = context.ui_scale.pending();
+
     if pending.is_none() && !refresh_metrics {
         return Ok(None);
     }
+
+    // An explicit metrics refresh reuses the admitted scale when no request is pending.
     let requested = pending.unwrap_or_else(|| context.ui_scale.admitted());
     let mut prepared = Vec::with_capacity(targets.len());
     for &(surface, density, (width, height)) in targets {
@@ -3912,23 +3923,31 @@ pub(crate) fn settle_ui_scale_for_frame(
                 crate::utils::coords::checked_logical_viewport(width, height, scale).map(|viewport| (scale, viewport))
             }
         });
+
         let Ok((scale, viewport)) = metrics else {
             let reason = UiScaleRejection::InvalidTargetMetrics { surface };
+
             if pending.is_none() {
                 return Err(reason);
             }
+
             context.ui_scale.reject_pending(reason);
             return Ok(None);
         };
+
         prepared.push((surface, scale, viewport));
     }
+
     // The caller has routed the complete old normalized batch and Screen actions.
     router.cancel_active_relative_with_tree(tree, state, RelativePointerCancellationReason::NormalizationChanged, None);
     fusion.discard_pending_relative_pointer();
+
+    // Publish the first prepared allocation before admitting the scale.
     if let Some((_, scale, viewport)) = prepared.first() {
         let constraints = Constraints::loose(Size::new(viewport.width, viewport.height));
         tree.observe_geometry_allocation(root, constraints, *scale);
         router.retire_invalid_absolute_geometry(tree, state);
+
         if *scale != current_shaping_scale {
             // Layout's root and child caches can both still have equal constraints.
             tree.mark_subtree_dirty(root);
@@ -3936,7 +3955,9 @@ pub(crate) fn settle_ui_scale_for_frame(
             tree.mark_layout_dirty(root);
         }
     }
+
     context.ui_scale.admit_pending();
+
     Ok(Some(prepared))
 }
 
@@ -3947,12 +3968,16 @@ fn geometry_effect_checkpoint(
     transitions: Option<(&ActiveLayoutTransitions, &TransitionLayer)>,
     pending_focus: Option<TreeWidgetId>,
 ) {
+    // Retire stale gesture and native owners before inspecting the remaining watches.
     router.retire_stale_touch_scroll(tree, state);
     router.retire_invalid_native_geometry(tree, state);
+
     let watches = state.gesture_registry.geometry_watches();
     if watches.is_empty() {
         return;
     }
+
+    // Collect pending scroll effects along the current gesture watch paths.
     let mut effects = std::collections::HashSet::new();
     for (_, _, watch) in &watches {
         for (id, _) in &watch.path {
@@ -3965,16 +3990,21 @@ fn geometry_effect_checkpoint(
             }
         }
     }
+
+    // Active layout transitions contribute their current widget origins.
     if let Some((transitions, layer)) = transitions {
         for (owner, transition) in transitions.iter() {
             if !layer.timeline().is_active(transition.handle) {
                 continue;
             }
+
             if let Some(id) = tree.find_node_by_widget_id(*owner) {
                 effects.insert(id);
             }
         }
     }
+
+    // Predict focus-reveal geometry only outside drag and anchor-dirty scrolling.
     if let Some((id, allocation)) = pending_focus
         .and_then(|owner| tree.find_node_by_widget_id(owner))
         .and_then(|focus| focus_scroll_allocation(tree, focus))
@@ -3985,6 +4015,7 @@ fn geometry_effect_checkpoint(
                     .widget
                     .scroll_container()
                     .is_some_and(|container| container.input_mode() == crate::core::scroll_container::ScrollInputMode::Drag);
+
                 if !in_drag && !scroll.is_anchor_dirty() && scroll.focus_allocation_would_change_geometry(allocation, crate::core::event::ScrollAlign::Nearest)
                 {
                     effects.insert(id);
@@ -3992,9 +4023,12 @@ fn geometry_effect_checkpoint(
             }
         }
     }
+
+    // Record affected origins before the final absolute-geometry revalidation.
     for id in effects {
         tree.record_geometry_origin(id);
     }
+
     router.retire_invalid_absolute_geometry(tree, state);
 }
 
@@ -4028,6 +4062,7 @@ pub fn build_scene_with_gesture_sessions(
     let mut retained_cache = RetainedSceneCache::default();
     let mut recycled_scene = None;
     let mut bindings = CustomRenderPresentationBindings::default();
+
     build_scene_reusing(
         widget_tree,
         root,
