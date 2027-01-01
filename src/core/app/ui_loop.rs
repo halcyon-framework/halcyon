@@ -85,10 +85,12 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         &mut compositor,
         Box::new(IncrementalSceneKeyAllocator::new()),
     );
+
     let overlay_domains = OverlayDomainCoordinator::new().expect("primary overlay-domain coordinator identity must be available");
     overlay_domains
         .register_domain(&interaction_domains, crate::core::event::InteractionDomainId::PRIMARY)
         .expect("primary interaction domain must admit frame projection");
+
     let focus_resolver = FocusResolver::new();
     let mut projection_bindings = FrameProjectionBindingRegistry::new(&overlay_domains);
     let screen_host_key = ScreenHostProjectionKey::new(WindowId::PRIMARY, root);
@@ -100,6 +102,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         let guard = overlay_domains
             .begin_domain_transition(crate::core::event::InteractionDomainId::PRIMARY)
             .expect("primary projection binding guard must be available");
+
         projection_bindings
             .install_or_replace(
                 FrameProjectionAuthorityAccess::new(&interaction_domains, &overlay_domains, &focus_resolver),
@@ -160,10 +163,12 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                             );
                             input_fusion.discard_pending_relative_pointer();
                         }
+
                         scale_factor = *sf;
                     }
 
                     let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
+
                     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
                     input_fusion.process_raw_with_gesture_sessions(
                         raw_event,
@@ -189,6 +194,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                         interaction_domains.primary_state_mut(),
                     );
                     tracing::info!(target: "halcyon::core::app", "UI thread: input channel disconnected, exiting");
+
                     return;
                 }
             }
@@ -228,10 +234,12 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         //     This advances visual offsets toward targets set in PREVIOUS frame.
         //     SPEC-HAL-146: Visual state mutations require UpdateAuthorityGuard.
         let dt_secs = frame_time.dt.as_secs_f32();
+
         {
             let _update_authority = UpdateAuthorityGuard::enter();
             widget_tree.update_scroll_animations(dt_secs);
         }
+
         geometry_effect_checkpoint(
             &mut widget_tree,
             &mut event_router,
@@ -286,6 +294,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             session.update(dt_secs);
             ticker.notify_reason(FrameReason::Animation);
         }
+
         interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
 
         // 5. Process input fusion (flush coalesced events)
@@ -301,6 +310,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
 
         let mut default_cursor_event = false;
         let mut availability_intake = std::mem::take(&mut fused_events).into_iter();
+
         loop {
             // Settle pending owner work before taking the next qualified input sample.
             app_root.observe_action_window(interaction_domains.active_window());
@@ -317,6 +327,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                     interaction_domains.primary_state_mut(),
                     text_engine.as_mut(),
                 );
+
                 app_root.process_nav_queue_with_actions(&mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut());
             }
 
@@ -462,8 +473,10 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             }
 
             cancel_relative_overlay_takeover(&app_root, &mut widget_tree, &mut event_router, domain_state);
+
             if EventRouter::claims_relative_event(&event, domain_state) {
                 let input_root = app_root.active_input_root_node();
+
                 event_router.route_session_input_event_with_relative_facts(
                     &mut widget_tree,
                     qualified.clone(),
@@ -474,8 +487,10 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                     &mut app_root.context.registry.binding_registry,
                     relative_facts.expect("active relative lease has a registered domain"),
                 );
+
                 let gate = EventRouter::relative_ingress_gate(domain_state);
                 input_fusion.reconcile_relative_ingress(gate.as_ref());
+
                 continue;
             }
 
@@ -501,6 +516,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             if app_dispatch.handled {
                 if app_dispatch.captured_key != crate::core::event_router::CapturedAppKeyOutcome::NotEligible {
                     let pending_focus = event_router.geometry_pending_focus_reveal();
+
                     geometry_effect_checkpoint(
                         &mut widget_tree,
                         &mut event_router,
@@ -508,6 +524,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                         Some((&active_layout_transitions, &transition_layer)),
                         pending_focus,
                     );
+
                     let gate = EventRouter::relative_ingress_gate(domain_state);
                     input_fusion.reconcile_relative_ingress(gate.as_ref());
                 }
@@ -517,6 +534,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             }
 
             let input_root = app_root.active_input_root_node();
+
             if let Some(modal_root) = app_root.active_modal_input_root_node() {
                 event_router.enforce_modal_input_boundary_with_text_engine(&mut widget_tree, modal_root, domain_state, Some(text_engine.as_mut()));
             }
@@ -556,6 +574,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             // INV-TL-2: Router accepts animation capability but does not own or create it.
             // This loop routes against the transition sample already advanced above.
             let animation = Some(transition_layer.animation_context());
+
             if domain_state.relative_pointer_authority.is_some() {
                 event_router.route_session_input_event_with_relative_facts(
                     &mut widget_tree,
@@ -580,10 +599,13 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             }
 
             let pending_focus = event_router.geometry_pending_focus_reveal();
+
             geometry_effect_checkpoint(&mut widget_tree, &mut event_router, domain_state, Some((&active_layout_transitions, &transition_layer)), pending_focus);
+
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
         }
+
         publish_ui_cursor(
             cursor_output.as_ref(),
             &mut event_router,
@@ -609,6 +631,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         //     Pull projection and apply to compositor.
         //     ScreenHost is the sole runtime consumer of projection data.
         debug_assert_eq!(nav_orchestrator.compositor_identity(), compositor.identity());
+
         let _ = pull_navigation_frame_projection(
             FrameProjectionRuntimeAccess::new(
                 &mut projection_bindings,
@@ -635,7 +658,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             interaction_domains.active_window() == Some(WindowId::PRIMARY) || interaction_domains.active_window().is_none(),
             "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
         );
+
         let removed_widget_ids = widget_tree.drain_pending_removals();
+
         if !removed_widget_ids.is_empty() {
             for widget_id in &removed_widget_ids {
                 transition_layer.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(widget_id.0));
@@ -646,15 +671,17 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
 
             // Focus recovery: if the focused widget was destroyed by rebuild,
             // remember its position in the focus chain, rebuild the chain on the
-            // new tree, and re-focus the widget at the same index.
+            // updated tree, and re-focus the widget at the same index.
             if let Some(focused_id) = domain_state.focus_manager.focused() {
                 if removed_widget_ids.contains(&focused_id) {
                     let old_index = domain_state.focus_manager.focus_chain_index(focused_id);
                     event_router.clear_focus(&mut widget_tree, domain_state);
                     domain_state.focus_manager.rebuild_focus_chain(&widget_tree, active_root);
+
                     let target = old_index
                         .and_then(|idx| domain_state.focus_manager.focus_chain_at(idx))
                         .or_else(|| domain_state.focus_manager.focus_chain_at(0));
+
                     if let Some(target_id) = target {
                         event_router.request_focus_for_widget(&mut widget_tree, target_id, domain_state);
                     }
@@ -670,6 +697,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 focused_window_id: interaction_domains.active_window(),
                 client_bounds: compositor.viewport(),
             });
+
         {
             let domain_state = interaction_domains.primary_state_mut();
             event_router.drain_relative_pointer_semantic_cancels(&mut widget_tree, domain_state, relative_facts);
@@ -681,6 +709,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
 
         // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
         let removed_node_ids = widget_tree.drain_pending_node_removals();
+
         if !removed_node_ids.is_empty() {
             app_root.context.signals.remove_subscribers(&removed_node_ids);
         }
@@ -694,7 +723,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             interaction_domains.active_window() == Some(WindowId::PRIMARY) || interaction_domains.active_window().is_none(),
             "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
         );
+
         let modal_nodes = app_root.modal_mounted_nodes();
+
         {
             let domain_state = interaction_domains.primary_state_mut();
             event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes, domain_state);
@@ -708,9 +739,11 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 ticker.notify_reason(FrameReason::Animation);
             }
         }
+
         process_linked_scroll_intents(&mut scroll_link, &mut widget_tree);
 
         let composite_frame_time = event_router.frame_time_ms();
+
         widget_tree.process_composite_choice_work(&mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut(), composite_frame_time);
 
         app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
@@ -772,6 +805,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         // HAL-420 item requests stay on this qualified router until the common
         // post-layout owner can resolve the current primary item geometry.
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
+
         geometry_effect_checkpoint(
             &mut widget_tree,
             &mut event_router,
@@ -786,7 +820,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
         let any_pointer_captured = interaction_domains.primary_state().pointer_capture_manager.is_any_captured();
         let tooltip_suppressed = should_suppress_tooltips(&widget_tree, keyboard_mode, any_pointer_captured, active_drag_present);
+
         let visible_tooltip_target = advance_tooltip_manager(&mut tooltip_manager, last_pointer_pos, frame_dt, frame_time_ms, tooltip_suppressed);
+
         let tooltip_render = TooltipSceneInput::Managed {
             visible_target: visible_tooltip_target.as_ref(),
             pointer:        last_pointer_pos,
@@ -854,6 +890,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         }
 
         let tooltip_hover_pending = publish_tooltip_triggers(&mut tooltip_manager, tooltip_triggers, last_pointer_pos);
+
         if !tooltip_suppressed && (tooltip_hover_pending || tooltip_manager.needs_tick()) {
             ticker.notify_reason(FrameReason::Timer);
         }
