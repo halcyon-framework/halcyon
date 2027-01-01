@@ -1050,6 +1050,7 @@ fn certified_capture_bounds(render_vertices: usize, render_elements: usize, inpu
 fn exact_source_determinant(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> CertificateResult<FrameInterval> {
     let mut expansion = [0.0f64; 16];
     let mut used = 0usize;
+
     for (i, j, k, sign) in [
         (0, 1, 2, 1.0),
         (1, 2, 0, 1.0),
@@ -1061,10 +1062,13 @@ fn exact_source_determinant(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> Certificat
         let ab = f64::from(a[i]) * f64::from(b[j]);
         let p = ab * f64::from(c[k]);
         let error = ab.mul_add(f64::from(c[k]), -p);
+
+        // Accumulate the FMA residual and product in their original order.
         for value in [sign * error, sign * p] {
             let mut q = value;
             let mut next = [0.0; 16];
             let mut n = 0;
+
             for &e in &expansion[..used] {
                 let sum = q + e;
                 let bb = sum - q;
@@ -1075,21 +1079,28 @@ fn exact_source_determinant(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> Certificat
                 }
                 q = sum;
             }
+
             if q != 0.0 {
                 next[n] = q;
                 n += 1;
             }
+
             expansion = next;
             used = n;
         }
     }
+
+    // An empty expansion keeps the exact zero result.
     if used == 0 {
         return Ok(FrameInterval::point(0.0));
     }
+
+    // Enclose the retained expansion through the existing interval addition path.
     let mut result = FrameInterval::point(0.0);
     for &value in &expansion[..used] {
         result = result.add(FrameInterval::point(value))?;
     }
+
     Ok(result)
 }
 
@@ -1181,18 +1192,23 @@ fn verify_singularity(w: PbrSmoothSingularity3D, normals: [[f32; 3]; 3], tangent
             .copied()
             .ok_or_else(|| certificate_error(0, "singularity witness corner outside original triangle"))
     };
+
+    // Check the source-selected witness directly; this path does not search for one.
     let passed = match w {
         PbrSmoothSingularity3D::MixedCone {
             generators,
             reverse_coefficients,
             antiparallel,
         } => {
+            // Require distinct source rays spanning both normal and tangent families.
             if generators.iter().enumerate().any(|(i, x)| *x >= 6 || generators[..i].contains(x))
                 || !generators.iter().any(|x| *x < 3)
                 || !generators.iter().any(|x| *x >= 3)
             {
                 return Err(certificate_error(0, "invalid mixed-cone original generators"));
             }
+
+            // Preserve the supplied parallel/antiparallel convention when forming the rays.
             let rays = generators.map(|j| {
                 if j < 3 {
                     normals[usize::from(j)]
@@ -1200,6 +1216,7 @@ fn verify_singularity(w: PbrSmoothSingularity3D, normals: [[f32; 3]; 3], tangent
                     tangents[usize::from(j - 3)].map(|x| if antiparallel { x } else { -x })
                 }
             });
+
             let mut normal_ray = [FrameInterval::point(0.0); 3];
             let mut tangent_ray = [FrameInterval::point(0.0); 3];
             for i in 0..4 {
@@ -1209,19 +1226,26 @@ fn verify_singularity(w: PbrSmoothSingularity3D, normals: [[f32; 3]; 3], tangent
                     2 => [0, 1, 3],
                     _ => [0, 1, 2],
                 };
+
+                // Preserve the witness's selected cofactor orientation.
                 let mut coefficient = exact_source_determinant(rays[others[0]], rays[others[1]], rays[others[2]])?;
                 if (i % 2 == 1) != reverse_coefficients {
                     coefficient = coefficient.neg();
                 }
+
+                // Each cofactor must be proved positive before contributing to either source sum.
                 if coefficient.lo <= 0.0 {
                     return Err(certificate_error(0, "mixed-cone cofactor is not strictly positive"));
                 }
+
+                // Accumulate the positive cofactor in its original source family.
                 let value = frame_scale(frame_points(rays[i])?, coefficient)?;
                 let target = if generators[i] < 3 { &mut normal_ray } else { &mut tangent_ray };
                 for k in 0..3 {
                     target[k] = target[k].add(value[k])?;
                 }
             }
+
             // The alternating-cofactor identity is EXACT for the original f32
             // columns. Separately certify each positive source sum is nonzero;
             // normalization then gives independent convex weights and the same
@@ -1235,15 +1259,19 @@ fn verify_singularity(w: PbrSmoothSingularity3D, normals: [[f32; 3]; 3], tangent
             count,
             antiparallel,
         } => {
+            // Require the selected finite, non-repeated cone basis.
             if !(1..=3).contains(&count) || basis[..usize::from(count)].iter().enumerate().any(|(i, v)| basis[..i].contains(v)) {
                 return Err(certificate_error(0, "invalid singularity cone basis"));
             }
+
+            // Select the original vertex and the opposite source cone family.
             let (from, to) = if normal_vertex { (&normals, &tangents) } else { (&tangents, &normals) };
             let q = get(from, vertex)?;
             let mut b = [[0.0; 3]; 3];
             for i in 0..usize::from(count) {
                 b[i] = get(to, basis[i])?.map(|v| if antiparallel { -v } else { v });
             }
+
             source_ray_in_cone(q, &b[..usize::from(count)])?
         }
         PbrSmoothSingularity3D::EdgePlanes {
@@ -1252,26 +1280,36 @@ fn verify_singularity(w: PbrSmoothSingularity3D, normals: [[f32; 3]; 3], tangent
             reverse_ray,
             antiparallel,
         } => {
+            // Each source edge needs two distinct original corners.
             if ni[0] == ni[1] || ti[0] == ti[1] {
                 return Err(certificate_error(0, "repeated singularity edge corner"));
             }
+
+            // Keep the source edge rays and their existing orientation choices.
             let na = get(&normals, ni[0])?;
             let nb = get(&normals, ni[1])?;
             let ta = get(&tangents, ti[0])?.map(|v| if antiparallel { -v } else { v });
             let tb = get(&tangents, ti[1])?.map(|v| if antiparallel { -v } else { v });
+
+            // Construct the common ray from the two source planes.
             let mut q = frame_cross(frame_cross(frame_points(na)?, frame_points(nb)?)?, frame_cross(frame_points(ta)?, frame_points(tb)?)?)?;
+
             if reverse_ray {
                 q = q.map(FrameInterval::neg);
             }
+
             // Exact ray is constructed as the intersection of the two planes.
             // Nonzero plus strictly positive cone coordinates supplies positive
             // finite sums; dividing each sum yields independent simplex weights.
             q.iter().any(|v| v.lo > 0.0 || v.hi < 0.0) && positive_edge_coordinates(q, na, nb)? && positive_edge_coordinates(q, ta, tb)?
         }
     };
+
+    // Reject a witness that does not establish the claimed original singularity.
     if !passed {
         return Err(certificate_error(0, "original smooth singularity was not proved"));
     }
+
     Ok(())
 }
 
@@ -1279,11 +1317,14 @@ fn derived_source_frame(p: [[f32; 3]; 3], uv: [[f32; 2]; 3]) -> CertificateResul
     let a = frame_sub(frame_points(p[1])?, frame_points(p[0])?)?;
     let b = frame_sub(frame_points(p[2])?, frame_points(p[0])?)?;
     let face = frame_unit(frame_cross(a, b)?)?;
+
+    // Derive the signed UV Jacobian from the same original triangle.
     let du1 = FrameInterval::point(f64::from(uv[1][0])).sub(FrameInterval::point(f64::from(uv[0][0])))?;
     let dv1 = FrameInterval::point(f64::from(uv[1][1])).sub(FrameInterval::point(f64::from(uv[0][1])))?;
     let du2 = FrameInterval::point(f64::from(uv[2][0])).sub(FrameInterval::point(f64::from(uv[0][0])))?;
     let dv2 = FrameInterval::point(f64::from(uv[2][1])).sub(FrameInterval::point(f64::from(uv[0][1])))?;
     let det = du1.mul(dv2)?.sub(du2.mul(dv1)?)?;
+
     let h = if det.lo > 0.0 {
         1.0
     } else if det.hi < 0.0 {
@@ -1291,14 +1332,19 @@ fn derived_source_frame(p: [[f32; 3]; 3], uv: [[f32; 2]; 3]) -> CertificateResul
     } else {
         return Err(certificate_error(0, "source UV determinant sign not certified"));
     };
+
+    // Derive tangent/bitangent directions before checking their orientation.
     let raw = frame_scale(frame_sub(frame_scale(a, dv2)?, frame_scale(b, dv1)?)?, FrameInterval::point(1.0).div(det)?)?;
     let dv = frame_scale(frame_sub(frame_scale(b, du1)?, frame_scale(a, du2)?)?, FrameInterval::point(1.0).div(det)?)?;
     let projected = frame_sub(raw, frame_scale(face, frame_dot(face, raw)?)?)?;
     let tangent = frame_unit(projected)?;
     let hand = frame_dot(frame_scale(frame_cross(face, tangent)?, FrameInterval::point(f64::from(h)))?, dv)?;
+
+    // Require the source-derived bitangent orientation to remain positive.
     if hand.lo <= 0.0 {
         return Err(certificate_error(0, "geometric bitangent orientation not certified"));
     }
+
     Ok((face, tangent, h))
 }
 
