@@ -2821,19 +2821,25 @@ impl Context3D {
 
     pub(super) fn raster_gpu(&self) -> Result<Arc<GpuState3D>, Context3DError> {
         let mut cached = self.core.raster_gpu.lock().map_err(|_| Context3DError::RasterCacheUnavailable)?;
+
         if let Some(raster_gpu) = cached.as_ref() {
             return Ok(raster_gpu.clone());
         }
 
+        // Construct missing raster state from this context's captured GPU binding.
         let gpu = self.core.binding.gpu()?;
         let raster_gpu = Arc::new(GpuState3D::new(gpu, self.core.abi_layout, self.core.limits.policy)?);
+
+        // Retain the constructed state in its original context cache.
         *cached = Some(raster_gpu.clone());
+
         #[cfg(test)]
         {
             super::audit::record_raster_state();
             super::audit::record_gpu_texture();
             super::audit::record_gpu_sampler();
         }
+
         Ok(raster_gpu)
     }
 
@@ -2844,14 +2850,18 @@ impl Context3D {
     }
 
     pub(crate) fn admit_appearance_lease(&self, lease: &AppearanceLease, available_semantics: GeometrySemantics) -> Result<AppearanceGpuLease, Context3DError> {
+        // A retained appearance can be admitted only by its issuing context.
         if !self.core.id.same_as(&lease.handle.key.context) {
             return Err(Context3DError::ContextMismatch);
         }
+
         let handle = &lease.handle;
         let ownership = lease._ownership.clone();
         let record = ownership.record.clone();
         let descriptor = &lease.descriptor;
         let required_semantics = descriptor.required_semantics();
+
+        // Geometry-semantic compatibility is required even for an admitted-cache hit.
         if !available_semantics.contains(required_semantics) {
             return Err(Context3DError::MissingGeometrySemantics {
                 required:  required_semantics,
@@ -2859,6 +2869,7 @@ impl Context3D {
             });
         }
 
+        // Resolve retained fragment admission together with the context's canonical vertex.
         let mut admitted_cache = record.admitted_appearance.lock().map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
         if let Some(appearance) = admitted_cache.as_ref() {
             let canonical_vertex = self
@@ -2879,18 +2890,22 @@ impl Context3D {
             });
         }
 
+        // Compile a missing fragment under the captured structural limits.
         let compiler_limits = AppearanceCompilerLimits {
             max_functions: self.core.limits.policy.max_appearance_functions,
             max_nesting:   self.core.limits.policy.max_appearance_nesting,
             max_ir_nodes:  self.core.limits.policy.max_appearance_ir_nodes,
         };
         let compiled_fragment = compile_fragment_appearance(descriptor, compiler_limits)?;
+
+        // Resolve canonical vertex IR under its own shared cache lock.
         let mut canonical_cache = self
             .core
             .canonical_vertex_module
             .lock()
             .map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
 
+        // Reserve one fragment charge, or the complete canonical-vertex/fragment pair.
         let (canonical_vertex, fragment_residency) = if let Some(canonical_vertex) = canonical_cache.as_ref() {
             let reservation = self
                 .core
@@ -2915,6 +2930,7 @@ impl Context3D {
             (canonical_vertex, fragment_residency)
         };
 
+        // Retain fragment admission metadata together with its module-residency charge.
         let appearance = Arc::new(AdmittedAppearance {
             module:                        compiled_fragment.module,
             source_hash:                   compiled_fragment.source_hash,
@@ -2931,6 +2947,7 @@ impl Context3D {
             _residency:                    fragment_residency,
         });
         *admitted_cache = Some(appearance.clone());
+
         Ok(AppearanceGpuLease {
             handle: handle.clone(),
             appearance,
@@ -2952,12 +2969,17 @@ impl Context3D {
         lease: &GeometryLease,
         upload_budget: &mut PreparationUploadBudget3D,
     ) -> Result<GeometryGpuLease, Context3DError> {
+        // The preparation upload budget must belong to this context.
         if !self.core.id.same_as(&upload_budget.context) {
             return Err(Context3DError::ContextMismatch);
         }
+
+        // The source lease must originate from the same context.
         if !self.core.id.same_as(&lease.handle.key.context) {
             return Err(Context3DError::ContextMismatch);
         }
+
+        // Retain the source generation while checking its materialized buffer cache.
         let handle = &lease.handle;
         let ownership = lease._ownership.clone();
         let record = ownership.record.clone();
@@ -2971,10 +2993,13 @@ impl Context3D {
             });
         }
 
+        // Pack immutable source data and preflight its upload charge.
         let packed = CanonicalGeometryBytes::pack(descriptor)?;
         let upload_bytes = packed.upload_bytes()?;
         let resident_bytes = packed.gpu_resident_bytes()?;
         let remaining_after_upload = upload_budget.remaining_after(upload_bytes)?;
+
+        // Check device buffer sizes and mesh/upload policy bounds before allocation.
         validate_hard_limit(
             HardLimit3D::BufferSize,
             u64::try_from(packed.vertex_bytes().len()).map_err(|_| Context3DError::ArithmeticOverflow {
@@ -2986,6 +3011,7 @@ impl Context3D {
         validate_policy_budget(PolicyBudget3D::MeshBytes, resident_bytes, self.core.limits.policy.max_mesh_bytes)?;
         validate_policy_budget(PolicyBudget3D::UploadBytesPerFrame, upload_bytes, self.core.limits.policy.max_upload_bytes_per_frame)?;
 
+        // Reserve aggregate geometry residency before allocating buffers.
         let gpu = self.core.binding.gpu()?;
         let accounting = &self.core.geometry_gpu_accounting;
         let residency_reservation = accounting.reserve_resident_bytes(resident_bytes, self.core.limits.policy.max_resident_geometry_bytes)?;
@@ -3006,6 +3032,8 @@ impl Context3D {
                 usage:    wgpu::BufferUsages::INDEX,
             })))
         };
+
+        // Package the created buffers with their committed residency and device identity.
         let residency = residency_reservation.commit();
         let geometry = Arc::new(MaterializedGeometry {
             device: Arc::downgrade(&gpu.device),
@@ -3017,8 +3045,11 @@ impl Context3D {
             upload_bytes,
             residency,
         });
+
+        // Apply the preflighted upload charge before publishing retained geometry.
         upload_budget.remaining_bytes = remaining_after_upload;
         *cached = Some(geometry.clone());
+
         #[cfg(test)]
         {
             super::audit::record_gpu_buffers(1 + u64::from(geometry.index_buffer.is_some()));
@@ -3027,6 +3058,7 @@ impl Context3D {
                 .geometry_materializations
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_add(1));
         }
+
         Ok(GeometryGpuLease {
             handle: handle.clone(),
             geometry,
@@ -3039,9 +3071,12 @@ impl Context3D {
         lease: &TextureLease,
         upload_budget: &mut PreparationUploadBudget3D,
     ) -> Result<TextureGpuLease, Context3DError> {
+        // The upload budget and texture source must both originate from this context.
         if !self.core.id.same_as(&upload_budget.context) || !self.core.id.same_as(&lease.handle.key.context) {
             return Err(Context3DError::ContextMismatch);
         }
+
+        // Retain the source generation while resolving its texture cache.
         let ownership = lease._ownership.clone();
         let record = ownership.record.clone();
         let descriptor = &lease.descriptor;
@@ -3054,6 +3089,7 @@ impl Context3D {
             });
         }
 
+        // Preflight the immutable upload, device extent and per-texture policy bounds.
         let upload_bytes = descriptor.texel_byte_len();
         let remaining_after_upload = upload_budget.remaining_after(upload_bytes)?;
         validate_hard_limit(
@@ -3067,6 +3103,7 @@ impl Context3D {
             operation: "sizing a 3D texture upload row",
         })?;
 
+        // Include raster fallback storage when reserving aggregate texture residency.
         let gpu = self.core.binding.gpu()?;
         let raster_gpu = self.raster_gpu()?;
         let residency_reservation = self.core.texture_gpu_accounting.reserve_resident_bytes(
@@ -3074,6 +3111,8 @@ impl Context3D {
             raster_gpu.resident_texture_bytes(),
             self.core.limits.policy.max_resident_texture_bytes,
         )?;
+
+        // Allocate and upload the original immutable texel payload.
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label:                          Some("Halcyon 3D Appearance Texture"),
             size:                           wgpu::Extent3d {
@@ -3108,6 +3147,8 @@ impl Context3D {
                 depth_or_array_layers: 1,
             },
         );
+
+        // Retain the texture view and commit its residency reservation.
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let residency = residency_reservation.commit();
         let texture = Arc::new(MaterializedTexture {
@@ -3116,10 +3157,14 @@ impl Context3D {
             upload_bytes,
             residency,
         });
+
+        // Apply the preflighted upload charge before publishing retained texture storage.
         upload_budget.remaining_bytes = remaining_after_upload;
         *cached = Some(texture.clone());
+
         #[cfg(test)]
         super::audit::record_gpu_texture();
+
         Ok(TextureGpuLease {
             handle: lease.handle.clone(),
             texture,
@@ -3128,9 +3173,11 @@ impl Context3D {
     }
 
     pub(crate) fn materialize_sampler_lease(&self, lease: &SamplerLease) -> Result<SamplerGpuLease, Context3DError> {
+        // The retained sampler source must belong to this context.
         if !self.core.id.same_as(&lease.handle.key.context) {
             return Err(Context3DError::ContextMismatch);
         }
+
         let ownership = lease._ownership.clone();
         let record = ownership.record.clone();
         let mut cached = record.materialized_sampler.lock().map_err(|_| Context3DError::SamplerCacheUnavailable)?;
@@ -3142,6 +3189,7 @@ impl Context3D {
             });
         }
 
+        // Materialize a cache miss from the retained sampler descriptor.
         let gpu = self.core.binding.gpu()?;
         let descriptor = lease.descriptor;
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -3157,10 +3205,14 @@ impl Context3D {
             },
             ..Default::default()
         });
+
+        // Retain the created sampler in its original generation cache.
         let sampler = Arc::new(MaterializedSampler { sampler });
         *cached = Some(sampler.clone());
+
         #[cfg(test)]
         super::audit::record_gpu_sampler();
+
         Ok(SamplerGpuLease {
             handle: lease.handle.clone(),
             sampler,
@@ -3187,15 +3239,20 @@ impl Context3D {
     fn evict_unleased_geometry_cache(&self, handle: &GeometryHandle) -> Result<bool, Context3DError> {
         let registry = self.registry()?;
         let (_, record, _, _) = registry.validate_current(&handle.key, ResourceKind3D::Geometry)?;
+
+        // Refuse this eviction while the generation has independent source owners.
         if record.has_lease_owners() {
             return Ok(false);
         }
+
+        // Remove only the current generation's materialized buffer entry.
         let removed = record
             .materialized_geometry
             .lock()
             .map_err(|_| Context3DError::GeometryCacheUnavailable)?
             .take()
             .is_some();
+
         Ok(removed)
     }
 
