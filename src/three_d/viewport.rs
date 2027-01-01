@@ -1547,30 +1547,44 @@ impl Viewport3D {
 
     /// Request passive HAL375 labels for the exact requested PBR source.
     /// None withdraws the optional presentation without replacing the PBR scene.
+    ///
+    /// An empty batch is treated as `None`. Returns `Ok(false)` for an unchanged
+    /// accepted request. Visibility and glyph admission remain later target stages.
     pub fn request_pbr_spatial_hud(&mut self, hud: Option<super::PbrSpatialHud3D>) -> super::PbrSourceResult3D<bool> {
         use super::spatial_hud::refused;
         let hud = hud.filter(|hud| !hud.anchors().is_empty());
+
+        // Validate the proposed HUD before replacing the retained request.
         if let Some(hud) = &hud {
             hud.validate_context(&self.context)?;
+
+            // Occurrence membership must name the exact requested PBR scene.
             if !matches!(&self.requested.source, RequestedSource3D::Material(source)
                 if hud.matches_source(source.source()))
             {
                 return Err(refused("HUD does not belong to the requested PBR scene"));
             }
+
+            // An equivalent accepted HUD does not create another request epoch.
             if self.spatial_hud_request.as_ref().is_some_and(|old| old.same_request(hud)) {
                 return Ok(false);
             }
+
             self.spatial_hud_epoch = self.spatial_hud_epoch.checked_add(1).ok_or_else(|| refused("HUD epoch exhausted"))?;
         } else if self.spatial_hud_request.is_none() {
             return Ok(false);
         }
+
+        // Replace request ownership, then withdraw target-local optional presentation.
         self.spatial_hud_request = hud;
         if self.spatial_hud_request.is_none() {
             self.spatial_hud_program = None;
             self.spatial_hud_typography = None;
         }
+
         self.spatial_hud_queued = true;
         self.clear_spatial_hud_targets();
+
         Ok(true)
     }
 
@@ -1724,29 +1738,43 @@ impl Viewport3D {
 
     /// Request HAL374's static source-bound selected visible outer Outline.
     /// None restores original F without changing scene, camera or source revision.
+    ///
+    /// Returns the admitted request receipt or `None` after clearing. Equivalent
+    /// selection reuses its receipt unless a retained target failure needs a new attempt.
     pub fn request_pbr_outline(&mut self, selection: Option<super::PbrOutlineSelection3D>) -> super::PbrSourceResult3D<Option<super::PbrOutlineRequest3D>> {
+        // Validate live scene-bound membership before any Outline request mutation.
         if let Some(selection) = &selection {
             selection.current(&self.context)?;
+
             let RequestedSource3D::Material(source) = &self.requested.source else {
                 return Err(super::PbrSourceError3D::Association("HAL374 requires an actual requested PBR source"));
             };
+
+            // The source and exclusive presentation owner must both match.
             if !selection.matches_source(source.source()) || self.presence.is_some() {
                 return Err(super::PbrSourceError3D::Association("HAL374 source or exclusive presentation owner mismatch"));
             }
+
+            // Reuse a healthy equivalent request without restarting target preparation.
             if self.outline_request.as_ref().is_some_and(|r| r.selection.matches(selection)) && self.targets.values().all(|t| t.outline_failure.is_none()) {
                 return Ok(self.outline_request.clone());
             }
         } else if self.outline_request.is_none() {
             return Ok(None);
         }
+
+        // A new selection needs a fresh epoch; exhausted clearing still retires old eligibility.
         let Some(epoch) = self.outline_revision.checked_add(1) else {
             if selection.is_none() {
                 self.retire_pbr_outline();
             }
             return Err(super::PbrSourceError3D::Association("HAL374 request epoch exhausted"));
         };
+
         self.outline_revision = epoch;
         self.outline_request = selection.map(|selection| super::PbrOutlineRequest3D { selection, epoch });
+
+        // Withdraw every previous target result before queuing the new membership.
         for target in self.targets.values_mut() {
             target.outline = None;
             target.outline_failure = None;
@@ -1754,10 +1782,13 @@ impl Viewport3D {
                 target.last_outline_attempt_revision = epoch;
             }
         }
+
         self.outline_queued = true;
+
         Ok(self.outline_request.clone())
     }
 
+    /// Borrows the retained optional Outline failure for this surface, when present.
     pub fn pbr_outline_error(&self, surface: SurfaceId) -> Option<&super::PbrSourceError3D> {
         self.targets.get(&surface).and_then(|t| t.outline_failure.as_ref())
     }
@@ -1865,6 +1896,9 @@ impl Viewport3D {
 
     /// HAL-370 checked ordinary UNLINKED material writer. No Legacy snapshot or
     /// model is constructed or used as authority for this source family.
+    ///
+    /// The source selects N1/N4. Target preparation and registered-front publication
+    /// remain separate from construction.
     pub fn new_pbr(
         context: Arc<Context3D>,
         source: super::material_api::PbrScene3D,
@@ -1873,6 +1907,7 @@ impl Viewport3D {
     ) -> Result<Self, super::material_api::PbrSourceError3D> {
         let source = super::pbr::ValidatedMaterialSceneSource3D::new(&context, source.0)?;
         let sample_count = SampleCount3D::try_new(source.samples)?;
+
         Ok(Self::new_with_semantic_source(
             context,
             RequestedSemanticState {
@@ -1886,6 +1921,9 @@ impl Viewport3D {
 
     /// HAL381: a source-qualified loading presentation before any full PBR
     /// source is ready. This publishes no PBR committed/current tuple.
+    ///
+    /// Reserves the ordinary viewport owner and queues the admitted proxy. Target
+    /// allocation and actual preview publication occur during preparation.
     pub fn new_loading_presence(
         context: Arc<Context3D>,
         proxy: super::LoadingPresenceProxy3D,
@@ -1895,19 +1933,26 @@ impl Viewport3D {
         motion: super::PresentationMotionPolicy,
     ) -> Result<Self, super::LoadingPresenceError3D> {
         proxy.current(&context)?;
+
         let requested = RequestedSemanticState {
             view_revision,
             view,
             sample_count: samples,
             source: RequestedSource3D::PresencePending,
         };
+
         let mut viewport = Self::new_with_semantic_source(context, requested).map_err(|e| super::LoadingPresenceError3D::Resource(e.to_string()))?;
         viewport.request_loading_presence(proxy, view_revision, view, samples, motion)?;
+
         Ok(viewport)
     }
 
     /// Source/transaction owner explicitly selects the proxy association. A
     /// compatible old full front stays a backup, never the new loading source.
+    ///
+    /// Equivalent proxy/view/sample/motion requests return `Ok(false)`. Updating
+    /// the same proxy/sample occurrence preserves its duration and freeze state;
+    /// a new association starts with the standard duration.
     pub fn request_loading_presence(
         &mut self,
         proxy: super::LoadingPresenceProxy3D,
@@ -1918,12 +1963,18 @@ impl Viewport3D {
     ) -> Result<bool, super::LoadingPresenceError3D> {
         use super::LoadingPresenceError3D as E;
         proxy.current(&self.context)?;
+
+        // Loading preview uses the existing ordinary unlinked viewport owner.
         if self.linked_writer_active() {
             return Err(E::Association("loading presence requires the ordinary unlinked viewport owner"));
         }
+
+        // A reused view revision cannot introduce different view data.
         if revision < self.requested.view_revision || (revision == self.requested.view_revision && view != self.requested.view) {
             return Err(E::Association("stale/reused loading view revision"));
         }
+
+        // Keep an existing proxy/sample occurrence instead of replaying entry.
         if self
             .presence
             .as_ref()
@@ -1932,15 +1983,21 @@ impl Viewport3D {
             if revision == self.requested.view_revision && view == self.requested.view && self.presence.as_ref().is_some_and(|p| p.motion == motion) {
                 return Ok(false);
             }
+
             let next = self
                 .presence
                 .as_ref()
                 .and_then(|p| p.revision.checked_add(1))
                 .ok_or(E::Association("presentation generation exhausted"))?;
+
+            // Retiring a live animation still needs its bounded cancellation slot.
             if !motion.allow_nonessential_motion && self.retired_presence_handle.is_some() && self.presence.as_ref().is_some_and(|p| p.handle.is_some()) {
                 return Err(E::Capacity);
             }
+
             let mut p = self.presence.take().expect("checked same association");
+
+            // Apply a full-source view update before replacing the retained occurrence.
             if let Some(full) = &p.full {
                 if let Err(error) = self.set_material_source(full.clone(), revision, view) {
                     self.presence = Some(p);
@@ -1950,25 +2007,34 @@ impl Viewport3D {
                 self.requested.view_revision = revision;
                 self.requested.view = view;
             }
+
             p.motion = motion;
             p.queued = true;
             p.revision = next;
+
+            // Static motion retires the old handle without changing source association.
             if !motion.allow_nonessential_motion {
                 self.retired_presence_handle = p.handle.take();
                 p.phase = 0.0;
             }
+
             self.presence = Some(p);
             return Ok(true);
         }
+
+        // A different occurrence cannot overwrite an occupied retirement slot.
         if self.retired_presence_handle.is_some() && self.presence.as_ref().is_some_and(|p| p.handle.is_some()) {
             return Err(E::Capacity);
         }
+
         let epoch = self.presence_epoch.checked_add(1).ok_or(E::Association("loading request epoch exhausted"))?;
         let backup = if !matches!(self.requested.source, RequestedSource3D::PresencePending) {
             Some(self.requested.clone())
         } else {
             self.presence.as_ref().and_then(|p| p.backup.clone())
         };
+
+        // Retire old optional presentations before installing the new proxy occurrence.
         self.retire_loading_presence();
         self.retire_object_reveal();
         self.retire_pbr_outline();
@@ -1980,6 +2046,7 @@ impl Viewport3D {
             sample_count: samples,
             source: RequestedSource3D::PresencePending,
         };
+
         for target in self.targets.values_mut() {
             target.status.requested = None;
             target.status.state = Viewport3DLifecycleState::ReadyWithoutCommit;
@@ -1987,6 +2054,7 @@ impl Viewport3D {
             target.material_failure = None;
             target.hdr_failure = None;
         }
+
         self.presence = Some(PresenceOccurrence {
             proxy,
             motion,
@@ -2004,12 +2072,17 @@ impl Viewport3D {
             revision: 1,
             failure: None,
         });
+
         Ok(true)
     }
 
     /// Set the duration for the current mounted loading-presence occurrence.
     /// The first registered, pinned readiness receipt freezes the choice for
     /// all of its targets. A new occurrence starts at the default.
+    ///
+    /// An identical value returns `Ok(false)`, including after readiness froze it.
+    /// A changed value after that point returns an association error. The setter
+    /// does no frame, scene or Queue work.
     pub fn set_loading_presence_transition_duration(
         &mut self,
         duration: super::LoadingPresenceTransitionDuration3D,
@@ -2020,13 +2093,19 @@ impl Viewport3D {
             .as_mut()
             .filter(|p| self.presence_mounted && p.failure.is_none())
             .ok_or(E::Association("no current mounted loading presence"))?;
+
         occurrence.proxy.current(&self.context)?;
+
+        // An identical duration remains a no-op even after the occurrence choice freezes.
         if occurrence.transition_duration == duration {
             return Ok(false);
         }
+
+        // A changed duration is admitted only before qualifying readiness.
         if occurrence.transition_duration_frozen {
             return Err(E::Association("loading presence transition already ready"));
         }
+
         occurrence.transition_duration = duration;
         Ok(true)
     }
@@ -2034,16 +2113,22 @@ impl Viewport3D {
     /// Capture this current request before dispatching asynchronous full work.
     /// Source derivation is the application's claim, while this opaque token
     /// additionally binds the actual viewport, mount, request, view and N.
+    ///
+    /// Requires the current concrete mount and proxy association. The returned token
+    /// is CPU-only; it neither holds a Context nor proves eventual full admission.
     pub fn loading_presence_request(
         &self,
         association: &super::LoadingPresenceAssociation3D,
     ) -> Result<super::LoadingPresenceRequest3D, super::LoadingPresenceError3D> {
         use super::LoadingPresenceError3D as E;
         let p = self.presence.as_ref().ok_or(E::Association("no active loading association"))?;
+
         if !self.presence_mounted || p.failure.is_some() || !p.proxy.matches_association(association) {
             return Err(E::Association("source association or concrete mount is not current"));
         }
+
         p.proxy.current(&self.context)?;
+
         Ok(super::LoadingPresenceRequest3D::new(
             &self.context,
             self.admission.presentation_id(),
@@ -2057,6 +2142,10 @@ impl Viewport3D {
 
     /// The application carries this exact CPU-only request through full work.
     /// It is neither a mathematical certificate nor an HDR identity.
+    ///
+    /// A successful result records the candidate even when the underlying PBR tuple
+    /// returns `Ok(false)` unchanged. Front registration and matching pin readiness
+    /// remain later gates.
     pub fn request_loading_presence_pbr(
         &mut self,
         scene: super::PbrScene3D,
@@ -2066,6 +2155,8 @@ impl Viewport3D {
     ) -> Result<bool, super::LoadingPresenceError3D> {
         use super::LoadingPresenceError3D as E;
         let presence = self.presence.as_ref().ok_or(E::Association("no active preview request"))?;
+
+        // Bind full work to the exact current mount, request, view and sample generation.
         if !self.presence_mounted
             || presence.failure.is_some()
             || revision != self.requested.view_revision
@@ -2083,19 +2174,26 @@ impl Viewport3D {
         {
             return Err(E::Association("full source does not carry the current preview association/sample generation"));
         }
+
         presence.proxy.current(&self.context)?;
+
+        // Keep the occurrence while the ordinary PBR owner validates its new source.
         let mut occurrence = self.presence.take().expect("checked occurrence");
         let result = self
             .set_material_source(scene.0.clone(), revision, view)
             .map_err(|e| E::Resource(e.to_string()));
+
+        // Any successful PBR request records the full candidate, including an unchanged tuple.
         if result.is_ok() {
             occurrence.full = Some(scene.0);
             occurrence.queued = true;
         }
+
         self.presence = Some(occurrence);
         result
     }
 
+    /// Borrows the retained error for the current loading occurrence, when present.
     pub fn loading_presence_error(&self) -> Option<&super::LoadingPresenceError3D> {
         self.presence.as_ref().and_then(|p| p.failure.as_ref())
     }
@@ -2146,6 +2244,9 @@ impl Viewport3D {
 
     /// Cancellation restores only the still-live original requested source. Its
     /// target/currentness checks are performed by the ordinary preparation owner.
+    ///
+    /// Returns whether an occurrence existed. Once full source has been accepted,
+    /// cancellation leaves it requested instead of restoring the earlier backup.
     pub fn cancel_loading_presence(&mut self) -> bool {
         let backup = self.presence.as_ref().filter(|p| p.full.is_none()).and_then(|p| p.backup.clone());
         let existed = self.presence.is_some();
@@ -2517,6 +2618,9 @@ impl Viewport3D {
 
     /// The original exclusive-writer guard executes before any request or
     /// target mutation, including on equal-content linked/domain requests.
+    ///
+    /// Uses the existing successor rules when a PBR source is already requested.
+    /// The returned change flag does not attest committed-front publication.
     pub fn request_pbr_scene(
         &mut self,
         source: super::material_api::PbrScene3D,
@@ -2540,29 +2644,50 @@ impl Viewport3D {
 
     /// Queue an optional whole-current-source appearance. Timeline mutation is
     /// performed only by this mounted widget's ordinary Update capability.
+    ///
+    /// Enabled requests require a matching HAL-derived extent and nonzero duration.
+    /// Equivalent requests update the accepted revision without restarting entry;
+    /// a changed request must advance that revision. The return value reports
+    /// whether a new occurrence request was queued.
     pub fn request_pbr_object_reveal(&mut self, mut request: PbrObjectRevealRequest3D) -> Result<bool, super::material_api::PbrSourceError3D> {
         use super::material_api::PbrSourceError3D;
+
+        // A linked mount cannot acquire an ordinary reveal writer.
         if self.linked_writer_active() {
             return Err(PbrSourceError3D::Association("linked viewport has no reveal writer grant"));
         }
+
+        // Require the actual currently requested PBR source.
         let RequestedSource3D::Material(current) = &self.requested.source else {
             return Err(PbrSourceError3D::Association("object reveal requires the current PBR source"));
         };
+
+        // Match exact source allocation and live Context association.
         if !Arc::ptr_eq(current.source(), &request.source.0) || !current.matches(&self.context, &request.source.0) {
             return Err(PbrSourceError3D::Association("object reveal source/context is not current"));
         }
+
+        // Request revisions stay nonzero and cannot move backward.
         if request.request_revision == 0 || request.request_revision < self.reveal_request_revision {
             return Err(PbrSourceError3D::Association("stale/nonpositive object reveal request revision"));
         }
+
+        // The retained presentation generation must still have capacity.
         if self.reveal_frame_revision == u64::MAX {
             return Err(PbrSourceError3D::Association("object reveal presentation generation exhausted"));
         }
+
+        // Enabled reveal requires this source's qualified extent and a positive duration.
         if request.enabled && (request.duration.is_zero() || !request.extent.as_ref().is_some_and(|e| e.matches(current.source()))) {
             return Err(PbrSourceError3D::Association("enabled object reveal requires its source extent and positive duration"));
         }
+
+        // Disabled requests carry no extent requirement.
         if !request.enabled {
             request.extent = None;
         }
+
+        // An equivalent request updates its revision without rearming progression.
         if let Some(old) = &mut self.object_reveal {
             if old.request.source.same_identity(&request.source) && old.request.enabled == request.enabled && old.request.duration == request.duration {
                 self.reveal_request_revision = request.request_revision;
@@ -2570,9 +2695,13 @@ impl Viewport3D {
                 return Ok(false);
             }
         }
+
+        // A changed occurrence cannot reuse the last accepted request revision.
         if request.request_revision == self.reveal_request_revision {
             return Err(PbrSourceError3D::Association("reused object reveal request revision"));
         }
+
+        // Retain admitted progress and handle while queuing the validated successor.
         self.reveal_request_revision = request.request_revision;
         let old = self.object_reveal.take();
         let progress = old.as_ref().map_or(if request.enabled { 0.0 } else { 1.0 }, |o| o.progress);
@@ -2587,6 +2716,7 @@ impl Viewport3D {
             target_ready,
             failure: None,
         });
+
         Ok(true)
     }
 
@@ -2606,11 +2736,14 @@ impl Viewport3D {
         self.object_reveal.as_ref().map(|r| r.progress)
     }
 
+    /// Returns a retained material-preparation error, otherwise the target's HDR error.
+    /// A missing error does not establish a current committed front.
     pub fn pbr_failure(&self, surface_id: SurfaceId) -> Option<super::material_api::PbrSourceError3D> {
         let target = self.targets.get(&surface_id)?;
         if let Some(error) = &target.material_failure {
             return Some(error.clone().into());
         }
+
         target.hdr_failure.as_ref().map(|(_, error)| match error {
             HdrError3D::Context(e) => super::material_api::PbrSourceError3D::Context(e.clone()),
             HdrError3D::Source(e) | HdrError3D::Target(e) => super::material_api::PbrSourceError3D::Output(e),
