@@ -228,6 +228,7 @@ impl AppContext {
             self.invalidate_action_provider(&provider);
             return;
         }
+
         self.semantic_actions.facts.borrow_mut().clear();
         self.semantic_actions.facts_revision.set(
             self.semantic_actions
@@ -252,10 +253,22 @@ impl AppContext {
         self.semantic_actions.dirty = true;
     }
 
+    /// Returns this App's original action-provider identity.
+    ///
+    /// The copied [`ActionProviderId`] identifies the App owner; it does not
+    /// qualify a request or admit execution.
     pub fn app_action_provider(&self) -> ActionProviderId {
         ActionProviderId(ActionOwner::App(self.semantic_actions.app.clone()))
     }
 
+    /// Invalidates cached action claims for this App's own provider.
+    ///
+    /// Uses [`Self::invalidate_action_provider`] with [`Self::app_action_provider`].
+    /// The existing fact revision advances and action presentation becomes dirty.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the existing action-fact revision is exhausted.
     pub fn invalidate_app_actions(&mut self) {
         self.invalidate_action_provider(&self.app_action_provider());
     }
@@ -273,9 +286,11 @@ impl AppContext {
         let Some(mount) = tree.widget_id_for_node(node).and_then(|owner| tree.concrete_mount(owner)) else {
             return false;
         };
+
         if !tree.node(node).is_some_and(|node| node.widget.as_any().is::<Button>()) {
             return false;
         }
+
         self.set_discrete_action_gate(&mount, enabled)
     }
 
@@ -283,11 +298,13 @@ impl AppContext {
         let Some(binding) = self.semantic_actions.discrete_presentations.iter_mut().find(|entry| &entry.mount == mount) else {
             return false;
         };
+
         if binding.gate != enabled {
             binding.gate = enabled;
             binding.live = LiveProjection::default();
             self.semantic_actions.dirty = true;
         }
+
         true
     }
 
@@ -338,6 +355,7 @@ impl AppContext {
             .widget_id_for_node(node)
             .and_then(|owner| tree.concrete_mount(owner))
             .ok_or(ActionBindingError::Refused(ActionRefusal::ObsoleteLifetime))?;
+
         if discrete_presentation_enabled(tree, node).is_none()
             || !tree
                 .node(node)
@@ -347,6 +365,7 @@ impl AppContext {
         {
             return Err(ActionBindingError::Refused(ActionRefusal::InvalidRequest));
         }
+
         Ok(())
     }
 
@@ -381,9 +400,11 @@ impl AppContext {
             .widget_id_for_node(node)
             .and_then(|owner| tree.concrete_mount(owner))
             .ok_or(ActionRefusal::ObsoleteLifetime)?;
+
         if !tree.node(node).is_some_and(|node| node.widget.as_any().is::<DropdownMenu>()) {
             return Err(ActionRefusal::InvalidRequest);
         }
+
         if !self.semantic_actions.dropdowns.iter().any(|entry| entry.mount == mount) {
             self.semantic_actions.dropdowns.push(DropdownExposure {
                 mount,
@@ -393,7 +414,9 @@ impl AppContext {
                 gate_revision: 0,
             });
         }
+
         self.semantic_actions.dirty = true;
+
         Ok(())
     }
 
@@ -407,22 +430,27 @@ impl AppContext {
     ) -> Result<(), ActionRefusal> {
         crate::model::menu_surface::MenuSurface::validate_action_bindings(&items, &bindings)?;
         self.enroll_action_dropdown(tree, node)?;
+
         let mount = tree
             .widget_id_for_node(node)
             .and_then(|owner| tree.concrete_mount(owner))
             .ok_or(ActionRefusal::ObsoleteLifetime)?;
         let entry = self.semantic_actions.dropdowns.iter_mut().find(|entry| entry.mount == mount).unwrap();
         let slots = bindings.iter().map(|(slot, _)| *slot).collect();
+
         let widget = tree
             .node_mut(node)
             .and_then(|node| node.widget.as_any_mut().downcast_mut::<DropdownMenu>())
             .ok_or(ActionRefusal::ObsoleteLifetime)?;
+
         widget.set_managed_action_slots(items, slots);
         entry.bindings = bindings;
         entry.rows.clear();
         entry.session = None;
+
         tree.mark_paint_dirty(node);
         self.semantic_actions.dirty = true;
+
         Ok(())
     }
 
@@ -436,38 +464,48 @@ impl AppContext {
             .widget_id_for_node(node)
             .and_then(|owner| tree.concrete_mount(owner))
             .ok_or(ActionRefusal::ObsoleteLifetime)?;
+
         if button_only && !tree.node(node).is_some_and(|node| node.widget.as_any().is::<Button>()) {
             return Err(ActionRefusal::InvalidRequest);
         }
+
         let gate = discrete_presentation_enabled(tree, node).ok_or(ActionRefusal::InvalidRequest)?;
         let managed = tree
             .node(node)
             .and_then(|node| node.widget.discrete_activation_state())
             .is_some_and(|state| state.is_managed());
         let bindings = &mut self.semantic_actions.discrete_presentations;
+
         if let Some(entry) = bindings.iter_mut().find(|entry| entry.mount == mount) {
             if !managed {
                 return Err(ActionRefusal::InvalidRequest);
             }
+
             if entry.exposure != exposure {
                 entry.exposure = exposure;
                 entry.live = LiveProjection::default();
                 self.semantic_actions.dirty = true;
             }
+
             return Ok(());
         }
+
         if managed {
             return Err(ActionRefusal::InvalidRequest);
         }
+
         tree.update_widget_with_effects(node, |widget, effects| {
             let state = widget.discrete_activation_state_mut().ok_or(ActionRefusal::InvalidRequest)?;
             let retired = state.enroll_managed();
+
             if retired.changed() {
                 widget.on_discrete_activation_retired(retired);
                 effects.invalidate_paint();
             }
+
             Ok(())
         })?;
+
         bindings.push(DiscreteExposure {
             mount,
             exposure,
@@ -475,16 +513,20 @@ impl AppContext {
             enabled: Some(gate),
             live: LiveProjection::default(),
         });
+
         self.semantic_actions.dirty = true;
+
         Ok(())
     }
 }
 
 fn discrete_presentation_enabled(tree: &WidgetTree, node: NodeId) -> Option<bool> {
     let widget = &tree.node(node)?.widget;
+
     if !widget.supports_managed_action_presentation() || widget.discrete_activation_state().is_none() {
         return None;
     }
+
     tree.admitted_widget_enabled(node)
 }
 
@@ -504,17 +546,21 @@ impl ScreenContext<'_> {
     /// Qualify a continuation for this command owner's existing confirmation.
     pub fn defer_current_action(&mut self) -> Option<ActionContinuation> {
         let state = &mut self.app.semantic_actions;
+
         if !state.executing || state.issued_confirmation.is_some() {
             return None;
         }
+
         let token = ActionContinuation(state.activation().0);
         state.issued_confirmation = Some(token);
+
         Some(token)
     }
 
     /// Settle its existing dialog result. A token survives no second settlement.
     pub fn settle_action_confirmation(&mut self, token: ActionContinuation, accepted: bool) -> bool {
         let state = &mut self.app.semantic_actions;
+
         if state
             .confirmations
             .get(&token)
@@ -522,12 +568,23 @@ impl ScreenContext<'_> {
         {
             return false;
         }
+
         state.completed_confirmations.push_back((token, accepted));
+
         true
     }
 }
 
 impl ScreenFrameContext<'_> {
+    /// Binds an installed Button to an action exposure through this context's tree.
+    ///
+    /// Delegates to [`AppContext::bind_action_button`], using the Button's existing
+    /// managed activation and concrete mount identity.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the delegated [`ActionRefusal`] when the mount or widget role
+    /// cannot be bound.
     pub fn bind_action_button(&mut self, node: NodeId, exposure: ActionExposure) -> Result<(), ActionRefusal> {
         self.app.bind_action_button(self.tree, node, exposure)
     }
@@ -535,10 +592,13 @@ impl ScreenFrameContext<'_> {
     /// Index definitions from a real mounted provider at the mounting owner's cutoff.
     pub fn register_action_provider(&mut self, node: NodeId) -> Result<ActionProviderId, ActionRefusal> {
         let provider = self.tree.action_provider(node).ok_or(ActionRefusal::ObsoleteLifetime)?;
+
         for definition in self.tree.node(node).unwrap().widget.action_definitions() {
             self.app.registry.register(*definition)?;
         }
+
         self.app.invalidate_actions();
+
         Ok(provider)
     }
 }
