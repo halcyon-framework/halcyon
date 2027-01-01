@@ -190,6 +190,8 @@ impl PbrUnitDirection3D {
     pub(crate) fn try_new(value: [f64; 3]) -> Result<Self, super::pbr::PbrError3D> {
         let mut lo = 0.0;
         let mut hi = 0.0;
+
+        // Check authored components before accumulating outward squared-norm bounds.
         for v in value {
             if !v.is_finite() || v.abs() > 1.0 {
                 return Err(super::pbr::PbrError3D::Source {
@@ -201,12 +203,15 @@ impl PbrUnitDirection3D {
             lo = round_down(lo + round_down(q));
             hi = round_up(hi + round_up(q));
         }
+
+        // Squared unit length must lie inside the outward-rounded enclosure.
         if lo > 1.0 || hi < 1.0 {
             return Err(super::pbr::PbrError3D::Source {
                 field: "unit source direction",
                 cause: "unit length not qualified by outward-rounded source operations",
             });
         }
+
         Ok(Self(value))
     }
 }
@@ -248,12 +253,15 @@ pub(crate) struct PbrGeometrySource3D {
 fn pbr_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
+
 fn pbr_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
+
 fn pbr_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] - b[i])
 }
+
 fn pbr_unit(v: [f64; 3]) -> Option<[f64; 3]> {
     let m = v.iter().copied().map(f64::abs).fold(0.0, f64::max);
     if !m.is_finite() || m == 0.0 {
@@ -320,22 +328,28 @@ impl PbrGeometrySource3D {
                 cause: "not addressable",
             })?,
         };
+
+        // Decoded indices must address the retained vertex source.
         if index >= self.vertices.len() {
             return Err(super::pbr::PbrError3D::Source {
                 field: "index",
                 cause: "outside vertex source",
             });
         }
+
         Ok(index)
     }
 
     pub(crate) fn validate_roles(&self, material: &super::pbr::PbrMaterialSource3D) -> Result<(), super::pbr::PbrError3D> {
+        // Every present texture role requires actual source UV0 coordinates.
         if material.roles.iter().any(Option::is_some) && self.vertices.iter().any(|v| v.uv0.is_none()) {
             return Err(super::pbr::PbrError3D::Source {
                 field: "UV0",
                 cause: "present role requires actual source coordinates",
             });
         }
+
+        // Match actual normal-role presence against any captured certificate.
         let mapped = material.roles[super::pbr::PbrRole3D::Normal as usize].is_some();
         if let Some(capture) = &self.certified {
             if capture.input.mapped != mapped {
@@ -346,11 +360,15 @@ impl PbrGeometrySource3D {
             }
             return Ok(());
         }
+
+        // Uncaptured sources keep the original triangle checks.
         self.validate_triangles(mapped)
     }
 
     fn validate_triangles(&self, mapped: bool) -> Result<(), super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
+
+        // Keep source triangle order while checking its original geometry.
         for triangle in 0..self.element_count() / 3 {
             let i = [self.index(triangle * 3)?, self.index(triangle * 3 + 1)?, self.index(triangle * 3 + 2)?];
             let v = i.map(|j| &self.vertices[j]);
@@ -361,67 +379,88 @@ impl PbrGeometrySource3D {
                 triangle,
                 cause: "degenerate source triangle",
             })?;
+
+            // Preserve the original source-normal cone requirement.
             if v.iter().any(|v| pbr_dot(v.normal.0, face) < 0.75) {
                 return Err(PbrError3D::Geometry {
                     triangle,
                     cause: "normal cone below0.75",
                 });
             }
+
+            // A present normal role also requires the source UV/tangent frame.
             if mapped {
                 let uv = v.map(|v| v.uv0.map(|u| [f64::from(u.u()), f64::from(u.v())]));
+
                 let [Some(u0), Some(u1), Some(u2)] = uv else {
                     return Err(PbrError3D::Geometry {
                         triangle,
                         cause: "normal role missing UV0",
                     });
                 };
+
+                // Build the original UV Jacobian before deriving its tangent.
                 let du1 = u1[0] - u0[0];
                 let dv1 = u1[1] - u0[1];
                 let du2 = u2[0] - u0[0];
                 let dv2 = u2[1] - u0[1];
                 let det = du1 * dv2 - du2 * dv1;
+
                 if !det.is_finite() || det == 0.0 {
                     return Err(PbrError3D::Geometry {
                         triangle,
                         cause: "zero/nonfinite UV Jacobian",
                     });
                 }
+
+                // Project the geometric UV tangent into the source face plane.
                 let raw = std::array::from_fn(|k| (a[k] * dv2 - b[k] * dv1) / det);
                 let projected = pbr_sub(raw, face.map(|x| x * pbr_dot(face, raw)));
                 let tuv = pbr_unit(projected).ok_or(PbrError3D::Geometry {
                     triangle,
                     cause: "undefined geometric UV tangent",
                 })?;
+
+                // Track the shared tangent sign across the original three corners.
                 let mut sign = None;
                 for v in v {
                     let (t, s) = v.tangent.ok_or(PbrError3D::Geometry {
                         triangle,
                         cause: "normal role missing source tangent",
                     })?;
+
+                    // Each source tangent must retain the original UV tangent cone.
                     if pbr_dot(t.0, tuv) < 0.75 {
                         return Err(PbrError3D::Geometry {
                             triangle,
                             cause: "tangent cone below0.75",
                         });
                     }
+
+                    // A discontinuous tangent sign requires a source seam split.
                     if sign.is_some_and(|prior| prior != s) {
                         return Err(PbrError3D::Geometry {
                             triangle,
                             cause: "tangent sign seam not split",
                         });
                     }
+
                     sign = Some(s);
                 }
             }
         }
+
         Ok(())
     }
 
     pub(crate) fn pack(&self) -> Result<Vec<PbrVertex52>, super::pbr::PbrError3D> {
+        // Reserve the complete canonical vertex stream before packing.
         let mut vertices = Vec::new();
         vertices
             .try_reserve_exact(self.vertices.len())
             .map_err(|_| super::pbr::PbrError3D::Association("PBR packing storage unavailable"))?;
+
+        // Preserve existing absent-attribute values and source field encodings.
         vertices.extend(self.vertices.iter().map(|v| {
             let uv = v.uv0.map_or([0.0; 2], |u| [u.u(), u.v()]);
             let tangent = v
@@ -435,11 +474,14 @@ impl PbrGeometrySource3D {
                 tangent,
             }
         }));
+
         Ok(vertices)
     }
 
     pub(crate) fn pack_direct(&self) -> Result<(Vec<PbrVertex52>, Vec<PbrFaceNormal12>), super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
+
+        // Pack canonical vertices and reserve both complete expanded streams.
         let canonical = self.pack()?;
         let count = self.element_count();
         let mut primary = Vec::new();
@@ -450,6 +492,8 @@ impl PbrGeometrySource3D {
         faces
             .try_reserve_exact(count)
             .map_err(|_| PbrError3D::Association("D face storage unavailable"))?;
+
+        // Expand original triangle order and repeat one winding normal for its corners.
         for triangle in 0..count / 3 {
             let i = [self.index(3 * triangle)?, self.index(3 * triangle + 1)?, self.index(3 * triangle + 2)?];
             let p = i.map(|j| canonical[j].position.map(f64::from));
@@ -457,18 +501,23 @@ impl PbrGeometrySource3D {
                 triangle,
                 cause: "undefined source winding face",
             })?;
+
+            // Check the actual f32 face representation before appending either stream.
             let n = n.map(|v| v as f32);
+
             if !n.iter().all(|v| v.is_finite()) || n.iter().all(|v| *v == 0.0) {
                 return Err(PbrError3D::Geometry {
                     triangle,
                     cause: "face normal is not usable in f32",
                 });
             }
+
             for index in i {
                 primary.push(canonical[index]);
                 faces.push(PbrFaceNormal12(n));
             }
         }
+
         Ok((primary, faces))
     }
 }
