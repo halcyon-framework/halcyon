@@ -35,18 +35,22 @@ use super::{
     transfer::FlatViewport3DWriterAuthority,
 };
 
+/// Explicit non-wrapping revision associated with an immutable 3D view descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Viewport3DViewRevision(u64);
 
 impl Viewport3DViewRevision {
+    /// Wrap an explicitly supplied view revision.
     pub const fn new(value: u64) -> Self {
         Self(value)
     }
 
+    /// Return the underlying revision value.
     pub const fn value(self) -> u64 {
         self.0
     }
 
+    /// Return the next revision or fail when the non-wrapping revision space is exhausted.
     pub fn checked_next(self) -> Result<Self, Viewport3DError> {
         self.0.checked_add(1).map(Self).ok_or(Viewport3DError::ViewRevisionExhausted { revision: self })
     }
@@ -58,10 +62,12 @@ impl fmt::Display for Viewport3DViewRevision {
     }
 }
 
+/// Viewport-issued non-wrapping serial identifying one retained target request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Viewport3DRequestSerial(u64);
 
 impl Viewport3DRequestSerial {
+    /// Return the underlying request serial.
     pub const fn value(self) -> u64 {
         self.0
     }
@@ -73,13 +79,18 @@ impl fmt::Display for Viewport3DRequestSerial {
     }
 }
 
+/// Closed baseline 3D sample count; actual target format support is checked during preparation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SampleCount3D(u32);
 
 impl SampleCount3D {
+    /// Single-sample color and depth rendering.
     pub const ONE: Self = Self(1);
+
+    /// Four-sample color and depth rendering.
     pub const FOUR: Self = Self(4);
 
+    /// Accept baseline sample counts 1 and 4; reject every other value.
     pub fn try_new(value: u32) -> Result<Self, Viewport3DError> {
         match value {
             1 => Ok(Self::ONE),
@@ -88,11 +99,15 @@ impl SampleCount3D {
         }
     }
 
+    /// Return the numeric sample count.
     pub const fn value(self) -> u32 {
         self.0
     }
 }
 
+/// Captured participant, resource-family, surface, extent, format and sample-count identity.
+///
+/// Equality includes private participant and context identity, not only the public target metrics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Viewport3DTargetCompatibilityKey {
     participant_identity:   u64,
@@ -104,23 +119,31 @@ pub struct Viewport3DTargetCompatibilityKey {
 }
 
 impl Viewport3DTargetCompatibilityKey {
+    /// Return the compositor surface associated with this target.
     pub const fn surface_id(self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Return the captured physical render extent in pixels.
     pub const fn physical_render_extent(self) -> PhysicalExtent {
         self.physical_render_extent
     }
 
+    /// Return the captured target color format.
     pub const fn color_format(self) -> wgpu::TextureFormat {
         self.color_format
     }
 
+    /// Return the captured sample count.
     pub const fn sample_count(self) -> SampleCount3D {
         self.sample_count
     }
 }
 
+/// Retained flat/domain-aware source tuple for one requested or committed target attempt.
+///
+/// The tuple captures view, snapshot, model and target identity. Its containing status
+/// slot determines whether it describes requested work or a committed front.
 #[derive(Debug, Clone)]
 pub struct Viewport3DTuple {
     request_serial: Viewport3DRequestSerial,
@@ -133,42 +156,52 @@ pub struct Viewport3DTuple {
 }
 
 impl Viewport3DTuple {
+    /// Return the target attempt's viewport-issued request serial.
     pub const fn request_serial(&self) -> Viewport3DRequestSerial {
         self.request_serial
     }
 
+    /// Return the captured target compatibility key.
     pub const fn target_key(&self) -> Viewport3DTargetCompatibilityKey {
         self.target_key
     }
 
+    /// Return the captured view revision.
     pub const fn view_revision(&self) -> Viewport3DViewRevision {
         self.view_revision
     }
 
+    /// Return the captured immutable view descriptor.
     pub const fn view(&self) -> ViewDescriptor3 {
         self.view
     }
 
+    /// Borrow the retained immutable render snapshot.
     pub fn snapshot(&self) -> &RenderSnapshot {
         &self.snapshot
     }
 
+    /// Return the retained model's revision.
     pub fn model_revision(&self) -> ModelRevision {
         self.model.revision()
     }
 
+    /// Return the retained snapshot's structural revision.
     pub fn structural_revision(&self) -> StructuralRevision {
         self.snapshot.structural_revision()
     }
 
+    /// Borrow the retained complete model state.
     pub fn model(&self) -> &ModelState {
         &self.model
     }
 
+    /// Return the sample count captured in the target key.
     pub const fn sample_count(&self) -> SampleCount3D {
         self.target_key.sample_count
     }
 
+    /// Borrow the retained domain frame when this tuple is domain-aware.
     pub fn domain_frame(&self) -> Option<&DomainFrame3> {
         self.request_kind.domain_frame()
     }
@@ -189,21 +222,27 @@ impl MaterialViewport3DTuple {
     pub(crate) const fn request_serial(&self) -> Viewport3DRequestSerial {
         self.request_serial
     }
+
     pub(crate) const fn target_key(&self) -> Viewport3DTargetCompatibilityKey {
         self.target_key
     }
+
     pub(crate) const fn view_revision(&self) -> Viewport3DViewRevision {
         self.view_revision
     }
+
     pub(crate) const fn view(&self) -> ViewDescriptor3 {
         self.view
     }
+
     pub(crate) fn structural_revision(&self) -> StructuralRevision {
         self.source.snapshot.revision
     }
+
     pub(crate) fn model_revision(&self) -> ModelRevision {
         self.source.model.revision
     }
+
     pub(crate) fn source(&self) -> &Arc<super::pbr::MaterialSceneSource3D> {
         &self.source
     }
@@ -222,34 +261,40 @@ impl RetainedSourceTuple3D {
             Self::Material(_) => None,
         }
     }
+
     const fn material(&self) -> Option<&MaterialViewport3DTuple> {
         match self {
             Self::Material(tuple) => Some(tuple),
             Self::Legacy(_) => None,
         }
     }
+
     fn target_key(&self) -> Viewport3DTargetCompatibilityKey {
         match self {
             Self::Legacy(t) => t.target_key,
             Self::Material(t) => t.target_key,
         }
     }
+
     fn view_revision(&self) -> Viewport3DViewRevision {
         match self {
             Self::Legacy(t) => t.view_revision,
             Self::Material(t) => t.view_revision,
         }
     }
+
     fn view(&self) -> ViewDescriptor3 {
         match self {
             Self::Legacy(t) => t.view,
             Self::Material(t) => t.view,
         }
     }
+
     fn matches(&self, key: Viewport3DTargetCompatibilityKey, requested: &RequestedSemanticState) -> bool {
         if self.target_key() != key || self.view_revision() != requested.view_revision || self.view() != requested.view {
             return false;
         }
+
         match (self, &requested.source) {
             (Self::Legacy(t), RequestedSource3D::Legacy { snapshot, model, kind }) => {
                 t.snapshot.same_identity(snapshot) && t.model.same_identity(model) && t.request_kind.same_identity(kind)
@@ -260,18 +305,35 @@ impl RetainedSourceTuple3D {
     }
 }
 
+/// Last observed lifecycle of one viewport target, independent of source-family projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Viewport3DLifecycleState {
+    /// The target has not recorded a preparation result.
     Uninitialized,
+
+    /// The target is inactive and has no sampleable committed front.
     Inactive,
+
+    /// No sampleable committed front is available for this target.
     ReadyWithoutCommit,
+
+    /// A compatible front has been committed for the target.
     Committed,
+
+    /// The attempted successor failed while a compatible committed front remains usable.
     FailedWithLastGood,
+
+    /// An incompatible target retired the preceding committed front.
     IncompatibleTarget,
+
+    /// The target's resources and retained request/front state have been retired.
     Retired,
+
+    /// Observed terminal device failure retired the target's usable front.
     TerminalDeviceFailure,
 }
 
+/// Retained public preparation failure associated with its target request attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewport3DFailure {
     request_serial: Viewport3DRequestSerial,
@@ -279,15 +341,18 @@ pub struct Viewport3DFailure {
 }
 
 impl Viewport3DFailure {
+    /// Return the serial of the failed target request attempt.
     pub const fn request_serial(&self) -> Viewport3DRequestSerial {
         self.request_serial
     }
 
+    /// Borrow the typed failure recorded for that attempt.
     pub const fn error(&self) -> &Viewport3DError {
         &self.error
     }
 }
 
+/// Per-target lifecycle with optional requested, committed-front and failure projections.
 #[derive(Debug, Clone)]
 pub struct Viewport3DStatus {
     state:          Viewport3DLifecycleState,
@@ -381,15 +446,18 @@ impl Viewport3DStatus {
         self.committed.as_ref()?.material()
     }
 
+    /// Borrow the retained public preparation failure record, when present.
     pub const fn failure(&self) -> Option<&Viewport3DFailure> {
         self.failure.as_ref()
     }
 
+    /// Borrow the captured terminal device-failure observation, when present.
     pub const fn device_failure(&self) -> Option<&GpuDeviceFailure> {
         self.device_failure.as_ref()
     }
 }
 
+/// Borrowed target status paired with its surface and last observed preparation metrics.
 #[derive(Debug, Clone, Copy)]
 pub struct Viewport3DTargetStatus<'a> {
     surface_id: SurfaceId,
@@ -398,14 +466,17 @@ pub struct Viewport3DTargetStatus<'a> {
 }
 
 impl<'a> Viewport3DTargetStatus<'a> {
+    /// Return the compositor surface identified by this observation.
     pub const fn surface_id(self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Return the last observed target metrics, or absence before metrics were recorded.
     pub const fn metrics(self) -> Option<CustomRenderTargetMetrics> {
         self.metrics
     }
 
+    /// Borrow this target's retained lifecycle observation.
     pub const fn status(self) -> &'a Viewport3DStatus {
         self.status
     }
@@ -413,6 +484,9 @@ impl<'a> Viewport3DTargetStatus<'a> {
     /// Constructs a mechanical ray only from this target's active compatible
     /// committed view and physical render extent. It performs no scene traversal
     /// or semantic picking.
+    ///
+    /// Coordinates u and v are finite normalized values in 0..=1 from the upper-left
+    /// corner. Unavailable committed state returns absence before input validation.
     pub fn committed_ray(self, u: f64, v: f64) -> Result<Option<Ray3>, Math3DError> {
         let Some((committed, physical_render_extent)) = self.active_committed_tuple() else {
             return Ok(None);
@@ -423,6 +497,10 @@ impl<'a> Viewport3DTargetStatus<'a> {
             .map(Some)
     }
 
+    /// Retain a domain association from this target's active compatible committed front.
+    ///
+    /// A compatible last-good front contributes its committed frame. Non-domain fronts,
+    /// inactive targets, unknown domain IDs and unavailable committed state return absence.
     pub fn committed_domain(self, domain_id: LocalDomainId3) -> Option<CommittedDomain3> {
         #[cfg(test)]
         audit::record_domain_association_lookup();
@@ -433,17 +511,27 @@ impl<'a> Viewport3DTargetStatus<'a> {
         Some(CommittedDomain3::new(committed.target_key(), committed.request_serial(), committed.view_revision(), frame.clone(), domain_index))
     }
 
+    /// Build a local ray paired with this target's captured committed domain association.
+    ///
+    /// For an available association, u and v must be finite normalized coordinates in
+    /// 0..=1 from the upper-left corner. Missing committed state returns absence before
+    /// conversion; actual coordinate or arithmetic failures return a typed error.
     pub fn committed_domain_ray(self, domain_id: LocalDomainId3, u: f64, v: f64) -> Result<Option<(CommittedDomain3, DomainRay3)>, DomainAssociation3Error> {
+        // Resolve the association from this target's active committed tuple.
         let Some(association) = self.committed_domain(domain_id) else {
             return Ok(None);
         };
+
+        // Build the world ray from the same committed view before converting locally.
         let Some(world_ray) = self.committed_ray(u, v)? else {
             return Ok(None);
         };
+
         let domain_ray = association.to_domain_ray(world_ray)?;
         Ok(Some((association, domain_ray)))
     }
 
+    /// Compare an association with this target's active committed domain tuple.
     pub fn is_current_domain_association(self, association: &CommittedDomain3) -> bool {
         self.committed_domain(association.domain_id())
             .is_some_and(|current| current.same_association(association))
@@ -451,61 +539,141 @@ impl<'a> Viewport3DTargetStatus<'a> {
 
     fn active_committed_tuple(self) -> Option<(&'a RetainedSourceTuple3D, PhysicalExtent)> {
         let metrics = self.metrics?;
+
+        // Only active physical render targets can supply a committed ray or domain.
         let CustomRenderActivity::Active { physical_render_extent, .. } = metrics.activity else {
             return None;
         };
+
+        // A compatible last-good front remains eligible after a failed successor.
         if !matches!(self.status.state(), Viewport3DLifecycleState::Committed | Viewport3DLifecycleState::FailedWithLastGood) {
             return None;
         }
+
+        // The committed front must match this active physical extent.
         let committed = self.status.committed.as_ref()?;
         if committed.target_key().physical_render_extent != physical_render_extent {
             return None;
         }
+
         Some((committed, physical_render_extent))
     }
 }
 
+/// Typed failure of viewport request validation, preparation or target admission.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Viewport3DError {
+    /// A context, resource or accounting operation returned its typed error.
     #[error(transparent)]
     Context(#[from] Context3DError),
+
+    /// A render-snapshot operation returned its typed error.
     #[error(transparent)]
     Snapshot(#[from] RenderSnapshot3DError),
+
+    /// A model-state operation returned its typed error.
     #[error(transparent)]
     Model(#[from] ModelStateError),
+
+    /// A domain-frame operation returned its typed error.
     #[error(transparent)]
     DomainFrame(#[from] DomainFrame3Error),
+
+    /// Checked 3D arithmetic failed.
     #[error(transparent)]
     Math(#[from] Math3DError),
+
+    /// An underlying custom-render pass operation failed.
     #[error(transparent)]
     CustomRender(#[from] CustomRenderPassError),
+
+    /// The view revision has no representable non-wrapping successor.
     #[error("view revision {revision} exhausted its non-wrapping space")]
-    ViewRevisionExhausted { revision: Viewport3DViewRevision },
+    ViewRevisionExhausted {
+        /// View revision already at the largest representable value.
+        revision: Viewport3DViewRevision,
+    },
+
+    /// A proposed request would move the view revision backward.
     #[error("view revision {requested} is stale; current revision is {current}")]
     StaleViewRevision {
-        current:   Viewport3DViewRevision,
+        /// Current requested view revision.
+        current: Viewport3DViewRevision,
+
+        /// Older proposed view revision.
         requested: Viewport3DViewRevision,
     },
+
+    /// An equal view revision was reused with a different view descriptor.
     #[error("view revision {revision} is already bound to another immutable descriptor")]
-    ReusedViewRevision { revision: Viewport3DViewRevision },
+    ReusedViewRevision {
+        /// Revision already associated with the preceding immutable descriptor.
+        revision: Viewport3DViewRevision,
+    },
+
+    /// The viewport's non-wrapping request serial space was exhausted.
     #[error("3D viewport request serial exhausted its non-wrapping space")]
     RequestSerialExhausted,
+
+    /// The requested sample count is outside the baseline set.
     #[error("unsupported baseline 3D sample count {requested}; expected 1 or 4")]
-    UnsupportedSampleCount { requested: u32 },
+    UnsupportedSampleCount {
+        /// Sample count that was rejected.
+        requested: u32,
+    },
+
+    /// The target's physical extent is inactive.
     #[error("3D target is inactive at {width}x{height}")]
-    InactiveTarget { width: u32, height: u32 },
+    InactiveTarget {
+        /// Inactive target width in physical pixels.
+        width: u32,
+
+        /// Inactive target height in physical pixels.
+        height: u32,
+    },
+
+    /// The color format does not support the requested sample count.
     #[error("target format {format:?} does not support sample count {sample_count}")]
-    UnsupportedTargetFormat { format: wgpu::TextureFormat, sample_count: u32 },
+    UnsupportedTargetFormat {
+        /// Color format tested for target admission.
+        format: wgpu::TextureFormat,
+
+        /// Requested color sample count.
+        sample_count: u32,
+    },
+
+    /// The depth format does not support the requested sample count.
     #[error("Depth32Float does not support sample count {sample_count}")]
-    UnsupportedDepthFormat { sample_count: u32 },
+    UnsupportedDepthFormat {
+        /// Requested depth sample count.
+        sample_count: u32,
+    },
+
+    /// Bounded uniform storage could not be reserved.
     #[error("unable to reserve bounded {block} uniform storage for {bytes} bytes")]
-    UniformStorageUnavailable { block: &'static str, bytes: u64 },
+    UniformStorageUnavailable {
+        /// Uniform block whose allocation failed.
+        block: &'static str,
+
+        /// Uniform storage size requested in bytes.
+        bytes: u64,
+    },
+
+    /// A dynamic uniform offset cannot be represented as u32.
     #[error("dynamic uniform offset {offset} is not representable as u32")]
-    DynamicOffsetOutOfRange { offset: u64 },
+    DynamicOffsetOutOfRange {
+        /// Byte offset that exceeded the supported dynamic-offset representation.
+        offset: u64,
+    },
+
+    /// The render snapshot's packet and retained-lease arrays are inconsistent.
     #[error("render snapshot packet and committed-lease arrays are inconsistent")]
     SnapshotInvariant,
+
+    /// The operation does not match the constructor-selected request family.
     #[error("Viewport3D request kind is fixed by its constructor")]
     RequestKindMismatch,
+
     /// The linked mount accepts requests only from its engine-qualified Update cutoff.
     #[error("INV-355-G1-EXCLUSIVE-ADMISSION: the linked viewport request writer is exclusive")]
     LinkedWriterExclusive,
@@ -1190,6 +1358,7 @@ struct OutlineTargetState {
     notified:      bool,
 }
 
+/// Retained custom-render 3D viewport with context-owned resources and per-surface fronts.
 pub struct Viewport3D {
     spatial_hud_request:      Option<super::PbrSpatialHud3D>,
     spatial_hud_typography:   Option<super::spatial_hud::HudTypography>,
@@ -1227,6 +1396,11 @@ pub struct Viewport3D {
 }
 
 impl Viewport3D {
+    /// Create a flat viewport from an existing context, snapshot and complete model.
+    ///
+    /// The snapshot must belong to the context and the model must match its exact
+    /// structural identity. Construction reserves a viewport lease; target preparation
+    /// and committed-front publication follow the existing widget lifecycle.
     pub fn new(
         context: Arc<Context3D>,
         view_revision: Viewport3DViewRevision,
@@ -1238,6 +1412,10 @@ impl Viewport3D {
         Self::new_with_request_kind(context, view_revision, view, snapshot, model, sample_count, Viewport3DRequestKind::Flat)
     }
 
+    /// Create a domain-aware viewport from an admitted complete frame.
+    ///
+    /// The frame supplies the flattened snapshot and model. The context must match
+    /// that resource family; committed domain association follows target publication.
     pub fn new_domain_composition(
         context: Arc<Context3D>,
         view_revision: Viewport3DViewRevision,
@@ -1259,12 +1437,16 @@ impl Viewport3D {
         sample_count: SampleCount3D,
         request_kind: Viewport3DRequestKind,
     ) -> Result<Self, Viewport3DError> {
+        // The snapshot belongs to this resource family.
         if !context.same_resource_family(snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
         }
+
+        // The complete model retains this snapshot's exact structural identity.
         if !model.matches_snapshot(&snapshot) {
             return Err(ModelStateError::StructuralIdentityMismatch.into());
         }
+
         Self::new_with_semantic_source(
             context,
             RequestedSemanticState {
@@ -1283,8 +1465,10 @@ impl Viewport3D {
     fn new_with_semantic_source(context: Arc<Context3D>, requested: RequestedSemanticState) -> Result<Self, Viewport3DError> {
         let gpu = context.gpu_resources()?;
         let view_lease = context.reserve_view()?;
+
         #[cfg(test)]
         audit::record_viewport();
+
         Ok(Self {
             spatial_hud_request: None,
             spatial_hud_typography: None,
@@ -2565,6 +2749,7 @@ impl Viewport3D {
         })
     }
 
+    /// Borrow the shared context retained by this viewport.
     pub fn context(&self) -> &Arc<Context3D> {
         &self.context
     }
@@ -2574,6 +2759,11 @@ impl Viewport3D {
         self.requested.source.legacy().expect("legacy-only test model").1
     }
 
+    /// Replace the requested flat view, snapshot, model and sample count after validation.
+    ///
+    /// The viewport must already be flat. Snapshot/model successor and view-revision
+    /// contracts are checked before replacement; an identical tuple performs no replacement.
+    ///
     /// HAL-354/HAL-355: direct requests are refused while this mount has a linked writer.
     pub fn set_request(
         &mut self,
@@ -2587,13 +2777,20 @@ impl Viewport3D {
         if self.linked_writer_active() {
             return Err(Viewport3DError::LinkedWriterExclusive);
         }
+
+        // Direct flat requests cannot switch the constructor-selected source family.
         if !self.requested.source.is_flat() {
             return Err(Viewport3DError::RequestKindMismatch);
         }
+
         self.set_request_with_kind(view_revision, view, snapshot, model, sample_count, Viewport3DRequestKind::Flat)
             .map(|_| ())
     }
 
+    /// Replace the requested domain-aware frame after successor validation.
+    ///
+    /// The viewport must already be domain-aware and have no active linked writer.
+    /// Context, frame, snapshot/model and view-revision checks precede request replacement.
     pub fn set_domain_composition_request(
         &mut self,
         view_revision: Viewport3DViewRevision,
@@ -2601,13 +2798,18 @@ impl Viewport3D {
         frame: DomainFrame3,
         sample_count: SampleCount3D,
     ) -> Result<(), Viewport3DError> {
+        // A linked mount keeps exclusive ownership even for equal requests.
         if self.linked_writer_active() {
             return Err(Viewport3DError::LinkedWriterExclusive);
         }
+
+        // Domain successors remain in the constructor-selected domain-aware family.
         let Some((_, _, Viewport3DRequestKind::DomainAware(current))) = self.requested.source.legacy() else {
             return Err(Viewport3DError::RequestKindMismatch);
         };
+
         current.validate_successor(&frame)?;
+
         let snapshot = frame.composition().render_snapshot().clone();
         let model = frame.model().clone();
         self.set_request_with_kind(view_revision, view, snapshot, model, sample_count, Viewport3DRequestKind::DomainAware(frame))
@@ -2619,13 +2821,18 @@ impl Viewport3D {
     }
 
     pub(crate) fn claim_flat_viewport3d_writer(&mut self, authority: FlatViewport3DWriterAuthority) -> Result<(), Viewport3DError> {
+        // Linked flat writers bind only to an existing flat viewport.
         if !self.requested.source.is_flat() {
             return Err(Viewport3DError::RequestKindMismatch);
         }
+
+        // Both the supplied authority and the mount's writer slot must permit admission.
         if !authority.is_active() || self.linked_writer_active() {
             return Err(Viewport3DError::LinkedWriterExclusive);
         }
+
         self.flat_viewport3d_writer = Some(authority);
+
         Ok(())
     }
 
@@ -2634,8 +2841,10 @@ impl Viewport3D {
         if self.flat_viewport3d_writer.as_ref() != Some(authority) {
             return false;
         }
+
         authority.retire();
         self.flat_viewport3d_writer = None;
+
         true
     }
 
@@ -2648,12 +2857,16 @@ impl Viewport3D {
         model: ModelState,
         sample_count: SampleCount3D,
     ) -> Result<bool, Viewport3DError> {
+        // Only this mount's active bound writer can transfer a request.
         if !authority.is_active() || self.flat_viewport3d_writer.as_ref() != Some(authority) {
             return Err(Viewport3DError::LinkedWriterExclusive);
         }
+
+        // Writer transfer preserves the flat source family.
         if !self.requested.source.is_flat() {
             return Err(Viewport3DError::RequestKindMismatch);
         }
+
         self.set_request_with_kind(view_revision, view, snapshot, model, sample_count, Viewport3DRequestKind::Flat)
     }
 
@@ -2666,24 +2879,35 @@ impl Viewport3D {
         sample_count: SampleCount3D,
         request_kind: Viewport3DRequestKind,
     ) -> Result<bool, Viewport3DError> {
+        // The replacement snapshot stays within the viewport's resource family.
         if !self.context.same_resource_family(snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
         }
+
+        // Model placement remains paired with the exact replacement snapshot.
         if !model.matches_snapshot(&snapshot) {
             return Err(ModelStateError::StructuralIdentityMismatch.into());
         }
+
+        // View revisions cannot move the request backward.
         if view_revision < self.requested.view_revision {
             return Err(Viewport3DError::StaleViewRevision {
                 current:   self.requested.view_revision,
                 requested: view_revision,
             });
         }
+
+        // An equal view revision cannot introduce another view descriptor.
         if view_revision == self.requested.view_revision && view != self.requested.view {
             return Err(Viewport3DError::ReusedViewRevision { revision: view_revision });
         }
+
+        // Validate snapshot and model successors before replacing any requested state.
         let (current_snapshot, current_model, current_kind) = self.requested.source.legacy().ok_or(Viewport3DError::RequestKindMismatch)?;
         current_snapshot.validate_successor(&snapshot)?;
         current_model.validate_successor(&model)?;
+
+        // Reusing the exact tuple performs no retirement or replacement.
         if view_revision == self.requested.view_revision
             && current_snapshot.same_identity(&snapshot)
             && current_model.same_identity(&model)
@@ -2693,6 +2917,7 @@ impl Viewport3D {
             return Ok(false);
         }
 
+        // Retire dependent presentations only after every request validation succeeds.
         self.retire_object_reveal();
         self.retire_pbr_outline();
         self.requested = RequestedSemanticState {
@@ -2705,13 +2930,16 @@ impl Viewport3D {
                 kind: request_kind,
             },
         };
+
         Ok(true)
     }
 
+    /// Borrow the last retained lifecycle status for a known compositor surface.
     pub fn status_for(&self, surface_id: SurfaceId) -> Option<&Viewport3DStatus> {
         self.targets.get(&surface_id).map(|target| &target.status)
     }
 
+    /// Iterate retained per-surface observations in unspecified map order.
     pub fn target_statuses(&self) -> impl ExactSizeIterator<Item = Viewport3DTargetStatus<'_>> + '_ {
         self.targets.iter().map(|(&surface_id, target)| Viewport3DTargetStatus {
             surface_id,
@@ -2720,6 +2948,7 @@ impl Viewport3D {
         })
     }
 
+    /// Return the retained observation for the selected prepared surface, when available.
     pub fn current_prepared_target(&self) -> Option<Viewport3DTargetStatus<'_>> {
         let surface_id = self.current_prepared_surface?;
         let target = self.targets.get(&surface_id)?;
