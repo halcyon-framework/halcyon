@@ -291,7 +291,29 @@ and panics emit `halcyon-control-room-error` with details in the browser console
 Dispatch `halcyon-control-room-light` or `halcyon-control-room-dark` on that same
 window to change the palette in place. Actual changes, including the in-app
 palette action, emit `halcyon-control-room-is-light` or `halcyon-control-room-is-dark`.
-All six signals are plain DOM events.
+
+Listen on that same window before WASM initialization for current-sheet observations:
+
+- `halcyon-control-room-is-page-1`: Anatomy (01 Widgets).
+- `halcyon-control-room-is-page-2`: Rows (02 Fields).
+- `halcyon-control-room-is-page-3`: Forms (03 Forms).
+- `halcyon-control-room-is-page-4`: Console (04 Composition).
+- `halcyon-control-room-is-page-5`: Density (05 Density).
+
+These numbers follow the existing `Page::number()` meaning. The initial actual model
+sheet is published once, including when the app stays idle without navigation.
+Thereafter, an observation is emitted only when the actual settled sheet changes.
+Several page requests in one ordinary command intake publish the final sheet, not
+intermediate requests. Selecting the same sheet again, remounting, model ticks and
+palette changes do not repeat an unchanged page observation.
+
+The model remains the sole sheet authority. The browser bridge captures the page
+and releases its model lock before queuing a microtask; listeners run after the
+current App dispatch stack. This observation does not navigate, change the URL or
+History, or accept an inbound page command. It is separate from readiness: only
+`halcyon-control-room-ready` reports the genuine first-presented boundary described
+above. Existing ready, error, palette and startup-fragment behavior is unchanged.
+All these signals use ordinary DOM Events on the app's own Window.
 
 Run the example-local checks:
 

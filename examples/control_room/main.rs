@@ -644,6 +644,8 @@ impl Screen for ControlRoom {
         #[cfg(target_arch = "wasm32")]
         if let Some(browser) = &mut self.browser {
             browser.bind_palette(&actions);
+            let page = self.model.lock().expect("initial browser sheet").page;
+            browser.publish_page(page);
         }
         self.actions = Some(actions);
     }
@@ -687,6 +689,8 @@ impl Screen for ControlRoom {
         #[cfg(target_arch = "wasm32")]
         if let Some(browser) = &mut self.browser {
             browser.publish_palette(cx.app.theme.is_dark());
+            let page = workspace.model.lock().expect("settled browser sheet").page;
+            browser.publish_page(page);
         }
     }
 

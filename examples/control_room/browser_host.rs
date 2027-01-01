@@ -15,6 +15,13 @@ const LIGHT: &str = "halcyon-control-room-light";
 const DARK: &str = "halcyon-control-room-dark";
 const IS_LIGHT: &str = "halcyon-control-room-is-light";
 const IS_DARK: &str = "halcyon-control-room-is-dark";
+const PAGES: [&str; 5] = [
+    "halcyon-control-room-is-page-1",
+    "halcyon-control-room-is-page-2",
+    "halcyon-control-room-is-page-3",
+    "halcyon-control-room-is-page-4",
+    "halcyon-control-room-is-page-5",
+];
 
 pub(crate) fn run_web() {
     let window = web_sys::window().expect("browser window");
@@ -35,6 +42,7 @@ pub(crate) fn run_web() {
     room.browser = Some(Host {
         window,
         dark,
+        page: None,
         presentation,
         palette: None,
     });
@@ -71,6 +79,7 @@ fn dispatch(window: &Window, name: &str) {
 pub(super) struct Host {
     window:       Window,
     dark:         bool,
+    page:         Option<Page>,
     presentation: Rc<FirstPresentation>,
     palette:      Option<PaletteListener>,
 }
@@ -89,6 +98,17 @@ impl Host {
             self.dark = dark;
             dispatch(&self.window, if dark { IS_DARK } else { IS_LIGHT });
         }
+    }
+
+    pub(super) fn publish_page(&mut self, page: Page) {
+        if self.page == Some(page) {
+            return;
+        }
+
+        self.page = Some(page);
+        let window = self.window.clone();
+        let callback = Closure::once_into_js(move || dispatch(&window, PAGES[page.index()]));
+        self.window.queue_microtask(callback.unchecked_ref());
     }
 
     pub(super) fn observe_presentation(&self) {
