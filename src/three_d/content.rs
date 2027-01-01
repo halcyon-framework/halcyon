@@ -522,13 +522,17 @@ impl GeometrySourceDescriptor {
         colors: Option<Vec<LinearVertexColorRgba8>>,
         indices: GeometryIndices,
     ) -> Result<Self, Geometry3DError> {
+        // Reject an empty vertex domain before checking optional attributes.
         if positions.is_empty() {
             return Err(Geometry3DError::EmptyGeometry);
         }
+
+        // Every supplied attribute stream must match position cardinality.
         validate_stream_length("normal", positions.len(), normals.as_deref())?;
         validate_stream_length("uv", positions.len(), uvs.as_deref())?;
         validate_stream_length("color", positions.len(), colors.as_deref())?;
 
+        // Normalize supplied normals before capturing immutable attribute arrays.
         let normals = normals
             .map(|normals| {
                 normals
@@ -539,12 +543,16 @@ impl GeometrySourceDescriptor {
             })
             .transpose()?;
 
+        // Validate whole triangles against the indexed or unindexed draw count.
         let draw_count = if indices.is_indexed() { indices.len() } else { positions.len() };
         if draw_count == 0 || draw_count % 3 != 0 {
             return Err(Geometry3DError::InvalidTriangleListCount { count: draw_count });
         }
+
+        // Every index must address the source position stream.
         validate_indices(&indices, positions.len())?;
 
+        // Derive exact canonical payload sizes with checked arithmetic.
         let vertex_count = u64::try_from(positions.len()).map_err(|_| Geometry3DError::SizeOverflow)?;
         let index_count = u64::try_from(indices.len()).map_err(|_| Geometry3DError::SizeOverflow)?;
         let canonical_vertex_bytes = vertex_count.checked_mul(CANONICAL_VERTEX_STRIDE).ok_or(Geometry3DError::SizeOverflow)?;
@@ -552,6 +560,7 @@ impl GeometrySourceDescriptor {
         let canonical_total_bytes = canonical_vertex_bytes.checked_add(canonical_index_bytes).ok_or(Geometry3DError::SizeOverflow)?;
 
         let semantics = GeometrySemantics::new(normals.is_some(), uvs.is_some(), colors.is_some());
+
         Ok(Self {
             positions: positions.into(),
             normals: normals.map(Into::into),
@@ -651,10 +660,15 @@ impl AppearanceSourceDescriptor {
     /// representable byte length; it performs no Naga or GPU admission.
     pub fn try_new_with_mode(source: impl Into<String>, required_semantics: GeometrySemantics, mode: AppearanceMode) -> Result<Self, Appearance3DError> {
         let source = source.into();
+
+        // Reject whitespace-only source while retaining its original text.
         if source.trim().is_empty() {
             return Err(Appearance3DError::EmptySource);
         }
+
+        // Count original UTF-8 bytes before capturing the immutable source descriptor.
         let source_byte_len = u64::try_from(source.len()).map_err(|_| Appearance3DError::SizeOverflow)?;
+
         Ok(Self {
             source: source.into(),
             source_byte_len,
