@@ -3153,6 +3153,7 @@ impl App {
                     let mut completed_frame = should_present;
                     let should_compile =
                         should_present || scene_outcome.material_pending || retained_window_scenes.values().any(|outcome| outcome.material_pending);
+
                     if should_compile {
                         if primary_output_ready && scene_outcome.scene.is_some() && renderer.target_has_active_extent(base_surface_id) {
                             app_root
@@ -3160,11 +3161,14 @@ impl App {
                                 .ui_scale
                                 .set_output(base_surface_id, UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::OutputNotProduced));
                         }
+
                         for child in runtime_child_windows.values() {
                             if child.retained.is_some() && retained_window_scenes.get(&child.surface_id).is_none_or(|outcome| outcome.scene.is_none()) {
                                 continue;
                             }
+
                             let size = child.physical_size;
+
                             if size.width > 0 && size.height > 0 && renderer.target_has_active_extent(child.surface_id) {
                                 app_root
                                     .context
@@ -3172,9 +3176,11 @@ impl App {
                                     .set_output(child.surface_id, UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::OutputNotProduced));
                             }
                         }
+
                         // A quiet target retains its actual prior publication.
                         // A changed peer does not require or fabricate its scene.
                         let scene = if primary_output_ready { scene_outcome.scene } else { None };
+
                         // ============================================================
                         // SPEC-HAL-083 Phase-4/16: Scene Diff + SceneCache at UI→Render Handoff
                         // Compute identity-based diff, then update the CPU-only scene cache.
@@ -3219,18 +3225,21 @@ impl App {
                         // INVARIANT: SceneGraphs must NEVER be cloned across surfaces.
                         // Any reintroduction of `scene.clone()` here is an invariant violation.
                         //
-                        // Enforcement: Primary surface receives scene via Option::take() (move).
-                        // All other surfaces receive SceneGraph::new() (empty, valid per INV-SCENE-005).
+                        // Enforcement: move the primary and ready retained scenes into their own surfaces.
+                        // Legacy children build their own scenes; unmatched surfaces receive fresh empty SceneGraphs (INV-SCENE-005).
                         // ============================================================
                         let mut surface_scenes = std::collections::HashMap::new();
                         let mut scene_slot = scene;
+
                         for surface_desc in surface_stack.iter() {
                             if surface_desc.id == base_surface_id && scene_slot.is_none() {
                                 continue;
                             }
+
                             if plot_pending && surface_desc.id == base_surface_id {
                                 continue;
                             }
+
                             if runtime_child_windows
                                 .values()
                                 .any(|child| child.surface_id == surface_desc.id && child.retained.is_some())
@@ -3245,8 +3254,10 @@ impl App {
                                         }
                                     }
                                 }
+
                                 continue;
                             }
+
                             let surface_scene = if surface_desc.id == base_surface_id {
                                 scene_slot.take().unwrap_or_else(crate::core::scene::SceneGraph::new)
                             } else if let Some((
@@ -3287,6 +3298,7 @@ impl App {
                                     hovered_action,
                                     armed_action,
                                 };
+
                                 let (child_scene_builder, action_regions) = {
                                     let text_engine = renderer.text_engine_mut();
                                     app_root
@@ -3297,15 +3309,18 @@ impl App {
                                             (scene, Vec::new())
                                         })
                                 };
+
                                 if let Some(child) = runtime_child_windows.get_mut(&child_winit_id) {
                                     child.action_regions = action_regions;
                                 }
+
                                 child_scene_builder.build()
                             } else {
                                 let mut child_scene = crate::core::scene::SceneGraph::new();
                                 child_scene.clear_color = theme.colors.surfaces.level2.into();
                                 child_scene
                             };
+
                             surface_scenes.insert(surface_desc.id, surface_scene);
                         }
 
@@ -3314,6 +3329,7 @@ impl App {
                             .copied()
                             .filter(|surface| *surface != base_surface_id || primary_output_ready)
                             .collect();
+
                         #[cfg(not(target_arch = "wasm32"))]
                         let native_bases: Vec<_> = std::iter::once((WindowId::PRIMARY, base_surface_id,
                                 super::window_views::NativeTargetMetrics { size: physical_size, density: platform_density }, scale_factor))
@@ -3323,16 +3339,19 @@ impl App {
                             .map(|(window, surface, metrics, scale)| app_root.context.window_views.native_frame_basis(window, surface, metrics, scale)
                                 .expect("INV-424-GEOMETRY-REVISION: admitted native basis"))
                             .collect();
+
                         #[cfg(not(target_arch = "wasm32"))]
                         for basis in &native_bases {
                             tracing::debug!(target: "halcyon::native_geometry", attempt = attempt_id.sequence(), ?basis,
                                 host_tick = ?crate::platform::window::native_geometry_host_tick(), "immutable native frame basis");
                         }
+
                         let draw_plan_start = Instant::now();
                         let fc = renderer.frame_counter();
                         let mut image_occurrences = presentation_frame.begin_materialization(fc, Some(attempt_id));
                         let surface_scale_factors: std::collections::HashMap<_, _> =
                             surface_stack.iter().map(|desc| (desc.id, renderer.scale_factor(desc.id))).collect();
+
                         let draw_plan = match draw_plan_builder.build_multi_with_presentation_bindings(
                             &surface_scenes,
                             surface_stack,
@@ -3349,26 +3368,32 @@ impl App {
                                 return;
                             }
                         };
+
                         if primary_output_ready {
                             recycled_primary_scene = surface_scenes.remove(&base_surface_id).map(SceneGraph::into_recycled_storage);
                         }
+
                         let draw_plan_us = draw_plan_start.elapsed().as_micros();
                         resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
 
                         // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
                         let compile_start = Instant::now();
                         let mut frame_custody = retained_scene_cache.sdf_scene_custody.clone();
+
                         for child in runtime_child_windows.values_mut() {
                             if let Some(view) = child.retained.as_mut() {
                                 frame_custody.retain_scene(&view.cache.sdf_scene_custody);
+
                                 if let Some(scene) = surface_scenes.remove(&child.surface_id) {
                                     view.recycled_scene = Some(scene.into_recycled_storage());
                                 }
                             }
                         }
+
                         let guarded_plan = SdfFramePlan::new(draw_plan, frame_custody);
                         let compiled =
                             renderer.compile_sdf_frame_with_presentation_bindings(guarded_plan, Some(&admitted_surfaces), image_occurrences.freeze());
+
                         let mut compiled_frame = None;
                         let mut compile_attempt = CompiledAppAttempt {
                             id: attempt_id,
@@ -3384,7 +3409,9 @@ impl App {
                             #[cfg(not(target_arch = "wasm32"))]
                             native_bases,
                         };
+
                         compile_attempt.check_compile_outcome(&compiled, primary_startup_complete, base_surface_id);
+
                         match compiled {
                             Ok(crate::renderer::RendererCompileOutcome::Ready(frame)) => {
                                 compiled_frame = Some(frame);
@@ -3393,15 +3420,19 @@ impl App {
                                 if let Some(recorder) = &mut compile_attempt.recorder {
                                     recorder.unavailable(AppFrameCompileOutcome::Pending(identity.clone()));
                                 }
+
                                 suspended_app_compile = Some(SuspendedAppCompile {
                                     identity: identity.clone(),
                                     attempt:  compile_attempt,
                                 });
+
                                 let wake = event_loop_proxy.clone();
                                 identity.on_completed(move || {
                                     let _ = wake.send_event(());
                                 });
+
                                 drop(_frame_critical_section);
+
                                 if let Some(waiting) = &suspended_app_compile {
                                     if let Some(recorder) = &waiting.attempt.recorder {
                                         if let Some(observer) = app_root.context.frame_realization_observer() {
@@ -3409,6 +3440,7 @@ impl App {
                                         }
                                     }
                                 }
+
                                 return;
                             }
                             Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {}
@@ -3416,7 +3448,9 @@ impl App {
                                 tracing::error!(target: "halcyon::core::app", "Multi-surface compile error: {:?}", e);
                             }
                         }
+
                         drop(_frame_critical_section);
+
                         if let Some(frame) = compiled_frame {
                             completed_frame &= finish_compiled_app_attempt(
                                 &mut renderer,
@@ -3431,12 +3465,14 @@ impl App {
                                 &mut runtime_child_windows,
                             );
                         }
+
                         frame_recorder = compile_attempt.recorder.take();
                     } else {
                         drop(_frame_critical_section);
                     }
 
                     required_text_faults.emit_diagnostics();
+
                     if completed_frame {
                         ticker.mark_rendered(frame_time.now);
                         frame_number += 1;
@@ -3444,12 +3480,15 @@ impl App {
                         // HAL_PROFILE_RESIZE: Count completed frames
                         resize_profiler::inc_frame();
                     }
+
                     #[cfg(feature = "test-harness")]
                     if let Some(recorder) = frame_recorder.as_mut() {
                         recorder.observe_submitted_hud_for_test_harness(&renderer);
                     }
+
                     if let Some(recorder) = frame_recorder {
                         let receipt = recorder.finish();
+
                         if tracing::enabled!(target: "halcyon::native_layout_transition_pacer", tracing::Level::TRACE) {
                             let output = receipt.surface(base_surface_id);
                             tracing::trace!(target: "halcyon::native_layout_transition_pacer",
@@ -3459,10 +3498,12 @@ impl App {
                                     submitted = output.is_some_and(|s| s.submitted()),
                                     presented = output.is_some_and(|s| s.presented_called()));
                         }
+
                         #[cfg(target_os = "ios")]
                         tracing::debug!(target: "halcyon::core::app", ?receipt, "iOS canonical frame realization");
                         app_root.context.frame_realization_observer().unwrap().publish(receipt);
                     }
+
                     native_layout_trace_last_attempt = attempt_id.sequence();
 
                     // Adaptive pacing: update EMA of frame cost
