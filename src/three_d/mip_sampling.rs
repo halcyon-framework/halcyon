@@ -1636,6 +1636,7 @@ impl NormalFraction3D {
         }
         Self { n: n / a, d: d / a }
     }
+
     fn interval(self) -> Interval {
         Interval::point(self.n as f64)
             .div(Interval::point(self.d as f64))
@@ -1649,12 +1650,16 @@ struct NormalBranch3D {
     lower:  u32,
     upper:  u32,
 }
+
 fn normal_grid(a: u32, b: u32, linear: bool, control: &NormalCpuControl3D<'_>) -> Result<Vec<NormalFraction3D>, NormalCpuFailure3D> {
+    // Reserve the union of both levels' axis breakpoints, including the endpoints.
     let capacity = usize::try_from(u64::from(a) + u64::from(b) + 4).map_err(|_| error("normal grid", "unaddressable grid"))?;
     let mut v = Vec::new();
     v.try_reserve_exact(capacity)
         .map_err(|_| error("normal grid", "bounded grid allocation unavailable"))?;
     v.extend([NormalFraction3D::new(0, 1), NormalFraction3D::new(1, 1)]);
+
+    // Linear regions change at half-texel centers; nearest regions change at texel boundaries.
     for w in [a, b] {
         if linear {
             for j in 0..w {
@@ -1668,11 +1673,10 @@ fn normal_grid(a: u32, b: u32, linear: bool, control: &NormalCpuControl3D<'_>) -
             }
         }
     }
-    // Equal fractions have identical reduced representations. In-place sorting
-    // therefore preserves the canonical grid without uncharged merge scratch.
-    // In-place exact ordering, with a cancellation checkpoint in every sift.
-    // Reduced equal fractions are identical, so the canonical sorted/deduped
-    // grid and every subsequent interval operation are unchanged.
+
+    // Sort reduced fractions exactly in place, without extra merge scratch.
+    // Cancellation is checked in every heap sift. Equal fractions share one
+    // reduced representation, preserving the canonical grid and later intervals.
     let less = |x: NormalFraction3D, y: NormalFraction3D| u128::from(x.n) * u128::from(y.d) < u128::from(y.n) * u128::from(x.d);
     let sift = |v: &mut [NormalFraction3D], mut root: usize, end: usize| -> Result<(), NormalCpuFailure3D> {
         loop {
@@ -1681,14 +1685,18 @@ fn normal_grid(a: u32, b: u32, linear: bool, control: &NormalCpuControl3D<'_>) -
             if child >= end {
                 return Ok(());
             }
+
             let child = if child + 1 < end && less(v[child], v[child + 1]) { child + 1 } else { child };
             if !less(v[root], v[child]) {
                 return Ok(());
             }
+
             v.swap(root, child);
             root = child;
         }
     };
+
+    // Build and drain the in-place heap with cancellation at each sift.
     let len = v.len();
     for root in (0..len / 2).rev() {
         sift(&mut v, root, len)?;
@@ -1698,6 +1706,8 @@ fn normal_grid(a: u32, b: u32, linear: bool, control: &NormalCpuControl3D<'_>) -
         v.swap(0, end);
         sift(&mut v, 0, end)?;
     }
+
+    // Compact equal reduced fractions in the same allocation.
     let mut written = 0;
     for i in 0..v.len() {
         control.checkpoint()?;
@@ -2173,6 +2183,7 @@ pub(super) fn verify_normal_domain_cpu<
     certificate: &NormalCpuCertificate3D,
     control: &NormalCpuControl3D<'_>,
 ) -> Result<NormalDomainSummary3D, NormalCpuFailure3D> {
+    // Charge the original bytes and retained certificate before traversing its domain.
     let mut work = NormalWork3D {
         used: 0,
         maximum: certificate.maximum_work,
@@ -2181,6 +2192,8 @@ pub(super) fn verify_normal_domain_cpu<
     work.take(source.texels.len() as u64)?;
     work.take(source.provenance.original.len() as u64)?;
     work.take(certificate.metadata_bytes(control)?)?;
+
+    // Compare the checksum of this same immutable source body.
     let actual_digest = match certificate.observed_digest {
         Some(digest) => digest,
         None => certificate.computed_digest(control)?,
@@ -2188,14 +2201,20 @@ pub(super) fn verify_normal_domain_cpu<
     if certificate.digest != actual_digest {
         return Err(error("normal certificate digest", "source/body digest mismatch").into());
     }
+
+    // Check stored-parent normal moments before testing the supplied witnesses.
     normal_moment_bytes(source, &mut work)?;
     let default_h = normal_witness(certificate.default)?;
+
+    // Exception cells must be strictly ordered and unique before the merge walk.
     for e in certificate.exceptions.windows(2) {
         control.checkpoint()?;
         if e[0].cell >= e[1].cell {
             return Err(error("normal coverage", "exception cells are unordered or duplicated").into());
         }
     }
+
+    // Enumerate MAG separately from the source-selected MIN and adjacent-level branches.
     let mut branches = Vec::new();
     branches
         .try_reserve_exact(source.levels.len() + 2)
@@ -2207,6 +2226,7 @@ pub(super) fn verify_normal_domain_cpu<
         lower:  0,
         upper:  0,
     });
+
     let linear = policy.min.within() == wgpu::FilterMode::Linear;
     if !policy.min.uses_mips() {
         branches.push(NormalBranch3D {
@@ -2234,6 +2254,7 @@ pub(super) fn verify_normal_domain_cpu<
             });
         }
     }
+
     branches.sort_unstable();
     let mut exception = 0usize;
     let mut summary = NormalDomainSummary3D {
@@ -2243,9 +2264,12 @@ pub(super) fn verify_normal_domain_cpu<
         minimum_projection:     f64::INFINITY,
         maximum_interval_width: 0.0,
     };
+
     // Exactly two fixed stack tables for this immutable scale and this call.
     // No source access, validation, traversal or work charge is moved here.
     let bytes = NormalByteIntervals3D::new(scale);
+
+    // Use each level pair's joint U/V partition, including nearest boundary choices.
     for branch in branches {
         control.checkpoint()?;
         let lo = source.levels[branch.lower as usize];
@@ -2254,6 +2278,7 @@ pub(super) fn verify_normal_domain_cpu<
         let vs = normal_grid(lo.height, hi.height, branch.linear, control)?;
         let nu = if branch.linear { us.len() - 1 } else { 2 * us.len() - 1 };
         let nv = if branch.linear { vs.len() - 1 } else { 2 * vs.len() - 1 };
+
         for u in 0..nu {
             control.checkpoint()?;
             let (xs, nx) = normal_axis(&us, u, [lo.width, hi.width], branch.linear, policy.u, branch.lower == branch.upper);
@@ -2263,6 +2288,7 @@ pub(super) fn verify_normal_domain_cpu<
                     x_corners[a] = xs[a].corner_intervals();
                 }
             }
+
             for v in 0..nv {
                 control.checkpoint()?;
                 let (ys, ny) = normal_axis(&vs, v, [lo.height, hi.height], branch.linear, policy.v, branch.lower == branch.upper);
@@ -2272,6 +2298,7 @@ pub(super) fn verify_normal_domain_cpu<
                         y_corners[b] = ys[b].corner_intervals();
                     }
                 }
+
                 for a in 0..nx {
                     for b in 0..ny {
                         work.take(1)?;
@@ -2285,13 +2312,19 @@ pub(super) fn verify_normal_domain_cpu<
                             u_choice: a as u8,
                             v_choice: b as u8,
                         };
+
+                        // Count every reachable cell before matching a supplied exception.
                         summary.cells = summary.cells.checked_add(1).ok_or(error("normal coverage", "cell count overflow"))?;
                         if summary.cells > certificate.cells {
                             return Err(normal_cell_error(key, "declared complete cell count is too small").into());
                         }
+
+                        // An exception cannot skip past a cell that the canonical traversal never reached.
                         if certificate.exceptions.get(exception).is_some_and(|e| e.cell < key) {
                             return Err(normal_cell_error(key, "exception names an unreachable/unexamined cell").into());
                         }
+
+                        // Explicit leaves must cover this entire cell in sorted, nonoverlapping Morton order.
                         if let Some(e) = certificate.exceptions.get(exception).filter(|e| e.cell == key) {
                             let mut at = 0u64;
                             for &leaf in e.leaves.iter() {
@@ -2302,9 +2335,11 @@ pub(super) fn verify_normal_domain_cpu<
                                 let end = start
                                     .checked_add(1u64 << shift)
                                     .ok_or(normal_cell_error(key, "subdivision coverage overflow"))?;
+
                                 if start != at {
                                     return Err(normal_cell_error(key, "subdivision has a gap, overlap or unordered prefix").into());
                                 }
+
                                 at = end;
                                 check_normal_box::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD, REUSE_AXIS_WEIGHTS>(
                                     source,
@@ -2321,11 +2356,14 @@ pub(super) fn verify_normal_domain_cpu<
                                     &mut work,
                                 )?;
                             }
+
                             if at != 1u64 << 60 {
                                 return Err(normal_cell_error(key, "subdivision is incomplete").into());
                             }
+
                             exception += 1;
                         } else {
+                            // Without an exception, test the full cell against the default witness.
                             let leaf = NormalBox3D {
                                 path:    0,
                                 depth:   0,
@@ -2351,9 +2389,12 @@ pub(super) fn verify_normal_domain_cpu<
             }
         }
     }
+
+    // Success requires the exact declared cell count and consumption of every exception.
     if summary.cells != certificate.cells || exception != certificate.exceptions.len() || !summary.minimum_projection.is_finite() {
         return Err(error("normal coverage", "incomplete or surplus source domain records").into());
     }
+
     summary.work = work.used;
     Ok(summary)
 }
