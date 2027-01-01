@@ -630,20 +630,38 @@ pub(super) fn convert_geometry_input<F: FnMut() -> Result<(), p::PbrError3D>>(
     Ok((render, input.render_indices, source))
 }
 
+/// Explicit material sampling family; selection does not change the PBR evaluator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrSamplingFamily3D {
+    /// Original single-level material sampling.
     V1,
+
+    /// Source-selected mip sampling with independent MAG, MIN and address policy.
     V2,
 }
+
+/// Authored minification policy, independent of the magnification filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrMipMin3D {
+    /// Nearest filtering within the base level, without mip selection.
     Nearest,
+
+    /// Linear filtering within the base level, without mip selection.
     Linear,
+
+    /// Nearest texel filtering within the nearest selected mip level.
     NearestMipNearest,
+
+    /// Linear texel filtering within the nearest selected mip level.
     LinearMipNearest,
+
+    /// Nearest texel filtering with linear blending of adjacent mip levels.
     NearestMipLinear,
+
+    /// Linear texel filtering with linear blending of adjacent mip levels.
     LinearMipLinear,
 }
+
 impl From<PbrMipMin3D> for m::MipMin3D {
     fn from(v: PbrMipMin3D) -> Self {
         match v {
@@ -656,16 +674,32 @@ impl From<PbrMipMin3D> for m::MipMin3D {
         }
     }
 }
+
+/// Producer-declared channel and filtering meaning of a material mip chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrMipRole3D {
+    /// Opaque base RGB filtered in linear light, with numeric alpha averaged separately.
     OpaqueBase,
+
+    /// Mask base with alpha-weighted straight RGB and independently averaged alpha.
     MaskBase,
+
+    /// Numeric normal first moments, without normalization or source-scale baking.
     Normal,
+
+    /// Numeric metallic-roughness channels, preserving G roughness and B metallic.
     MetallicRoughness,
+
+    /// Numeric occlusion, preserving the R-channel meaning.
     Occlusion,
+
+    /// Emissive RGB filtered in linear light; alpha remains unused downstream.
     Emissive,
+
+    /// Compatible packed numeric content shared by metallic-roughness and occlusion roles.
     NumericMrAo,
 }
+
 impl From<PbrMipRole3D> for m::MipRole3D {
     fn from(v: PbrMipRole3D) -> Self {
         match v {
@@ -679,51 +713,112 @@ impl From<PbrMipRole3D> for m::MipRole3D {
         }
     }
 }
+
+/// Original image orientation declared by the producer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrImageOrigin3D {
+    /// Rows follow the original top-left image convention.
     TopLeft,
 }
+
+/// Producer-declared mip derivation rule; admission consumes already-finished bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrMipGenerator3D {
+    /// Recursive role-correct area filtering of each previous stored level.
     RecursiveStoredAreaR028V1,
 }
+
+/// One stored RGBA8 level in an immutable producer-supplied chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PbrMipLevel3D {
-    pub width:  u32,
+    /// Stored level width in texels.
+    pub width: u32,
+
+    /// Stored level height in texels.
     pub height: u32,
+
+    /// Byte offset of this level in the captured texel buffer.
     pub offset: u64,
-    pub bytes:  u64,
+
+    /// Exact logical RGBA8 byte length of this level.
+    pub bytes: u64,
 }
+
+/// Original source and derivation facts captured with an immutable mip chain.
+///
+/// These facts identify finished producer output; they do not request runtime
+/// image decoding or mip generation.
 #[derive(Debug, Clone)]
 pub struct PbrMipProvenance3D {
-    pub image_identity:     u64,
-    pub content_revision:   u64,
-    pub producer_identity:  u64,
-    pub producer_revision:  u64,
+    /// Nonzero identity of the original image.
+    pub image_identity: u64,
+
+    /// Nonzero revision of the original image content.
+    pub content_revision: u64,
+
+    /// Nonzero identity of the source producer.
+    pub producer_identity: u64,
+
+    /// Nonzero revision of the source producer.
+    pub producer_revision: u64,
+
+    /// Nonzero identity of the derivation generator.
     pub generator_identity: u64,
+
+    /// Nonzero revision of the derivation generator.
     pub generator_revision: u64,
-    pub generator:          PbrMipGenerator3D,
-    pub origin:             PbrImageOrigin3D,
-    pub uv_set:             u32,
-    pub work:               u64,
-    pub error_bound:        f64,
-    pub original:           Arc<[u8]>,
+
+    /// Declared stored-parent derivation rule.
+    pub generator: PbrMipGenerator3D,
+
+    /// Original image orientation.
+    pub origin: PbrImageOrigin3D,
+
+    /// Original texture-coordinate set; the admitted family uses UV0.
+    pub uv_set: u32,
+
+    /// Producer-declared nonzero derivation work.
+    pub work: u64,
+
+    /// Finite nonnegative error enclosure for one stored-parent derivation step.
+    /// This is not a whole-chain or temporal quality bound.
+    pub error_bound: f64,
+
+    /// Original role bytes corresponding to the chain's base level.
+    pub original: Arc<[u8]>,
+
     /// The actual finished producer buffer; pointer identity must match texels.
-    pub derived:            std::sync::Weak<[u8]>,
+    pub derived: std::sync::Weak<[u8]>,
 }
+
+/// Finished material mip content with its original role and producer provenance.
+///
+/// Mip-using MIN policies require every recursive level through the terminal
+/// one-by-one level. Authored no-mip policies may use a single level.
 #[derive(Debug, Clone)]
 pub struct PbrMipChainDescriptor3D {
-    pub role:       PbrMipRole3D,
-    pub format:     TextureFormat3D,
-    pub levels:     Arc<[PbrMipLevel3D]>,
-    pub texels:     Arc<[u8]>,
+    /// Original role-specific channel and derivation meaning.
+    pub role: PbrMipRole3D,
+
+    /// Stored texture format compatible with that role.
+    pub format: TextureFormat3D,
+
+    /// Contiguous stored level descriptors in base-to-smallest order.
+    pub levels: Arc<[PbrMipLevel3D]>,
+
+    /// Complete immutable byte buffer addressed by the level descriptors.
+    pub texels: Arc<[u8]>,
+
+    /// Original source and producer-derivation record.
     pub provenance: PbrMipProvenance3D,
 }
+
 impl PbrMipChainDescriptor3D {
     fn private_reusing(&self, prior: Option<&m::MipChainSource3D>) -> PbrSourceResult3D<m::MipChainSource3D> {
         self.private_reusing_cpu(prior, &m::NormalCpuControl3D::synchronous())
             .map_err(|e| e.synchronous().into())
     }
+
     pub(super) fn private_reusing_cpu(
         &self,
         prior: Option<&m::MipChainSource3D>,
@@ -781,9 +876,11 @@ impl PbrMipChainDescriptor3D {
         }
         self.private_cpu(control)
     }
+
     fn private(&self) -> PbrSourceResult3D<m::MipChainSource3D> {
         self.private_cpu(&m::NormalCpuControl3D::synchronous()).map_err(|e| e.synchronous().into())
     }
+
     fn private_cpu(&self, control: &m::NormalCpuControl3D<'_>) -> Result<m::MipChainSource3D, m::NormalCpuFailure3D> {
         let mut levels = Vec::new();
         levels
@@ -826,18 +923,38 @@ impl PbrMipChainDescriptor3D {
         })
     }
 }
+
+/// Authored sampler policy bound to an original image generation and extent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PbrMipSamplerDescriptor3D {
-    pub identity:       u64,
-    pub revision:       u64,
+    /// Nonzero stable identity of the authored sampler policy.
+    pub identity: u64,
+
+    /// Nonzero revision of that policy.
+    pub revision: u64,
+
+    /// Original image identity to which the policy applies.
     pub image_identity: u64,
+
+    /// Original image-content revision to which the policy applies.
     pub image_revision: u64,
-    pub u:              SamplerAddressMode,
-    pub v:              SamplerAddressMode,
-    pub mag:            SamplerFilterMode,
-    pub min:            PbrMipMin3D,
-    pub extent:         [u32; 2],
+
+    /// Authored U-axis address mode.
+    pub u: SamplerAddressMode,
+
+    /// Authored V-axis address mode.
+    pub v: SamplerAddressMode,
+
+    /// Authored magnification filter.
+    pub mag: SamplerFilterMode,
+
+    /// Authored within-level and between-level minification policy.
+    pub min: PbrMipMin3D,
+
+    /// Original base-level width and height in texels.
+    pub extent: [u32; 2],
 }
+
 impl From<PbrMipSamplerDescriptor3D> for m::MipSamplerSource3D {
     fn from(v: PbrMipSamplerDescriptor3D) -> Self {
         Self {
@@ -853,20 +970,33 @@ impl From<PbrMipSamplerDescriptor3D> for m::MipSamplerSource3D {
         }
     }
 }
+
+/// Same-Context generation of an admitted immutable material mip chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PbrMipChain3D(pub(super) m::MipChainHandle3D);
+
+/// Same-Context generation of an admitted authored material mip sampler.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PbrMipSampler3D(pub(super) m::MipSamplerHandle3D);
+
 impl PbrMipChain3D {
+    /// Returns the captured resource slot and generation.
+    ///
+    /// This observation does not revalidate liveness or transfer resource ownership.
     pub fn resource_generation(&self) -> (u32, u64) {
         self.0.0.slot_generation()
     }
 }
+
 impl PbrMipSampler3D {
+    /// Returns the captured resource slot and generation.
+    ///
+    /// This observation does not revalidate liveness or transfer resource ownership.
     pub fn resource_generation(&self) -> (u32, u64) {
         self.0.0.slot_generation()
     }
 }
+
 /// Canonical common-UV domain key, ordered lexicographically by its declared
 /// fields. A branch is MAG at level0, no-mip MIN at level0, a nearest-mip MIN
 /// level, or each adjacent pair for linear mip blending. `linear` is the
@@ -949,14 +1079,25 @@ impl From<PbrNormalWitness3D> for m::NormalWitness3D {
     }
 }
 impl Context3D {
+    /// Admits an authored sampler policy, or its checked successor.
+    ///
+    /// A successor preserves sampler identity and advances its revision. No address,
+    /// MAG or MIN choice is supplied implicitly here.
     pub fn admit_pbr_mip_sampler(&self, input: PbrMipSamplerDescriptor3D, previous: Option<&PbrMipSampler3D>) -> PbrSourceResult3D<PbrMipSampler3D> {
         Ok(PbrMipSampler3D(self.register_mip_sampler(input.into(), previous.map(|h| &h.0))?))
     }
+
+    /// Admits an already-finished role chain, or its checked successor.
+    ///
+    /// A successor preserves image identity and role and advances content revision.
+    /// Normal chains use the sufficient all-level BLUE bound in this entry; chains
+    /// requiring a correlated-domain certificate use certified-normal admission.
     pub fn admit_pbr_mip_chain(&self, input: Arc<PbrMipChainDescriptor3D>, previous: Option<&PbrMipChain3D>) -> PbrSourceResult3D<PbrMipChain3D> {
         let temporary = conversion_bytes(&[(input.levels.len(), std::mem::size_of::<m::MipLevel3D>())])?;
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, temporary)?;
         Ok(PbrMipChain3D(self.register_mip_chain(input.private()?, previous.map(|h| &h.0))?))
     }
+
     pub fn admit_pbr_certified_normal_chain(
         &self,
         input: Arc<PbrMipChainDescriptor3D>,
@@ -1023,9 +1164,17 @@ impl Context3D {
         certificate.digest = certificate.computed_digest();
         Ok(PbrMipChain3D(self.register_certified_normal_chain(source, &sampler.0, normal_scale, Arc::new(certificate), previous.map(|h| &h.0))?))
     }
+
+    /// Retires this chain handle from future admission.
+    ///
+    /// Existing leases retain their original source under Context ownership.
     pub fn retire_pbr_mip_chain(&self, h: &PbrMipChain3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_mip_chain(&h.0)?)
     }
+
+    /// Retires this sampler handle from future admission.
+    ///
+    /// Existing leases retain their original source under Context ownership.
     pub fn retire_pbr_mip_sampler(&self, h: &PbrMipSampler3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_mip_sampler(&h.0)?)
     }
