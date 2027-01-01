@@ -2321,16 +2321,24 @@ impl Viewport3D {
 
     fn prepare_loading_presence(&mut self, metrics: &CustomRenderTargetMetrics, extent: PhysicalExtent) -> bool {
         use super::LoadingPresenceError3D as E;
+
+        // Resolve the live occurrence before qualifying any target resources.
         let Some(occurrence) = self.presence.as_mut() else {
             return false;
         };
+
+        // Failed or retired occurrences cannot prepare another private target.
         if occurrence.failure.is_some() || !self.presence_mounted {
             return false;
         }
+
+        // The proxy must still belong to this current Context.
         if let Err(error) = occurrence.proxy.current(&self.context) {
             occurrence.failure = Some(error);
             return true;
         }
+
+        // Match the exact participant, Context, surface, extent and sample count.
         let key = Viewport3DTargetCompatibilityKey {
             participant_identity:   self.id.raw(),
             context_identity:       self.context.identity_token(),
@@ -2339,11 +2347,14 @@ impl Viewport3D {
             color_format:           super::hdr::FINAL_FORMAT,
             sample_count:           self.requested.sample_count,
         };
+
         let target = self
             .targets
             .entry(metrics.surface_id)
             .or_insert_with(|| Viewport3DTargetState::new(self.requested.view.pose().translation()));
         target.last_metrics = Some(*metrics);
+
+        // A different occurrence or incompatible target restarts its private presentation.
         if target
             .presence
             .as_ref()
@@ -2354,10 +2365,14 @@ impl Viewport3D {
             occurrence.weight = 0.0;
             occurrence.terminal = false;
         }
+
+        // Retire incompatible canonical resources before recording the new key.
         if target.key.is_some_and(|old| old != key) {
             target.retire_incompatible();
         }
         target.key = Some(key);
+
+        // Allocate through the charged target owner and its active replacement credit.
         if target.presence.is_none() {
             let active = target.hdr.as_ref().and_then(|h| h.active_credit());
             match super::loading_presence::PresenceGpuTarget::new(
@@ -2394,13 +2409,16 @@ impl Viewport3D {
                 }
             }
         }
+
         let p = target.presence.as_mut().expect("admitted private target");
+
         // View changes update uniforms and require a matching new full front;
         // they do not rebuild immutable source geometry or restart t_entry.
         if p.view_revision != self.requested.view_revision {
             p.view_revision = self.requested.view_revision;
             p.ready = false;
         }
+
         let mut publication_changed = false;
         // A new exposure/view may still be preparing while the previous
         // complete F remains lawful last-good. Do not relabel its pin or write
@@ -2412,11 +2430,14 @@ impl Viewport3D {
         }) {
             return false;
         }
+
+        // Freeze the waiting phase at readiness and blend only matching front custody.
         if let Some(gpu) = p.gpu.as_mut() {
             let phase = match (p.ready, p.ready_at, occurrence.entry_at) {
                 (true, Some(ready), Some(entry)) if occurrence.motion.allow_nonessential_motion => loading_presence_phase(entry, ready),
                 _ => occurrence.phase,
             };
+
             match gpu.render(
                 self.requested.view,
                 phase,
@@ -2436,50 +2457,68 @@ impl Viewport3D {
                 }
             }
         }
+
+        // Device retirement withdraws this target instead of publishing stale resources.
         if self.context.device_failure().is_some() {
             occurrence.failure = Some(E::Device("Context Device retired".into()));
             target.presence = None;
         }
+
         publication_changed
     }
 
     fn update_loading_presence(&mut self, cx: &mut UpdateContext) {
         use super::LoadingPresenceError3D as E;
         use crate::core::animation::{Playback, RepeatCount};
+
+        // Cancel a retired occurrence's handle through the existing Update owner.
         if let Some(h) = self.retired_presence_handle.take() {
             cx.cancel_animation(h);
         }
+
         let Some(p) = self.presence.as_mut() else {
             return;
         };
+
+        // An existing failure withdraws target outputs and stops animation demand.
         if p.failure.is_some() {
             let had_handle = p.handle.take();
             if let Some(h) = had_handle {
                 cx.cancel_animation(h);
             }
+
             let mut withdrew = had_handle.is_some();
             for target in self.targets.values_mut() {
                 withdrew |= target.presence.take().is_some();
             }
+
             if withdrew {
                 cx.invalidate_paint();
             }
+
             return;
         }
+
+        // Recheck the concrete mount, exact proxy source and live Device before sampling.
         if !self.presence_mounted || p.proxy.current(&self.context).is_err() || self.context.device_failure().is_some() {
             p.failure = Some(E::Association("loading occurrence owner/source retired"));
             if let Some(h) = p.handle.take() {
                 cx.cancel_animation(h);
             }
+
             for target in self.targets.values_mut() {
                 target.presence = None;
             }
+
             cx.invalidate_paint();
             return;
         }
+
+        // Sample the admitted HAL021 handle; the captured frame timestamp remains the clock.
         let mut changed = std::mem::take(&mut p.queued);
         let old_phase = p.phase;
         let old_weight = p.weight;
+
         if let Some(handle) = p.handle {
             match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::Active(t)) | Some(AnimationSample::Completed(t)) if t.is_finite() => {}
@@ -2489,12 +2528,15 @@ impl Viewport3D {
                 }
             }
         }
+
         // Only actual matching canonical commits can issue a pin. Registration
         // is resolved after the existing renderer drain, at a later legal Update.
         let now = cx.animation_frame_timestamp_secs();
         if p.entry_at.is_none() {
             p.entry_at = now;
         }
+
+        // Waiting motion advances only while an active private target needs it.
         let active = self
             .targets
             .values()
@@ -2507,11 +2549,15 @@ impl Viewport3D {
         } else if !p.motion.allow_nonessential_motion {
             p.phase = 0.0;
         }
+
+        // Qualify the full front and renderer registration before transition readiness.
         let duration = f64::from(p.transition_duration.as_millis()) / 1_000.0;
         for target in self.targets.values_mut() {
             let Some(t) = target.presence.as_mut().filter(|t| t.epoch == p.epoch && t.mount == self.presence_mount) else {
                 continue;
             };
+
+            // Require the accepted full source and this target's committed view tuple.
             let canonical = p.full.as_ref().is_some_and(|source| {
                 target.status.committed_material().is_some_and(|tuple| {
                     Arc::ptr_eq(&tuple.source, source)
@@ -2520,18 +2566,25 @@ impl Viewport3D {
                         && tuple.target_key == t.key
                 })
             });
+
             if !canonical {
                 continue;
             }
+
+            // A live HDR target must issue the actual immutable front pin.
             let Some(hdr) = target.hdr.as_mut() else {
                 continue;
             };
+
+            // Discard a pin whose canonical front generation was replaced.
             if t.pin.as_ref().is_some_and(|pin| !hdr.matches_pin(pin)) {
                 t.pin = None;
                 t.pin_tuple = None;
                 t.ready = false;
                 changed = true;
             }
+
+            // Retain pin acquisition failure on this loading occurrence.
             if t.pin.is_none() {
                 match hdr.pin_front() {
                     Ok(pin) => {
@@ -2545,10 +2598,14 @@ impl Viewport3D {
                     }
                 }
             }
+
+            // Only renderer registration freezes duration and starts readiness timing.
             match t.pin.as_ref().expect("issued immutable pin").registered() {
                 Ok(Some(_)) => {
                     p.transition_duration_frozen = true;
                     t.ready = true;
+
+                    // Static policy completes immediately; motion uses the admitted captured time.
                     if !p.motion.allow_nonessential_motion {
                         t.weight = 1.0;
                         t.complete = true;
@@ -2569,19 +2626,27 @@ impl Viewport3D {
                 }
             }
         }
+
+        // Qualification or sampling failure ends this occurrence without another frame.
         if p.failure.is_some() {
             if let Some(h) = p.handle.take() {
                 cx.cancel_animation(h);
             }
+
             for target in self.targets.values_mut() {
                 target.presence = None;
             }
+
             cx.invalidate_paint();
             return;
         }
+
+        // An inactive target set must not retain looping animation demand.
         if p.handle.is_some() && !active {
             cx.cancel_animation(p.handle.take().expect("active animation"));
         }
+
+        // Admit the waiting Timeline only for active, nonterminal moving presentation.
         if p.handle.is_none() && !p.terminal && active && p.motion.allow_nonessential_motion {
             match cx.start_animation_descriptor(
                 Animation::new(0.0, std::f32::consts::TAU, 3.2, Easing::Linear).with_playback(Playback::Loop(RepeatCount::Infinite)),
@@ -2590,23 +2655,31 @@ impl Viewport3D {
                 _ => p.failure = Some(E::Resource("HAL021 waiting presentation admission refused".into())),
             }
         }
+
+        // Replace completed transitions with a reader of the exact registered full front.
         {
             for target in self.targets.values_mut() {
                 let Some(t) = target.presence.as_mut().filter(|t| t.ready && t.complete) else {
                     continue;
                 };
+
                 let Some(pin) = t.pin.as_ref() else {
                     continue;
                 };
+
                 let Some(_hdr) = target.hdr.as_ref().filter(|h| h.matches_pin(pin)) else {
                     continue;
                 };
+
                 let Some(binding) = pin.registered().ok().flatten() else {
                     continue;
                 };
+
                 if t.terminal_generation == Some(binding.identity().generation()) {
                     continue;
                 }
+
+                // Match the retained pin tuple to the requested full source and view.
                 let Some(source) = t.pin_tuple.clone().filter(|tuple| {
                     p.full.as_ref().is_some_and(|full| Arc::ptr_eq(full, &tuple.source))
                         && tuple.view_revision == self.requested.view_revision
@@ -2614,6 +2687,8 @@ impl Viewport3D {
                 }) else {
                     continue;
                 };
+
+                // Publish once per registered generation, then release the proxy GPU slot.
                 match t.terminal_factory.output(&self.context, pin, source) {
                     Ok(output) => {
                         t.terminal = Some(output);
@@ -2625,6 +2700,8 @@ impl Viewport3D {
                 }
             }
         }
+
+        // Keep the occurrence live until every participating target has a terminal reader.
         let mut any_target = false;
         let mut terminal = true;
         for target in self.targets.values() {
@@ -2633,18 +2710,23 @@ impl Viewport3D {
                 terminal &= t.terminal.is_some();
             }
         }
+
         p.terminal = any_target && terminal;
+
         if p.terminal {
             if let Some(h) = p.handle.take() {
                 cx.cancel_animation(h);
             }
             p.backup = None;
         }
+
+        // Project current-surface weight and invalidate only changed presentation state.
         p.weight = self
             .current_prepared_surface
             .and_then(|s| self.targets.get(&s))
             .and_then(|t| t.presence.as_ref())
             .map_or(0.0, |t| t.weight);
+
         if p.phase != old_phase || p.weight != old_weight || changed {
             if let Some(revision) = p.revision.checked_add(1) {
                 p.revision = revision;
@@ -2653,6 +2735,7 @@ impl Viewport3D {
             }
             cx.invalidate_paint();
         }
+
         // Refusals can also occur while admitting the Timeline or the terminal
         // reader. They are terminal now, without relying on a future frame
         // which a failed occurrence is deliberately no longer demanding.
@@ -2660,9 +2743,11 @@ impl Viewport3D {
             if let Some(handle) = p.handle.take() {
                 cx.cancel_animation(handle);
             }
+
             for target in self.targets.values_mut() {
                 target.presence = None;
             }
+
             cx.invalidate_paint();
         }
     }
