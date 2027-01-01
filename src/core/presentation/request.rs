@@ -9,11 +9,29 @@ use crate::{
 use super::{PendingPresentationCapability, PresentationFailure};
 
 /// Addresses a paint source; none of these addresses creates an input identity.
+///
+/// Actual source custody is established later by the retained owner. Member addresses
+/// remain representable while their current admission returns the corresponding
+/// [`PendingPresentationCapability::MemberSource`] reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PresentationSource {
+    /// The local paint scope of the supplied widget identity.
     Widget(TreeWidgetId),
+
+    /// The composed paint scope rooted at the supplied widget identity.
     Subtree(TreeWidgetId),
-    Member { owner: TreeWidgetId, key: u64, lifetime: u64 },
+
+    /// A logical member address carried as request data; current admission is pending.
+    Member {
+        /// Existing semantic producer or substrate owner.
+        owner: TreeWidgetId,
+
+        /// Stable logical member key supplied by that producer.
+        key: u64,
+
+        /// Producer-supplied member lifetime, distinct from a recycled row slot.
+        lifetime: u64,
+    },
 }
 
 impl PresentationSource {
@@ -24,9 +42,13 @@ impl PresentationSource {
     }
 }
 
+/// Axis used by the existing one-dimensional Exchange recipe calculations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresentationAxis {
+    /// Use logical paint X coordinates and widths.
     Horizontal,
+
+    /// Use logical paint Y coordinates and heights.
     Vertical,
 }
 
@@ -34,38 +56,98 @@ pub enum PresentationAxis {
 /// projections; it owns neither playback nor canonical geometry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExchangeRecipe {
+    /// Replacement source, ordered before the displaced participants.
     pub replacement: PresentationSource,
-    pub displaced:   Vec<PresentationSource>,
-    pub axis:        PresentationAxis,
+
+    /// Ordered displaced source addresses participating in the same requested group.
+    pub displaced: Vec<PresentationSource>,
+
+    /// Coordinate axis used for the shared replacement/displacement path.
+    pub axis: PresentationAxis,
 }
 
+/// Requested paint projection, separate from canonical layout and input geometry.
+/// Representability does not establish execution admission.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PresentationTransform {
+    /// Leave the source at its canonical paint position.
     Identity,
-    Translation { from: Point, to: Point },
-    Affine { from: [f32; 6], to: [f32; 6] },
+
+    /// Logical paint-offset endpoints; the current gate requires a zero final offset.
+    Translation {
+        /// Offset at the beginning of the requested interval.
+        from: Point,
+
+        /// Final offset; current admission requires `Point::zero()`.
+        to: Point,
+    },
+
+    /// Stored affine endpoints; current admission reports the Affine pending capability.
+    Affine {
+        /// Requested initial coefficients, retained without an executable matrix convention.
+        from: [f32; 6],
+
+        /// Requested final coefficients, retained without an executable matrix convention.
+        to: [f32; 6],
+    },
 }
 
+/// Additional paint-only coverage request; it does not replace authoritative clipping.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PresentationMask {
+    /// Apply no additional presentation mask.
     None,
-    HardRect { from: RectF, to: RectF },
-    RoundedRect { from: RectF, to: RectF, radius: f32 },
+
+    /// Interpolated binary rectangular restriction in the presentation host's paint basis.
+    HardRect {
+        /// Initial nonnegative finite rectangle.
+        from: RectF,
+
+        /// Final rectangle; current preparation requires the complete host rectangle.
+        to: RectF,
+    },
+
+    /// Stored rounded-mask request; current admission reports the SoftMask pending capability.
+    RoundedRect {
+        /// Requested initial rectangle.
+        from: RectF,
+
+        /// Requested final rectangle.
+        to: RectF,
+
+        /// Requested radius, carried as data while this coverage family remains pending.
+        radius: f32,
+    },
 }
 
+/// One source and its requested transform, coverage and optional isolated opacity.
+/// The current gate refuses affine, rounded/soft-mask and isolated-opacity work.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresentationProjection {
-    pub source:           PresentationSource,
-    pub transform:        PresentationTransform,
-    pub mask:             PresentationMask,
+    /// Paint source address resolved by the existing retained owner.
+    pub source: PresentationSource,
+
+    /// Paint-offset or represented affine endpoints for this source.
+    pub transform: PresentationTransform,
+
+    /// Additional presentation-only coverage endpoints.
+    pub mask: PresentationMask,
+
+    /// Optional initial/final isolated opacity; any `Some` currently remains pending.
     pub isolated_opacity: Option<(f32, f32)>,
 }
 
 /// Finite values only. General operators stay representable even when their
 /// execution profile is not admitted by the current renderer.
+///
+/// Construction does not validate numeric values; the existing ingress/preparation
+/// gates perform the checks for the currently supported profile.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PresentationComposition {
+    /// Request the existing replacement/displacement recipe over its finite source set.
     Exchange(ExchangeRecipe),
+
+    /// Request the listed source projections in their supplied order.
     Projections(Vec<PresentationProjection>),
 }
 
@@ -130,23 +212,56 @@ impl PresentationComposition {
 /// framework timing, reduced-motion or historical-retention defaults.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresentationLimits {
-    pub groups:                  usize,
-    pub queued_requests:         usize,
-    pub sources:                 usize,
-    pub source_widgets:          usize,
-    pub occurrences:             usize,
-    pub generations:             usize,
-    pub nodes:                   usize,
-    pub depth:                   usize,
-    pub dependency_edges:        usize,
-    pub cpu_bytes:               usize,
-    pub text_bytes:              usize,
-    pub font_bytes:              usize,
-    pub resource_bytes:          usize,
-    pub in_flight_bytes:         usize,
+    /// Maximum simultaneously retained reserved/active group-control records.
+    pub groups: usize,
+
+    /// Maximum queued requests and retained receipt records in the owner's inbox.
+    pub queued_requests: usize,
+
+    /// Maximum configured or requested source-address count.
+    pub sources: usize,
+
+    /// Maximum widget membership collected for captures and the requested source set.
+    pub source_widgets: usize,
+
+    /// Bound on allocated occurrence identities and materialized frame occurrences.
+    pub occurrences: usize,
+
+    /// Maximum distinct source generations retained by prepared groups and the frame.
+    pub generations: usize,
+
+    /// Maximum accumulated scene-node charge, including preparation coexistence.
+    pub nodes: usize,
+
+    /// Maximum admitted paint nesting and source/host traversal depth.
+    pub depth: usize,
+
+    /// Maximum accumulated dependency-edge charge.
+    pub dependency_edges: usize,
+
+    /// Maximum accounted retained CPU storage and preparation peak, in bytes.
+    pub cpu_bytes: usize,
+
+    /// Maximum accumulated UTF-8 text-byte charge.
+    pub text_bytes: usize,
+
+    /// Maximum retained font-generation backing charge, in bytes.
+    pub font_bytes: usize,
+
+    /// Resource-byte policy bound; resource-backed source admission remains pending.
+    pub resource_bytes: usize,
+
+    /// Frame admission also compares its accumulated CPU-byte charge against this bound.
+    pub in_flight_bytes: usize,
+
+    /// Bounds capture visits and combined capture/materialization node work per frame.
     pub capture_nodes_per_frame: usize,
-    pub max_duration_secs:       f32,
-    pub max_historical_age_ms:   u64,
+
+    /// Finite positive request-duration ceiling in seconds; no default is supplied.
+    pub max_duration_secs: f32,
+
+    /// Historical-lineage age limit in milliseconds; greater elapsed ages settle canonically.
+    pub max_historical_age_ms: u64,
 }
 
 impl PresentationLimits {
@@ -177,21 +292,33 @@ impl PresentationLimits {
     }
 }
 
+/// Explicit owner policy consumed at the existing Update/presentation boundary.
+/// Changing these values does not itself create a Timeline or alter semantic state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresentationMotionPolicy {
-    pub enabled:                   bool,
+    /// Whether the owner enables the requested presentation interval.
+    pub enabled: bool,
+
     /// Explicit owner disposition of a reduced-motion preference.
+    /// A false value disables nonessential presentation motion in the current Update gate.
     pub allow_nonessential_motion: bool,
-    pub limits:                    PresentationLimits,
+
+    /// Explicit finite count, storage, work and lifetime limits for this policy.
+    pub limits: PresentationLimits,
 }
 
 /// Opt-in custody of the finite source set starts at the next legal Update.
 /// It is needed before replacement so previous paint is certified when produced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresentationConfiguration {
-    pub owner:   TreeWidgetId,
+    /// Existing owning widget identity whose subtree bounds source custody.
+    pub owner: TreeWidgetId,
+
+    /// Finite unique source addresses configured for that owner.
     pub sources: Vec<PresentationSource>,
-    pub policy:  PresentationMotionPolicy,
+
+    /// Explicit motion and budget policy; no policy defaults are inferred.
+    pub policy: PresentationMotionPolicy,
 }
 
 impl PresentationConfiguration {
@@ -220,50 +347,96 @@ impl PresentationConfiguration {
     }
 }
 
+/// Opaque identity of a queued presentation attempt, distinct from widget or frame identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PresentationRequestId(pub(crate) u64);
+
+/// Opaque presentation-group identity used by the explicit replacement relation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PresentationGroupId(pub(crate) u64);
 
+/// Finite causal request queued through the tree's existing deferred presentation inbox.
+/// A returned ticket precedes Update reservation, source preparation and execution evidence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresentationRequest {
     /// Monotonic within the configured owner/policy revision.
-    pub cause:         u64,
-    pub composition:   PresentationComposition,
+    /// Nonzero owner cause; an exact repeat of the latest request reuses its ticket,
+    /// while a different request must advance the cause within the current configuration revision.
+    pub cause: u64,
+
+    /// Requested source recipe or ordered projection set.
+    pub composition: PresentationComposition,
+
+    /// Finite duration from zero through the configured ceiling, in seconds.
+    /// After ingress admission, zero selects canonical settlement during Update.
     pub duration_secs: f32,
-    pub easing:        Easing,
+
+    /// Curve passed to the existing animation when Update reserves a Timeline handle.
+    pub easing: Easing,
+
     /// Replace this live group, or start from canonical content if its bounded
     /// latest receipt already proves completion. Unknown groups are refused.
-    pub replaces:      Option<PresentationGroupId>,
-    pub settlement:    PresentationSettlement,
+    /// Update also requires an executed continuation for a live group replacement.
+    pub replaces: Option<PresentationGroupId>,
+
+    /// Explicit terminal policy; Canonical is the only represented settlement.
+    pub settlement: PresentationSettlement,
 }
 
+/// Declared terminal presentation policy, separate from semantic or layout settlement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresentationSettlement {
+    /// Finish with ordinary current canonical presentation.
     Canonical,
 }
 
+/// Request/group identities returned by deferred ingress; this is not rendering evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresentationTicket {
+    /// Identity of this causal request attempt.
     pub request: PresentationRequestId,
-    pub group:   PresentationGroupId,
+
+    /// Identity of the group reserved for this attempt.
+    pub group: PresentationGroupId,
 }
 
+/// Retained lifecycle outcome reported by the existing presentation owner.
+/// Reservation, prepared execution and physical display remain different observations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresentationOutcome {
+    /// Update reserved timing/control state; no scene or output success is implied.
     Reserved,
+
+    /// Update reconciled a prepared candidate with a matching App execution association.
     Admitted,
+
+    /// The terminal candidate was reconciled with execution evidence.
     Completed,
+
+    /// The queued request or live control group was cancelled.
     Cancelled,
+
+    /// Update selected ordinary canonical presentation for the interval.
     SettledCanonical,
+
+    /// The explicit motion policy disabled the requested or active interval.
     Disabled,
+
+    /// The current gate recognized a nonempty identity projection with no mask or opacity.
     NoOp,
+
+    /// The attempt failed with its specific admission, source, resource or execution reason.
     Refused(PresentationFailure),
 }
 
+/// Bounded latest retained outcome for one ticket.
+/// Existing ticket records update in place; records can be evicted by the inbox bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresentationReceipt {
-    pub ticket:  PresentationTicket,
+    /// Request/group identity to which this outcome belongs.
+    pub ticket: PresentationTicket,
+
+    /// Latest retained lifecycle result for that ticket.
     pub outcome: PresentationOutcome,
 }
 

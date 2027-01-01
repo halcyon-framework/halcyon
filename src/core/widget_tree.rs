@@ -2094,6 +2094,12 @@ impl WidgetTree {
 
     /// Opt into bounded source custody. App applies policy and source admission
     /// in Update; this never starts an animation or changes input/layout truth.
+    ///
+    /// Validation here does not establish a current paint source or renderer capability.
+    ///
+    /// # Errors
+    /// Returns a typed source, budget or pending-capability refusal for an invalid
+    /// configuration, or when an existing configuration revision cannot advance.
     pub fn configure_presentation(
         &mut self,
         configuration: crate::core::presentation::PresentationConfiguration,
@@ -2108,6 +2114,12 @@ impl WidgetTree {
     }
 
     /// Queue a causal presentation request through the existing deferred owner.
+    /// The owner must first be configured explicitly. An exact repeat of the latest
+    /// request returns its existing ticket; queue acceptance does not start a Timeline.
+    ///
+    /// # Errors
+    /// Returns a typed refusal for missing ownership/configuration, invalid causality,
+    /// source/operation admission, exhausted bounds or unavailable new identifiers.
     pub fn request_presentation(
         &mut self,
         request: crate::core::presentation::PresentationRequest,
@@ -2118,6 +2130,11 @@ impl WidgetTree {
             .request(request)
     }
 
+    /// Borrows the bounded retained presentation outcomes without draining or servicing them.
+    ///
+    /// Returns an empty slice before configuration. Existing ticket records update in
+    /// place, and older records can be evicted by the configured inbox bound.
+    /// Neither a ticket nor an outcome is proof of physical display completion.
     pub fn presentation_receipts(&self) -> &[crate::core::presentation::PresentationReceipt] {
         self.presentation_inbox.as_ref().map_or(&[], |inbox| &inbox.receipts)
     }

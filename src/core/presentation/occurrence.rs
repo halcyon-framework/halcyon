@@ -12,28 +12,65 @@ use crate::{
 
 use super::{PresentationLimits, PresentationSource};
 
+/// Specific capability absent from the current source/operation admission profile.
+/// This names missing support; it does not create an automatic retry or a running interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingPresentationCapability {
+    /// Affine projection execution is outside the current profile.
     Affine,
+
+    /// Isolated group opacity is outside the current profile.
     IsolatedOpacity,
+
+    /// Required rounded or soft coverage has no admitted execution here.
     SoftMask,
+
+    /// Logical member paint sources remain unadmitted.
     MemberSource,
+
+    /// Resource-backed paint requires an admitted immutable content-generation path.
     ResourceContentLease,
+
+    /// The producer or scene-node kind is outside the current certification profile.
     SourceProducer,
+
+    /// Scroll, overlay or related scope constraints are not admitted by this profile.
     ScrollOrOverlay,
+
+    /// Text requires an owner-provided exact font-generation lease.
     TextGeneration,
+
+    /// No qualified execution-target/surface association is available.
     ExecutionTarget,
 }
 
+/// Typed refusal from the existing deferred, retained or execution-reconciliation gates.
+/// The reason preserves the distinction between unsupported capability, invalid input
+/// and unavailable evidence; it does not imply a semantic failure or display rollback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresentationFailure {
+    /// The request needs the specified capability before this profile can admit it.
     PendingCapability(PendingPresentationCapability),
+
+    /// Participant scope, owner relation or competing projection failed ownership admission.
     RefusedOwnership,
+
+    /// Source values, causal ordering or a required source publication failed validation.
     RefusedSource,
+
+    /// Bounds, coordinate lineage or the required paint coverage could not be preserved.
     RefusedCoverage,
+
+    /// Capture would retain or contradict a current authority cue.
     RefusedCue,
+
+    /// A finite count/storage/work limit or checked identifier/accounting operation was exhausted.
     RefusedBudget,
+
+    /// A required resource generation or matching execution association is unavailable.
     UnavailableResource,
+
+    /// The required frame publication was unavailable, including an advanced first sample.
     ExpiredFirstPublication,
 }
 
