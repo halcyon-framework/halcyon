@@ -1343,11 +1343,15 @@ impl PbrGeometrySource3D {
         check()?;
         #[cfg(test)]
         cpu_geometry_visit(0);
+
+        // Bound the complete capture before allocating render storage.
         certified_capture_bounds(render.len(), certified_element_count(&indices, render.len()), &input)?;
         let mut vertices = Vec::new();
         vertices
             .try_reserve_exact(render.len())
             .map_err(|_| certificate_error(0, "certified render storage unavailable"))?;
+
+        // Rebuild checked source storage from the supplied packed vertices.
         for (index, v) in render.into_iter().enumerate() {
             check()?;
             if v.position
@@ -1359,14 +1363,20 @@ impl PbrGeometrySource3D {
             {
                 return Err(certificate_error(0, "nonfinite supplied render vertex"));
             }
+
+            // Require the exact signed tangent representation.
             if v.tangent[3] != 1.0 && v.tangent[3] != -1.0 {
                 return Err(certificate_error(0, "render sign not exact +/-1"));
             }
+
+            // Resolve each render vertex's declared original source mapping.
             let original = input
                 .original
                 .vertices
                 .get(input.render_vertex_sources[index] as usize)
                 .ok_or_else(|| certificate_error(0, "render mapping outside original source"))?;
+
+            // Preserve source UV presence and the existing canonical absent fetch.
             let uv0 = if original.uv0.is_some() {
                 Some(super::TextureCoordinate2::try_new(v.uv0[0], v.uv0[1]).map_err(|_| certificate_error(0, "invalid render UV0"))?)
             } else {
@@ -1375,6 +1385,8 @@ impl PbrGeometrySource3D {
                 }
                 None
             };
+
+            // Retain the supplied packed directions for the complete source verifier.
             vertices.push(PbrVertexSource3D {
                 position: super::LocalPoint3::try_new(v.position[0], v.position[1], v.position[2])?,
                 // Storage of the CHECKED actual packed triple; no claim of exact
@@ -1385,18 +1397,22 @@ impl PbrGeometrySource3D {
                 tangent: Some((PbrUnitDirection3D([f64::from(v.tangent[0]), f64::from(v.tangent[1]), f64::from(v.tangent[2])]), v.tangent[3])),
             });
         }
+
+        // Verify the complete association before retaining its certificate and frame bounds.
         let mut source = Self {
             vertices: vertices.into(),
             indices,
             certified: None,
         };
         let (frames, metadata_bytes, verification_items) = source.check_certified_input(&input, check)?;
+
         source.certified = Some(std::sync::Arc::new(PbrCertifiedGeometry3D {
             input,
             frames: frames.into(),
             metadata_bytes,
             verification_items,
         }));
+
         Ok(source)
     }
 
@@ -1427,18 +1443,25 @@ impl PbrGeometrySource3D {
         check()?;
         #[cfg(test)]
         cpu_geometry_visit(2);
+
+        // Compare original sources only when both generations carry certified captures.
         let (Some(next), Some(old)) = (&self.certified, &previous.certified) else {
             return Ok(());
         };
+
         let a = &next.input.original;
         let b = &old.input.original;
         let same_asset = a.identity.source == b.identity.source
             && a.identity.node == b.identity.node
             && a.identity.mesh == b.identity.mesh
             && a.identity.primitive == b.identity.primitive;
+
+        // The same source asset cannot move backward in original revision.
         if same_asset && a.identity.revision < b.identity.revision {
             return Err(certificate_error(0, "stale original source revision"));
         }
+
+        // At an unchanged revision, apply the existing original-data equality checks.
         if same_asset && a.identity.revision == b.identity.revision {
             let mut tangent_equal = a.signed_tangents.len() == b.signed_tangents.len();
             if tangent_equal {
@@ -1450,6 +1473,7 @@ impl PbrGeometrySource3D {
                     }
                 }
             }
+
             if !cpu_equal(&a.vertices, &b.vertices, check)?
                 || !cpu_indices_equal(&a.indices, &b.indices, check)?
                 || (a.tangent_origin == b.tangent_origin && !tangent_equal)
@@ -1457,6 +1481,7 @@ impl PbrGeometrySource3D {
                 return Err(certificate_error(0, "changed original bytes behind unchanged source generation"));
             }
         }
+
         // Certificate generations belong to their own immutable records. An
         // original-source successor does not permit reusing a changed record
         // under the old certificate revision.
@@ -1470,6 +1495,7 @@ impl PbrGeometrySource3D {
                 }
             }
         }
+
         Ok(())
     }
 
@@ -1481,14 +1507,20 @@ impl PbrGeometrySource3D {
         check()?;
         #[cfg(test)]
         cpu_geometry_visit(1);
+
+        // Bound the complete capture before examining its source records.
         let original = &input.original;
         let count = certified_element_count(&original.indices, original.vertices.len());
         let (bytes, items) = certified_capture_bounds(self.vertices.len(), self.element_count(), input)?;
+
+        // Generated tangents require explicit producer/version provenance.
         if let PbrTangentOrigin3D::DefaultMikk { producer, revision, version } = original.tangent_origin {
             if producer == 0 || revision == 0 || version == [0; 3] {
                 return Err(certificate_error(0, "missing default-Mikk producer/revision/version provenance"));
             }
         }
+
+        // Check each original position/normal and optional finite UV.
         for v in original.vertices.iter() {
             check()?;
             frame_points(v.position)?;
@@ -1497,6 +1529,8 @@ impl PbrGeometrySource3D {
                 return Err(certificate_error(0, "nonfinite original UV0"));
             }
         }
+
+        // Check original tangent directions and exact +/-1 signs.
         for t in original.signed_tangents.iter() {
             check()?;
             frame_unit(frame_points([t[0], t[1], t[2]])?)?;
@@ -1504,6 +1538,8 @@ impl PbrGeometrySource3D {
                 return Err(certificate_error(0, "invalid original tangent sign"));
             }
         }
+
+        // Mapped render positions, UVs and colors retain the original source values.
         for (index, &src) in input.render_vertex_sources.iter().enumerate() {
             check()?;
             let v = &self.vertices[index];
@@ -1511,6 +1547,7 @@ impl PbrGeometrySource3D {
                 .vertices
                 .get(src as usize)
                 .ok_or_else(|| certificate_error(0, "render mapping outside original source"))?;
+
             if [v.position.x(), v.position.y(), v.position.z()].map(f32::to_bits) != o.position.map(f32::to_bits)
                 || v.uv0.map(|u| [u.u(), u.v()]).unwrap_or([0.0; 2]).map(f32::to_bits) != o.uv0.unwrap_or([0.0; 2]).map(f32::to_bits)
                 || v.color.unwrap_or(DEFAULT_LINEAR_VERTEX_COLOR).to_array() != o.color.unwrap_or([255; 4])
@@ -1518,14 +1555,20 @@ impl PbrGeometrySource3D {
                 return Err(certificate_error(0, "render position/UV/color differs from original source"));
             }
         }
+
+        // Reserve one checked frame record for every original triangle.
         let mut frames = Vec::new();
         frames
             .try_reserve_exact(count / 3)
             .map_err(|_| certificate_error(0, "checked frame storage unavailable"))?;
+
+        // Verify certificates in original triangle order, including their topology.
         for triangle in 0..count / 3 {
             check()?;
             let result = (|| {
                 let certificate = &input.triangles[triangle];
+
+                // Require this exact source triangle and a nonzero certificate generation.
                 if certificate.original != original.identity
                     || certificate.triangle != triangle
                     || certificate.certificate_identity == 0
@@ -1533,6 +1576,8 @@ impl PbrGeometrySource3D {
                 {
                     return Err(certificate_error(triangle, "certificate source/triangle identity mismatch"));
                 }
+
+                // Retain exact original/render corner order before deriving any frame.
                 let mut oi = [0; 3];
                 let mut ri = [0; 3];
                 for k in 0..3 {
@@ -1542,6 +1587,8 @@ impl PbrGeometrySource3D {
                         return Err(certificate_error(triangle, "render corner reordered or changed original topology"));
                     }
                 }
+
+                // Keep the source winding face separate from actual packed directions.
                 let p = oi.map(|i| original.vertices[i].position);
                 let face =
                     frame_unit(frame_cross(frame_sub(frame_points(p[1])?, frame_points(p[0])?)?, frame_sub(frame_points(p[2])?, frame_points(p[0])?)?)?)?;
@@ -1549,6 +1596,7 @@ impl PbrGeometrySource3D {
                 let mut smooth_n = [[0.0; 3]; 3];
                 let mut smooth_t = [[0.0; 3]; 3];
                 let mut maximum_pack_error = 0.0f64;
+
                 for k in 0..3 {
                     let n = frame_unit(frame_points(original.vertices[oi[k]].normal)?)?;
                     // Qualify original smooth PACKED candidate independently of
@@ -1562,6 +1610,8 @@ impl PbrGeometrySource3D {
                         packed_direction(t, smooth_t[k])?;
                     }
                 }
+
+                // A mapped role also requires original UVs and one split tangent sign.
                 let mut actual_t = [[0.0; 3]; 3];
                 let mut uv = [[0.0; 2]; 3];
                 if input.mapped {
@@ -1578,6 +1628,8 @@ impl PbrGeometrySource3D {
                         }
                     }
                 }
+
+                // Check the supplied frame mode; no mode is chosen by fallback.
                 let separator;
                 let mut supplied_lower = None;
                 match &certificate.frame {
@@ -1589,6 +1641,8 @@ impl PbrGeometrySource3D {
                         if !input.mapped {
                             return Err(certificate_error(triangle, "C requires actual mapped source"));
                         }
+
+                        // The C mode proves its claimed singularity before deriving a triangle frame.
                         let original_n = oi.map(|i| original.vertices[i].normal);
                         let original_t = std::array::from_fn(|k| {
                             let t = original.signed_tangents[triangle * 3 + k];
@@ -1599,6 +1653,8 @@ impl PbrGeometrySource3D {
                         // and its actual normalized binary32 candidate.
                         verify_singularity(*singularity, original_n, original_t)?;
                         verify_singularity(*singularity, smooth_n, smooth_t)?;
+
+                        // Require the same source-derived packed frame at all three corners.
                         let (f, u, h) = derived_source_frame_c(p, uv)?;
                         for k in 0..3 {
                             maximum_pack_error = maximum_pack_error.max(packed_direction(f, actual_n[k])?).max(packed_direction(u, actual_t[k])?);
@@ -1609,10 +1665,12 @@ impl PbrGeometrySource3D {
                                 return Err(certificate_error(triangle, "C packed frame/sign is not the identical source-derived triangle frame"));
                             }
                         }
+
                         separator = Some(frame_witness(*b)?);
                         supplied_lower = Some(*lower);
                     }
                     other => {
+                        // Non-geometric modes retain the original smooth attributes.
                         for k in 0..3 {
                             let unit = frame_unit(frame_points(original.vertices[oi[k]].normal)?)?;
                             maximum_pack_error = maximum_pack_error.max(packed_direction(unit, actual_n[k])?);
@@ -1625,6 +1683,8 @@ impl PbrGeometrySource3D {
                                 }
                             }
                         }
+
+                        // Apply the selected original-cone, smooth or normal-only source proof.
                         match other {
                             PbrFrameCertificate3D::OldCone => {
                                 for &i in &oi {
@@ -1664,21 +1724,27 @@ impl PbrGeometrySource3D {
                         }
                     }
                 }
+
+                // Resolve the checked separator before deriving packed lower bounds.
                 let witness = separator.ok_or_else(|| certificate_error(triangle, "missing frame witness"))?;
                 let mut normal_max = 0.0f64;
                 for n in actual_n {
                     normal_max = normal_max.max(frame_length(frame_points(n)?)?.hi);
                 }
+
+                // Mapped frames certify all nine packed normal/tangent pairs.
                 if input.mapped {
                     let mut tangent_max = 0.0f64;
                     for t in actual_t {
                         tangent_max = tangent_max.max(frame_length(frame_points(t)?)?.hi);
                     }
+
                     let mut cross_min = f64::INFINITY;
                     for i in 0..3 {
                         for j in 0..3 {
                             let bound = frame_dot(witness, frame_cross(frame_points(actual_n[i])?, frame_points(actual_t[j])?)?)?.lo;
                             let claimed = supplied_lower.map_or(1.0 / 16.0, |v| v[i * 3 + j]);
+
                             if !claimed.is_finite() || claimed < 1.0 / 16.0 || bound < claimed {
                                 return Err(super::pbr::PbrError3D::FrameCertificate {
                                     triangle,
@@ -1690,6 +1756,7 @@ impl PbrGeometrySource3D {
                             cross_min = cross_min.min(bound);
                         }
                     }
+
                     Ok(PbrCheckedFrame3D {
                         normal_lower:                 round_down(cross_min / tangent_max),
                         tangent_lower:                round_down(cross_min / normal_max),
@@ -1698,6 +1765,7 @@ impl PbrGeometrySource3D {
                         maximum_direction_pack_error: maximum_pack_error,
                     })
                 } else {
+                    // Normal-role absence checks only the three packed normal directions.
                     let mut minimum = f64::INFINITY;
                     for i in 0..3 {
                         let bound = frame_dot(witness, frame_points(actual_n[i])?)?.lo;
@@ -1705,11 +1773,13 @@ impl PbrGeometrySource3D {
                             PbrFrameCertificate3D::NormalOnly { lower, .. } => lower[i],
                             _ => 1.0 / 16.0,
                         };
+
                         if !claimed.is_finite() || claimed < 1.0 / 16.0 || bound < claimed {
                             return Err(certificate_error(triangle, "normal-only packed lower bound not certified"));
                         }
                         minimum = minimum.min(bound);
                     }
+
                     Ok(PbrCheckedFrame3D {
                         normal_lower:                 minimum,
                         tangent_lower:                0.0,
@@ -1719,6 +1789,8 @@ impl PbrGeometrySource3D {
                     })
                 }
             })();
+
+            // Keep precise per-triangle refusal locations while retaining successful frames.
             frames.push(result.map_err(|e| match e {
                 super::pbr::PbrError3D::FrameCertificate {
                     normal_corner,
@@ -1734,6 +1806,7 @@ impl PbrGeometrySource3D {
                 other => other,
             })?);
         }
+
         Ok((frames, bytes, items))
     }
 }
