@@ -1115,8 +1115,10 @@ fn source_det2(a: [f32; 3], b: [f32; 3], x: usize, y: usize) -> CertificateResul
 
 fn source_ray_in_cone(q: [f32; 3], basis: &[[f32; 3]]) -> CertificateResult<bool> {
     let v = frame_points(q)?;
+
     match basis.len() {
         1 => {
+            // One source ray requires exact collinearity and a positive direction.
             let b = basis[0];
             if [(0, 1), (0, 2), (1, 2)]
                 .into_iter()
@@ -1124,42 +1126,56 @@ fn source_ray_in_cone(q: [f32; 3], basis: &[[f32; 3]]) -> CertificateResult<bool
             {
                 return Ok(false);
             }
+
             Ok(frame_dot(v, frame_points(b)?)?.lo > 0.0)
         }
         2 => {
+            // Two-ray witnesses require exact coplanarity before coordinate checks.
             let determinant = exact_source_determinant(q, basis[0], basis[1])?;
             if determinant.lo != 0.0 || determinant.hi != 0.0 {
                 return Ok(false);
             }
+
+            // Keep the existing fixed coordinate-plane order.
             for (x, y) in [(0, 1), (0, 2), (1, 2)] {
                 let den = source_det2(basis[0], basis[1], x, y)?;
                 if den.lo <= 0.0 && den.hi >= 0.0 {
                     continue;
                 }
+
                 let a = source_det2(q, basis[1], x, y)?.div(den)?;
                 let b = source_det2(basis[0], q, x, y)?.div(den)?;
                 return Ok(a.lo >= 0.0 && b.lo >= 0.0 && a.add(b)?.lo > 0.0);
             }
+
             Ok(false)
         }
         3 => {
+            // The three-ray denominator must be separated from zero.
             let den = exact_source_determinant(basis[0], basis[1], basis[2])?;
             if den.lo <= 0.0 && den.hi >= 0.0 {
                 return Ok(false);
             }
+
+            // Retain the original signed numerator order for the source coefficients.
             let coefficients = [
                 exact_source_determinant(q, basis[1], basis[2])?,
                 exact_source_determinant(basis[0], q, basis[2])?,
                 exact_source_determinant(basis[0], basis[1], q)?,
             ];
+
+            // All coefficients must be nonnegative with a strictly positive sum.
             let mut sum = FrameInterval::point(0.0);
             for numerator in coefficients {
                 let c = if numerator.lo == 0.0 && numerator.hi == 0.0 { numerator } else { numerator.div(den)? };
+
                 if c.lo < 0.0 {
                     return Ok(false);
                 }
+
                 sum = sum.add(c)?;
             }
+
             Ok(sum.lo > 0.0)
         }
         _ => Ok(false),
@@ -1172,6 +1188,7 @@ fn positive_edge_coordinates(q: FrameVector, a: [f32; 3], b: [f32; 3]) -> Certif
         if den.lo <= 0.0 && den.hi >= 0.0 {
             continue;
         }
+
         let ca = q[x]
             .mul(FrameInterval::point(f64::from(b[y])))?
             .sub(q[y].mul(FrameInterval::point(f64::from(b[x])))?)?
@@ -1182,6 +1199,7 @@ fn positive_edge_coordinates(q: FrameVector, a: [f32; 3], b: [f32; 3]) -> Certif
             .div(den)?;
         return Ok(ca.lo > 0.0 && cb.lo > 0.0);
     }
+
     Ok(false)
 }
 
@@ -1351,42 +1369,50 @@ fn derived_source_frame(p: [[f32; 3]; 3], uv: [[f32; 2]; 3]) -> CertificateResul
 fn mode_c_dyadic_difference(p: [f32; 3], v: [f32; 3]) -> CertificateResult<FrameInterval> {
     let p = p.map(f64::from);
     let v = v.map(f64::from);
+
     // Exact expansion of (p1-p0)*(v2-v0)-(p2-p0)*(v1-v0).
     // Each original binary32 product is exact in binary64 (<=48 bits),
     // between exponents -298 and +256. Six such terms cannot overflow;
     // their error-free sum/residuals cannot underflow binary64 either.
     let products = [p[1] * v[2], -(p[1] * v[0]), -(p[0] * v[2]), -(p[2] * v[1]), p[2] * v[0], p[0] * v[1]];
+
     if products.iter().any(|x| !x.is_finite()) {
         return Err(certificate_error(0, "nonfinite mode-C dyadic product"));
     }
+
     let mut expansion = [0.0f64; 6];
     let mut length = 0;
     for product in products {
         let mut carry = product;
         let mut next = [0.0f64; 6];
         let mut count = 0;
+
         for &component in &expansion[..length] {
             // General two_sum: sum+error is the EXACT carry+component.
             // Retain every nonzero residual; no rounded cancellation is lost.
             let sum = carry + component;
             let virtual_component = sum - carry;
             let error = (carry - (sum - virtual_component)) + (component - virtual_component);
+
             if error != 0.0 {
                 next[count] = error;
                 count += 1;
             }
             carry = sum;
         }
+
         next[count] = carry;
         expansion = next;
         length = count + 1;
     }
+
     // Enclose the completed expansion, not the cancelling original products.
     // Existing directed operators include any final binary64 rounding.
     let mut bound = FrameInterval::point(0.0);
     for component in &expansion[..length] {
         bound = bound.add(FrameInterval::point(*component))?;
     }
+
     Ok(bound)
 }
 
