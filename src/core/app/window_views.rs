@@ -668,19 +668,26 @@ impl ScreenContext<'_> {
 
     fn validate_window_request(&mut self, options: &WindowOptions) -> Result<WindowId, WindowOpenErrorKind> {
         let views = &self.app.window_views;
+
+        // Runtime/configuration admission precedes origin and payload checks.
         if !views.native || !super::window_chrome::configuration_supported(&options.chrome, options.geometry) {
             return Err(WindowOpenErrorKind::UnsupportedRuntime);
         }
 
+        // Require an explicit origin instead of inferring one from active focus.
         let binding = self.window_binding.as_ref().ok_or(WindowOpenErrorKind::UnboundContext)?;
+
+        // Match the App lifetime and the bound window's current lifecycle.
         if !Rc::ptr_eq(&binding.handle.app, &views.app) || !views.lifecycle.borrow().is_window_alive(binding.handle.id) {
             return Err(WindowOpenErrorKind::ParentUnavailable);
         }
 
+        // Reject zero dimensions only after admitting the origin.
         if options.width == 0 || options.height == 0 {
             return Err(WindowOpenErrorKind::InvalidSize);
         }
 
+        // Advance the checked identity allocator after the earlier refusal checks.
         let next = self.app.next_runtime_window_id.checked_add(1).ok_or(WindowOpenErrorKind::IdentityExhausted)?;
         let id = WindowId(self.app.next_runtime_window_id);
         self.app.next_runtime_window_id = next;
@@ -692,12 +699,15 @@ impl ScreenContext<'_> {
         let origin = self.window_binding.clone().expect("validated window origin");
         let handle = self.app.window_views.receipt(id, WindowViewStatus::Queued);
 
+        // Transfer the owned Screen and origin into deferred window work.
         self.app.window_views.opens.push_back(WindowOpenRequest {
             handle: handle.clone(),
             options,
             screen,
             origin,
         });
+
+        // Notify the loop only after the request is visible in its queue.
         self.app.wake_window_work();
 
         handle
@@ -721,23 +731,29 @@ impl ScreenContext<'_> {
     /// not bypass a live draft veto, and queued cancellation need not mount the Screen.
     pub fn request_window_close(&mut self, window: &WindowViewHandle) -> Result<(), WindowAccessError> {
         let views = &mut self.app.window_views;
+
+        // Reject a foreign handle before classifying its numeric window ID.
         if !Rc::ptr_eq(&window.app, &views.app) {
             return Err(WindowAccessError::WrongApp);
         }
 
+        // Primary-window exit keeps its existing App owner.
         if window.id == WindowId::PRIMARY {
             return Err(WindowAccessError::PrimaryWindow);
         }
 
+        // Closing already represents an accepted request, even while cleanup is pending.
         let state = views.lifecycle.borrow().window_state(window.id);
         if state == Some(crate::core::lifecycle::LifecycleState::Closing) {
             return Ok(());
         }
 
+        // A queued opening remains cancellable before native acquisition.
         if !matches!(state, Some(crate::core::lifecycle::LifecycleState::Alive)) && !views.opens.iter().any(|request| request.handle == *window) {
             return Err(WindowAccessError::Retired);
         }
 
+        // Coalesce close intents; only a newly queued one needs a wake.
         if views.closes.insert(window.id) {
             self.app.wake_window_work();
         }
@@ -775,6 +791,7 @@ impl AppContext {
             }
         }
     }
+
     pub(super) fn publish_window_status(&mut self, window: WindowId, status: WindowViewStatus) {
         if self.window_views.publish(window, status) {
             self.wake_window_work();
@@ -845,6 +862,7 @@ impl NativePrimaryWindow {
             terminal:  RefCell::new(None),
         }
     }
+
     fn finish_when_released(&self, status: WindowViewStatus) {
         *self.terminal.borrow_mut() = Some(status);
     }
@@ -863,6 +881,8 @@ impl Drop for NativePrimaryWindow {
     fn drop(&mut self) {
         let remaining = self.window.as_ref().map_or(0, Arc::strong_count);
         drop(self.window.take());
+
+        // Drop this owner's window reference before reporting terminal progress.
         if let Some(terminal) = self.terminal.get_mut().take() {
             if remaining > 1 {
                 *self.handle.receipt.borrow_mut() = WindowViewStatus::Closing {
@@ -873,6 +893,8 @@ impl Drop for NativePrimaryWindow {
                 };
                 return;
             }
+
+            // Finalize lifecycle only after the surviving-owner guard accepts release.
             let mut life = self.lifecycle.borrow_mut();
             life.finalize_domain_teardown(InteractionDomainId::PRIMARY);
             life.finalize_window_teardown(WindowId::PRIMARY);
