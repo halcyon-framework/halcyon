@@ -2482,12 +2482,14 @@ impl AppInputDelivery<'_> {
             #[cfg(all(target_os = "macos", debug_assertions))]
             engine_conformance,
         } = self;
+
         let text_engine = &mut **text_engine;
         let target_window = app_root.composition_window;
         let Some(target_domain) = interaction_domains.domain_for_window(target_window) else {
             return AppInputDrain::Drained;
         };
 
+        // Observe genuine input for this composition before taking its qualified batch.
         if fused_events
             .iter()
             .any(|input| input.event().window_id() == target_window && !input.is_replayed())
@@ -2497,6 +2499,7 @@ impl AppInputDelivery<'_> {
 
         let mut availability_intake = std::mem::take(fused_events).into_iter();
         loop {
+            // Settle eligible actions and their navigation before selecting the next input.
             app_root.observe_action_window(interaction_domains.active_window());
             if app_root.has_pending_semantic_actions(widget_tree)
                 || app_root.has_pending_local_commands()
@@ -2515,6 +2518,8 @@ impl AppInputDelivery<'_> {
                     text_engine,
                 );
             }
+
+            // Settle the native chrome owner before refreshing geometry admission.
             if let Some(window) = *window {
                 let active = interaction_domains.active_window();
                 app_root.settle_chrome_commands(
@@ -2525,6 +2530,7 @@ impl AppInputDelivery<'_> {
                     window,
                 );
             }
+
             let active = interaction_domains.active_window();
             app_root.refresh_geometry_admission(
                 widget_tree,
@@ -2534,6 +2540,8 @@ impl AppInputDelivery<'_> {
             );
             app_root.observe_action_route(widget_tree, interaction_domains.state(target_domain).expect("admitted input domain"));
             app_root.publish_action_exposures(widget_tree);
+
+            // Preserve the availability tail while admitting native geometry bypass input.
             let state = interaction_domains.state(target_domain).expect("admitted input domain");
             let qualified = if state
                 .native_geometry
@@ -2557,6 +2565,7 @@ impl AppInputDelivery<'_> {
                 break;
             };
 
+            // Derive relative routing facts from this envelope's original window.
             let event_window_id = qualified.event().window_id();
             let relative_facts = interaction_domains
                 .domain_for_window(event_window_id)
@@ -2566,6 +2575,8 @@ impl AppInputDelivery<'_> {
                     focused_window_id: interaction_domains.active_window(),
                     client_bounds: *viewport,
                 });
+
+            // Keep independent chrome eligible at an otherwise blocked local-command fence.
             let independent_chrome = app_root.local_command_input_fence() != local_commands::InputFence::Ready
                 && app_root.independent_chrome_input(
                     widget_tree,
@@ -2574,6 +2585,7 @@ impl AppInputDelivery<'_> {
                     interaction_domains.active_window(),
                 );
 
+            // The admission owner preserves or cancels dependent input at its existing fence.
             match local_command_admit_input(
                 app_root,
                 widget_tree,
@@ -2600,6 +2612,7 @@ impl AppInputDelivery<'_> {
                 browser.pending_paste = None;
                 tracing::warn!("Browser Paste refused: stale input owner/source");
             }
+
             // Settle the preceding admitted event even if it took an early exit.
             if let Some(window) = *window {
                 apply_window_cursor(
@@ -2610,8 +2623,12 @@ impl AppInputDelivery<'_> {
                 );
             }
             *default_cursor_event = false;
+
+            // Keep terminal delivery guarded across every exit from this iteration.
             let _delivery = SessionInputDelivery(&qualified);
             let event = qualified.event().clone();
+
+            // Offer host choice from this original touch terminal.
             #[cfg(target_arch = "wasm32")]
             event_router.set_host_choice_offer(
                 if let (Some(text), Some(window), Some(motion)) = (*browser_text, *window, qualified.touch_motion())
@@ -2626,6 +2643,7 @@ impl AppInputDelivery<'_> {
                     None
                 },
             );
+
             #[cfg(target_os = "ios")]
             event_router.set_host_choice_offer(
                 window
@@ -2634,6 +2652,7 @@ impl AppInputDelivery<'_> {
                     .filter(|window| ios_choice.available(window))
                     .map(|_| crate::core::event_router::host_choice::HostOffer::Native(event.window_id())),
             );
+
             // SPEC-HAL-226A: Track pointer position for tooltip hover detection
             match &event {
                 FusedInputEvent::PointerMove { pos, .. } | FusedInputEvent::PointerDown { pos, .. } | FusedInputEvent::PointerUp { pos, .. } => {
@@ -2641,16 +2660,19 @@ impl AppInputDelivery<'_> {
                 }
                 _ => {}
             }
+
             // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
             if matches!(&event, FusedInputEvent::PointerDown { .. }) {
                 tooltip_manager.pointer_down();
             }
+
             if let FusedInputEvent::KeyDown { key_code, .. } = &event {
                 if *key_code == crate::core::event::KeyCode::Escape {
                     tooltip_manager.escape_pressed();
                 }
             }
 
+            // Capture the blueprint shortcut before ordinary active-window routing.
             if !independent_chrome
                 && let Some(snapshot) = app_root.capture_blueprint_shortcut(&event, widget_tree, interaction_domains, event_router, text_engine)
             {
@@ -2671,6 +2693,8 @@ impl AppInputDelivery<'_> {
                 // existing host, rather than whichever window was created last.
                 app_root.context.menu_model_installed = false;
             }
+
+            // Cancel the losing window's relative lease and queued relative motion.
             if let FusedInputEvent::FocusChanged { window_id, focused: false, .. } = &event {
                 if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
                     #[cfg(all(target_os = "macos", debug_assertions))]
@@ -2707,14 +2731,19 @@ impl AppInputDelivery<'_> {
                 }
             };
 
+            // Reconcile popover lifetime before admitting the current App input session.
             app_root.reconcile_anchored_popover(widget_tree, event_router, domain_state, text_engine);
             if anchored_popover::consume_sequence_tail(widget_tree, event_router, domain_state, &qualified) {
                 continue;
             }
+
             if !prepare_session_input_for_app(widget_tree, event_router, domain_state, &qualified) {
                 continue;
             }
+
             *default_cursor_event = cursor_default_event(&event, domain_state.pointer_capture_manager.is_captured(crate::core::event::PointerId::MOUSE));
+
+            // Escape cancels the active relative lease before normal dispatch.
             if matches!(
                 &event,
                 FusedInputEvent::KeyDown {
@@ -2731,6 +2760,8 @@ impl AppInputDelivery<'_> {
                     input_fusion.discard_pending_relative_pointer();
                 }
             }
+
+            // Reconcile overlay takeover before routing a claimed relative sequence.
             cancel_relative_overlay_takeover(app_root, widget_tree, event_router, domain_state);
             if EventRouter::claims_relative_event(&event, domain_state) {
                 let input_root = app_root.active_input_root_node();
@@ -2744,15 +2775,18 @@ impl AppInputDelivery<'_> {
                     &mut app_root.context.registry.binding_registry,
                     relative_facts.expect("active relative lease has a registered domain"),
                 );
+
                 let gate = EventRouter::relative_ingress_gate(domain_state);
                 input_fusion.reconcile_relative_ingress(gate.as_ref());
                 #[cfg(all(target_os = "macos", debug_assertions))]
                 if let Some(recorder) = engine_conformance {
                     recorder.record_state("relative_route", domain_state);
                 }
+
                 continue;
             }
 
+            // Refuse reserved fullscreen while an issued native geometry effect is unresolved.
             let unresolved_geometry = domain_state.native_geometry.as_ref().is_some_and(|owner| owner.has_unresolved_effect());
             let mut native_state_transition = false;
             let mut reserved_action = |reservation| {
@@ -2763,6 +2797,7 @@ impl AppInputDelivery<'_> {
                         tracing::warn!("HAL424 fullscreen command refused while an issued geometry effect is unresolved");
                         return;
                     }
+
                     native_state_transition = true;
                     if window.fullscreen().is_some() {
                         window.set_fullscreen(None);
@@ -2772,6 +2807,8 @@ impl AppInputDelivery<'_> {
                     window.request_redraw();
                 }
             };
+
+            // Independent chrome bypasses App interception and keeps its session route.
             let app_dispatch = if independent_chrome {
                 false.into()
             } else {
@@ -2788,6 +2825,7 @@ impl AppInputDelivery<'_> {
                 )
             };
 
+            // A native state transition cancels the existing geometry interaction.
             if native_state_transition && domain_state.native_geometry.as_ref().is_some_and(|owner| owner.has_interaction_intent()) {
                 if let Some(owner) = domain_state.native_geometry.as_mut() {
                     owner.cancel(None);
@@ -2799,11 +2837,14 @@ impl AppInputDelivery<'_> {
                     domain_state,
                 );
             }
+
             cancel_relative_overlay_takeover(app_root, widget_tree, event_router, domain_state);
             #[cfg(any(target_arch = "wasm32", test))]
             if app_dispatch.blocks_browser_paste(&qualified, domain_state) {
                 browser.pending_paste = None;
             }
+
+            // Captured App keys settle their geometry before ending this envelope.
             if app_dispatch.handled {
                 if app_dispatch.captured_key != crate::core::event_router::CapturedAppKeyOutcome::NotEligible {
                     let pending_focus = event_router.geometry_pending_focus_reveal();
@@ -2811,16 +2852,21 @@ impl AppInputDelivery<'_> {
                     let gate = EventRouter::relative_ingress_gate(domain_state);
                     input_fusion.reconcile_relative_ingress(gate.as_ref());
                 }
+
                 continue;
             }
+
+            // Enforce the modal boundary before engine actions or ordinary widget routing.
             let input_root = app_root.active_input_root_node();
             if let Some(modal_root) = app_root.active_modal_input_root_node() {
                 event_router.enforce_modal_input_boundary(widget_tree, modal_root, domain_state);
             }
+
             // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct
             // animation capability BEFORE dispatch_engine_action so
             // keyboard activation receives it.
             let animation = Some(transition_layer.animation_context());
+
             // SPEC-HAL-176: Engine action dispatch (shared with run_ui_loop)
             if dispatch_engine_action(
                 &event,
@@ -2840,6 +2886,7 @@ impl AppInputDelivery<'_> {
                 geometry_effect_checkpoint(widget_tree, event_router, domain_state, None, None);
                 continue;
             }
+
             // SPEC-HAL-021 Stage 5: Animation capability for all event types.
             // INV-TL-2: Router accepts but does not own animation.
             let animation = Some(transition_layer.animation_context());
@@ -2865,10 +2912,14 @@ impl AppInputDelivery<'_> {
                     &mut app_root.context.registry.binding_registry,
                 );
             }
+
+            // Reconcile routed geometry and relative ingress before publishing host UI.
             let pending_focus = event_router.geometry_pending_focus_reveal();
             geometry_effect_checkpoint(widget_tree, event_router, domain_state, Some((active_layout_transitions, transition_layer)), pending_focus);
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
+
+            // Keep browser choice presentation bound to the engine's current lease.
             #[cfg(target_arch = "wasm32")]
             if let Some(choice) = browser_text.and_then(|text| text.choice()) {
                 if let Some(request) = event_router.take_host_choice_request()
@@ -2879,6 +2930,8 @@ impl AppInputDelivery<'_> {
                 }
                 choice.retain(event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id()));
             }
+
+            // The iOS presenter rechecks that same current-choice lease before presentation.
             #[cfg(target_os = "ios")]
             if let Some(window) = *window {
                 if let Some(request) = event_router.take_host_choice_request() {
@@ -2891,6 +2944,8 @@ impl AppInputDelivery<'_> {
                 }
                 ios_choice.retain(event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id()));
             }
+
+            // Keyboard activation retains the original trusted contact and accepted editor owner.
             #[cfg(target_arch = "wasm32")]
             if let (Some(text), Some(window)) = (*browser_text, *window)
                 && let Some((motion, owner)) = event_router.take_touch_keyboard_activation()
@@ -2903,11 +2958,14 @@ impl AppInputDelivery<'_> {
             {
                 browser.session = Some(crate::core::event_router::browser_text::BrowserTextSession::new(target, projection));
             }
+
             #[cfg(all(target_os = "macos", debug_assertions))]
             if let Some(recorder) = engine_conformance {
                 recorder.record_state("route", domain_state);
             }
         }
+
+        // Finish this composition's managed geometry after the admitted batch.
         if let Some(window) = *window {
             let active = interaction_domains.active_window();
             app_root.settle_managed_geometry(
@@ -2918,6 +2976,8 @@ impl AppInputDelivery<'_> {
                 window,
             );
         }
+
+        // Distinguish remaining owner work from a fully drained input lane.
         if widget_tree.has_pending_widget_availability_in_root(app_root.active_root_node()) {
             AppInputDrain::AvailabilityPending
         } else if !fused_events.is_empty() {
