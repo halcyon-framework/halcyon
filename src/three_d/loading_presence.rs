@@ -13,6 +13,8 @@ pub(crate) const NEUTRAL: [f32; 3] = [0.025, 0.031, 0.040];
 /// No OS preference provider or implicit default is inferred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresentationMotionPolicy {
+    /// Whether this occurrence may animate; false keeps waiting static and completes
+    /// immediately at qualifying full-front readiness.
     pub allow_nonessential_motion: bool,
 }
 
@@ -21,8 +23,11 @@ pub struct PresentationMotionPolicy {
 pub struct LoadingPresenceTransitionDuration3D(u32);
 
 impl LoadingPresenceTransitionDuration3D {
+    /// The standard 160 ms preview-to-full materialization duration.
     pub const DEFAULT: Self = Self(160);
 
+    /// Accepts an explicit duration in `80..=3000` milliseconds; other values return
+    /// [`LoadingPresenceError3D::Source`].
     pub fn try_from_millis(millis: u32) -> Result<Self, LoadingPresenceError3D> {
         match millis {
             80..=3_000 => Ok(Self(millis)),
@@ -30,6 +35,7 @@ impl LoadingPresenceTransitionDuration3D {
         }
     }
 
+    /// Returns the exact admitted duration in milliseconds.
     pub const fn as_millis(self) -> u32 {
         self.0
     }
@@ -39,28 +45,60 @@ impl LoadingPresenceTransitionDuration3D {
 /// original digest and the PBR HDR identity are deliberately separate domains.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadingPresenceSource3D {
-    pub original_binding:      [u8; 32],
-    pub source_revision:       std::num::NonZeroU64,
-    pub source_generation:     std::num::NonZeroU64,
-    pub original_root:         Arc<str>,
-    pub original_resource:     Arc<str>,
-    pub proxy_hash_algorithm:  Arc<str>,
-    pub proxy_byte_hash:       Arc<[u8]>,
+    /// Opaque original-source binding digest, kept separate from PBR HDR identity.
+    pub original_binding: [u8; 32],
+
+    /// Nonzero upstream source revision captured with the original binding.
+    pub source_revision: std::num::NonZeroU64,
+
+    /// Nonzero upstream source generation captured with that revision.
+    pub source_generation: std::num::NonZeroU64,
+
+    /// Producer-declared identity of the original source root.
+    pub original_root: Arc<str>,
+
+    /// Producer-declared identity of the original resource within that root.
+    pub original_resource: Arc<str>,
+
+    /// Upstream algorithm identifier for the actual proxy-byte hash.
+    pub proxy_hash_algorithm: Arc<str>,
+
+    /// Upstream hash of the proxy bytes; byte identity does not prove derivation.
+    pub proxy_byte_hash: Arc<[u8]>,
+
+    /// Attributable upstream qualification receipt, retained as a producer claim.
     pub qualification_receipt: Arc<str>,
+
     /// Original model-frame origin and the producer's actual source-to-proxy
     /// frame. Preparation applies its checked inverse before f32 lowering.
-    pub model_frame_origin:    WorldPoint3,
-    pub source_to_proxy:       ModelPlacement3,
+    pub model_frame_origin: WorldPoint3,
+
+    /// Producer's source-to-proxy placement, inverted during checked CPU preparation.
+    pub source_to_proxy: ModelPlacement3,
 }
 
+/// Stage-specific loading-presence refusal; no variant claims a completed full PBR front.
 #[derive(Debug, Clone)]
 pub enum LoadingPresenceError3D {
+    /// Source data or explicit presentation settings failed the input contract.
     Source(&'static str),
+
+    /// A checked count, byte, allocation or capacity limit prevented the operation.
     Capacity,
+
+    /// The supplied cancellation token was observed set.
     Cancelled,
+
+    /// The current Context, source, request or target association did not match.
     Association(&'static str),
+
+    /// Device capability, validation or allocation failed; retains the owned diagnostic.
     Device(String),
+
+    /// A controlled-resource operation failed; retains the owned diagnostic.
     Resource(String),
+
+    /// The existing Context operation returned its own typed error.
     Context(super::Context3DError),
 }
 
@@ -193,27 +231,39 @@ fn input_cost(source: &GeometrySourceDescriptor, claim: &LoadingPresenceSource3D
         if bytes == 0 || seen[..used].iter().any(|x| x.0 == ptr) {
             return Ok(());
         }
+
+        // Charge each nonempty physical allocation only once in the fixed identity set.
         seen[used] = (ptr, bytes);
         used += 1;
         total = plus(total, arc_bytes(bytes, alignment)?)?;
         Ok(())
     };
     let size = |n: usize, element: usize| n.checked_mul(element).ok_or(LoadingPresenceError3D::Capacity);
+
     add(source.positions().as_ptr() as usize, std::mem::size_of_val(source.positions()), std::mem::align_of_val(source.positions()))?;
+
+    // Optional streams retain their own storage; absence creates no allocation.
     if let Some(v) = source.normals() {
         add(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::align_of_val(v))?;
     }
+
+    // UV storage is independent of the optional normal stream.
     if let Some(v) = source.uvs() {
         add(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::align_of_val(v))?;
     }
+
+    // Color storage is independent of the other optional streams.
     if let Some(v) = source.colors() {
         add(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::align_of_val(v))?;
     }
+
     match source.indices() {
         GeometryIndices::Unindexed => {}
         GeometryIndices::U16(v) => add(v.as_ptr() as usize, size(v.len(), 2)?, std::mem::align_of::<u16>())?,
         GeometryIndices::U32(v) => add(v.as_ptr() as usize, size(v.len(), 4)?, std::mem::align_of::<u32>())?,
     }
+
+    // Provenance strings and hash bytes remain part of the retained CPU input.
     for value in [
         &claim.original_root,
         &claim.original_resource,
@@ -222,7 +272,9 @@ fn input_cost(source: &GeometrySourceDescriptor, claim: &LoadingPresenceSource3D
     ] {
         add(value.as_ptr() as usize, value.len(), 1)?;
     }
+
     add(claim.proxy_byte_hash.as_ptr() as usize, claim.proxy_byte_hash.len(), 1)?;
+
     Ok(total)
 }
 
@@ -232,6 +284,10 @@ impl LoadingPresenceProxyPrepared3D {
     /// `placement` is the actual canonical object placement, not a fallback.
     /// Extents are independently derived over referenced corners and must be
     /// enclosed by the producer's claimed finite extents.
+    ///
+    /// Checks provenance completeness, actual lowered triangles and claimed bounds
+    /// under the caller's CPU byte limit, including peak conversion storage.
+    /// Cancellation refuses preparation; success supplies no full PBR readiness.
     pub fn prepare(
         source: Arc<GeometrySourceDescriptor>,
         provenance: LoadingPresenceSource3D,
@@ -241,6 +297,8 @@ impl LoadingPresenceProxyPrepared3D {
         cancel: Arc<AtomicBool>,
     ) -> Result<Self, LoadingPresenceError3D> {
         checkpoint(&cancel)?;
+
+        // Require attributable source claims before deriving any preview geometry.
         if provenance.original_root.is_empty()
             || provenance.original_resource.is_empty()
             || provenance.proxy_hash_algorithm.is_empty()
@@ -249,15 +307,21 @@ impl LoadingPresenceProxyPrepared3D {
         {
             return Err(LoadingPresenceError3D::Source("incomplete upstream provenance"));
         }
+
+        // Reject nonfinite or inverted claimed bounds before allocating conversion storage.
         for axis in 0..3 {
             if !claimed_extent.0[axis].is_finite() || !claimed_extent.1[axis].is_finite() || claimed_extent.0[axis] > claimed_extent.1[axis] {
                 return Err(LoadingPresenceError3D::Source("nonfinite/inverted proxy extent"));
             }
         }
+
+        // Expand only the referenced triangle corners, preserving the original index order.
         let count = if source.indices().is_indexed() { source.indices().len() } else { source.positions().len() };
+
         if count == 0 {
             return Err(LoadingPresenceError3D::Source("empty preview has no source-qualified surface"));
         }
+
         let _ = u32::try_from(count).map_err(|_| LoadingPresenceError3D::Capacity)?;
         let vertex_bytes = count.checked_mul(36).ok_or(LoadingPresenceError3D::Capacity)?;
         let input = input_cost(&source, &provenance)?;
@@ -268,23 +332,32 @@ impl LoadingPresenceProxyPrepared3D {
         let vertex_allocation = arc_bytes(vertex_bytes, std::mem::align_of::<ProxyVertex>())?;
         // Vec-to-Arc conversion can retain both allocations concurrently.
         let peak = plus(plus(input, fixed)?, plus(vertex_bytes, vertex_allocation)?)?;
+
+        // Admit input, fixed owners and simultaneous Vec/Arc storage before allocation.
         if peak > maximum_cpu_bytes {
             return Err(LoadingPresenceError3D::Capacity);
         }
+
         checkpoint(&cancel)?;
+
+        // Recover the original model frame before lowering source corners to f32.
         let frame = provenance
             .source_to_proxy
             .checked_transform(provenance.model_frame_origin)
             .map_err(|_| LoadingPresenceError3D::Source("unrepresentable source-to-proxy frame"))?;
         let frame64 = frame.model_to_render().columns().map(|column| column.map(f64::from));
         let inverse_frame = glam::DMat4::from_cols_array_2d(&frame64).inverse();
+
         if !inverse_frame.is_finite() {
             return Err(LoadingPresenceError3D::Source("noninvertible source-to-proxy frame"));
         }
+
+        // Use the supplied canonical placement to validate transformed geometry.
         let transform = placement
             .checked_transform(placement.translation())
             .map_err(|_| LoadingPresenceError3D::Source("unrepresentable proxy object transform"))?;
         let matrix = glam::Mat4::from_cols_array_2d(&transform.model_to_render().columns());
+
         let mut vertices = Vec::new();
         vertices.try_reserve_exact(count).map_err(|_| LoadingPresenceError3D::Capacity)?;
         let mut lower = [f32::INFINITY; 3];
@@ -296,27 +369,37 @@ impl LoadingPresenceProxyPrepared3D {
                 GeometryIndices::U32(v) => v[i] as usize,
             }
         };
+
+        // Convert each original triangle under cancellation without inventing normals.
         for first in (0..count).step_by(3) {
             checkpoint(&cancel)?;
             let mut p = [glam::Vec3::ZERO; 3];
+
             for corner in 0..3 {
                 let v = source.positions()[index(first + corner)];
                 let model = inverse_frame.transform_point3(glam::DVec3::new(f64::from(v.x()), f64::from(v.y()), f64::from(v.z())));
                 p[corner] = model.as_vec3();
+
+                // Both the inverse-frame result and its f32 lowering must remain finite.
                 if !model.is_finite() || !p[corner].is_finite() {
                     return Err(LoadingPresenceError3D::Source("nonfinite proxy frame lowering"));
                 }
+
                 for axis in 0..3 {
                     lower[axis] = lower[axis].min(p[corner][axis]);
                     upper[axis] = upper[axis].max(p[corner][axis]);
                 }
             }
+
+            // Derive face edges from actual lowered corners and test their real placement.
             let e01 = p[1] - p[0];
             let e02 = p[2] - p[0];
             let local = e01.cross(e02);
             let a = matrix.transform_vector3(e01);
             let b = matrix.transform_vector3(e02);
             let transformed = a.cross(b);
+
+            // Reject local or transformed degeneracy before storing any triangle vertices.
             if !e01.is_finite()
                 || !e02.is_finite()
                 || !local.is_finite()
@@ -331,10 +414,13 @@ impl LoadingPresenceProxyPrepared3D {
             {
                 return Err(LoadingPresenceError3D::Source("degenerate lowered/transformed proxy triangle"));
             }
+
+            // Retain only finite transformed points, with the same face edges at all corners.
             for position in p {
                 if !matrix.transform_point3(position).is_finite() {
                     return Err(LoadingPresenceError3D::Source("nonfinite transformed proxy vertex"));
                 }
+
                 vertices.push(ProxyVertex {
                     position: position.to_array(),
                     e01:      e01.to_array(),
@@ -342,22 +428,31 @@ impl LoadingPresenceProxyPrepared3D {
                 });
             }
         }
+
         checkpoint(&cancel)?;
+
+        // The producer's claimed bounds must enclose all actual referenced corners.
         for axis in 0..3 {
             if lower[axis] < claimed_extent.0[axis] || upper[axis] > claimed_extent.1[axis] {
                 return Err(LoadingPresenceError3D::Source("proxy extent does not enclose actual source corners"));
             }
         }
+
+        // Derive the spectral color basis from actual model-space bounds.
         let center: [f32; 3] = std::array::from_fn(|axis| ((f64::from(lower[axis]) + f64::from(upper[axis])) * 0.5) as f32);
         let half_span = (0..3)
             .map(|axis| (f64::from(upper[axis]) - f64::from(lower[axis])) * 0.5)
             .fold(0.0_f64, f64::max) as f32;
+
         if !center.iter().all(|v| v.is_finite()) || !half_span.is_finite() || half_span <= 0.0 {
             return Err(LoadingPresenceError3D::Source("unrepresentable spectral model basis"));
         }
+
+        // Seal the retained-byte amount separately from the already admitted peak.
         let retained_bytes = u64::try_from(plus(plus(input, fixed)?, vertex_allocation)?).map_err(|_| LoadingPresenceError3D::Capacity)?;
         let vertices = vertices.into();
         checkpoint(&cancel)?;
+
         Ok(Self(Arc::new(ProxyCpu {
             provenance,
             _source: source,
@@ -370,18 +465,29 @@ impl LoadingPresenceProxyPrepared3D {
         })))
     }
 
+    /// Returns retained CPU bytes, including shared input and expanded proxy storage.
+    /// Preparation separately checks the larger Vec-to-Arc conversion peak.
     pub fn retained_cpu_bytes(&self) -> u64 {
         self.0.retained_bytes
     }
+
+    /// Returns the number of admitted triangles in the expanded proxy buffer.
     pub fn triangle_count(&self) -> usize {
         self.0.vertices.len() / 3
     }
+
+    /// Returns the immutable producer provenance retained by preparation.
     pub fn source(&self) -> &LoadingPresenceSource3D {
         &self.0.provenance
     }
+
+    /// Returns model-space bounds derived from referenced, lowered proxy corners.
     pub fn extent(&self) -> ([f32; 3], [f32; 3]) {
         self.0.extent
     }
+
+    /// Captures the same prepared CPU allocation for later source/request pairing.
+    /// Retains CPU input without creating a resource lease or a full PBR certificate.
     pub fn association(&self) -> LoadingPresenceAssociation3D {
         LoadingPresenceAssociation3D(self.0.clone())
     }
@@ -418,21 +524,27 @@ pub struct LoadingPresenceProxy3D {
 }
 
 impl LoadingPresenceProxy3D {
+    /// Returns the producer claim retained by this admitted UI-owned resource.
     pub fn source(&self) -> &LoadingPresenceSource3D {
         &self.owner.source.cpu.provenance
     }
 
     pub(crate) fn current(&self, context: &super::Context3D) -> Result<(), LoadingPresenceError3D> {
+        // A cancelled source cannot regain eligibility through its retained UI resource.
         if self.owner.source.cpu.cancel.load(Ordering::Acquire) {
             return Err(LoadingPresenceError3D::Cancelled);
         }
+
+        // Context-family identity is independent of byte-equal source contents.
         if !self.owner.context.same_resource_family(context) {
             return Err(LoadingPresenceError3D::Association("proxy belongs to another Context"));
         }
+
         context
             .lease_controlled_source(&self.owner.key, super::context::ControlledResourceKind3D::LoadingPresenceProxy)
             .map_err(resource_error)?;
         context.gpu_resources()?;
+
         Ok(())
     }
 
@@ -454,9 +566,14 @@ impl super::Context3D {
     /// Short borrowed transfer. The existing controlled owner checks all finite
     /// slot/generation/CPU limits BEFORE the factory clones the sealed input.
     /// No vertex conversion, source scan, upload or PBR proof occurs here.
+    ///
+    /// Returns a UI-owned proxy for this Context. Request, target and matching
+    /// registered full-front readiness remain separate admission boundaries.
     pub fn admit_loading_presence_proxy(&self, prepared: &LoadingPresenceProxyPrepared3D) -> Result<LoadingPresenceProxy3D, LoadingPresenceError3D> {
         checkpoint(&prepared.0.cancel)?;
         self.gpu_resources()?;
+
+        // Include both resource records in Context custody before retaining sealed input.
         let metadata = plus(
             arc_bytes(std::mem::size_of::<ProxySourceRecord>(), std::mem::align_of::<ProxySourceRecord>())?,
             arc_bytes(std::mem::size_of::<ProxyOwner>(), std::mem::align_of::<ProxyOwner>())?,
@@ -465,14 +582,18 @@ impl super::Context3D {
             .retained_cpu_bytes()
             .checked_add(metadata as u64)
             .ok_or(LoadingPresenceError3D::Capacity)?;
+
+        // The controlled owner reserves real capacity before the factory takes its Arc.
         let (key, lease) = self
             .register_controlled_source_with(super::context::ControlledResourceKind3D::LoadingPresenceProxy, bytes, || {
                 Arc::new(ProxySourceRecord { cpu: prepared.0.clone() })
             })
             .map_err(resource_error)?;
+
         let source = lease
             .source::<ProxySourceRecord>()
             .expect("private typed proxy source factory and its atomic lease");
+
         Ok(LoadingPresenceProxy3D {
             owner: std::rc::Rc::new(ProxyOwner {
                 context: self.clone(),
