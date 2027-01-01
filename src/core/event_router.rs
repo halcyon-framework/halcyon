@@ -2722,12 +2722,16 @@ impl EventRouter {
         let mut pending = domain_state.gesture_registry.take_commit_requests(pointer_id);
 
         // Retire an unready native contender before it enters priority selection.
-        if pointer_id == PointerId::MOUSE && let Some(owner) = domain_state.native_geometry.as_mut() {
+        if pointer_id == PointerId::MOUSE
+            && let Some(owner) = domain_state.native_geometry.as_mut()
+        {
             if let Some(id) = owner.tentative_id()
-                && pending.contains(&id) && !owner.ready_for_commit()
+                && pending.contains(&id)
+                && !owner.ready_for_commit()
             {
                 pending.retain(|candidate| *candidate != id);
                 owner.retire_tentative(&mut domain_state.gesture_registry);
+
                 if !domain_state.gesture_registry.has_candidates(pointer_id) && !domain_state.pointer_capture_manager.is_captured(pointer_id) {
                     domain_state.gesture_registry.clear_candidates(pointer_id);
                 }
@@ -2799,6 +2803,7 @@ impl EventRouter {
         // Qualify the absolute owner and any touch-scroll transfer before publishing a winner.
         let mut transfer = None;
         let mut scroll_mount = None;
+
         if motion_policy == PointerMotionPolicy::Absolute {
             if !Self::gesture_owner_available(tree, winner_widget) {
                 return;
@@ -2814,9 +2819,12 @@ impl EventRouter {
             if let Some(owner) = domain_state.pointer_capture_manager.current_capture(pointer_id)
                 && owner != winner_widget
             {
+                // Capture transfer is limited to this qualified touch-scroll request.
                 let Some(scroll) = &touch_scroll else {
                     return;
                 };
+
+                // The previous capture owner must still have a concrete mount.
                 let Some(mount) = tree.concrete_mount(owner) else {
                     return;
                 };
@@ -2824,7 +2832,10 @@ impl EventRouter {
                 if !domain_state.pointer_capture_manager.owns_touch_press(scroll.source.press, &mount)
                     || !Self::available_gesture_owner(tree, owner).is_some_and(|node| {
                         node.widget.accepts_touch_pointer_input()
-                            && node.widget.discrete_activation_state().is_some_and(|activation| activation.owns_pointer(pointer_id))
+                            && node
+                                .widget
+                                .discrete_activation_state()
+                                .is_some_and(|activation| activation.owns_pointer(pointer_id))
                     })
                 {
                     return;
@@ -2864,6 +2875,7 @@ impl EventRouter {
                     } else {
                         PointerButton::Primary
                     };
+
                     if pointer_id == PointerId::MOUSE {
                         domain_state.pointer_capture.capture(winner_widget, captured_button);
                     }
@@ -2886,6 +2898,7 @@ impl EventRouter {
                         }
 
                         let facts = self.relative_window_facts.get().ok_or(RelativePointerAdmissionError::CapabilityUnsupported)?;
+
                         if self.current_phase.get() != Some(InputPipelinePhase::Routing) {
                             return Err(RelativePointerAdmissionError::CapabilityUnsupported);
                         }
@@ -2910,6 +2923,7 @@ impl EventRouter {
                                     mode,
                                 })
                             });
+
                         let authority = domain_state
                             .relative_pointer_authority
                             .as_mut()
@@ -2953,6 +2967,7 @@ impl EventRouter {
                 let tree_ptr = tree as *mut WidgetTree;
                 let clipboard_ptr = self.clipboard_ptr();
                 let combo_popup_hit = tree.combo_popup_input_geometry(winner_widget);
+
                 if let Some(node_id) = tree.find_node_by_widget_id(winner_widget) {
                     if let Some(node) = tree.node_mut(node_id) {
                         let mut cx = crate::core::widget::EventContext::new(
@@ -2968,6 +2983,7 @@ impl EventRouter {
                         );
                         cx.set_touch_gesture_press(touch_press);
                         cx.set_combo_popup_hit(combo_popup_hit);
+
                         if let Some(scroll) = &touch_scroll {
                             cx.set_touch_scroll_motion(TouchScrollMotion {
                                 press:      scroll.source.press,
@@ -2977,6 +2993,7 @@ impl EventRouter {
                                 sample:     scroll.sample,
                             });
                         }
+
                         // SPEC-HAL-128 INV-GS8 delivers the qualified winner's commit without a veto result.
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
                         tracing::debug!("SPEC-HAL-128 Stage 8: on_gesture_commit called for winner {:?} (kind {:?})", winner_widget.0, winner_kind);
@@ -3024,10 +3041,12 @@ impl EventRouter {
                 continue;
             }
 
+            // A touch session enrolls only widgets that accept touch pointer input.
             if domain_state.gesture_registry.session_pointer_type(pointer_id) == Some(PointerType::Touch) && !node.widget.accepts_touch_pointer_input() {
                 continue;
             }
 
+            // Geometry-only enrollment keeps only widgets with an absolute dependency.
             let dependency = node.widget.absolute_drag_geometry_dependency();
             if geometry_only && dependency.is_none() {
                 continue;
@@ -3048,10 +3067,12 @@ impl EventRouter {
                     declarations == [(crate::core::event::GestureKind::Drag, PointerMotionPolicy::Absolute)],
                     "INV-ABSOLUTE-GEOMETRY-ADMISSION: static Absolute Drag required"
                 );
+
                 let press = domain_state
                     .gesture_registry
                     .physical_press(pointer_id)
                     .expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
+
                 if press.button != PointerButton::Primary {
                     continue;
                 }
