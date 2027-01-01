@@ -4171,6 +4171,7 @@ impl ResourceRegistry {
     }
 
     fn admit_payload(&self, payload: &ResourcePayload, replacing: Option<(&Arc<ResourceGeneration>, ResourceKind3D)>) -> Result<(), Context3DError> {
+        // Check device and per-source bounds before aggregate registry admission.
         match payload {
             ResourcePayload::Geometry(descriptor) => {
                 validate_hard_limit(HardLimit3D::BufferSize, descriptor.canonical_vertex_bytes(), self.limits.hard.max_buffer_size)?;
@@ -4193,6 +4194,7 @@ impl ResourceRegistry {
             ResourcePayload::Sampler(_) => {}
         }
 
+        // Determine whether the replaced generation must remain in the retained charge.
         let usage = self.usage_without_collect()?;
         let old_is_retained = replacing.map(|(record, _)| record.has_lease_owners()).unwrap_or(false);
         let retained_after_replacement = if replacing.is_some() && !old_is_retained {
@@ -4211,6 +4213,7 @@ impl ResourceRegistry {
             })?;
         validate_policy_budget(PolicyBudget3D::RetainedGenerations, requested_generations, u64::from(self.limits.policy.max_retained_generations))?;
 
+        // Subtract prior source bytes only when no independent owner retains that generation.
         let replaced_bytes = replacing
             .filter(|_| !old_is_retained)
             .map(|(record, _)| record.payload.resident_bytes())
@@ -4226,6 +4229,7 @@ impl ResourceRegistry {
             })?;
         validate_policy_budget(PolicyBudget3D::CacheResidencyBytes, requested_cache, self.limits.policy.max_cache_residency_bytes)?;
 
+        // Replacing an appearance does not add another current registration.
         if matches!(payload, ResourcePayload::Appearance(_)) {
             let registration_delta = u64::from(replacing.is_none());
             let requested = u64::from(usage.registered_appearances)
@@ -4237,10 +4241,12 @@ impl ResourceRegistry {
                 })?;
             validate_policy_budget(PolicyBudget3D::RegisteredAppearances, requested, u64::from(self.limits.policy.max_registered_appearances))?;
         }
+
         Ok(())
     }
 
     fn collect(&mut self) -> Result<(), Context3DError> {
+        // When the default-family owner is gone, retire keys still accepted as current.
         if self.controlled_defaults.as_ref().is_some_and(|(owner, _)| owner.strong_count() == 0) {
             let (_, keys) = self.controlled_defaults.take().expect("matched default family");
             for key in keys {
@@ -4254,9 +4260,13 @@ impl ResourceRegistry {
                 }
             }
         }
+
+        // Discard expired old-generation records before resolving each current slot.
         for slot in &mut self.slots {
             slot.retired.retain(|record| record.strong_count() > 0);
             slot.controlled_retired.retain(|record| record.strong_count() > 0);
+
+            // Resolve dead retiring records to the existing vacant or exhausted state.
             let transition = match &slot.state {
                 SlotState::Retiring {
                     generation,
@@ -4283,10 +4293,12 @@ impl ResourceRegistry {
                 }),
                 _ => None,
             };
+
             if let Some(transition) = transition {
                 slot.state = transition;
             }
         }
+
         Ok(())
     }
 
@@ -4296,19 +4308,23 @@ impl ResourceRegistry {
     }
 
     fn usage_without_collect(&self) -> Result<ResourceUsage3D, Context3DError> {
+        // Start with controlled-resource charges before adding ordinary payload records.
         let mut usage = ResourceUsage3D::default();
         self.add_controlled_usage(&mut usage)?;
+
         for slot in &self.slots {
             match &slot.state {
                 SlotState::Occupied { record, .. } => {
                     usage.live_resource_slots = usage.live_resource_slots.checked_add(1).ok_or(Context3DError::ArithmeticOverflow {
                         operation: "counting live resource slots",
                     })?;
+
                     if matches!(&record.payload, ResourcePayload::Appearance(_)) {
                         usage.registered_appearances = usage.registered_appearances.checked_add(1).ok_or(Context3DError::ArithmeticOverflow {
                             operation: "counting registered appearances",
                         })?;
                     }
+
                     add_record_usage(&mut usage, record)?;
                 }
                 SlotState::Retiring { record, .. } => {
@@ -4321,12 +4337,15 @@ impl ResourceRegistry {
                 }
                 SlotState::Vacant { .. } | SlotState::Exhausted { .. } | SlotState::Controlled { .. } | SlotState::ControlledRetiring { .. } => {}
             }
+
+            // Older generations remain charged while their weak records can be upgraded.
             for record in &slot.retired {
                 if let Some(record) = record.upgrade() {
                     add_record_usage(&mut usage, &record)?;
                 }
             }
         }
+
         Ok(usage)
     }
 }
@@ -4504,6 +4523,7 @@ impl ControlledResourceLease3D {
 
 impl ResourceRegistry {
     fn add_controlled_usage(&self, usage: &mut ResourceUsage3D) -> Result<(), Context3DError> {
+        // Use the same generation and CPU-byte charge for current and retained records.
         let mut add = |record: &ControlledResourceRecord3D| -> Result<(), Context3DError> {
             usage.retained_generations = usage.retained_generations.checked_add(1).ok_or(Context3DError::ArithmeticOverflow {
                 operation: "counting private controlled generations",
@@ -4516,6 +4536,7 @@ impl ResourceRegistry {
                 })?;
             Ok(())
         };
+
         for slot in &self.slots {
             match &slot.state {
                 SlotState::Controlled { record, .. } => {
@@ -4534,10 +4555,13 @@ impl ResourceRegistry {
                 }
                 _ => {}
             }
+
+            // Replaced controlled generations retain their source charge until their last holder ends.
             for record in slot.controlled_retired.iter().filter_map(Weak::upgrade) {
                 add(&record)?;
             }
         }
+
         Ok(())
     }
 
@@ -4925,6 +4949,8 @@ fn add_record_usage(usage: &mut ResourceUsage3D, record: &ResourceGeneration) ->
     usage.retained_generations = usage.retained_generations.checked_add(1).ok_or(Context3DError::ArithmeticOverflow {
         operation: "counting retained generations",
     })?;
+
+    // Count retained CPU source bytes independently of materialized GPU residency.
     let bytes = record.payload.resident_bytes();
     usage.retained_cpu_descriptor_bytes = usage
         .retained_cpu_descriptor_bytes
@@ -4932,6 +4958,8 @@ fn add_record_usage(usage: &mut ResourceUsage3D, record: &ResourceGeneration) ->
         .ok_or(Context3DError::ArithmeticOverflow {
             operation: "summing retained CPU descriptor bytes",
         })?;
+
+    // Update dedicated source counters for appearances, textures and samplers.
     match &record.payload {
         ResourcePayload::Appearance(_) => {
             usage.retained_appearance_source_bytes = usage
@@ -4959,6 +4987,7 @@ fn add_record_usage(usage: &mut ResourceUsage3D, record: &ResourceGeneration) ->
         }
         ResourcePayload::Geometry(_) => {}
     }
+
     Ok(())
 }
 
