@@ -7976,12 +7976,6 @@ fn paint_tree_reusing(
     }
 }
 
-/// THE HALCYON COORDINATE MODEL - SPEC-HAL-024 Stage 7
-/// Paint traversal uses `absolute_paint_rect` as the single source of truth.
-/// Scroll offset is already baked into `absolute_paint_rect` by `compute_absolute_paint_rects()`.
-///
-/// SPEC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
-/// If this node AND all ancestors are Unchanged, we can skip painting entirely.
 // Fresh traversal keeps its current PaintContext; only the engine redirects
 // the existing SceneBuilder while capturing a declared passive Close subtree.
 mod document_tab_paint {
@@ -7996,7 +7990,9 @@ mod document_tab_paint {
         renderer::path::{FillRule, PathFillError},
     };
     use std::{cell::RefCell, sync::Arc};
+
     pub(super) struct CurrentSceneSink<'a, 'b>(pub(super) &'a RefCell<&'b mut SceneBuilder>);
+
     impl PaintSink for CurrentSceneSink<'_, '_> {
         fn push_frosted_glass(
             &mut self,
@@ -8008,6 +8004,7 @@ mod document_tab_paint {
         ) -> Result<(), FrostedGlassError> {
             PaintSink::push_frosted_glass(&mut **self.0.borrow_mut(), _rect, _corners, _appearance, _z_index, _key)
         }
+
         fn push_analytic_surface(
             &mut self,
             _rect: RectF,
@@ -8018,6 +8015,7 @@ mod document_tab_paint {
         ) -> Result<(), AnalyticSurfaceError> {
             PaintSink::push_analytic_surface(&mut **self.0.borrow_mut(), _rect, _corners, _material, _z_index, _key)
         }
+
         fn push_local_ambient_glow(
             &mut self,
             _rect: RectF,
@@ -8027,39 +8025,51 @@ mod document_tab_paint {
         ) -> Result<(), LocalAmbientGlowError> {
             PaintSink::push_local_ambient_glow(&mut **self.0.borrow_mut(), _rect, _appearance, _z_index, _key)
         }
+
         fn begin_control_subtree_member(&mut self, _member: ControlSubtreeMember) {
             PaintSink::begin_control_subtree_member(&mut **self.0.borrow_mut(), _member)
         }
+
         fn end_control_subtree_member(&mut self) {
             PaintSink::end_control_subtree_member(&mut **self.0.borrow_mut())
         }
+
         fn scale_factor(&self) -> f32 {
             PaintSink::scale_factor(&**self.0.borrow())
         }
+
         fn begin_clip(&mut self, rect: RectF, rounded: Option<RoundedCorners>) {
             PaintSink::begin_clip(&mut **self.0.borrow_mut(), rect, rounded)
         }
+
         fn end_clip(&mut self) {
             PaintSink::end_clip(&mut **self.0.borrow_mut())
         }
+
         fn begin_scroll(&mut self, offset: (f32, f32)) {
             PaintSink::begin_scroll(&mut **self.0.borrow_mut(), offset)
         }
+
         fn end_scroll(&mut self) {
             PaintSink::end_scroll(&mut **self.0.borrow_mut())
         }
+
         fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_rect(&mut **self.0.borrow_mut(), rect, color, z_index, key)
         }
+
         fn push_surface_fill(&mut self, rect: RectF, fill: &SurfaceFill, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_surface_fill(&mut **self.0.borrow_mut(), rect, fill, z_index, key)
         }
+
         fn push_border_rect(&mut self, rect: RectF, color: Color, border_width: f32, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_border_rect(&mut **self.0.borrow_mut(), rect, color, border_width, z_index, key)
         }
+
         fn push_rounded_rect(&mut self, rect: RectF, color: Color, corners: RoundedCorners, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_rounded_rect(&mut **self.0.borrow_mut(), rect, color, corners, z_index, key)
         }
+
         fn push_border_rounded_rect(
             &mut self,
             rect: RectF,
@@ -8071,6 +8081,7 @@ mod document_tab_paint {
         ) {
             PaintSink::push_border_rounded_rect(&mut **self.0.borrow_mut(), rect, color, border_width, corners, z_index, key)
         }
+
         fn push_shadow(
             &mut self,
             shape_rect: RectF,
@@ -8085,12 +8096,15 @@ mod document_tab_paint {
         ) {
             PaintSink::push_shadow(&mut **self.0.borrow_mut(), shape_rect, shape_radius, mode, offset, spread, blur_radius, color, z_index, key)
         }
+
         fn push_gradient_rect(&mut self, rect: RectF, radius: f32, gradient: &GradientDef, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_gradient_rect(&mut **self.0.borrow_mut(), rect, radius, gradient, z_index, key)
         }
+
         fn push_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_color_picker_sv(&mut **self.0.borrow_mut(), rect, hue, radius, z_index, key)
         }
+
         fn push_radial_gauge(
             &mut self,
             rect: RectF,
@@ -8138,9 +8152,11 @@ mod document_tab_paint {
                 key,
             )
         }
+
         fn push_circle(&mut self, center: crate::core::math::Point, radius: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_circle(&mut **self.0.borrow_mut(), center, radius, color, z_index, key)
         }
+
         fn push_ellipse(
             &mut self,
             center: crate::core::math::Point,
@@ -8151,9 +8167,11 @@ mod document_tab_paint {
         ) {
             PaintSink::push_ellipse(&mut **self.0.borrow_mut(), center, radii, color, z_index, key)
         }
+
         fn push_path(&mut self, path: crate::renderer::path::Path, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_path(&mut **self.0.borrow_mut(), path, color, z_index, key)
         }
+
         fn push_path_with_fill_rule(
             &mut self,
             path: crate::renderer::path::Path,
@@ -8164,6 +8182,7 @@ mod document_tab_paint {
         ) -> Result<(), PathFillError> {
             PaintSink::push_path_with_fill_rule(&mut **self.0.borrow_mut(), path, rule, color, z_index, key)
         }
+
         fn push_stroked_path(
             &mut self,
             _path: crate::renderer::path::Path,
@@ -8174,6 +8193,7 @@ mod document_tab_paint {
         ) {
             PaintSink::push_stroked_path(&mut **self.0.borrow_mut(), _path, _stroke, _color, _z_index, _key)
         }
+
         fn push_gradient_stroked_path(
             &mut self,
             _path: crate::renderer::path::Path,
@@ -8184,12 +8204,15 @@ mod document_tab_paint {
         ) -> Result<(), PathGradientError> {
             PaintSink::push_gradient_stroked_path(&mut **self.0.borrow_mut(), _path, _stroke, _gradient, _z_index, _key)
         }
+
         fn push_icon(&mut self, definition: &crate::core::icon::IconDefinition, x: f32, y: f32, size: f32, color: Color, z_index: ZIndex) {
             PaintSink::push_icon(&mut **self.0.borrow_mut(), definition, x, y, size, color, z_index)
         }
+
         fn push_rect_mesh(&mut self, rects: &[RectF], color: Color, z_index: ZIndex) {
             PaintSink::push_rect_mesh(&mut **self.0.borrow_mut(), rects, color, z_index)
         }
+
         fn push_text_with_backgrounds(
             &mut self,
             run: &GlyphRun,
@@ -8202,9 +8225,11 @@ mod document_tab_paint {
         ) {
             PaintSink::push_text_with_backgrounds(&mut **self.0.borrow_mut(), run, x, y, color, backgrounds, z_index, key)
         }
+
         fn push_image(&mut self, rect: RectF, texture_id: u64, uv_rect: RectF, tint: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_image(&mut **self.0.borrow_mut(), rect, texture_id, uv_rect, tint, z_index, key)
         }
+
         fn push_admitted_image(
             &mut self,
             _rect: RectF,
@@ -8216,6 +8241,7 @@ mod document_tab_paint {
         ) {
             PaintSink::push_admitted_image(&mut **self.0.borrow_mut(), _rect, _binding, _uv_rect, _tint, _z_index, _key)
         }
+
         fn push_admitted_surface_fill(
             &mut self,
             rect: RectF,
@@ -8225,6 +8251,7 @@ mod document_tab_paint {
         ) {
             PaintSink::push_admitted_surface_fill(&mut **self.0.borrow_mut(), rect, fill, z_index, key)
         }
+
         fn push_target_bound_image(
             &mut self,
             _rect: RectF,
@@ -8236,6 +8263,7 @@ mod document_tab_paint {
         ) {
             PaintSink::push_target_bound_image(&mut **self.0.borrow_mut(), _rect, _presentation_id, _uv_rect, _tint, _z_index, _key)
         }
+
         fn push_line(
             &mut self,
             a: crate::core::math::Point,
@@ -8247,9 +8275,11 @@ mod document_tab_paint {
         ) {
             PaintSink::push_line(&mut **self.0.borrow_mut(), a, b, width, color, z_index, key)
         }
+
         fn push_polyline(&mut self, points: Vec<crate::core::math::Point>, width: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_polyline(&mut **self.0.borrow_mut(), points, width, color, z_index, key)
         }
+
         fn push_luminous_contour(
             &mut self,
             points: Arc<[Point]>,
@@ -8262,12 +8292,15 @@ mod document_tab_paint {
         ) -> Result<(), LuminousContourError> {
             PaintSink::push_luminous_contour(&mut **self.0.borrow_mut(), points, core_width, color, appearance, fronts, z_index, key)
         }
+
         fn set_current_painting_widget(&mut self, widget_id: u64) {
             PaintSink::set_current_painting_widget(&mut **self.0.borrow_mut(), widget_id)
         }
+
         fn clear_current_painting_widget(&mut self) {
             PaintSink::clear_current_painting_widget(&mut **self.0.borrow_mut())
         }
+
         #[cfg(debug_assertions)]
         fn push_text_probe(&mut self, position: (f32, f32), text: &str, font_size: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
             PaintSink::push_text_probe(&mut **self.0.borrow_mut(), position, text, font_size, color, z_index, key)
