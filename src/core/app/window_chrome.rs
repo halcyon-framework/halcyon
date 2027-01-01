@@ -3,6 +3,7 @@
 //! The actual App attachment owns each chrome occurrence. Persistent slot roots
 //! remain ordinary ScreenHost children; declaration construction does not admit a
 //! platform operation or adopt the investigation for production.
+
 use super::{AppRoot, semantic_actions::SemanticActions};
 use crate::{
     core::{
@@ -351,6 +352,7 @@ impl AppRoot {
         let host_mount = tree
             .concrete_mount(tree.widget_id_for_node(host).ok_or(WindowChromeError::HostUnavailable)?)
             .ok_or(WindowChromeError::HostUnavailable)?;
+
         let mut cx = WindowChromeContext {
             tree,
             host,
@@ -369,6 +371,7 @@ impl AppRoot {
 
         let WindowChromeContext { tree, slots, bindings, .. } = cx;
         let candidate_roots: Vec<_> = slots.iter().flatten().filter_map(|root| current_node(tree, root)).collect();
+
         if let Err(error) = tree.update_widget(&host_handle, |host, effects| {
             host.set_chrome_slots(slots);
             effects.invalidate_layout();
@@ -395,6 +398,8 @@ impl AppRoot {
 
     fn chrome_occurrence_eligible(&self, tree: &WidgetTree, chrome: &MountedWindowChrome, domain: InteractionDomainId, active: Option<WindowId>) -> bool {
         let life = self.context.window_views.lifecycle.borrow();
+
+        // Retain the original attachment identity and current window/overlay admission.
         if !Rc::ptr_eq(&chrome.app, self.context.window_views.app_identity())
             || chrome.window != self.composition_window
             || chrome.domain != domain
@@ -434,6 +439,7 @@ impl AppRoot {
         };
 
         let Some(chrome) = &self.window_chrome else { return false };
+
         if input.event().window_id() != chrome.window || !self.chrome_occurrence_eligible(tree, chrome, state.focus_manager.interaction_domain_id(), active) {
             return false;
         }
@@ -465,6 +471,7 @@ impl AppRoot {
             let Ok(Some(revision)) = tree.read_widget(&binding.control, Button::action_gate_revision) else {
                 return false;
             };
+
             if !self.chrome_command_eligible(tree, chrome, binding, revision, state.focus_manager.interaction_domain_id(), active) {
                 return false;
             }
@@ -496,9 +503,11 @@ impl AppRoot {
             | FusedInputEvent::DragEnd { current: pos, .. } => *pos,
             _ => return false,
         };
+
         let Some(host) = tree.node(self.root_node).and_then(|node| node.widget.as_any().downcast_ref::<ScreenHost>()) else {
             return false;
         };
+
         let member = |owner| {
             tree.find_node_by_widget_id(owner)
                 .filter(|node| host.is_chrome_member(tree, self.root_node, *node))
@@ -563,6 +572,7 @@ impl AppRoot {
         let Some(host) = tree.node(self.root_node).and_then(|n| n.widget.as_any().downcast_ref::<ScreenHost>()) else {
             return false;
         };
+
         if !host.is_chrome_member(tree, self.root_node, node) || !chrome_member_available(tree, node, self.root_node) {
             return false;
         }
@@ -587,6 +597,7 @@ impl AppRoot {
         let Some(binding) = chrome.bindings.iter().find(|binding| binding.activation == token) else {
             return false;
         };
+
         if &binding.mount == mount && domain.is_some_and(|domain| self.chrome_command_eligible(tree, chrome, binding, revision, domain, active)) {
             self.window_chrome.as_mut().expect("admitted chrome").pending.push_back((token, revision));
         }
@@ -598,6 +609,7 @@ impl AppRoot {
         while let Some((token, revision)) = self.window_chrome.as_mut()?.pending.pop_front() {
             let chrome = self.window_chrome.as_ref()?;
             let binding = chrome.bindings.iter().find(|binding| binding.activation == token)?;
+
             if self.chrome_command_eligible(tree, chrome, binding, revision, state.focus_manager.interaction_domain_id(), active) {
                 return Some(binding.command);
             }
@@ -621,6 +633,7 @@ impl AppRoot {
                 } else if self.context.window_views.closes.insert(self.composition_window) {
                     self.context.wake_window_work();
                 }
+
                 // Close is terminal intent for this cut, including any veto.
                 self.window_chrome.as_mut().expect("live chrome").pending.clear();
                 break;
@@ -637,6 +650,7 @@ impl AppRoot {
                 if let Some(owner) = state.native_geometry.as_mut() {
                     owner.cancel(None);
                 }
+
                 router.cancel_pointer_session_with_tree(
                     tree,
                     crate::core::event::PointerId::MOUSE,
@@ -672,6 +686,7 @@ impl AppRoot {
             .window_chrome
             .as_ref()
             .is_some_and(|chrome| self.chrome_occurrence_eligible(tree, chrome, domain, active));
+
         if let Some(owner) = state.native_geometry.as_mut() {
             owner.set_admission(self.context.window_views.app_identity(), self.composition_window, domain, self.root_node, tree, admitted);
             router.retire_invalid_native_geometry(tree, state);
@@ -687,17 +702,20 @@ impl AppRoot {
         window: &winit::window::Window,
     ) {
         self.refresh_geometry_admission(tree, router, state, active);
+
         let Some(owner) = state.native_geometry.as_mut() else { return };
         let Some(request) = owner.take_request(tree) else { return };
 
         assert_eq!(request.window, self.composition_window, "INV-424-MULTIWINDOW");
 
         let outcome = crate::platform::window::apply_managed_geometry(window, &request);
+
         // Client metrics are a separate real native observation. Window
         // position alone need not dirty the current output basis.
         self.context
             .window_views
             .observe_native_metrics(self.composition_window, window.inner_size(), window.scale_factor() as f32);
+
         if !owner.settle(request, outcome) {
             router.cancel_pointer_session_with_tree(tree, crate::core::event::PointerId::MOUSE, crate::core::event::CancellationReason::SystemCancel, state);
         }
@@ -725,19 +743,25 @@ pub(crate) fn chrome_member_participates(tree: &WidgetTree, node: NodeId, host: 
     if !tree.participates_in_frame(node) {
         return false;
     }
+
     let mut current = Some(node);
+
     while let Some(id) = current {
         let Some(stored) = tree.node(id) else { return false };
+
         if tree.is_collapsed_split_child(id)
             || !tree.composite_presentation_visible(id)
             || crate::core::widget_availability::effective(stored.widget.as_ref()).is_some_and(|state| !state.enabled)
         {
             return false;
         }
+
         if id == host {
             return true;
         }
+
         current = stored.parent;
     }
+
     false
 }
