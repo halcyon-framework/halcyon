@@ -5322,6 +5322,8 @@ impl EventRouter {
                 .and_then(|node| crate::core::widget_availability::effective(node.widget.as_ref()))
                 .is_some_and(|policy| !policy.enabled)
         });
+
+        // Constrain the availability-filtered target to the current focus scope.
         let effective_new = if let Some(widget_id) = new_hovered {
             if let Some(scope_root) = domain_state.focus_manager.active_scope() {
                 // Check if widget is descendant of scope root
@@ -5357,33 +5359,44 @@ impl EventRouter {
                 // is a descendant. Retire that observation when leaving its subtree.
                 let mut ancestor = tree.node(node_id).and_then(|node| node.parent);
                 while let Some(id) = ancestor {
+                    // Stop where the new target still belongs to this ancestor's subtree.
                     if effective_new.is_some_and(|owner| tree.is_descendant_of_node(owner, id)) {
                         break;
                     }
+
+                    // Resolve this ancestor before clearing any owner-local hover state.
                     let Some(node) = tree.node_mut(id) else {
                         break;
                     };
+
+                    // Retain the next ancestor before settling the current hover owners.
                     ancestor = node.parent;
                     let rail_changed = node
                         .widget
                         .as_any_mut()
                         .downcast_mut::<ScrollArea>()
                         .is_some_and(ScrollArea::clear_scrollbar_rail_hover);
+
                     // HAL391 §19: a resident editor can be the old hover target;
                     // its ListView row owner still retires that row on subtree exit.
                     let row_changed = node
                         .widget
                         .composite_choice_owner_mut()
                         .is_some_and(|mut owner| owner.owner_mut().clear_list_view_row_hover());
+
+                    // Compact split handles retire hover through their own widget state.
                     let split_changed = node
                         .widget
                         .as_any_mut()
                         .downcast_mut::<crate::widgets::split_pane::SplitPane>()
                         .is_some_and(|split| split.uses_compact_gutter() && split.clear_handle_hover());
+
+                    // All owner clearers have run before deciding paint invalidation.
                     if rail_changed || row_changed || split_changed {
                         tree.mark_paint_dirty(id);
                     }
                 }
+
                 if let Some(node) = tree.node_mut(node_id) {
                     // Take animation for this callback (leaves None for on_hover_enter)
                     let anim_for_leave = animation.take();
@@ -5429,6 +5442,7 @@ impl EventRouter {
             }
         }
 
+        // Publish the filtered identity after delivering any applicable leave/enter callbacks.
         domain_state.hovered_widget = effective_new;
     }
 
