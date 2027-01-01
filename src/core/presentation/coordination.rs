@@ -56,19 +56,22 @@ pub(crate) struct GroupObservation {
 pub(crate) struct PresentationExecution {
     #[allow(dead_code, reason = "Retained exact frame execution attribution")]
     pub attempt: crate::core::frame_realization::AppFrameAttemptId,
+
     #[allow(dead_code, reason = "Retained exact frame execution attribution")]
     pub surface: crate::compositor::SurfaceId,
+
     #[allow(dead_code, reason = "Retained exact frame execution attribution")]
-    pub epoch:   crate::renderer::FrameEpoch,
+    pub epoch: crate::renderer::FrameEpoch,
 }
 
 #[derive(Default)]
 pub(crate) struct PresentationCoordinator {
     groups:                 Vec<GroupControl>,
     configuration_revision: u64,
+
     /// At most one latest outcome per bounded group. Written as observation by
     /// App; consumed as control only at the following Update boundary.
-    observations:           Vec<GroupObservation>,
+    observations: Vec<GroupObservation>,
 }
 
 pub(crate) struct UpdatePublication {
@@ -131,6 +134,7 @@ impl PresentationCoordinator {
             })
             .collect()
     }
+
     pub(crate) fn observe(&mut self, observations: Vec<GroupObservation>) {
         // App owns this bounded immutable outcome mailbox, not group control.
         self.observations = observations;
@@ -163,6 +167,8 @@ impl PresentationCoordinator {
     ) -> UpdatePublication {
         crate::core::rect_authority::assert_update_mutation_authorized("presentation coordination");
         let mut changed = false;
+
+        // Apply configuration changes before reconciling prior frame observations.
         if self.configuration_revision != inbox.revision {
             for group in self.groups.drain(..) {
                 timeline.cancel_animation(group.handle);
@@ -171,15 +177,18 @@ impl PresentationCoordinator {
                     outcome: PresentationOutcome::Cancelled,
                 });
             }
+
             self.configuration_revision = inbox.revision;
             self.observations.clear();
             changed = true;
         }
 
+        // Only matching observations may advance or retire the retained group.
         for observation in self.observations.drain(..) {
             let Some(index) = self.groups.iter().position(|group| group.publication.ticket == observation.ticket) else {
                 continue;
             };
+
             let outcome = match &observation.prepared {
                 Ok(prepared) if observation.execution.is_some() => {
                     if prepared.terminal {
@@ -190,6 +199,7 @@ impl PresentationCoordinator {
                         group.publication.canonical_generations = Some(prepared.canonical_generations.clone());
                         group.last_executed = Some(prepared.clone());
                         group.last_execution = observation.execution;
+
                         inbox.record(PresentationReceipt {
                             ticket:  observation.ticket,
                             outcome: PresentationOutcome::Admitted,
@@ -200,6 +210,7 @@ impl PresentationCoordinator {
                 Ok(_) => Some(PresentationOutcome::Refused(PresentationFailure::UnavailableResource)),
                 Err(failure) => Some(PresentationOutcome::Refused(*failure)),
             };
+
             if let Some(outcome) = outcome {
                 let group = self.groups.remove(index);
                 timeline.cancel_animation(group.handle);
@@ -211,12 +222,14 @@ impl PresentationCoordinator {
             }
         }
 
+        // Current policy, owner liveness and inherited age bound active intervals.
         let policy = inbox.configuration.policy;
         let mut index = 0;
         while index < self.groups.len() {
             let publication = &self.groups[index].publication;
             let disabled = !policy.enabled || !policy.allow_nonessential_motion;
             let expired = now_ms.saturating_sub(publication.capture_origin_ms) > policy.limits.max_historical_age_ms;
+
             if disabled || expired || !interaction_permits_motion || publication.historical.iter().any(|source| !valid_owner(source.address)) {
                 let group = self.groups.remove(index);
                 timeline.cancel_animation(group.handle);
@@ -230,12 +243,14 @@ impl PresentationCoordinator {
             }
         }
 
+        // Consume queued causes in order; an explicit replacement retires its old handle first.
         let requests = std::mem::take(&mut inbox.requests);
         for (ticket, request) in requests {
             let replaced = request
                 .replaces
                 .and_then(|id| self.groups.iter().position(|group| group.publication.ticket.group == id))
                 .map(|index| self.groups.remove(index));
+
             if let Some(previous) = &replaced {
                 timeline.cancel_animation(previous.handle);
                 inbox.record(PresentationReceipt {
@@ -244,7 +259,9 @@ impl PresentationCoordinator {
                 });
                 changed = true;
             }
+
             let result = (|| {
+                // A missing live group requires its bounded completed receipt.
                 if request.replaces.is_some()
                     && replaced.is_none()
                     && !inbox
@@ -254,18 +271,23 @@ impl PresentationCoordinator {
                 {
                     return Err(PresentationFailure::RefusedOwnership);
                 }
+
                 if !policy.enabled || !policy.allow_nonessential_motion {
                     return Ok(PresentationOutcome::Disabled);
                 }
+
                 if request.duration_secs == 0.0 {
                     return Ok(PresentationOutcome::SettledCanonical);
                 }
+
                 if !interaction_permits_motion {
                     return Err(PresentationFailure::RefusedOwnership);
                 }
+
                 if request.composition.is_canonical_identity() {
                     return Ok(PresentationOutcome::NoOp);
                 }
+
                 let requested_sources = request.composition.sources();
                 let historical: Vec<_> = requested_sources
                     .iter()
@@ -276,9 +298,12 @@ impl PresentationCoordinator {
                         sources.get(address).ok_or(PresentationFailure::RefusedSource)?.clone()
                     })
                     .collect::<Result<_, _>>()?;
+
                 if historical.iter().map(|source| source.members.len()).sum::<usize>() > policy.limits.source_widgets {
                     return Err(PresentationFailure::RefusedBudget);
                 }
+
+                // Overlapping source cuts cannot claim the same semantic member twice.
                 for (index, source) in historical.iter().enumerate() {
                     if historical[..index]
                         .iter()
@@ -287,6 +312,7 @@ impl PresentationCoordinator {
                         return Err(PresentationFailure::RefusedOwnership);
                     }
                 }
+
                 for group in &self.groups {
                     if group
                         .publication
@@ -297,23 +323,29 @@ impl PresentationCoordinator {
                         return Err(PresentationFailure::RefusedOwnership);
                     }
                 }
+
                 if self.groups.len() >= policy.limits.groups {
                     return Err(PresentationFailure::RefusedBudget);
                 }
+
                 let continuation = replaced.as_ref().and_then(|group| group.last_executed.clone());
                 if replaced.is_some() && continuation.is_none() {
                     return Err(PresentationFailure::RefusedSource);
                 }
+
                 let occurrences = (0..historical.len().checked_add(1).ok_or(PresentationFailure::RefusedBudget)?)
                     .map(|_| next_value_id().map(OccurrenceId::new))
                     .collect::<Result<Vec<_>, _>>()?;
                 if occurrences.len() > policy.limits.occurrences {
                     return Err(PresentationFailure::RefusedBudget);
                 }
+
                 let handle = timeline
                     .animation_context()
                     .start(Animation::new(0.0f32, 1.0f32, request.duration_secs, request.easing))
                     .map_err(|_| PresentationFailure::RefusedBudget)?;
+
+                // Replacement keeps the original lineage's capture age.
                 let capture_origin_ms = replaced.as_ref().map_or(now_ms, |group| group.publication.capture_origin_ms);
                 self.groups.push(GroupControl {
                     publication: GroupPublication {
@@ -336,12 +368,14 @@ impl PresentationCoordinator {
                 changed = true;
                 Ok(PresentationOutcome::Reserved)
             })();
+
             inbox.record(PresentationReceipt {
                 ticket,
                 outcome: result.unwrap_or_else(PresentationOutcome::Refused),
             });
         }
 
+        // Publish samples from the existing Timeline as immutable frame values.
         let mut publications = Vec::with_capacity(self.groups.len());
         let mut index = 0;
         while index < self.groups.len() {
@@ -365,6 +399,7 @@ impl PresentationCoordinator {
                 }
             }
         }
+
         UpdatePublication { groups: publications, changed }
     }
 }

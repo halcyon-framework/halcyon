@@ -180,30 +180,40 @@ impl PresentationComposition {
 
     pub(crate) fn preliminary_admission(&self) -> Result<(), PresentationFailure> {
         use PendingPresentationCapability as Pending;
+
+        // Reject unadmitted source vocabulary before interpreting supported values.
         if self.sources().iter().any(|source| matches!(source, PresentationSource::Member { .. })) {
             return Err(PresentationFailure::PendingCapability(Pending::MemberSource));
         }
+
         if let Self::Projections(values) = self {
             for value in values {
+                // Each unsupported mechanism retains its own capability reason.
                 if matches!(value.transform, PresentationTransform::Affine { .. }) {
                     return Err(PresentationFailure::PendingCapability(Pending::Affine));
                 }
+
                 if value.isolated_opacity.is_some() {
                     return Err(PresentationFailure::PendingCapability(Pending::IsolatedOpacity));
                 }
+
                 if matches!(value.mask, PresentationMask::RoundedRect { .. }) {
                     return Err(PresentationFailure::PendingCapability(Pending::SoftMask));
                 }
+
+                // Supported translations must be finite and end at canonical placement.
                 if let PresentationTransform::Translation { from, to } = value.transform {
                     if ![from.x, from.y, to.x, to.y].iter().all(|value| value.is_finite()) {
                         return Err(PresentationFailure::RefusedSource);
                     }
+
                     if to != Point::zero() {
                         return Err(PresentationFailure::RefusedOwnership);
                     }
                 }
             }
         }
+
         Ok(())
     }
 }
@@ -288,6 +298,7 @@ impl PresentationLimits {
         {
             return Err(PresentationFailure::RefusedBudget);
         }
+
         Ok(())
     }
 }
@@ -324,9 +335,12 @@ pub struct PresentationConfiguration {
 impl PresentationConfiguration {
     pub(crate) fn validate(&self) -> Result<(), PresentationFailure> {
         self.policy.limits.validate()?;
+
         if self.sources.is_empty() || self.sources.len() > self.policy.limits.sources {
             return Err(PresentationFailure::RefusedBudget);
         }
+
+        // Charge configured source capacity before retaining the new configuration.
         if self
             .sources
             .capacity()
@@ -335,14 +349,17 @@ impl PresentationConfiguration {
         {
             return Err(PresentationFailure::RefusedBudget);
         }
+
         for (index, source) in self.sources.iter().enumerate() {
             if self.sources[..index].contains(source) {
                 return Err(PresentationFailure::RefusedSource);
             }
+
             if matches!(source, PresentationSource::Member { .. }) {
                 return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::MemberSource));
             }
         }
+
         Ok(())
     }
 }
@@ -452,6 +469,7 @@ pub(crate) struct PresentationInbox {
 impl PresentationInbox {
     pub(crate) fn retained_bytes(&self) -> Result<usize, PresentationFailure> {
         let mut bytes = std::mem::size_of::<Self>();
+
         for (capacity, size) in [
             (self.configuration.sources.capacity(), 2 * std::mem::size_of::<PresentationSource>()),
             (self.requests.capacity(), std::mem::size_of::<(PresentationTicket, PresentationRequest)>()),
@@ -462,6 +480,8 @@ impl PresentationInbox {
                 .and_then(|value| bytes.checked_add(value))
                 .ok_or(PresentationFailure::RefusedBudget)?;
         }
+
+        // Queued payloads and the idempotence cache can coexist.
         for request in self
             .requests
             .iter()
@@ -474,10 +494,13 @@ impl PresentationInbox {
                 .and_then(|value| bytes.checked_add(value))
                 .ok_or(PresentationFailure::RefusedBudget)?;
         }
+
         Ok(bytes)
     }
+
     pub(crate) fn new(configuration: PresentationConfiguration) -> Result<Self, PresentationFailure> {
         configuration.validate()?;
+
         Ok(Self {
             configuration,
             revision: 1,
@@ -489,67 +512,89 @@ impl PresentationInbox {
 
     pub(crate) fn configure(&mut self, configuration: PresentationConfiguration) -> Result<(), PresentationFailure> {
         configuration.validate()?;
+
         if self.configuration == configuration {
             return Ok(());
         }
+
+        // Check revision capacity before discarding pending requests.
         let revision = self.revision.checked_add(1).ok_or(PresentationFailure::RefusedBudget)?;
+
         for (ticket, _) in std::mem::take(&mut self.requests) {
             self.record(PresentationReceipt {
                 ticket,
                 outcome: PresentationOutcome::Cancelled,
             });
         }
+
         self.configuration = configuration;
         let surplus = self.receipts.len().saturating_sub(self.configuration.policy.limits.queued_requests);
         self.receipts.drain(..surplus);
         self.revision = revision;
         self.last_request = None;
+
         Ok(())
     }
 
     pub(crate) fn request(&mut self, request: PresentationRequest) -> Result<PresentationTicket, PresentationFailure> {
         if let Some((ticket, previous)) = &self.last_request {
+            // An exact replay retains its already-issued ticket.
             if request == *previous {
                 return Ok(*ticket);
             }
+
+            // Different data must advance the owner cause.
             if request.cause <= previous.cause {
                 return Err(PresentationFailure::RefusedSource);
             }
         }
+
+        // Bound queue/control storage before allocating either new identity.
         let limits = self.configuration.policy.limits;
         if self.requests.len() >= limits.queued_requests {
             return Err(PresentationFailure::RefusedBudget);
         }
+
         if request.composition.source_count().is_none_or(|count| count == 0 || count > limits.sources) {
             return Err(PresentationFailure::RefusedBudget);
         }
+
         let control_peak = request
             .composition
             .retained_bytes()
             .and_then(|bytes| bytes.checked_mul(2))
             .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<(PresentationTicket, PresentationRequest)>()))
             .and_then(|bytes| self.retained_bytes().ok().and_then(|retained| bytes.checked_add(retained)));
+
         if control_peak.is_none_or(|bytes| bytes > limits.cpu_bytes) {
             return Err(PresentationFailure::RefusedBudget);
         }
+
         request.composition.preliminary_admission()?;
         let sources = request.composition.sources();
         if sources.is_empty() || sources.len() > limits.sources {
             return Err(PresentationFailure::RefusedBudget);
         }
+
+        // Every address must belong to this explicit source configuration.
         if sources.iter().any(|source| !self.configuration.sources.contains(source)) {
             return Err(PresentationFailure::RefusedOwnership);
         }
+
+        // Duplicate addresses would claim the same source twice.
         if sources.iter().enumerate().any(|(index, source)| sources[..index].contains(source)) {
             return Err(PresentationFailure::RefusedOwnership);
         }
+
         if request.cause == 0 || !request.duration_secs.is_finite() || request.duration_secs < 0.0 || request.duration_secs > limits.max_duration_secs {
             return Err(PresentationFailure::RefusedSource);
         }
+
         let ticket = PresentationTicket {
             request: PresentationRequestId(super::next_value_id()?),
             group:   PresentationGroupId(super::next_value_id()?),
         };
+
         self.last_request = Some((ticket, request.clone()));
         self.requests.push((ticket, request));
         Ok(ticket)
@@ -560,9 +605,12 @@ impl PresentationInbox {
             *old = receipt;
             return;
         }
+
+        // A new ticket evicts the oldest retained record only when the bound is full.
         if self.receipts.len() >= self.configuration.policy.limits.queued_requests {
             self.receipts.remove(0);
         }
+
         self.receipts.push(receipt);
     }
 }
