@@ -6243,22 +6243,27 @@ fn button_sdf_composition_placement(tree: &WidgetTree, root: NodeId, owner: Node
     let mut id = owner;
     loop {
         let node = tree.node(id)?;
+
         if tree.is_collapsed_split_child(id) || !tree.composite_presentation_visible(id) {
             return None;
         }
+
         if id == root {
             break;
         }
+
         id = node.parent?;
         ancestors.push(id);
     }
 
+    // Accumulate enclosing clips before applying each ancestor's scroll offset.
     let mut clip: Option<RectF> = None;
     let mut scroll = (0.0, 0.0);
     for id in ancestors.into_iter().rev() {
         let node = tree.node(id)?;
         let allocation = tree.get_absolute_paint_rect(id)?;
         let widget_clip = node.widget.clip_bounds().map(|local| local.translate(allocation.x, allocation.y));
+
         for source in [tree.child_clip_source(id), widget_clip].into_iter().flatten() {
             let projected = source.translate(-scroll.0, -scroll.1);
             clip = Some(match clip {
@@ -6266,17 +6271,20 @@ fn button_sdf_composition_placement(tree: &WidgetTree, root: NodeId, owner: Node
                 None => projected,
             });
         }
+
         // An owner's scrollport is fixed in the enclosing scope. Its offset
         // shifts only subsequent descendants, in the scene's outer-to-inner order.
         if let Some((x, y)) = node.widget.scroll_offset() {
             scroll = (scroll.0 + x, scroll.1 + y);
         }
     }
+
     let composed = face.translate(-scroll.0, -scroll.1);
     let visible = match clip {
         Some(clip) => composed.intersection(&clip)?,
         None => composed,
     };
+
     Some((composed, visible))
 }
 
@@ -6290,12 +6298,17 @@ impl RetainedSceneCache {
         let Some(bases) = self.sdf_output_bases.as_mut() else {
             return Vec::new();
         };
+
         let by_owner: HashMap<_, _> = current.iter().map(|input| (input.key.owner(), input)).collect();
         let mut eligible = Vec::new();
+
+        // Revalidate the original request basis before carrying a replacement forward.
         bases.retain(|owner, basis| {
             let Some(input) = by_owner.get(owner).copied() else {
                 return false;
             };
+
+            // Preserve pressed-cell source, tree, surface, revision, scale and active-target identity.
             let old = &basis.input;
             let metrics = input.key.metrics();
             let same_request = input.source.has_pressed_cell()
@@ -6305,30 +6318,38 @@ impl RetainedSceneCache {
                 && input.key.revision() == old.key.revision()
                 && metrics.scale_factor == old.key.metrics().scale_factor
                 && matches!(metrics.activity, CustomRenderActivity::Active { .. });
+
             let failed = self
                 .selected_sdf_materials
                 .as_ref()
                 .and_then(|selected| selected.get(owner))
                 .and_then(Option::as_ref)
                 .is_some_and(|publication| matches!(publication.status(), SdfMaterialStatus::Unavailable { .. }));
+
             if !same_request || failed {
                 return false;
             }
+
+            // A replacement already pending remains eligible even when its size now matches.
             if basis.pending || metrics.final_logical_rect.size() != old.key.metrics().final_logical_rect.size() {
                 basis.pending = true;
                 eligible.push(input.key.clone());
             }
+
             true
         });
+
         if bases.is_empty() {
             self.sdf_output_bases = None;
         }
+
         eligible
     }
 
     fn cancel_obsolete_sdf_composition(&mut self, tree: &mut WidgetTree, eligible: &[crate::renderer::sdf_material_status::SdfMaterialKey]) {
         for key in eligible {
             let owner = key.owner();
+
             // The current attempt must rebuild this local output and its composed
             // ancestors before it may submit; previous plan/output clones keep
             // their independent CPU/sampling protection.
@@ -6340,7 +6361,10 @@ impl RetainedSceneCache {
                 self.entries.remove(&ancestor);
                 self.replace_image_dependencies(ancestor, Vec::new());
             }
+
             tree.mark_paint_dirty_by_widget_id(owner);
+
+            // Release only references from this owner's original tree and surface.
             for (old, identity) in self.sdf_scene_custody.references() {
                 if old.owner() == owner && old.tree_lifetime() == key.tree_lifetime() && old.metrics().surface_id == key.metrics().surface_id {
                     if let Some(images) = self.sdf_scene_images.as_mut() {
@@ -6354,10 +6378,13 @@ impl RetainedSceneCache {
 
     fn note_sdf_target_output(&mut self, surface: SurfaceId) {
         let mut output = Vec::new();
+        // Keep output bases only for current request/revision images actually present
+        // in this surface's scene.
         for qualified in self.qualified_sdf_requests.iter().flat_map(|requests| requests.iter()) {
             if qualified.key.metrics().surface_id != surface {
                 continue;
             }
+
             let request = qualified.request.request();
             let Some(input) = self
                 .sdf_paint_inputs
@@ -6367,11 +6394,13 @@ impl RetainedSceneCache {
             else {
                 continue;
             };
+
             let Some(_) = input.image.as_ref().filter(|image| {
                 image.binding.availability().is_ok() && self.sdf_scene_images.as_ref().is_some_and(|images| images.contains(&image.binding.identity()))
             }) else {
                 continue;
             };
+
             output.push(crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
                 key:              qualified.key.clone(),
                 request_revision: request.revision,
@@ -6380,9 +6409,11 @@ impl RetainedSceneCache {
                 hovered:          request.hovered,
             });
         }
+
         if output.is_empty() {
             return;
         }
+
         let bases = self.sdf_output_bases.get_or_insert_with(Default::default);
         for input in output {
             bases.insert(input.key.owner(), SdfOutputMaterialBasis { input, pending: false });
@@ -6398,8 +6429,10 @@ impl RetainedSceneCache {
         if self.selected_sdf_materials.is_none() && self.sdf_paint_inputs.is_none() {
             return;
         }
+
         let previous = self.sdf_paint_inputs.take().unwrap_or_default();
         let mut next = HashMap::new();
+        // Build current Paint inputs with only staging-approved publication continuation.
         for current in self.current_sdf_frame_inputs(tree) {
             let owner = current.key.owner();
             let publication = self
@@ -6415,11 +6448,13 @@ impl RetainedSceneCache {
                             .is_some_and(|staging| staging.can_continue_selection(&current, publication.key()))
                 });
             let prior = previous.get(&owner).filter(|input| input.key.tree_lifetime() == current.key.tree_lifetime());
+
             // An admitted request still needs current evidence. Keep its missing
             // publication visible to Paint without reusing an obsolete image.
             if publication.is_none() && prior.is_none() {
                 continue;
             }
+
             // A LightV3/DarkV3 change can still be preparing a new basis while
             // ordinary Theme paint is already current. This carries only that
             // pending fact. Terminal unavailability and active-size gates stay
@@ -6429,6 +6464,7 @@ impl RetainedSceneCache {
                     (SdfMaterialSource::V3 { dark: old }, SdfMaterialSource::V3 { dark: new }) => old != new || prior.palette_pending,
                     _ => false,
                 });
+
             let mut input = ButtonSdfPaintInput {
                 requested_revision: current.request_revision,
                 key: publication.map(|publication| publication.key().clone()).unwrap_or(current.key),
@@ -6436,15 +6472,19 @@ impl RetainedSceneCache {
                 palette_pending,
                 image: None,
             };
+
             if let Some(SdfMaterialStatus::Ready { binding }) = publication.map(|p| p.status()) {
                 let identity = binding.identity();
                 if let Some(staging) = &self.sdf_material_staging {
+                    // Scene custody precedes image projection: acquire a missing reference,
+                    // then map only a reference held under this same key.
                     if !self.sdf_scene_custody.has_reference(&input.key, identity) {
                         match staging.retain_image_reference(&input.key, identity) {
                             Ok(reference) => self.sdf_scene_custody.retain_reference(reference),
                             Err(error) => tracing::error!(?error, ?owner, "SDF Image acquisition rejected before Paint"),
                         }
                     }
+
                     if self.sdf_scene_custody.has_reference(&input.key, identity) {
                         if let Some((coverage, uv)) = staging.paint_mapping(&input.key, identity, current.pressed, current.hovered) {
                             input.image = Some(ButtonSdfPaintImage {
@@ -6456,11 +6496,15 @@ impl RetainedSceneCache {
                     }
                 }
             }
+
             if previous.get(&owner) != Some(&input) {
                 tree.mark_paint_dirty_by_widget_id(owner);
             }
+
             next.insert(owner, input);
         }
+
+        // Retire missing local inputs while preserving old composed-scene protection.
         for (owner, input) in previous.iter() {
             if !next.contains_key(owner) {
                 // Discard only this owner's old local E. Its old composed root
@@ -6471,6 +6515,7 @@ impl RetainedSceneCache {
                 }
             }
         }
+
         if !next.is_empty() {
             self.sdf_paint_inputs = Some(Box::new(next));
         }
@@ -6481,6 +6526,8 @@ impl RetainedSceneCache {
             self.sdf_scene_images = None;
             return;
         }
+
+        // Refresh scene image identities only when a new scene was actually produced.
         if let Some(scene) = scene {
             fn collect(nodes: &[SceneNode], identities: &mut HashSet<ImageBindingIdentity>) {
                 for node in nodes {
@@ -6498,10 +6545,13 @@ impl RetainedSceneCache {
                     }
                 }
             }
+
             let mut identities = HashSet::new();
             collect(&scene.root, &mut identities);
             self.sdf_scene_images = Some(Box::new(identities));
         }
+
+        // Release absent references or superseded keys whose replacement holds the same image.
         for (key, identity) in self.sdf_scene_custody.references() {
             let owner = key.owner();
             let retained = self.entries.contains_key(&owner)
@@ -6518,6 +6568,7 @@ impl RetainedSceneCache {
                         .as_ref()
                         .is_some_and(|image| image.binding.identity() == identity && self.sdf_scene_custody.has_reference(&input.key, identity))
             });
+
             if (!retained && !in_scene) || replaced_eligibility {
                 // Both replacement and composition have finished before this
                 // release. Prior frame/plan/output clones retain their own use.
@@ -6533,17 +6584,21 @@ impl RetainedSceneCache {
         if self.sdf_material_staging.is_none() && self.selected_sdf_materials.is_none() {
             return;
         }
+
         let current = self.current_sdf_frame_inputs(tree);
         let publications = self
             .sdf_material_staging
             .as_ref()
             .map(|staging| staging.publications_before_paint(renderer, &current))
             .unwrap_or_default();
+
+        // Drop stale selections after querying current pre-Paint publications.
         let mut selected = self.selected_sdf_materials.take().unwrap_or_default();
         selected.retain(|_, publication| {
             let Some(publication) = publication else {
                 return false;
             };
+
             let key = publication.key();
             if current.iter().any(|input| {
                 &input.key == key
@@ -6554,13 +6609,17 @@ impl RetainedSceneCache {
             }) {
                 return true;
             }
+
             // Withdrawal/changed target is intentional absence, not Unavailable.
             // A removed or prior-tree owner has no current paint to invalidate.
             if tree.is_live_mount(key.tree_lifetime(), key.owner()) {
                 tree.mark_paint_dirty_by_widget_id(key.owner());
             }
+
             false
         });
+
+        // Prefer an exact current publication, then staging's lawful continuation.
         for input in &current {
             let owner = input.key.owner();
             let next = publications
@@ -6571,6 +6630,7 @@ impl RetainedSceneCache {
                     let old = selected.get(&owner)?.as_ref()?;
                     self.sdf_material_staging.as_ref()?.continuing_publication(renderer, input, old.key())
                 });
+
             let Some((publication, identity)) = next else {
                 // Missing initial evidence has no invented status. A committed
                 // image without renewed resource evidence must cease projection.
@@ -6579,12 +6639,15 @@ impl RetainedSceneCache {
                 }
                 continue;
             };
+
             let committed_key = publication.key().clone();
             let slot = selected.entry(owner).or_insert(None);
+
             if let Err(error) = tree.publish_sdf_material(slot, &committed_key, identity, publication) {
                 tracing::error!(?error, ?owner, "SDF pre-Paint material commit rejected");
             }
         }
+
         selected.retain(|_, publication| publication.is_some());
         if !selected.is_empty() {
             self.selected_sdf_materials = Some(selected);
@@ -6613,9 +6676,12 @@ impl RetainedSceneCache {
         if self.sdf_material_staging.is_none() {
             return false;
         }
+
+        // Active-size replacements use pre-Paint; admit only the remaining cold inputs here.
         let current = self.current_sdf_frame_inputs(tree);
         let eligible = self.active_sdf_size_replacement_keys(&current);
         let cold: Vec<_> = current.into_iter().filter(|input| !eligible.iter().any(|key| key == &input.key)).collect();
+
         let staging = self.sdf_material_staging.as_mut().expect("existing Frame A owner");
         let changed = staging.admit_after_paint(renderer, &cold);
         changed || staging.needs_followup()
@@ -6628,26 +6694,35 @@ impl RetainedSceneCache {
             self.qualified_sdf_requests = None;
             return;
         };
+
         let mut qualified = Vec::new();
+        // Qualify request, mount and layout identity, then composed visibility and
+        // target metrics, before freezing this frame's key and provenance.
         for request in tree.snapshot_button_sdf_requests() {
             if !tree.is_current_button_sdf_request(&request) {
                 continue;
             }
+
             let Some(node_id) = tree.find_by_id(request.owner()) else {
                 continue;
             };
+
             if tree.node(node_id).is_none_or(|node| node.dirty_layout) {
                 continue;
             }
+
             let (Some(rect), Some(viewport)) = (tree.get_absolute_paint_rect(node_id), tree.get_viewport(node_id)) else {
                 continue;
             };
+
             let Some((composed, visible)) = button_sdf_composition_placement(tree, root, node_id, rect) else {
                 continue;
             };
+
             let Ok(metrics) = target.metrics_for_visible_rect(rect, viewport, Some(visible)) else {
                 continue;
             };
+
             let Ok(key) = crate::renderer::sdf_material_status::SdfMaterialKey::new(
                 request.tree_lifetime().clone(),
                 request.owner(),
@@ -6661,12 +6736,14 @@ impl RetainedSceneCache {
             ) else {
                 continue;
             };
+
             qualified.push(TargetQualifiedButtonSdfRequest {
                 request,
                 key: key.with_composited_placement(composed, visible),
                 metrics,
             });
         }
+
         if qualified.is_empty() {
             self.qualified_sdf_requests = None;
         } else if self.qualified_sdf_requests.as_deref() != Some(&qualified) {
@@ -6700,6 +6777,7 @@ impl RetainedImageDependencies {
                 let _ = proxy.send_event(());
             }) as Box<crate::renderer::gpu_custody::GpuNotify>
         });
+
         Self {
             invalidations: Arc::new(ImageBindingInvalidations::new(wake)),
             by_identity:   HashMap::new(),
@@ -6708,6 +6786,7 @@ impl RetainedImageDependencies {
     }
 
     fn replace(&mut self, owner: TreeWidgetId, bindings: Vec<ImageBinding>) {
+        // Remove this owner's old reverse-index entries before installing current bindings.
         if let Some(previous) = self.by_owner.remove(&owner) {
             for binding in previous {
                 let identity = binding.identity();
@@ -6719,15 +6798,19 @@ impl RetainedImageDependencies {
                 }
             }
         }
+
+        // Observe each unique binding once and update both retained indices for this owner.
         let mut unique = Vec::new();
         for binding in bindings {
             if unique.contains(&binding) {
                 continue;
             }
+
             self.by_identity.entry(binding.identity()).or_default().insert(owner);
             binding.observe(&self.invalidations);
             unique.push(binding);
         }
+
         if !unique.is_empty() {
             self.by_owner.insert(owner, unique);
         }
@@ -6749,10 +6832,13 @@ impl RetainedSceneCache {
         if bindings.is_empty() && self.image_dependencies.is_none() {
             return;
         }
+
         let dependencies = self
             .image_dependencies
             .get_or_insert_with(|| Box::new(RetainedImageDependencies::new(self.image_wake.as_ref())));
+
         dependencies.replace(owner, bindings);
+
         if dependencies.by_owner.is_empty() {
             self.image_dependencies = None;
         }
