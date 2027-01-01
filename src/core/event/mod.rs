@@ -1968,15 +1968,16 @@ impl FocusManager {
     pub fn rebuild_focus_chain(&mut self, tree: &crate::core::widget_tree::WidgetTree, root: NodeId) {
         let effective_root = self.active_scope().unwrap_or(root);
 
+        // Discard the old chain even when the effective scope cannot participate.
         self.focus_chain.clear();
         if tree.participates_in_frame(effective_root) && tree.focus_branch_visible(effective_root) {
             Self::collect_focusables_dfs(tree, effective_root, None, &mut self.focus_chain);
         }
 
+        // Hidden-owner retirement stays with the router's lifecycle path;
+        // this metadata cleanup handles other owners missing from the new chain.
         if let Some(focused_id) = self.focused {
-            if !self.focus_chain.contains(&focused_id)
-                && !tree.find_node_by_widget_id(focused_id).is_some_and(|node| !tree.focus_branch_visible(node))
-            {
+            if !self.focus_chain.contains(&focused_id) && !tree.find_node_by_widget_id(focused_id).is_some_and(|node| !tree.focus_branch_visible(node)) {
                 self.clear_focus();
             }
         }
@@ -1990,9 +1991,13 @@ impl FocusManager {
     ) -> Option<TreeWidgetId> {
         let mut chain = Vec::new();
         let root = self.active_scope().unwrap_or(root);
+
+        // An invisible effective scope has no recovery successor.
         if !tree.focus_branch_visible(root) {
             return None;
         }
+
+        // Keep the previous owner as a position anchor in this recovery chain.
         Self::collect_focusables_dfs(tree, root, Some(previous), &mut chain);
         let index = chain.iter().position(|owner| *owner == previous)?;
         chain.get(index + 1).copied()
