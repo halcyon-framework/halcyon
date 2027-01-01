@@ -1817,12 +1817,16 @@ impl ShaderModuleAccounting {
 
     fn reserve_modules(self: &Arc<Self>, modules: u32, maximum: u32) -> Result<ShaderModuleReservation<'_>, Context3DError> {
         let gate = self.admission_gate.lock().map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
+
+        // Check aggregate module admission while holding the reservation gate.
         let requested_modules = self.resident_modules().checked_add(modules).ok_or(Context3DError::PolicyBudgetExceeded {
             budget:    PolicyBudget3D::ShaderModules,
             requested: u64::MAX,
             maximum:   u64::from(maximum),
         })?;
         validate_policy_budget(PolicyBudget3D::ShaderModules, u64::from(requested_modules), u64::from(maximum))?;
+
+        // Retain the gate in the reservation; module residency advances only on commit.
         Ok(ShaderModuleReservation {
             accounting: self,
             _gate: gate,
@@ -1836,6 +1840,8 @@ impl ShaderModuleAccounting {
             Ok(gate) => gate,
             Err(poisoned) => poisoned.into_inner(),
         };
+
+        // Apply the release under the same gate used by module admission.
         let resident_modules = self.resident_modules();
         debug_assert!(resident_modules >= modules, "appearance module release exceeds committed residency");
         if let Some(remaining_modules) = resident_modules.checked_sub(modules) {
@@ -1860,6 +1866,7 @@ impl ShaderModuleReservation<'_> {
         self.accounting.resident_modules.store(self.requested_modules, Ordering::Release);
         residency
     }
+
     pub(super) fn commit_one(self) -> ShaderModuleResidency {
         debug_assert_eq!(self.modules, 1);
         let residency = ShaderModuleResidency {
@@ -1880,7 +1887,10 @@ impl ShaderModuleReservation<'_> {
             accounting: self.accounting.clone(),
             modules:    1,
         };
+
+        // Publish the reserved total once; each returned owner releases one module.
         self.accounting.resident_modules.store(self.requested_modules, Ordering::Release);
+
         (first, second)
     }
 }
@@ -3790,6 +3800,8 @@ impl AppearanceGpuLease {
 
     pub(crate) fn materialize_shader_modules(&self, device: &wgpu::Device) -> Result<(Arc<wgpu::ShaderModule>, Arc<wgpu::ShaderModule>), Context3DError> {
         let vertex = self.materialize_vertex_module(device)?;
+
+        // Materialize admitted fragment IR only when its generation cache is empty.
         let fragment = {
             let mut cached = self.appearance.gpu_module.lock().map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
             if let Some(module) = cached.as_ref() {
@@ -3805,6 +3817,7 @@ impl AppearanceGpuLease {
                 module
             }
         };
+
         Ok((vertex, fragment))
     }
 
@@ -3861,6 +3874,7 @@ impl AppearanceGpuLease {
     }
 
     fn materialize_vertex_module(&self, device: &wgpu::Device) -> Result<Arc<wgpu::ShaderModule>, Context3DError> {
+        // Reuse or materialize canonical vertex IR through its original shared cache.
         let vertex = {
             let mut cached = self
                 .canonical_vertex
@@ -3880,6 +3894,7 @@ impl AppearanceGpuLease {
                 module
             }
         };
+
         Ok(vertex)
     }
 }
@@ -4484,6 +4499,8 @@ impl DeferredGeometry3D {
             if let Some(index) = &self.lease.geometry.index_buffer {
                 queue.write_buffer(index, 0, &self.indices);
             }
+
+            // Install prepared geometry only if no canonical entry has appeared.
             if let Ok(mut cache) = record.materialized_geometry.lock() {
                 if cache.is_none() {
                     *cache = Some(self.lease.geometry.clone());
@@ -4543,6 +4560,7 @@ impl DeferredTexture3D {
                     depth_or_array_layers: 1,
                 },
             );
+
             // A concurrent materialization may already own the canonical cache;
             // this independently charged lease stays valid until its own use ends.
             if let Ok(mut cache) = record.materialized_texture.lock() {
@@ -4550,9 +4568,11 @@ impl DeferredTexture3D {
                     *cache = Some(self.lease.texture.clone());
                 }
             }
+
             #[cfg(test)]
             super::audit::record_gpu_texture();
         }
+
         self.lease
     }
 }
