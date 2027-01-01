@@ -646,28 +646,37 @@ pub(crate) struct IndirectSource3D {
     pub(crate) gi:                  Option<Arc<[Option<GiLease3D>]>>,
     pub(crate) visibility_revision: u64,
 }
+
 impl IndirectSource3D {
     pub(crate) fn presence(&self, d: bool) -> Presence3D {
         Presence3D(u8::from(d) | u8::from(self.environment.is_some()) * 2 | u8::from(self.gi.is_some()) * 4)
     }
+
     pub(crate) fn validate(&self, scene: &MaterialSceneSource3D, context: &Context3D) -> Result<(), PbrError3D> {
+        // Require a complete identified indirect source and declared world.
         if self.identity == 0 || self.revision == 0 || self.world_identity == 0 || (!self.environment.is_some() && !self.gi.is_some()) {
             return Err(error("indirect source", "missing complete independent identity/presence/world"));
         }
+
+        // Environment assets must share the declared world and current context.
         if let Some(e) = &self.environment {
             if e.evidence.world_identity != self.world_identity {
                 return Err(error("E world", "canonical source/world mismatch"));
             }
+
             for asset in &e.assets {
                 if !asset._ownership.belongs_to(context) {
                     return Err(super::Context3DError::ContextMismatch.into());
                 }
             }
         }
+
+        // GI is a per-packet association, not a scene-wide fallback.
         if let Some(gi) = &self.gi {
             if gi.len() != scene.snapshot.packets.len() {
                 return Err(error("G patch mapping", "missing per-packet association"));
             }
+
             for (i, (packet, g)) in scene.snapshot.packets.iter().zip(gi.iter()).enumerate() {
                 match packet {
                     CommittedMaterialPacket3D::LegacyAppearance { .. } => {
@@ -679,6 +688,8 @@ impl IndirectSource3D {
                         let g = g.as_ref().ok_or(error("G patch mapping", "missing qualified PBR receiver patch"))?;
                         let s = &g.source;
                         let deps = &s.dependencies;
+
+                        // Keep the source-owned patch tied to every captured scene dependency.
                         if !g._ownership.belongs_to(context)
                             || s.evidence.world_identity != self.world_identity
                             || s.packet != *ordinal
@@ -695,8 +706,11 @@ impl IndirectSource3D {
                 }
             }
         }
+
+        // Only a current association can reach the complete radiance check.
         self.validate_complete_bound(scene)
     }
+
     /// Bound the complete immutable source, not just D or the indirect ideal
     /// inequality. This deliberately uses each component's full source range;
     /// no readback, pixel enumeration, source clamp or brightness compensation.
@@ -706,6 +720,8 @@ impl IndirectSource3D {
         let rounded = |x: f64| {
             if x == 0.0 { 0.0 } else { x * (1.0 + 2.0f64.powi(-24)) + 2.0f64.powi(-149) }
         };
+
+        // Accumulate the direct incident-light envelope before adding E/G.
         let mut incident = [0.0f64; 3];
         if let Some(d) = &scene.direct {
             if let Some(l) = &d.directional {
@@ -719,10 +735,14 @@ impl IndirectSource3D {
                 }
             }
         }
+
+        // Evaluate each material's complete source bound with its own patch mapping.
         for (i, packet) in scene.snapshot.packets.iter().enumerate() {
             let CommittedMaterialPacket3D::PbrMaterial { material, .. } = packet else {
                 continue;
             };
+
+            // Use the minimum stored roughness channel to bound the material response.
             let m = &material.data.source;
             let min_g = if m.roles[2].is_some() {
                 material.data.textures[2]
@@ -734,7 +754,10 @@ impl IndirectSource3D {
             } else {
                 1.0
             };
+
             let r = (f64::from(m.roughness) * min_g).max(0.045);
+
+            // Keep direct, emission, environment and GI bounds channel-specific.
             for c in 0..3 {
                 let ed = self.environment.as_ref().map_or(0.0, |e| f64::from(e.assets[0].data.maximum[c]));
                 let es = self.environment.as_ref().map_or(0.0, |e| f64::from(e.assets[1].data.maximum[c]));
@@ -743,32 +766,40 @@ impl IndirectSource3D {
                     .as_ref()
                     .and_then(|g| g[i].as_ref())
                     .map_or(0.0, |g| g.source.lobes.iter().map(|l| f64::from(l[c])).fold(0.0, f64::max));
+
                 // unit_nonzero scales by the largest component before sqrt:
                 // each final |N_i|<=1. Three squared lobe weights therefore
                 // have upper bound3 without assuming exact f32 unit length.
                 let gi = rounded(rounded(rounded(g) + rounded(g)) + rounded(g));
                 let diffuse_input = rounded(ed + gi);
+
                 // AO,(1-m),base,(1-Fview)<=1; division by pi only reduces it.
                 let mut diffuse = diffuse_input;
                 for _ in 0..5 {
                     diffuse = rounded(diffuse);
                 }
+
                 // The two roughness samples each have nonnegative weights<=1.
                 // A+B<=1 on the actual half texels; f0<=1, so the LUT factor
                 // cannot exceed1 before the stated arithmetic enclosure.
                 let spec = rounded(rounded(rounded(es) + rounded(es)));
+
                 // Preserve R025's separately qualified direct envelope. This
                 // mechanical sum is necessary, not a new producer or a proof
                 // of all backends' source/model/filter precision.
                 let direct = (1.0 + 1.0 / r.powi(6)) * incident[c];
                 let bound = rounded(rounded(rounded(direct + f64::from(m.emissive_rgb[c])) + diffuse) + spec);
+
+                // The captured HDR maximum must cover the finite final channel envelope.
                 if !bound.is_finite() || bound > f64::from(scene.hdr.maximum_rgb[c]) {
                     return Err(error("complete radiance certificate", "D+emission+E/G source envelope exceeds captured HDR bound"));
                 }
             }
         }
+
         Ok(())
     }
+
     pub(crate) fn block(&self, index: usize) -> IndirectBlock112 {
         let mut block = IndirectBlock112::zeroed();
         block.header = [u32::from(self.environment.is_some()), u32::from(self.gi.is_some()), 0, 0];
