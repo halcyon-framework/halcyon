@@ -114,6 +114,7 @@ impl CameraPointerBindings3 {
         if orbit_rotate == camera_pan || free_look == camera_pan {
             return Err(CameraNavigationError::DuplicatePointerBinding);
         }
+
         Ok(Self {
             orbit_rotate,
             free_look,
@@ -213,11 +214,14 @@ impl FlyKeyBindings3 {
         speed_modifier: KeyCode,
     ) -> Result<Self, CameraNavigationError> {
         let bindings = [forward, back, left, right, orbit_modifier, speed_modifier];
+
+        // Check every binding pair before retaining the caller's key table.
         for (index, binding) in bindings.iter().enumerate() {
             if bindings[index + 1..].contains(binding) {
                 return Err(CameraNavigationError::DuplicateFlyKeyBinding);
             }
         }
+
         Ok(Self {
             forward,
             back,
@@ -385,6 +389,8 @@ impl CameraNavigationPolicy3 {
         let finite_positive_f32 = |value: f32| value.is_finite() && value > 0.0;
         let finite_positive_f64 = |value: f64| value.is_finite() && value > 0.0;
         let maximum_scroll_exponent = descriptor.zoom_exponent_per_logical_pixel * descriptor.maximum_scroll_delta_logical_pixels as f64;
+
+        // Validate numeric bounds, including representable scroll scaling in both directions.
         if !finite_positive_f32(descriptor.look_radians_per_pixel)
             || !finite_positive_f64(descriptor.pan_units_per_pixel_at_unit_distance)
             || !finite_positive_f64(descriptor.fly_units_per_second)
@@ -471,10 +477,13 @@ impl CameraState3 {
     pub fn try_orbit(orbit_target: WorldPoint3, yaw: f32, pitch: f32, orbit_distance: f64, projection: Projection3) -> Result<Self, CameraNavigationError> {
         validate_angles(yaw, pitch)?;
         validate_orbit_distance(orbit_distance)?;
+
+        // Derive the orbit pose only after validating the supplied angles and distance.
         let yaw = normalize_yaw(yaw);
         let orientation = orientation_from_angles(yaw, pitch)?;
         let forward = forward_axis(orientation);
         let position = translate_point(orbit_target, -forward * orbit_distance)?;
+
         Ok(Self {
             position,
             orientation,
@@ -494,9 +503,12 @@ impl CameraState3 {
     pub fn try_fly(position: WorldPoint3, yaw: f32, pitch: f32, orbit_distance: f64, projection: Projection3) -> Result<Self, CameraNavigationError> {
         validate_angles(yaw, pitch)?;
         validate_orbit_distance(orbit_distance)?;
+
+        // Derive the Fly target only after validating the supplied angles and distance.
         let yaw = normalize_yaw(yaw);
         let orientation = orientation_from_angles(yaw, pitch)?;
         let orbit_target = translate_point(position, forward_axis(orientation) * orbit_distance)?;
+
         Ok(Self {
             position,
             orientation,
@@ -613,6 +625,8 @@ impl CameraNavigationController3 {
         if state.pitch.abs() > policy.descriptor.pitch_limit_radians {
             return Err(CameraNavigationError::InvalidPolicy);
         }
+
+        // Derive wheel bounds from the admitted projection without changing the camera pose.
         let perspective_fov_tangent_bounds = match state.projection {
             Projection3::Perspective(projection) => Some(perspective_fov_tangent_bounds(projection, policy.descriptor)?),
             Projection3::Orthographic(_) => None,
@@ -621,6 +635,7 @@ impl CameraNavigationController3 {
             Projection3::Orthographic(projection) => Some(span_bounds(projection.vertical_span(), policy.descriptor)?),
             Projection3::Perspective(_) => None,
         };
+
         Ok(Self {
             state,
             policy,
@@ -691,6 +706,7 @@ impl CameraNavigationController3 {
         if self.mode == mode {
             return false;
         }
+
         self.cancel_input();
         self.mode = mode;
         true
@@ -704,6 +720,7 @@ impl CameraNavigationController3 {
         if self.state.projection == projection {
             return Ok(false);
         }
+
         let perspective_fov_tangent_bounds = match projection {
             Projection3::Perspective(perspective) => Some(perspective_fov_tangent_bounds(perspective, self.policy.descriptor)?),
             Projection3::Orthographic(_) => None,
@@ -712,9 +729,12 @@ impl CameraNavigationController3 {
             Projection3::Orthographic(orthographic) => Some(span_bounds(orthographic.vertical_span(), self.policy.descriptor)?),
             Projection3::Perspective(_) => None,
         };
+
+        // Commit projection and wheel bounds together after both derivations succeed.
         self.state.projection = projection;
         self.perspective_fov_tangent_bounds = perspective_fov_tangent_bounds;
         self.orthographic_span_bounds = orthographic_span_bounds;
+
         Ok(true)
     }
 
@@ -725,10 +745,13 @@ impl CameraNavigationController3 {
     pub fn reset(&mut self, state: CameraState3) -> Result<bool, CameraNavigationError> {
         let replacement = Self::try_new(state, self.policy, self.mode)?;
         let changed = self.state != state || self.held != HeldFlyKeys::default() || self.fly_velocity != DVec3::ZERO || self.active_pointer_operation.is_some();
+
+        // Commit the validated replacement and clear transient input together.
         self.cancel_input();
         self.state = state;
         self.perspective_fov_tangent_bounds = replacement.perspective_fov_tangent_bounds;
         self.orthographic_span_bounds = replacement.orthographic_span_bounds;
+
         Ok(changed)
     }
 
@@ -737,14 +760,21 @@ impl CameraNavigationController3 {
     /// Returns `false` when another pointer operation is already active.
     pub fn begin_pointer_operation(&mut self, operation: CameraPointerOperation3, local_position: (f32, f32)) -> Result<bool, CameraNavigationError> {
         validate_pointer_position(local_position)?;
+
+        // Reject an operation that the current mode and held modifier do not admit.
         if !self.pointer_operation_allowed(operation) {
             return Err(CameraNavigationError::InvalidPointerOperation);
         }
+
+        // An existing gesture retains its original operation and pointer history.
         if self.active_pointer_operation.is_some() {
             return Ok(false);
         }
+
+        // Capture the admitted operation and its starting position together.
         self.active_pointer_operation = Some(operation);
         self.last_pointer = Some(local_position);
+
         Ok(true)
     }
 
@@ -755,22 +785,33 @@ impl CameraNavigationController3 {
     /// derived delta does not replace the previous pointer position.
     pub fn pointer_moved(&mut self, local_position: (f32, f32)) -> Result<bool, CameraNavigationError> {
         validate_pointer_position(local_position)?;
+
+        // Resolve the retained gesture before deriving any movement.
         let (Some(operation), Some(previous)) = (self.active_pointer_operation, self.last_pointer) else {
             return Ok(false);
         };
+
         let delta_x = local_position.0 - previous.0;
         let delta_y = local_position.1 - previous.1;
+
+        // Finite pointer positions can still produce nonfinite subtraction results.
         if !(delta_x.is_finite() && delta_y.is_finite()) {
             return Err(CameraNavigationError::InvalidPointerInput);
         }
+
+        // Clamp the derived deltas using the current checked policy.
         let limit = self.policy.descriptor.maximum_pointer_delta;
         let delta_x = delta_x.clamp(-limit, limit);
         let delta_y = delta_y.clamp(-limit, limit);
+
+        // Apply the named operation before advancing retained pointer history.
         let changed = match operation {
             CameraPointerOperation3::OrbitRotate => self.orbit_rotate(delta_x, delta_y)?,
             CameraPointerOperation3::FreeLook => self.free_look(delta_x, delta_y)?,
             CameraPointerOperation3::CameraPan => self.pan(delta_x, delta_y)?,
         };
+
+        // Advance pointer history only after the operation returns successfully.
         self.last_pointer = Some(local_position);
         Ok(changed)
     }
@@ -798,12 +839,17 @@ impl CameraNavigationController3 {
         if authority != KeyboardAuthorityMode::Capture || self.mode != CameraNavigationMode3::Fly {
             return false;
         }
+
+        // Consume only keys resolved by the current checked binding table.
         let Some(operation) = self.policy.fly_keys().operation_for(event.key_code) else {
             return false;
         };
+
+        // A repeated bound key is consumed without applying another held-state transition.
         if !event.is_repeat {
             self.held.update(operation, event.is_down);
         }
+
         true
     }
 
@@ -831,13 +877,17 @@ impl CameraNavigationController3 {
 
     /// Integrates held Fly motion from the engine-supplied frame delta.
     pub fn advance(&mut self, frame_delta: f32) -> Result<bool, CameraNavigationError> {
+        // Only a finite nonnegative engine delta is admissible.
         if !frame_delta.is_finite() || frame_delta < 0.0 {
             return Err(CameraNavigationError::InvalidFrameDelta);
         }
+
+        // Zero time or no active Fly motion requires no integration.
         if frame_delta == 0.0 || !self.needs_update() {
             return Ok(false);
         }
 
+        // Use the checked policy's acceleration or deceleration response.
         let descriptor = self.policy.descriptor;
         let target_velocity = self.fly_target_velocity(descriptor);
         let response_per_second = if target_velocity == DVec3::ZERO {
@@ -845,16 +895,23 @@ impl CameraNavigationController3 {
         } else {
             descriptor.fly_acceleration_response_per_second
         };
+
+        // Integrate at the existing frame cap without introducing another clock.
         let admitted_delta = frame_delta.min(descriptor.maximum_frame_delta) as f64;
         let (next_velocity, translation) = smooth_fly_velocity(self.fly_velocity, target_velocity, response_per_second, admitted_delta);
+
+        // Apply the existing stopped-velocity residual rule.
         self.fly_velocity = if next_velocity.length() <= FLY_VELOCITY_STOP_RESIDUAL_UNITS_PER_SECOND && target_velocity == DVec3::ZERO {
             DVec3::ZERO
         } else {
             next_velocity
         };
+
+        // Zero translation still retains the velocity update above.
         if translation == DVec3::ZERO {
             return Ok(false);
         }
+
         self.translate_camera_and_target(translation)?;
         Ok(true)
     }
@@ -864,9 +921,12 @@ impl CameraNavigationController3 {
         let right_amount = bool_axis(self.held.right, self.held.left);
         let mut direction = forward_axis(self.state.orientation) * forward_amount + right_axis(self.state.orientation) * right_amount;
         let length = direction.length();
+
+        // Opposing held inputs cancel before direction normalization.
         if length == 0.0 {
             return DVec3::ZERO;
         }
+
         direction /= length;
         let speed_multiplier = if self.held.speed_modifier { descriptor.speed_modifier_multiplier } else { 1.0 };
         direction * descriptor.fly_units_per_second * speed_multiplier
@@ -888,12 +948,16 @@ impl CameraNavigationController3 {
     /// temporal presentation in the retained consumer while retaining all
     /// camera policy and bounds in the controller.
     pub fn wheel_zoom_target(&self, base: CameraState3, delta_y: f32) -> Result<Option<CameraState3>, CameraNavigationError> {
+        // Only finite canonical scroll input may reach the optical calculation.
         if !delta_y.is_finite() {
             return Err(CameraNavigationError::InvalidPointerInput);
         }
+
+        // Zero input produces no target and preserves retained state.
         if delta_y == 0.0 {
             return Ok(None);
         }
+
         self.validate_wheel_zoom_state(base)?;
         let descriptor = self.policy.descriptor;
         let delta = delta_y.clamp(-descriptor.maximum_scroll_delta_logical_pixels, descriptor.maximum_scroll_delta_logical_pixels) as f64;
@@ -903,9 +967,12 @@ impl CameraNavigationController3 {
             Projection3::Orthographic(projection) => {
                 let (minimum_span, maximum_span) = self.orthographic_span_bounds.expect("orthographic camera has derived zoom bounds");
                 let span = (projection.vertical_span() as f64 * scale).clamp(minimum_span as f64, maximum_span as f64) as f32;
+
+                // Clamping to the current span produces no target.
                 if span == projection.vertical_span() {
                     return Ok(None);
                 }
+
                 let mut target = base;
                 target.projection = OrthographicProjection::try_new(span, projection.near(), projection.far())?.into();
                 Ok(Some(target))
@@ -915,9 +982,12 @@ impl CameraNavigationController3 {
                 let tangent = perspective_fov_tangent(projection);
                 let target_tangent = (tangent * scale).clamp(minimum_tangent, maximum_tangent);
                 let vertical_fov_radians = (2.0 * target_tangent.atan()) as f32;
+
+                // Clamping to the current FOV produces no target.
                 if vertical_fov_radians == projection.vertical_fov_radians() {
                     return Ok(None);
                 }
+
                 let mut target = base;
                 target.projection = PerspectiveProjection::try_new(vertical_fov_radians, projection.near(), projection.far())?.into();
                 Ok(Some(target))
@@ -935,9 +1005,13 @@ impl CameraNavigationController3 {
         let Some(mut target) = self.wheel_zoom_target(base, delta_y)? else {
             return Ok(None);
         };
+
+        // Orthographic targets keep the ordinary span-only result.
         let Projection3::Perspective(base_projection) = base.projection else {
             return Ok(Some(target));
         };
+
+        // Perspective wheel zoom preserves the projection family.
         let Projection3::Perspective(target_projection) = target.projection else {
             unreachable!("perspective wheel zoom must preserve projection kind");
         };
@@ -945,19 +1019,28 @@ impl CameraNavigationController3 {
         let anchor_offset = world_difference(anchor, base.position);
         let forward = forward_axis(base.orientation);
         let depth = anchor_offset.dot(forward);
+
+        // The explicit anchor must have finite positive camera depth.
         if !depth.is_finite() || depth <= 0.0 {
             return Err(CameraNavigationError::InvalidWheelAnchor);
         }
+
         let scale = perspective_fov_tangent(target_projection) / perspective_fov_tangent(base_projection);
+
+        // Require a finite positive optical scale before deriving compensation.
         if !scale.is_finite() || scale <= 0.0 {
             return Err(CameraNavigationError::InvalidPolicy);
         }
+
         let right = right_axis(base.orientation);
         let up = up_axis(base.orientation);
         let translation = (right * anchor_offset.dot(right) + up * anchor_offset.dot(up)) * (1.0 - scale);
+
         target.position = translate_point(base.position, translation)?;
         target.orbit_target = translate_point(base.orbit_target, translation)?;
+
         self.validate_wheel_zoom_pair(base, target)?;
+
         Ok(Some(target))
     }
 
@@ -965,15 +1048,22 @@ impl CameraNavigationController3 {
     /// sample. The caller owns temporal sampling; this controller owns camera
     /// geometry, projection semantics, and finite bounds.
     pub fn interpolate_wheel_zoom(&self, base: CameraState3, target: CameraState3, progress: f64) -> Result<CameraState3, CameraNavigationError> {
+        // Admit only the caller's finite normalized progress.
         if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
             return Err(CameraNavigationError::InvalidPolicy);
         }
+
+        // Validate both endpoints and their shared camera/projection relationship.
         self.validate_wheel_zoom_state(base)?;
         self.validate_wheel_zoom_state(target)?;
         self.validate_wheel_zoom_pair(base, target)?;
+
+        // Preserve the exact base state at zero progress.
         if progress == 0.0 {
             return Ok(base);
         }
+
+        // Preserve the exact target state at complete progress.
         if progress == 1.0 {
             return Ok(target);
         }
@@ -983,10 +1073,13 @@ impl CameraNavigationController3 {
                 let Projection3::Perspective(target_projection) = target.projection else {
                     unreachable!("wheel zoom pair must preserve projection kind");
                 };
+
                 let ratio = perspective_fov_tangent(target_projection) / perspective_fov_tangent(base_projection);
                 let tangent = perspective_fov_tangent(base_projection) * ratio.powf(progress);
                 let translation = compensating_pan_translation(base, target)?;
                 let translation_progress = compensating_pan_progress(ratio, progress)?;
+
+                // Apply the coupled optical and camera-plane sample to a local candidate.
                 let mut intermediate = base;
                 intermediate.position = translate_point(base.position, translation * translation_progress)?;
                 intermediate.orbit_target = translate_point(base.orbit_target, translation * translation_progress)?;
@@ -997,8 +1090,11 @@ impl CameraNavigationController3 {
                 let Projection3::Orthographic(target_projection) = target.projection else {
                     unreachable!("wheel zoom pair must preserve projection kind");
                 };
+
                 let ratio = f64::from(target_projection.vertical_span()) / f64::from(base_projection.vertical_span());
                 let span = (f64::from(base_projection.vertical_span()) * ratio.powf(progress)) as f32;
+
+                // Apply the span sample to a local candidate.
                 let mut intermediate = base;
                 intermediate.projection = OrthographicProjection::try_new(span, base_projection.near(), base_projection.far())?.into();
                 Ok(intermediate)
@@ -1010,15 +1106,19 @@ impl CameraNavigationController3 {
     /// boundary without clearing held keys or pointer gesture state.
     pub fn apply_wheel_zoom_transition(&mut self, state: CameraState3) -> Result<bool, CameraNavigationError> {
         self.validate_wheel_zoom_state(state)?;
+
         if self.state == state {
             return Ok(false);
         }
+
         self.state = state;
         Ok(true)
     }
 
     fn validate_wheel_zoom_state(&self, state: CameraState3) -> Result<(), CameraNavigationError> {
         let current = self.state;
+
+        // Wheel states retain orientation, angular pose, projection family and clip planes.
         if state.orientation != current.orientation
             || state.yaw != current.yaw
             || state.pitch != current.pitch
@@ -1026,22 +1126,30 @@ impl CameraNavigationController3 {
         {
             return Err(CameraNavigationError::InvalidPolicy);
         }
+
         match state.projection {
             Projection3::Perspective(projection) => {
+                // Perspective state requires the controller's admitted tangent bounds.
                 let Some((minimum_tangent, maximum_tangent)) = self.perspective_fov_tangent_bounds else {
                     return Err(CameraNavigationError::InvalidPolicy);
                 };
+
+                // The optical value and orbit distance must remain within the retained contract.
                 if !fov_tangent_within_bounds(perspective_fov_tangent(projection), minimum_tangent, maximum_tangent)
                     || state.orbit_distance != current.orbit_distance
                 {
                     return Err(CameraNavigationError::InvalidPolicy);
                 }
+
                 let _ = compensating_pan_translation(current, state)?;
             }
             Projection3::Orthographic(projection) => {
+                // Orthographic state requires the controller's admitted span bounds.
                 let Some((minimum, maximum)) = self.orthographic_span_bounds else {
                     return Err(CameraNavigationError::InvalidPolicy);
                 };
+
+                // Span zoom preserves position, target and orbit distance.
                 if !(minimum..=maximum).contains(&projection.vertical_span())
                     || state.position != current.position
                     || state.orbit_target != current.orbit_target
@@ -1051,23 +1159,28 @@ impl CameraNavigationController3 {
                 }
             }
         }
+
         Ok(())
     }
 
     fn validate_wheel_zoom_pair(&self, base: CameraState3, target: CameraState3) -> Result<(), CameraNavigationError> {
+        // Both endpoints retain projection family and near/far planes.
         if !same_projection_family_and_planes(base.projection, target.projection) {
             return Err(CameraNavigationError::InvalidPolicy);
         }
+
         match base.projection {
             Projection3::Perspective(_) => {
                 let _ = compensating_pan_translation(base, target)?;
             }
             Projection3::Orthographic(_) => {
+                // Orthographic wheel endpoints differ only in vertical span.
                 if base.position != target.position || base.orbit_target != target.orbit_target || base.orbit_distance != target.orbit_distance {
                     return Err(CameraNavigationError::InvalidPolicy);
                 }
             }
         }
+
         Ok(())
     }
 
@@ -1084,11 +1197,13 @@ impl CameraNavigationController3 {
         let Some((yaw, pitch, orientation)) = self.updated_look(delta_x, delta_y)? else {
             return Ok(false);
         };
+
         let forward = forward_axis(orientation);
         self.state.position = translate_point(self.state.orbit_target, -forward * self.state.orbit_distance)?;
         self.state.orientation = orientation;
         self.state.yaw = yaw;
         self.state.pitch = pitch;
+
         Ok(true)
     }
 
@@ -1096,40 +1211,55 @@ impl CameraNavigationController3 {
         let Some((yaw, pitch, orientation)) = self.updated_look(delta_x, delta_y)? else {
             return Ok(false);
         };
+
+        // Derive the new target before replacing the retained pose.
         let orbit_target = translate_point(self.state.position, forward_axis(orientation) * self.state.orbit_distance)?;
+
         self.state.orientation = orientation;
         self.state.yaw = yaw;
         self.state.pitch = pitch;
         self.state.orbit_target = orbit_target;
+
         Ok(true)
     }
 
     fn updated_look(&self, delta_x: f32, delta_y: f32) -> Result<Option<(f32, f32, Orientation3)>, CameraNavigationError> {
+        // Zero pointer motion leaves both angles unchanged.
         if delta_x == 0.0 && delta_y == 0.0 {
             return Ok(None);
         }
+
+        // Apply checked sensitivity and the original pitch clamp before comparing angles.
         let descriptor = self.policy.descriptor;
         let yaw = normalize_yaw(self.state.yaw - delta_x * descriptor.look_radians_per_pixel);
         let pitch = (self.state.pitch + delta_y * descriptor.look_radians_per_pixel).clamp(-descriptor.pitch_limit_radians, descriptor.pitch_limit_radians);
+
+        // Clamped angles equal to the current pose produce no replacement.
         if yaw == self.state.yaw && pitch == self.state.pitch {
             return Ok(None);
         }
+
         Ok(Some((yaw, pitch, orientation_from_angles(yaw, pitch)?)))
     }
 
     fn pan(&mut self, delta_x: f32, delta_y: f32) -> Result<bool, CameraNavigationError> {
+        // Zero pointer motion produces no camera translation.
         if delta_x == 0.0 && delta_y == 0.0 {
             return Ok(false);
         }
+
         let scale = self.policy.descriptor.pan_units_per_pixel_at_unit_distance * self.state.orbit_distance;
         let translation = -right_axis(self.state.orientation) * delta_x as f64 * scale + up_axis(self.state.orientation) * delta_y as f64 * scale;
+
         self.translate_camera_and_target(translation)?;
         Ok(true)
     }
 
     fn translate_camera_and_target(&mut self, translation: DVec3) -> Result<(), CameraNavigationError> {
+        // Compute both fallible points before changing either retained coordinate.
         let position = translate_point(self.state.position, translation)?;
         let orbit_target = translate_point(self.state.orbit_target, translation)?;
+
         self.state.position = position;
         self.state.orbit_target = orbit_target;
         Ok(())
@@ -1145,12 +1275,16 @@ fn same_projection_family_and_planes(left: Projection3, right: Projection3) -> b
 }
 
 fn validate_angles(yaw: f32, pitch: f32) -> Result<(), CameraNavigationError> {
+    // Keep invalid-yaw rejection distinct from the pitch-limit error below.
     if !yaw.is_finite() {
         return Err(CameraNavigationError::InvalidYaw);
     }
+
+    // Pitch must remain finite inside the original vertical-pole margin.
     if !pitch.is_finite() || pitch.abs() > MAX_ABSOLUTE_PITCH {
         return Err(CameraNavigationError::InvalidPitch);
     }
+
     Ok(())
 }
 
@@ -1168,6 +1302,8 @@ fn perspective_fov_tangent_bounds(
     let reference = perspective_fov_tangent(projection);
     let minimum = reference * descriptor.minimum_perspective_fov_tangent_factor;
     let maximum = reference;
+
+    // Both optical endpoints must be finite, ordered and constructible with the same planes.
     if minimum.is_finite()
         && maximum.is_finite()
         && minimum > 0.0
@@ -1187,14 +1323,19 @@ fn perspective_fov_tangent(projection: PerspectiveProjection) -> f64 {
 }
 
 fn compensating_pan_translation(base: CameraState3, target: CameraState3) -> Result<DVec3, CameraNavigationError> {
+    // An anchored wheel change preserves orientation and orbit distance.
     if target.orientation != base.orientation || target.yaw != base.yaw || target.pitch != base.pitch || target.orbit_distance != base.orbit_distance {
         return Err(CameraNavigationError::InvalidPolicy);
     }
+
     let position_translation = world_difference(target.position, base.position);
     let target_translation = world_difference(target.orbit_target, base.orbit_target);
+
+    // Camera and target must share the same in-plane translation.
     if !vectors_approximately_equal(position_translation, target_translation) || !camera_plane_vector(position_translation, base.orientation) {
         return Err(CameraNavigationError::InvalidPolicy);
     }
+
     Ok(position_translation)
 }
 
@@ -1231,6 +1372,8 @@ fn fov_tangent_within_bounds(value: f64, minimum: f64, maximum: f64) -> bool {
 fn span_bounds(reference: f32, descriptor: CameraNavigationPolicyDescriptor3) -> Result<(f32, f32), CameraNavigationError> {
     let minimum = reference * descriptor.minimum_orthographic_span_factor;
     let maximum = reference * descriptor.maximum_orthographic_span_factor;
+
+    // Keep span bounds finite, positive and enclosing the admitted reference.
     if minimum.is_finite() && maximum.is_finite() && minimum > 0.0 && minimum <= reference && maximum >= reference {
         Ok((minimum, maximum))
     } else {
