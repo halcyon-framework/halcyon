@@ -1768,6 +1768,8 @@ impl DirectSource3D {
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
         #[cfg(any(test, feature = "test-harness"))]
         let mut clock = timing.as_ref().map(|_| DirectProjectionClock3D::new());
+
+        // Reuse validation only through the exact current source or retained scene proof.
         let validation_reused = REUSE_VALIDATION
             && (qualified.is_some_and(|q| q.matches_validated_radiance(self, &scene.snapshot.context, scene, origin))
                 || proof.is_some_and(|proof| {
@@ -1775,6 +1777,8 @@ impl DirectSource3D {
                         && scene.direct.as_ref().is_some_and(|direct| std::ptr::eq(self, direct.as_ref()))
                         && qualified.is_none_or(|q| q.matches(&scene.snapshot.context, scene, origin))
                 }));
+
+        // A proof miss still runs the original direct-source validator.
         if !validation_reused {
             self.validate(scene)?;
         }
@@ -1786,6 +1790,8 @@ impl DirectSource3D {
         if let Some(c) = clock.as_mut() {
             c.mark(DirectProjectionClock3D::VALIDATION);
         }
+
+        // Resolve geometry through exact source reuse or fresh qualification.
         let qualified = qualified.filter(|q| q.matches(&scene.snapshot.context, scene, origin));
         let new_qualified = if qualified.is_none() {
             Some(match reserved {
@@ -1801,6 +1807,8 @@ impl DirectSource3D {
         } else {
             None
         };
+
+        // Use one current geometry basis and its original source-corner count.
         let geometry = new_qualified.as_ref().or(qualified).expect("qualified source geometry");
         let k = self.meters_per_scene_unit;
         let source_corners = geometry.source_corners;
@@ -1809,6 +1817,8 @@ impl DirectSource3D {
         if let Some(c) = clock.as_mut() {
             c.mark(DirectProjectionClock3D::BASIS);
         }
+
+        // Start the fixed light/transform blocks with zeroed unused slots.
         let mut light = LightBlock608::zeroed();
         let mut transforms = ShadowBlock1984::zeroed();
         #[cfg(test)]
@@ -1821,11 +1831,14 @@ impl DirectSource3D {
         let (mut receiver_triangles, mut cascades) = (0, 0);
         let mut active_faces = Vec::new();
         light.counts = [u32::from(self.directional.is_some()), self.points.len() as u32, self.spots.len() as u32, 0];
+
+        // Use one origin and metric for the camera and packed view projection.
         let camera = (point64(view.pose().translation()) - point64(origin)) * k;
         let camera_rotation = orientation64(view.pose().orientation());
         let vb = metric_view(view, origin, k, width, height)?;
         let columns: [[f32; 4]; 4] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&vb)[..64]);
         let vp = DMat4::from_cols_array_2d(&columns.map(|c| c.map(f64::from)));
+
         // A convex triangle gains at most one vertex per halfspace: the longest
         // current sequence has seven cuts, hence at most ten vertices. Keep two
         // frame-local buffers across all directional/spot triangles. Vec growth
@@ -1833,15 +1846,20 @@ impl DirectSource3D {
         let capacity = if REUSE_CLIP && (self.directional.is_some() || !self.spots.is_empty()) { 12 } else { 0 };
         let mut polygon = Vec::with_capacity(capacity);
         let mut clip_scratch = Vec::with_capacity(capacity);
+
+        // Validate current directional receivers before fitting the three cascades.
         if let Some(d) = &self.directional {
             let n = match view.projection() {
                 Projection3::Perspective(p) => f64::from(p.near()) * k,
                 Projection3::Orthographic(p) => f64::from(p.near()) * k,
             };
             light.splits = cascade_splits(n, d.shadow_far_m)?;
+
+            // Pack the authored directional light direction and irradiance.
             let l = unit(DVec3::from_array(d.surface_to_source), "directional L")?;
             light.directional.a = [checked(l.x, "L")?, checked(l.y, "L")?, checked(l.z, "L")?, 0.0];
             light.directional.b[..3].copy_from_slice(&d.irradiance);
+
             // Clip actual source triangles to the actual camera volume. Only
             // potentially visible receivers impose the finite cascade-far cut.
             #[cfg(any(test, feature = "test-harness"))]
@@ -1875,12 +1893,15 @@ impl DirectSource3D {
                     c.mark(DirectProjectionClock3D::RECEIVERS);
                 }
             }
+
+            // Fit each cascade from the complete source geometry and its frustum corners.
             let (right, up) = basis(-l)?;
             let mut start = n;
             #[cfg(any(test, feature = "test-harness"))]
             if let Some(c) = clock.as_mut() {
                 c.mark(DirectProjectionClock3D::OTHER);
             }
+
             for cascade in 0..3 {
                 #[cfg(any(test, feature = "test-harness"))]
                 if let Some(c) = clock.as_mut() {
@@ -1888,6 +1909,8 @@ impl DirectSource3D {
                     // belong to other work, before this slice starts gathering.
                     c.mark(DirectProjectionClock3D::OTHER);
                 }
+
+                // Gather the source geometry together with the current slice corners.
                 let end = f64::from(light.splits[cascade]);
                 let mut points = Vec::<DVec3>::with_capacity(
                     source_corners
@@ -1907,9 +1930,13 @@ impl DirectSource3D {
                         }
                     }
                 }
+
+                // Project the complete point set into the light basis before fitting its bounds.
                 let coordinates = points.iter().map(|p| DVec3::new(right.dot(*p), up.dot(*p), l.dot(*p))).collect::<Vec<_>>();
                 let mut lo = coordinates.iter().copied().fold(DVec3::splat(f64::INFINITY), DVec3::min);
                 let mut hi = coordinates.iter().copied().fold(DVec3::splat(f64::NEG_INFINITY), DVec3::max);
+
+                // Quantize XY bounds while preserving the original two-texel footprint margin.
                 for axis in 0..2 {
                     let step = (hi[axis] - lo[axis]) / (1024.0 - 4.0);
                     if !step.is_finite() || step <= 0.0 {
@@ -1918,13 +1945,18 @@ impl DirectSource3D {
                     lo[axis] = (lo[axis] / step).floor() * step - 2.0 * step;
                     hi[axis] = (hi[axis] / step).ceil() * step + 2.0 * step;
                 }
+
+                // Reject a collapsed fitted depth interval before constructing its rows.
                 if hi.z <= lo.z {
                     return Err(source("directional depth", "undefined conservative depth interval"));
                 }
+
+                // Construct the candidate XY rows and check its fitted depth span.
                 let rx = right * (2.0 / (hi.x - lo.x));
                 let uy = up * (2.0 / (hi.y - lo.y));
                 let distance = hi.z - lo.z;
                 let center = lo.z + distance * 0.5;
+
                 if !distance.is_finite() || !center.is_finite() {
                     return Err(source("directional f32 coverage", "nonfinite fitted depth envelope"));
                 }
@@ -1932,6 +1964,7 @@ impl DirectSource3D {
                 if let Some(c) = clock.as_mut() {
                     c.mark(DirectProjectionClock3D::FIT + cascade);
                 }
+
                 let mut selected = None;
                 // Architect-selected finite sequence: exact fit, then24..1.
                 // The first certified candidate wins; no tolerance/heuristic loop.
@@ -1940,6 +1973,8 @@ impl DirectSource3D {
                     {
                         hull_counts[0] += 1;
                     }
+
+                    // Build each fixed-sequence matrix before checking its packed representation.
                     let t = if candidate == 0 { 1.0 } else { 1.0 - 2.0f64.powi(-(25 - candidate)) };
                     let zz = l * (t / distance);
                     let m = DMat4::from_cols(
@@ -1948,9 +1983,12 @@ impl DirectSource3D {
                         DVec4::new(rx.z, uy.z, zz.z, 0.0),
                         DVec4::new(-(hi.x + lo.x) / (hi.x - lo.x), -(hi.y + lo.y) / (hi.y - lo.y), 0.5 - (t / distance) * center, 1.0),
                     );
+
                     let Ok(packed) = matrix(m) else {
                         continue;
                     };
+
+                    // Certify the packed depth row against the retained source intervals.
                     let row = packed.map(|c| c[2]);
                     #[cfg(test)]
                     let mut range = F32Interval {
@@ -1996,6 +2034,7 @@ impl DirectSource3D {
                         }
                         result.is_ok()
                     });
+
                     if certified {
                         // All eight view-frustum corners retain the original
                         // conversion, dot predicate and visitation order.
@@ -2021,6 +2060,8 @@ impl DirectSource3D {
                             }
                         }
                     }
+
+                    // Select the first candidate that passed both source and frustum checks.
                     if certified {
                         #[cfg(test)]
                         depth_proofs.push(CascadeDepthProof3D {
@@ -2033,11 +2074,13 @@ impl DirectSource3D {
                         break;
                     }
                 }
+
                 let packed = selected.ok_or(source("directional f32 coverage", "no finite certified depth envelope among25 candidates"))?;
                 #[cfg(any(test, feature = "test-harness"))]
                 if let Some(c) = clock.as_mut() {
                     c.mark(DirectProjectionClock3D::DEPTH + cascade);
                 }
+
                 // Preserve the prior actual-f32 XY/PCF check exactly. Depth now
                 // has the stronger source-transform + shadow-dot certificate.
                 let mf = glam::Mat4::from_cols_array_2d(&packed);
@@ -2051,6 +2094,8 @@ impl DirectSource3D {
                 if let Some(c) = clock.as_mut() {
                     c.mark(DirectProjectionClock3D::XY + cascade);
                 }
+
+                // Retain the checked transform in its fixed cascade slot.
                 transforms.matrices[cascade] = packed;
                 active_faces.push(cascade);
                 start = end;
@@ -2063,6 +2108,8 @@ impl DirectSource3D {
                 }
             }
         }
+
+        // Pack point and spot source positions in the same authored metric.
         let pack_point = |p: &PointLight3D| -> Result<Light64, PbrError3D> {
             let position = (point64(p.position) - point64(origin)) * k;
             let mut l = Light64::zeroed();
@@ -2073,11 +2120,15 @@ impl DirectSource3D {
                 checked(p.radius_m, "radius")?,
             ];
             l.b = [p.intensity[0], p.intensity[1], p.intensity[2], checked(p.range_m, "range")?];
+
             Ok(l)
         };
+
+        // Keep all six point-light cube faces after the complete near-cap checks.
         for (p, point) in self.points.iter().enumerate() {
             light.points[p] = pack_point(point)?;
             let pos = (point64(point.position) - point64(origin)) * k;
+
             for triangle in triangles() {
                 // The closest source triangle point bounds every displaced tap:
                 // d_major_i>=d/sqrt(3). This geometric proof includes interiors.
@@ -2086,6 +2137,8 @@ impl DirectSource3D {
                     return Err(source("point near cap", "caster/receiver triangle lacks complete nine-tap near coverage"));
                 }
             }
+
+            // Keep the existing cube-face order and projection axes.
             let axes = [
                 (DVec3::X, -DVec3::Z, DVec3::Y),
                 (-DVec3::X, DVec3::Z, DVec3::Y),
@@ -2100,6 +2153,8 @@ impl DirectSource3D {
                 active_faces.push(index);
             }
         }
+
+        // Keep the authored spot cone and the original near/PCF coverage checks.
         for (s, spot) in self.spots.iter().enumerate() {
             light.spots[s] = pack_point(&spot.point)?;
             let axis = unit(DVec3::from_array(spot.emitter_to_scene), "spot axis")?;
@@ -2110,6 +2165,8 @@ impl DirectSource3D {
                 checked(spot.inner_radians.cos(), "spot inner")?,
             ];
             light.spots[s].d[0] = checked(spot.outer_radians.cos(), "spot outer")?;
+
+            // Clip against the light cone and finite range before checking its near cap.
             let pos = (point64(spot.point.position) - point64(origin)) * k;
             let (right, up) = basis(axis)?;
             let tan = spot.outer_radians.tan();
@@ -2133,6 +2190,8 @@ impl DirectSource3D {
                 }
                 finish_clip::<REUSE_CLIP>(&mut polygon);
             }
+
+            // Build the spot projector, then check visible receiver footprints in f32.
             let index = 3 + s;
             let packed = matrix(perspective_from_axes(pos, right, up, axis, NEAR, spot.point.range_m, 1.0 / tan))?;
             let projector = glam::Mat4::from_cols_array_2d(&packed);
@@ -2152,6 +2211,8 @@ impl DirectSource3D {
                     });
                 }
                 clip_current::<REUSE_CLIP>(&mut polygon, &mut clip_scratch, |p| (p - pos).dot(axis));
+
+                // Determine whether the camera-clipped triangle can receive this spot.
                 let visible = &polygon;
                 let mut potentially_lit = false;
                 for j in 1..visible.len().saturating_sub(1) {
@@ -2160,10 +2221,12 @@ impl DirectSource3D {
                         potentially_lit = true;
                     }
                 }
+
                 if !potentially_lit {
                     finish_clip::<REUSE_CLIP>(&mut polygon);
                     continue;
                 }
+
                 // Convex projection bounds contain every source-bound covered
                 // receiver and all nine tap addresses. An unqualified footprint
                 // refuses before writes, even though the sampler clamps.
@@ -2183,9 +2246,13 @@ impl DirectSource3D {
                 }
                 finish_clip::<REUSE_CLIP>(&mut polygon);
             }
+
+            // Retain the checked projector in its fixed spot slot.
             transforms.matrices[index] = packed;
             active_faces.push(index);
         }
+
+        // Keep existing projection observations after all current source checks.
         #[cfg(feature = "test-harness")]
         if self.directional.is_some() {
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
@@ -2195,10 +2262,13 @@ impl DirectSource3D {
                 hull_counts[4], hull_counts[5], hull_counts[6], cfg!(test),
             )).ok();
         }
+
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(clock), Some(timing)) = (clock, timing) {
             clock.finish(timing, source_corners / 3, receiver_triangles, cascades, [hull_counts[0], hull_counts[1], hull_counts[2], hull_counts[3]]);
         }
+
+        // Return the complete light/transform association and any newly qualified basis.
         Ok((
             DirectFrame3D {
                 light,
