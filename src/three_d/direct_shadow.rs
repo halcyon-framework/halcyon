@@ -939,6 +939,7 @@ impl DirectSlotKey3D {
         else {
             return None;
         };
+
         let scale = placement.scale();
         Some((
             Self {
@@ -1115,10 +1116,16 @@ impl QualifiedDirectSource3D {
         holder_bytes: u64,
         full_bytes: u64,
     ) -> Option<ReservedDirectSlots3D<'_>> {
+        // Only a retained slot representation can seed this optional successor.
         let QualifiedGeometry3D::Slots(predecessor) = &self.geometry else {
             return None;
         };
+
         let direct = scene.direct.as_ref()?;
+
+        // Reuse needs the exact snapshot and unchanged lighting, indirect source,
+        // metric, sample count, exposure and RGB bound. Model, direct-source and
+        // HDR revisions must advance.
         if !self.matches(context, previous, origin)
             || !Arc::ptr_eq(&scene.snapshot, &previous.snapshot)
             || !Arc::ptr_eq(&scene.model.snapshot, &scene.snapshot)
@@ -1144,6 +1151,7 @@ impl QualifiedDirectSource3D {
             return None;
         }
 
+        // Account for the successor holder/table plus every changed occurrence.
         let directional = direct.directional.is_some();
         let mut bytes = holder_bytes.checked_add(QualifiedDirectSlot3D::table_bytes(predecessor.len(), directional)?)?;
         for (index, ((packet, placement), old)) in scene.snapshot.packets.iter().zip(scene.model.placements.iter()).zip(predecessor).enumerate() {
@@ -1159,7 +1167,10 @@ impl QualifiedDirectSource3D {
         if bytes > full_bytes {
             return None;
         }
+
+        // Reserve optional CPU ownership only after preserving the original headroom.
         let charge = context.reserve_dynamic_storage(0, 0, 0, bytes).ok()?;
+
         Some(ReservedDirectSlots3D {
             predecessor,
             charge,
