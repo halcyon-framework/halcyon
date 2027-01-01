@@ -8432,6 +8432,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, outp
             // Using 4 edge rectangles since PaintSink has simplified push_border_rect
             let outline_color = crate::core::paint::Color::from_srgb(1.0, 0.0, 1.0, 0.8); // Magenta
             let bw = 2.0; // border width
+
             // Top edge
             cx.scene
                 .push_rect(RectF::new(abs_clip.x, abs_clip.y, abs_clip.width, bw), outline_color, 100, cx.scene_key);
@@ -8470,9 +8471,13 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, outp
                 continue;
             }
         }
+
+        // Capture the closing tab through the same sink in a temporary scene.
         if let Some((translation, lifted)) = cx.tree.document_tab_close_pose(child_id) {
             let enclosing = std::mem::replace(&mut **output.borrow_mut(), SceneBuilder::with_scale_factor(cx.scale_factor));
             paint_node(child_id, cx, subtree_dirty, output);
+
+            // Restore the enclosing builder before publishing the captured fragment.
             let current = std::mem::replace(&mut **output.borrow_mut(), enclosing).build();
             #[cfg(debug_assertions)]
             output.borrow_mut().extend_retained_key_widget_map(current.key_widget_map());
@@ -8668,7 +8673,10 @@ fn apply_deferred_focus_requests_in_root(
         let Some(widget_id) = widget_tree.widget_id_for_node(focus_node) else {
             continue;
         };
+
         event_router.request_focus_with_text_engine(widget_tree, widget_id, domain_state, Some(&mut *text_engine));
+
+        // Check Capture eligibility after submitting the focus request.
         let is_capture_eligible = widget_tree.node(focus_node).is_some_and(|node| node.widget.capture_eligible());
         if is_capture_eligible {
             event_router.enter_capture_with_text_engine(widget_tree, widget_id, focus_node, domain_state, Some(&mut *text_engine));
@@ -8690,8 +8698,12 @@ pub(crate) fn handle_window_focus_changed<'a>(
             if let Some(owner) = state.focus_manager.focused() {
                 state.focus_manager.remember_focus(owner);
             }
+
+            // Cancel pointer work before interrupting keyboard Capture.
             event_router.cancel_all_pointer_sessions_with_tree(widget_tree, crate::core::event::CancellationReason::SystemCancel, state);
             event_router.clear_hover(widget_tree, state);
+
+            // Interrupt physical keyboard Capture before its fallback leave.
             if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                 event_router.interrupt_physical_keyboard_capture(
                     widget_tree,
@@ -8703,13 +8715,17 @@ pub(crate) fn handle_window_focus_changed<'a>(
                     text_engine,
                 );
             }
+
+            // Complete Capture leave if interruption kept the keyboard mode active.
             if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                 state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
                 event_router.notify_capture_leave(widget_tree, state, text_engine);
             }
+
             event_router.clear_focus(widget_tree, state);
         }
     }
+
     interaction_domains.handle_focus_changed(window_id, focused)
 }
 
@@ -8724,7 +8740,9 @@ fn dispatch_engine_action(
     animation: Option<crate::core::animation::AnimationContext<'_>>,
 ) -> bool {
     use crate::core::event::KeyboardAuthorityMode;
+
     crate::core::widget_availability::observe_keyboard_boundary(widget_tree, domain_state, event, false);
+
     // KeyDown: control keys (arrows, Tab, Enter, Escape, Space, F-keys)
     if let FusedInputEvent::KeyDown {
         time,
@@ -8762,6 +8780,8 @@ fn dispatch_engine_action(
                 } else {
                     binding_registry.lookup_key(*key_code, *physical_key, *modifiers)
                 };
+
+                // Leave these keyboard actions unconsumed under pointer-driven policy.
                 if domain_state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::PointerDriven
                     && action_id.is_some_and(|id| {
                         matches!(
@@ -8779,6 +8799,7 @@ fn dispatch_engine_action(
                 {
                     return false;
                 }
+
                 match action_id {
                     // INV-425B-K2: a held key cannot arm a focus successor in
                     // the shared ordinary discrete activation role.
@@ -8794,6 +8815,7 @@ fn dispatch_engine_action(
                     {
                         true
                     }
+
                     // SPEC-HAL-328 §3.7: Spatial navigation (FOCUS_LEFT/
                     // RIGHT/UP/DOWN) is routed widget-first via
                     // route_input_event so widgets can override arrow
@@ -8804,9 +8826,11 @@ fn dispatch_engine_action(
                     Some(id) if id.is_engine_action() && !id.is_spatial_navigation() => {
                         use crate::runtime::actions::ActionId;
 
+                        // Capture activation provenance before the action can change focus.
                         let activating = !*repeat && matches!(id, ActionId::ACTIVATE | ActionId::ENTER_WIDGET);
                         let activation_mount = if activating { domain_state.focus_manager.focused_mount(widget_tree) } else { None };
                         let activation_key = if activating { event.key_event() } else { None };
+
                         let handled = event_router.handle_engine_action_with_key(
                             widget_tree,
                             id,
@@ -8816,6 +8840,8 @@ fn dispatch_engine_action(
                             animation,
                             activation_key.as_ref(),
                         );
+
+                        // Tab navigation uses the resulting focus; activation uses its original mount.
                         if handled {
                             let mount = if matches!(id, ActionId::FOCUS_NEXT | ActionId::FOCUS_PREV) {
                                 domain_state.focus_manager.focused_mount(widget_tree)
@@ -8824,6 +8850,7 @@ fn dispatch_engine_action(
                             };
                             event_router.note_keyboard_focus_cue(mount, domain_state);
                         }
+
                         handled
                     }
                     _ => false,
