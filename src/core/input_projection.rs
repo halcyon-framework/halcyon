@@ -97,6 +97,9 @@ impl InputProjection {
 
     /// Clears the entries and retains the container ID, viewport bounds,
     /// scroll offset and content extent.
+    ///
+    /// Also discards the complete uniform declaration and declared logical count.
+    /// Subsequent logical queries use the now-empty explicit entry set.
     pub fn clear(&mut self) {
         self.entries.clear();
         self.uniform = None;
@@ -104,6 +107,9 @@ impl InputProjection {
     }
 
     /// Append the supplied entry as-is, preserving insertion order.
+    ///
+    /// Discards any uniform declaration and declared logical count before appending.
+    /// Later logical lookups use only explicit entries, including this addition.
     pub fn add_entry(&mut self, entry: InputProjectionEntry) {
         self.uniform = None;
         self.logical_count = None;

@@ -31,9 +31,13 @@ pub struct LogicalItemOrder(Arc<OrderData>);
 
 impl LogicalItemOrder {
     /// Copy an ordered offer, rejecting duplicate identities before publication.
+    ///
+    /// Consumes the iterator in its supplied order. Empty input is accepted.
+    /// Returns `UniformProjectionError::DuplicateIdentity` on the first repeated ID.
     pub fn new(ids: impl IntoIterator<Item = LogicalItemId>) -> Result<Self, UniformProjectionError> {
         let mut order = Vec::new();
         let mut indices = HashMap::new();
+
         for id in ids {
             if indices.insert(id, order.len()).is_some() {
                 return Err(UniformProjectionError::DuplicateIdentity);
@@ -83,8 +87,14 @@ pub struct UniformProjection {
 
 impl UniformProjection {
     /// Validate one uniform geometry without rebuilding its shared order.
+    ///
+    /// Requires finite first-row coordinates and dimensions, nonnegative width
+    /// and strictly positive height. The right edge and the last row's top and
+    /// bottom must also be finite; these checks apply to an empty order too.
+    /// Returns `UniformProjectionError::InvalidGeometry` when any check fails.
     pub fn new(order: LogicalItemOrder, first: RectF) -> Result<Self, UniformProjectionError> {
         let last_y = first.y + order.len().saturating_sub(1) as f32 * first.height;
+
         if ![first.x, first.y, first.width, first.height, first.right(), last_y, last_y + first.height]
             .into_iter()
             .all(f32::is_finite)
@@ -103,9 +113,10 @@ impl UniformProjection {
     }
 
     /// Bounds of any current logical row, including outside materialized entries.
+    ///
+    /// Returns `None` when the index is outside the complete order.
     pub fn bounds(&self, index: usize) -> Option<RectF> {
         self.order.id_at(index)?;
-
         Some(RectF::new(self.first.x, self.row_y(index), self.first.width, self.first.height))
     }
 
