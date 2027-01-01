@@ -2929,12 +2929,16 @@ impl AppInputDelivery<'_> {
 
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     fn apply_host_choice(&mut self, reply: crate::core::event_router::host_choice::ChoiceReply) {
+        // Resolve the original request window before routing its lease reply.
         let Some(state) = self.interaction_domains.resolve_window_mut(reply.lease.press.window) else {
             return;
         };
+
         let root = self.app_root.active_input_root_node();
         self.event_router
             .route_host_choice(self.widget_tree, root, state, reply, self.text_engine, Some(self.transition_layer.animation_context()));
+
+        // Reconcile reply effects through the existing geometry checkpoint.
         let pending_focus = self.event_router.geometry_pending_focus_reveal();
         geometry_effect_checkpoint(self.widget_tree, self.event_router, state, Some((self.active_layout_transitions, self.transition_layer)), pending_focus);
     }
@@ -2950,12 +2954,14 @@ impl AppInputDelivery<'_> {
         geometry_pending: bool,
         default_cursor_event: &mut bool,
     ) -> AppInputDrain {
+        // Bind the report to this session before entering the ordered deferred-input lane.
         if let Some(session) = &self.browser.session {
             deferred.push_back(DeferredAppInput::Browser {
                 source: session.source(),
                 report,
             });
         }
+
         self.drain_browser_input(fused, deferred, geometry_pending, default_cursor_event)
     }
 
@@ -2967,30 +2973,41 @@ impl AppInputDelivery<'_> {
         default_cursor_event: &mut bool,
     ) -> AppInputDrain {
         loop {
+            // Geometry and UI-scale admission must settle before another browser delivery.
             if geometry_pending || self.browser.geometry_pending || self.app_root.context.ui_scale.pending().is_some() {
                 return AppInputDrain::GeometryPending;
             }
+
+            // Settle older fused input before consuming the next deferred host report.
             self.input_fusion.flush_with_gesture_sessions(fused);
             let status = self.drain_ready(fused, default_cursor_event);
             if status != AppInputDrain::Drained {
                 return status;
             }
+
+            // Recheck UI scale after fused delivery before continuing the host queue.
             if self.app_root.context.ui_scale.pending().is_some() {
                 return AppInputDrain::GeometryPending;
             }
+
             // A canvas paste keeps the ordinary frame intake. A proxy paste
             // also waits for earlier browser reports, including its shortcut.
             if self.browser.pending_paste.is_some() && !AppBrowserEditor::proxy_paste_pending(deferred) {
                 self.settle_browser_paste();
+
+                // Honor the existing availability cutoff after paste settlement.
                 if self.widget_tree.has_pending_widget_availability() {
                     return AppInputDrain::AvailabilityPending;
                 }
             }
+
+            // Preserve a consecutive raw-input prefix before the next host-specific item.
             if matches!(deferred.front(), Some(DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_))) {
                 let scale = self.widget_tree.geometry_scale_for(self.app_root.active_root_node()).unwrap_or(1.0);
                 fuse_deferred_raw_prefix(deferred, fused, self.input_fusion, self.widget_tree, self.interaction_domains, scale);
                 continue;
             }
+
             match deferred.pop_front() {
                 Some(DeferredAppInput::Browser { source, report }) => {
                     self.apply_browser_report(source, report, fused);
@@ -2999,6 +3016,7 @@ impl AppInputDelivery<'_> {
                 Some(DeferredAppInput::HostChoice(reply)) => self.apply_host_choice(reply),
                 Some(DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_)) => unreachable!("the raw prefix was just drained"),
                 None => {
+                    // Refresh only after the ordered deferred queue is empty.
                     self.refresh_browser_projection();
                     return if self.browser.geometry_pending { AppInputDrain::GeometryPending } else { AppInputDrain::Drained };
                 }
@@ -3007,9 +3025,11 @@ impl AppInputDelivery<'_> {
     }
 
     fn settle_browser_paste(&mut self) {
+        // Consume this paste once; routing revalidates its owner and source.
         let Some(paste) = self.browser.pending_paste.take() else {
             return;
         };
+
         let result = self
             .app_root
             .browser_paste_root()
@@ -3024,6 +3044,7 @@ impl AppInputDelivery<'_> {
                     Some(self.transition_layer.animation_context()),
                 )
             });
+
         if let Err(reason) = result {
             tracing::warn!(?reason, "Browser Paste refused");
         }
@@ -3042,6 +3063,8 @@ impl AppInputDelivery<'_> {
             if let Some(text) = self.browser_text {
                 text.project(&projection);
             }
+
+            // Retain the engine projection even when no host transport is present.
             session.projection = projection;
         }
     }
@@ -3050,6 +3073,8 @@ impl AppInputDelivery<'_> {
         if self.browser.session.is_none() {
             return;
         }
+
+        // Publish the current projection or retire its matching browser session.
         if let Some((_, projection)) = self.current_browser_projection() {
             self.publish_browser_projection(projection);
             self.browser.restore_canvas_focus = false;
@@ -3066,17 +3091,22 @@ impl AppInputDelivery<'_> {
     }
 
     fn apply_browser_report(&mut self, source: BrowserTextSource, report: BrowserTextReport, fused: &mut Vec<SessionQualifiedInput>) {
+        // Ignore an old lease without retiring the current editor session.
         if !self.browser.session.as_ref().is_some_and(|session| session.owns_source(&source)) {
             return;
         }
+
+        // A matching lease still needs a current engine-qualified projection.
         let Some((root, current)) = self.current_browser_projection() else {
             self.retire_browser_session();
             return;
         };
+
         let session = self.browser.session.as_mut().expect("qualified editor lease");
         match report {
             BrowserTextReport::Key { mut key, shortcut_text } => {
                 use crate::core::event::{KeyCode, KeyState, KeyboardKeyReservation};
+                // Preserve observed reservation and Escape/Tab restoration facts before fusion.
                 if let RawInputEvent::Key {
                     key_code,
                     modifiers,
@@ -3089,6 +3119,8 @@ impl AppInputDelivery<'_> {
                     *reservation = KeyboardKeyReservation::from_observed_key(*key_code, *modifiers, *state == KeyState::Down, *repeat);
                     self.browser.restore_canvas_focus |= matches!(key_code, KeyCode::Escape | KeyCode::Tab);
                 }
+
+                // Feed the key and its shortcut Text half through the original session ingress.
                 let state = self.interaction_domains.primary_state_mut();
                 let gate = EventRouter::relative_ingress_gate(state);
                 for raw in std::iter::once(key).chain(shortcut_text) {
@@ -3110,6 +3142,7 @@ impl AppInputDelivery<'_> {
                 self.event_router.request_browser_caret_reveal(&session.target);
             }
             BrowserTextReport::Blur => {
+                // Cancel active composition before leaving Capture and retiring the proxy.
                 if current.composing {
                     self.event_router.route_browser_text(
                         self.widget_tree,
@@ -3121,14 +3154,18 @@ impl AppInputDelivery<'_> {
                         self.text_engine,
                     );
                 }
+
                 let state = self.interaction_domains.primary_state_mut();
                 state.keyboard_mode = KeyboardAuthorityMode::Navigation;
                 self.event_router.notify_capture_leave(self.widget_tree, state, self.text_engine);
                 self.retire_browser_session();
             }
             edit => {
+                // Resynchronize to the engine projection before reconciling this observation.
                 let source_is_current = source.matches_projection(&current);
                 session.projection = current;
+
+                // Stale Commit cancels active composition; other stale edits produce no action.
                 let action = match edit {
                     BrowserTextReport::Commit(_) if !source_is_current => session.end_composition(String::new()),
                     _ if !source_is_current => None,
@@ -3147,6 +3184,8 @@ impl AppInputDelivery<'_> {
                     BrowserTextReport::Select(anchor, head) => session.projection.select(anchor, head),
                     _ => unreachable!("non-edit reports were already handled"),
                 };
+
+                // Deliver only a reconciled action through the current editor owner.
                 if let Some(action) = action
                     && let Some(projection) = self.event_router.route_browser_text(
                         self.widget_tree,
@@ -3166,9 +3205,12 @@ impl AppInputDelivery<'_> {
 }
 
 fn observe_raw_geometry_allocation(tree: &mut WidgetTree, root: NodeId, raw: &RawInputEvent, scale: f32) {
+    // Resize forwards the observed allocation with the supplied scale to the tree.
     if let RawInputEvent::Resize { width, height, .. } = raw {
         tree.observe_geometry_allocation(root, Constraints::loose(Size::new(*width, *height)), scale);
     }
+
+    // Scale-factor observations update the same root's geometry scale.
     if let RawInputEvent::ScaleFactorChanged { scale_factor, .. } = raw {
         tree.observe_geometry_scale(root, *scale_factor);
     }
