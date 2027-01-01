@@ -60,32 +60,39 @@ impl PasteByteCount {
             .checked_add(usize::from(self.pending_cr))
             .filter(|length| *length <= isize::MAX as usize)
             .ok_or(PasteRefusal::TooLarge)?;
+
         if self.policy.remaining_bytes.is_some_and(|max| length > max) {
             return Err(PasteRefusal::TooLarge);
         }
+
         Ok(length)
     }
 
     fn append(&mut self, chunk: &str) -> Result<(), PasteRefusal> {
         for scalar in chunk.chars() {
+            // Count the normalized result while retaining the original source text.
             if self.policy.normalize_newlines {
                 if self.pending_cr {
                     self.bytes = self.bytes.checked_add(1).ok_or(PasteRefusal::TooLarge)?;
                     self.pending_cr = false;
+
                     if scalar == '\n' {
                         self.length()?;
                         continue;
                     }
                 }
+
                 if scalar == '\r' {
                     self.pending_cr = true;
                     self.length()?;
                     continue;
                 }
             }
+
             self.bytes = self.bytes.checked_add(scalar.len_utf8()).ok_or(PasteRefusal::TooLarge)?;
             self.length()?;
         }
+
         Ok(())
     }
 }
@@ -120,8 +127,11 @@ impl PasteTextBuffer {
         if units.len() > PASTE_SCRATCH_UNITS {
             return Err(PasteRefusal::InvalidChunk);
         }
+
+        // Decode into fixed scratch before changing destination text or accounting.
         let mut scratch = [0_u8; PASTE_SCRATCH_UNITS * 3];
         let mut used = 0;
+
         for scalar in char::decode_utf16(units.iter().copied()) {
             let scalar = scalar.map_err(|_| PasteRefusal::InvalidUnicode)?;
             let end = used + scalar.len_utf8();
@@ -129,11 +139,15 @@ impl PasteTextBuffer {
             scalar.encode_utf8(space);
             used = end;
         }
+
         let chunk = std::str::from_utf8(&scratch[..used]).map_err(|_| PasteRefusal::InvalidUnicode)?;
+
+        // Validate normalized size and raw representability before committing this chunk.
         let mut next_count = self.count;
         next_count.append(chunk)?;
         checked_raw_length(self.text.len(), chunk.len())?;
         self.text.try_reserve(chunk.len()).map_err(allocation_refusal)?;
+
         self.text.push_str(chunk);
         self.count = next_count;
         Ok(())
@@ -176,21 +190,29 @@ impl BrowserPasteTarget {
         if tree.has_pending_widget_availability() {
             return Err(PasteRefusal::AvailabilityPending);
         }
+
+        // The receiving window must still own the active keyboard Capture domain.
         if domains.active_window() != Some(window) {
             return Err(PasteRefusal::NoCapture);
         }
+
         let domain = domains.domain_for_window(window).ok_or(PasteRefusal::NoCapture)?;
         let state = domains.state(domain).ok_or(PasteRefusal::NoCapture)?;
+
         if state.keyboard_mode != KeyboardAuthorityMode::Capture || state.focus_manager.interaction_domain_id() != domain {
             return Err(PasteRefusal::NoCapture);
         }
+
         let owner = state.focus_manager.focused().ok_or(PasteRefusal::NoCapture)?;
         let node = tree.find_by_id(owner).and_then(|id| tree.node(id)).ok_or(PasteRefusal::StaleOwner)?;
         let field = node.widget.as_any().downcast_ref::<TextField>().ok_or(PasteRefusal::UnsupportedTarget)?;
         let source = field.browser_paste_state().map_err(PasteRefusal::Editor)?;
+
+        // Retain mounts only for this subtree's eligible ordinary editor Capture.
         if !tree.is_descendant_of_node(owner, root) || !node.widget.capture_eligible() || node.widget.physical_keyboard_capture() {
             return Err(PasteRefusal::NoCapture);
         }
+
         Ok(Self {
             owner: tree.concrete_mount(owner).ok_or(PasteRefusal::StaleOwner)?,
             input_root: tree.node(root).and_then(|node| tree.concrete_mount(node.id)).ok_or(PasteRefusal::StaleOwner)?,
@@ -203,6 +225,7 @@ impl BrowserPasteTarget {
 
     fn validate(&self, tree: &WidgetTree, domains: &InteractionDomains, root: NodeId) -> Result<(), PasteRefusal> {
         let current = Self::qualify(tree, domains, self.window, root)?;
+
         if self.root != current.root
             || self.domain != current.domain
             || self.owner != current.owner
@@ -212,9 +235,12 @@ impl BrowserPasteTarget {
         {
             return Err(PasteRefusal::StaleOwner);
         }
+
+        // The editor's source snapshot must also remain unchanged.
         if self.source != current.source {
             return Err(PasteRefusal::Editor(BrowserPasteRefusal::StaleSource));
         }
+
         Ok(())
     }
 
@@ -222,6 +248,7 @@ impl BrowserPasteTarget {
         if text.is_empty() {
             return Err(PasteRefusal::Empty);
         }
+
         let mut count = PasteByteCount::new(self.text_policy());
         count.append(&text)?;
         Ok(BrowserPaste { target: self, text })
@@ -261,14 +288,18 @@ impl EventRouter {
     ) -> Result<(), PasteRefusal> {
         let pointer = PointerId::MOUSE;
         let kind = "BrowserPaste";
+
         self.enter_phase(InputPipelinePhase::PreHitTest, pointer, kind);
         let admission = paste.target.validate(tree, domains, root);
         self.exit_phase(InputPipelinePhase::PreHitTest, pointer, kind);
+
         self.enter_phase(InputPipelinePhase::HitTest, pointer, kind);
         self.exit_phase(InputPipelinePhase::HitTest, pointer, kind);
+
         self.enter_phase(InputPipelinePhase::Routing, pointer, kind);
         let result = (|| {
             admission?;
+
             let owner = paste.target.owner.owner();
             let node_id = tree.find_by_id(owner).ok_or(PasteRefusal::StaleOwner)?;
             let tree_ptr = tree as *mut WidgetTree;
@@ -278,16 +309,21 @@ impl EventRouter {
             let field = node.widget.as_any_mut().downcast_mut::<TextField>().ok_or(PasteRefusal::UnsupportedTarget)?;
             let mut cx =
                 EventContext::new(owner, tree_ptr, self.frame_time_ms, self.clipboard_ptr(), Some(text_engine), animation, false, false, state.keyboard_mode);
+
             // The shared Paste operation has no focus/capture/structural effects.
             field
                 .apply_browser_paste(&mut cx, paste.target.source, paste.text)
                 .map_err(PasteRefusal::Editor)?;
+
             tree.mark_paint_dirty(node_id);
             Ok(())
         })();
+
         self.exit_phase(InputPipelinePhase::Routing, pointer, kind);
+
         self.enter_phase(InputPipelinePhase::PostProcess, pointer, kind);
         self.exit_phase(InputPipelinePhase::PostProcess, pointer, kind);
+
         result
     }
 }

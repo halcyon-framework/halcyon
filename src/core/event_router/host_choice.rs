@@ -164,26 +164,33 @@ impl EventRouter {
         motion: QualifiedTouchMotion,
         text_engine: &mut dyn TextEngine,
     ) -> bool {
+        // Resolve current root geometry before interpreting the host's offer.
         let Some(root) = root.or_else(|| tree.root()) else {
             return false;
         };
+
         let Some(root_rect) = tree.get_absolute_paint_rect(root) else {
             return false;
         };
+
+        // Host choices require the focused ordinary touch-control route.
         if pending.target != TouchTarget::Control
             || pending.origin != PointerRouteOrigin::Regular
             || state.focus_manager.focused() != Some(pending.mount.owner())
         {
             return false;
         }
+
         let Some(options) = choice_options(tree, &pending.mount) else {
             return false;
         };
+
         #[cfg(any(target_arch = "wasm32", test))]
         let projected = ChoiceTarget {
             mount:    pending.mount.clone(),
             revision: options.revision,
         };
+
         let admitted = match self.host_choice.offer.as_ref() {
             #[cfg(any(target_os = "ios", test))]
             Some(HostOffer::Native(window)) => *window == motion.press.window,
@@ -193,6 +200,7 @@ impl EventRouter {
             Some(HostOffer::MissingTrustedSelect) => false,
             None => return false,
         };
+
         if !admitted || !motion.first_contact {
             // The offered surface owns this touch. An unqualified release
             // cannot switch presentations or activate its native default.
@@ -203,13 +211,19 @@ impl EventRouter {
         let groups = options.groups.cloned();
         let selected = options.selected;
         let owner = pending.mount.owner();
+
+        // Capture release and popup dismissal can invalidate this saved snapshot.
         if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
             self.handle_engine_action(tree, crate::runtime::actions::ActionId::RELEASE_CAPTURE, Some(root), state, text_engine, None);
         }
+
         tree.dismiss_nonmodal_popup(owner);
+
+        // Re-read the original mount after those effects; never retarget the request.
         let Some(current) = choice_options(tree, &pending.mount) else {
             return true;
         };
+
         if current.popup_open
             || current.items != items
             || current.groups != groups.as_ref()
@@ -218,6 +232,7 @@ impl EventRouter {
         {
             return true;
         }
+
         let target = ChoiceTarget {
             mount:    pending.mount.clone(),
             revision: current.revision,
@@ -225,6 +240,7 @@ impl EventRouter {
         let mut geometry = pending.clone();
         geometry.popup_revision = Some(current.revision);
         let lease = ChoiceLease { press: motion.press, target };
+
         self.host_choice.active = Some(ActiveChoice {
             lease: lease.clone(),
             root,
@@ -233,6 +249,7 @@ impl EventRouter {
             at: motion.position,
             focus_epoch: state.focus_manager.browser_focus_epoch(),
         });
+
         self.host_choice.request = Some(ChoiceRequest {
             lease,
             #[cfg(any(target_arch = "wasm32", test))]
@@ -241,14 +258,17 @@ impl EventRouter {
             groups,
             selected,
         });
+
         true
     }
 
     pub(crate) fn current_host_choice(&mut self, tree: &WidgetTree, root: NodeId, state: &InteractionDomainState, window: WindowId) -> Option<&ChoiceLease> {
         let active = self.host_choice.active.as_ref()?;
+
         if active.lease.press.window != window {
             return None;
         }
+
         let owner = active.lease.target.mount.owner();
         let current = root == active.root
             && tree.get_absolute_paint_rect(root) == Some(active.root_rect)
@@ -262,10 +282,12 @@ impl EventRouter {
                 .and_then(|(hit, origin)| Self::touch_tap_at(tree, &hit, origin, active.at, Some(root)))
                 .as_ref()
                 == Some(&active.geometry);
+
         if !current {
             self.host_choice.active = None;
             self.host_choice.request = None;
         }
+
         self.host_choice.active.as_ref().map(|active| &active.lease)
     }
 
@@ -281,17 +303,23 @@ impl EventRouter {
         if self.current_host_choice(tree, root, state, reply.lease.press.window) != Some(&reply.lease) {
             return false;
         }
+
+        // Consume this exact lease before interpreting the host's reply.
         self.retire_host_choice(&reply.lease);
         let Some(option) = reply.selection else {
             return false;
         };
+
         let owner = reply.lease.target.mount.owner();
         let pointer = reply.lease.press.pointer;
         let kind = "HostChoice";
+
         self.enter_phase(InputPipelinePhase::PreHitTest, pointer, kind);
         self.exit_phase(InputPipelinePhase::PreHitTest, pointer, kind);
+
         self.enter_phase(InputPipelinePhase::HitTest, pointer, kind);
         self.exit_phase(InputPipelinePhase::HitTest, pointer, kind);
+
         self.enter_phase(InputPipelinePhase::Routing, pointer, kind);
         let handled = self.dispatch_widget_input(
             tree,
@@ -304,9 +332,12 @@ impl EventRouter {
             animation,
             WidgetInput::HostChoice(option),
         );
+
         self.exit_phase(InputPipelinePhase::Routing, pointer, kind);
+
         self.enter_phase(InputPipelinePhase::PostProcess, pointer, kind);
         self.exit_phase(InputPipelinePhase::PostProcess, pointer, kind);
+
         handled
     }
 }
@@ -314,6 +345,7 @@ impl EventRouter {
 pub(crate) fn choice_options<'a>(tree: &'a WidgetTree, mount: &WidgetMountToken) -> Option<ChoiceOptions<'a>> {
     let node_id = tree.find_by_id(mount.owner())?;
     let node = tree.node(node_id)?;
+
     if !mount.is_live()
         || tree.concrete_mount(node.id).as_ref() != Some(mount)
         || !tree.composite_choice_input_ready(node)
@@ -321,6 +353,7 @@ pub(crate) fn choice_options<'a>(tree: &'a WidgetTree, mount: &WidgetMountToken)
     {
         return None;
     }
+
     node.widget.as_any().downcast_ref::<ComboBox>()?.host_choice_options()
 }
 
@@ -329,8 +362,10 @@ pub(crate) fn subtract_cover(rect: RectF, cover: RectF) -> Vec<RectF> {
     let Some(overlap) = rect.intersection(&cover) else {
         return vec![rect];
     };
+
     let right = overlap.x + overlap.width;
     let bottom = overlap.y + overlap.height;
+
     [
         RectF::new(rect.x, rect.y, rect.width, overlap.y - rect.y),
         RectF::new(rect.x, bottom, rect.width, rect.y + rect.height - bottom),
