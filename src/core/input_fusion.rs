@@ -989,6 +989,8 @@ impl InputFusion {
         qualification: Option<TouchPressQualification<'_>>,
     ) {
         self.reconcile_relative_ingress(relative_gate);
+
+        // Touch crosses the pending-input boundary before contact normalization.
         let raw = match raw {
             RawInputEvent::Touch {
                 window_id,
@@ -1005,6 +1007,8 @@ impl InputFusion {
             }
             raw => raw,
         };
+
+        // Focus loss settles buffered input and cancels this window's touch contacts first.
         if let RawInputEvent::FocusChanged {
             window_id,
             time,
@@ -1014,9 +1018,12 @@ impl InputFusion {
             if relative_gate.is_some_and(|gate| gate.suppresses_absolute(*window_id, PointerId::MOUSE)) {
                 self.discard_pending_relative_pointer();
             }
+
             self.flush_impl(out);
             self.cancel_touch_contacts(*window_id, *time, out);
         }
+
+        // Dispatch through the relative-stream path or the ordinary raw owner.
         match raw {
             RawInputEvent::RelativePointerMotion {
                 lease_id,
@@ -1037,6 +1044,7 @@ impl InputFusion {
                 self.pointer_state.active_drag = None;
                 self.pointer_state.buttons = PointerButtonsState::default();
                 self.pointer_state.drag_state = Default::default();
+
                 out.emit(
                     FusedInputEvent::FocusChanged {
                         window_id,
@@ -1298,13 +1306,15 @@ impl InputFusion {
             RawInputEvent::FocusChanged { window_id: _, time, focused } => {
                 // SPEC-HAL-036: Flush all pending events before focus change
                 self.flush_impl(out);
-                // Cancel pointer interaction state on focus loss
+
+                // Focus loss retires pointer interaction and pressed-key bookkeeping.
                 if !focused {
                     self.cancel_pointer_interaction(time, out);
                     self.keyboard_state.pressed_keys.clear();
                     self.keyboard_state.pressed_physical_keys.clear();
                     self.keyboard_state.modifiers = Modifiers::default();
                 }
+
                 out.emit(
                     FusedInputEvent::FocusChanged {
                         window_id: self.current_window_id,
@@ -1330,6 +1340,7 @@ impl InputFusion {
                 // SPEC-HAL-266: Handled by run_ui_loop directly, not fused.
             }
         }
+
         self.last_time = Instant::now();
     }
 
@@ -1698,9 +1709,12 @@ impl InputFusion {
                     self.keyboard_state.pressed_physical_keys.insert(physical_key);
                 }
 
+                // Repeats and observed reservations bypass shortcut lookup.
                 let shortcut = (!repeat && reservation.is_none())
                     .then(|| self.shortcut_state.find_match(key_code, physical_key, modifiers))
                     .flatten();
+
+                // Only a Global shortcut annotates the original KeyDown envelope.
                 out.emit_key(
                     FusedInputEvent::KeyDown {
                         window_id: self.current_window_id,
@@ -1714,6 +1728,7 @@ impl InputFusion {
                     shortcut.and_then(|(id, scope)| (scope == ShortcutScope::Global).then_some(id)),
                 );
 
+                // The matched shortcut follows its original KeyDown as a separate event.
                 if let Some((id, scope)) = shortcut {
                     out.emit(
                         FusedInputEvent::Shortcut {
