@@ -6509,6 +6509,7 @@ impl EventRouter {
                     })
                     .is_some();
 
+                // Request primary mouse dismissal here; touch keeps its registered Tap for release.
                 if input_pointer_type != PointerType::Touch && button == PointerButton::Primary && !is_captured {
                     let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
                     self.dismiss_outside_popup(tree, domain_state, text_engine, |tree| tree.dismiss_nonmodal_popup_for_press_in_root(pos, target, root));
@@ -6527,6 +6528,7 @@ impl EventRouter {
                     } else {
                         self.find_focusable_ancestor(tree, target_id)
                     };
+
                     if let Some(widget_id) = focus_target {
                         self.request_focus_from(tree, widget_id, domain_state, Some(text_engine), FocusRequestOrigin::PointerHit);
                         if domain_state.focus_manager.is_focused(widget_id) {
@@ -6576,10 +6578,12 @@ impl EventRouter {
                         } else {
                             crate::core::input_projection::ProjectedAction::select_with_modifiers(self.current_modifiers)
                         };
+
                         if self.dispatch_projected_input(tree, &hit, action, domain_state) {
                             // Keep the logical target only after a handled Down (SPEC-HAL-131C INV-PROJECTION-KEY-1).
                             let focused = domain_state.focus_manager.focused();
                             self.projected_keyboard_target = target.filter(|target| target.focused_owner_in_scope(tree, root, focused).is_some());
+
                             // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                             self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
                             return;
@@ -6620,6 +6624,7 @@ impl EventRouter {
                 if let Some(captured_id) = domain_state.pointer_capture_manager.current_capture(input_pointer_id) {
                     // SPEC-HAL-038 Stage 8: During capture, route Down to captured widget
                     let mut local_event = pointer_event.clone();
+
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
@@ -6627,6 +6632,7 @@ impl EventRouter {
                                 (pointer_event.global_pos.0 + scroll_offset.0 - abs_rect.x, pointer_event.global_pos.1 + scroll_offset.1 - abs_rect.y);
                         }
                     }
+
                     self.route_to_widget(tree, captured_id, &Event::Pointer(local_event), text_engine_ptr, domain_state, animation);
                 } else if let Some((hr, route_origin)) = hit_result.as_ref() {
                     // SPEC-HAL-157: No capture, run target+bubble (capture already ran)
@@ -6639,6 +6645,7 @@ impl EventRouter {
 
                     let event_path = self.build_event_path(tree, target_id);
 
+                    // The first touch contact offers Scroll candidates along this routing path.
                     if touch_motion.is_some_and(|motion| motion.first_contact) {
                         let scroll_path = if *route_origin == PointerRouteOrigin::Overlay {
                             // A ScrollArea's own rail is in scope. An ancestor
@@ -6647,6 +6654,7 @@ impl EventRouter {
                         } else {
                             event_path.as_slice()
                         };
+
                         for &owner in scroll_path {
                             if root.is_none_or(|root| tree.is_descendant_of_node(owner, root))
                                 && Self::available_gesture_owner(tree, owner).is_some_and(|node| {
@@ -6661,6 +6669,7 @@ impl EventRouter {
                         }
                     }
 
+                    // Record the touch Tap and any declared Drag before ordinary Down dispatch.
                     if !dismissal
                         && let Some(motion) = touch_motion
                         && let Some(tap) = Self::touch_tap_at(tree, hr, *route_origin, pos, root)
@@ -6673,6 +6682,7 @@ impl EventRouter {
                         {
                             domain_state.gesture_registry.register_touch_drag(motion.press, tap.mount.clone(), axis);
                         }
+
                         domain_state.gesture_registry.register_touch_tap(motion.press, tap);
                     }
 
@@ -6692,6 +6702,8 @@ impl EventRouter {
                     }
 
                     self.retire_invalid_absolute_geometry(tree, domain_state);
+
+                    // Honor protected completion observed after geometry retirement.
                     if qualified_press
                         .as_ref()
                         .is_some_and(|press| press.has_protected_lineage() && press.state.get() == crate::core::event::PhysicalPressState::Completed)
@@ -6719,6 +6731,8 @@ impl EventRouter {
             FusedInputEvent::PointerUp { pos, button, .. } | FusedInputEvent::TouchUp { pos, button, .. } => {
                 let pointer_id = input_pointer_id;
                 let event_kind = "PointerUp";
+
+                // Match release teardown to the active relative-pointer binding.
                 let relative_binding = domain_state
                     .relative_pointer_authority
                     .as_ref()
@@ -6756,10 +6770,12 @@ impl EventRouter {
                     pointer_type: input_pointer_type,
                 };
 
+                // Offer the final touch position to a winning gesture before considering a pending Tap.
                 let pan_ended = touch_motion.is_some_and(|motion| {
                     self.route_active_touch_scroll(tree, motion, root, true, domain_state) || self.route_active_touch_drag(tree, motion, true, domain_state)
                 });
                 let pending = touch_motion.and_then(|motion| domain_state.gesture_registry.take_touch_tap(motion.press));
+
                 if pan_ended {
                     // Final position already went to the winning gesture.
                 } else if let (Some(pending), Some(motion)) = (pending, touch_motion) {
@@ -6778,10 +6794,13 @@ impl EventRouter {
                             if self.is_widget_focusable(tree, hit.widget_id) {
                                 self.request_focus_from(tree, hit.widget_id, domain_state, Some(text_engine), FocusRequestOrigin::PointerHit);
                             }
+
                             #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
                             let host_choice = self.request_host_choice(tree, root, domain_state, &pending, motion, text_engine);
                             #[cfg(not(any(target_arch = "wasm32", target_os = "ios", test)))]
                             let host_choice = false;
+
+                            // Editor Capture requires this target to have become the actual focus owner.
                             let editor_tap = pending.target == crate::core::event::TouchTarget::Editor;
                             if editor_tap
                                 && domain_state.focus_manager.focused() == Some(hit.widget_id)
@@ -6790,6 +6809,7 @@ impl EventRouter {
                             {
                                 self.enter_capture_with_text_engine(tree, hit.widget_id, node, domain_state, Some(text_engine));
                             }
+
                             let _handled = if host_choice {
                                 true
                             } else {
@@ -6809,6 +6829,7 @@ impl EventRouter {
                                     }),
                                 )
                             };
+
                             #[cfg(any(target_arch = "wasm32", test))]
                             if _handled && editor_tap {
                                 self.touch_keyboard_activation = Some((motion, hit.widget_id));
@@ -6818,12 +6839,14 @@ impl EventRouter {
                 } else if let Some(captured_id) = captured_id {
                     // Route Up to captured widget
                     let mut local_event = pointer_event.clone();
+
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             local_event.local_pos = (pos.x + scroll_offset.0 - abs_rect.x, pos.y + scroll_offset.1 - abs_rect.y);
                         }
                     }
+
                     self.route_to_widget(tree, captured_id, &Event::Pointer(local_event), text_engine_ptr, domain_state, animation);
                 } else if let Some((hit_result, route_origin)) = hit_result {
                     // No capture: route through event path
@@ -6840,7 +6863,7 @@ impl EventRouter {
                 // SPEC-HAL-128 Stage 3.H: Session teardown on PointerUp
                 // INV-LIFE-ORDER: Teardown order is:
                 //   1. Deliver PointerUp (if captured) - done above in dispatch
-                //   2. Resolve commit (if applicable) - gesture resolution placeholder
+                //   2. Resolve pending gesture commits - done above before PostProcess
                 //   3. Release capture - done below
                 //   4. Clear gesture session - done below
                 // INV-PC3: Capture ends on pointer up
@@ -6851,6 +6874,7 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: PointerUp teardown outside PostProcess"
                 );
+
                 if completes_relative {
                     self.terminate_relative_pointer(Some(tree), domain_state, RelativePointerExit::Completed, self.relative_window_facts.get());
                 } else if relative_binding.is_none() {
@@ -6859,6 +6883,7 @@ impl EventRouter {
                     if pointer_id == PointerId::MOUSE {
                         domain_state.pointer_capture.release();
                     }
+
                     domain_state.gesture_registry.clear_candidates(input_pointer_id);
                     domain_state.end_touch_scroll(input_pointer_id);
                 }
