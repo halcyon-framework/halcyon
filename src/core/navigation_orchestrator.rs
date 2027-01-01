@@ -1685,33 +1685,76 @@ impl Drop for PreparedNavigationOverlaySurfaceExit<'_> {
     }
 }
 
+/// Refusal while staging root admission or complete root-surface teardown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationRootPreparationError {
+    /// The requested root ID is already resident in this registry.
     DuplicateRoot(NavigationRootId),
+
+    /// A required retiring or peer root is absent or invalid for this teardown.
     UnknownRoot(NavigationRootId),
+
+    /// A root, participation gate or mechanical preparation is already reserved.
     Busy,
+
+    /// The supplied compositor differs from registry or root affinity.
     WrongCompositor,
+
+    /// A root's surface-lifecycle generation changed since capture.
     StaleGeneration,
+
+    /// Active commit participation requires a domain publication guard.
     FrameProjectionGuardRequired,
+
+    /// Commit participation could not validate the supplied domain guard.
     FrameProjectionGuardMismatch,
+
+    /// A recorded navigation or compatibility-overlay surface is missing.
     MissingSurface(CompositorSurfaceId),
+
+    /// An attached external overlay has not been authorized for this root teardown.
     ExternalOverlayAttached {
+        /// Root navigation surface retaining the unqualified attachment.
         surface: CompositorSurfaceId,
+
+        /// Attached overlay that prevented complete teardown.
         overlay: CompositorSurfaceId,
     },
+
+    /// A testified overlay exit uses a disposition other than dismissal.
     OverlayExitMustDismiss(OverlayOwnerId),
+
+    /// A testified overlay surface no longer exists in the compositor.
     OverlayExitSurfaceMissing {
+        /// Owner that supplied the explicit overlay-exit testimony.
         owner_id: OverlayOwnerId,
+
+        /// Overlay stack named by that testimony.
         stack_id: OverlayStackId,
-        surface:  CompositorSurfaceId,
+
+        /// Missing surface named by that testimony.
+        surface: CompositorSurfaceId,
     },
+
+    /// A testified overlay has no navigation-surface parent in its expected root.
     OverlayExitSurfaceOutsideRoot {
+        /// Owner that supplied the explicit overlay-exit testimony.
         owner_id: OverlayOwnerId,
+
+        /// Overlay stack named by that testimony.
         stack_id: OverlayStackId,
-        surface:  CompositorSurfaceId,
+
+        /// Surface whose parent did not belong to the testified root.
+        surface: CompositorSurfaceId,
     },
+
+    /// Overlay teardown testimonies overlap or conflict with existing ownership.
     OverlayExitOwnershipConflict(CompositorSurfaceId),
+
+    /// The compositor refused the complete prepared surface-mutation batch.
     MechanicalBatch(SurfaceBatchPreparationError),
+
+    /// Checked preparation, generation or z-band identity space is exhausted.
     Exhausted,
 }
 
@@ -1721,6 +1764,10 @@ impl From<SurfaceBatchPreparationError> for NavigationRootPreparationError {
     }
 }
 
+/// Exact staged root, preparation and z-band identity used for publication.
+///
+/// This copyable testimony is not a publication capability or a committed root.
+/// The internal admission owner must still consume the matching prepared value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RootAdmissionPublicationBinding {
     root_id:              NavigationRootId,
@@ -1739,6 +1786,10 @@ impl RootAdmissionPublicationCapability {
     }
 }
 
+/// Exact root, preparation, generation and surface set bound to a teardown.
+///
+/// This owned testimony grants no publication authority. The internal retirement
+/// owner supplies the matching capability and any required domain participation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootSurfaceTeardownPublicationBinding {
     root_id:              NavigationRootId,
@@ -1786,6 +1837,11 @@ pub(crate) struct DomainSurfaceTeardownOverlayExit<'a> {
 }
 
 /// Hidden, non-resident navigation root prepared for compound admission.
+///
+/// Owns a hidden staged batch while borrowing the registry and compositor.
+/// The root is not resident until the internal admission owner publishes it.
+/// Abort or drop discards the batch, destroys staged surfaces and releases the
+/// reserved z-band; the publication binding alone grants no commit authority.
 pub struct PreparedRegistryRoot<'registry, 'compositor> {
     registry:                  &'registry mut NavigationRootRegistry,
     batch:                     Option<PreparedSurfaceBatch<'compositor>>,
@@ -1799,17 +1855,21 @@ pub struct PreparedRegistryRoot<'registry, 'compositor> {
 }
 
 impl PreparedRegistryRoot<'_, '_> {
+    /// Return the still-staged root ID.
     pub fn root_id(&self) -> NavigationRootId {
         self.root_id
     }
 
+    /// Return the host's current entry while this root remains staged.
     pub fn current_entry(&self) -> NavigationEntry {
         self.orchestrator.as_ref().expect("prepared root is live").nav_host.current_entry()
     }
 
+    /// Return the hidden surface mapped to the staged root's current host entry.
     pub fn current_surface(&self) -> CompositorSurfaceId {
         let orchestrator = self.orchestrator.as_ref().expect("prepared root is live");
         let entry = orchestrator.nav_host.current_entry();
+
         orchestrator
             .mechanics
             .borrow()
@@ -1819,6 +1879,10 @@ impl PreparedRegistryRoot<'_, '_> {
             .surface
     }
 
+    /// Read the staged surface's current compositor visibility.
+    ///
+    /// This observes the compositor through the retained prepared batch; it is not
+    /// native presentation or a prediction of the batch's later publication.
     pub fn current_surface_visibility(&self) -> Option<SurfaceVisibility> {
         let surface = self.current_surface();
         self.batch.as_ref().and_then(|batch| batch.surface_visibility(surface))
@@ -1828,6 +1892,7 @@ impl PreparedRegistryRoot<'_, '_> {
         if self.application_participation.is_some() {
             return Err(NavigationRootPreparationError::Busy);
         }
+
         let preparation_identity = allocate_surface_transition_identity().ok_or(NavigationRootPreparationError::Exhausted)?;
         let gate = self.orchestrator.as_ref().expect("prepared root is live").nav_host.commit_participation_gate();
         gate.prepare_add(preparation_identity, navigation_commit_participation_identity(guard))
@@ -1838,10 +1903,13 @@ impl PreparedRegistryRoot<'_, '_> {
                 | NavigationCommitParticipationError::MissingClaim => NavigationRootPreparationError::FrameProjectionGuardMismatch,
                 NavigationCommitParticipationError::Exhausted => NavigationRootPreparationError::Exhausted,
             })?;
+
         self.application_participation = Some((gate, preparation_identity));
+
         Ok(())
     }
 
+    /// Copy the exact staged admission identity without publishing the root.
     pub fn publication_binding(&self) -> RootAdmissionPublicationBinding {
         RootAdmissionPublicationBinding {
             root_id:              self.root_id,
@@ -1850,27 +1918,37 @@ impl PreparedRegistryRoot<'_, '_> {
         }
     }
 
+    /// Cancel the staged admission and release its hidden surfaces and z-band.
+    ///
+    /// Drop uses the same cleanup if the internal admission owner has not committed.
     pub fn abort(mut self) {
         self.abort_inner();
     }
 
     pub(crate) fn commit_guarded(mut self, capability: RootAdmissionPublicationCapability) -> NavigationRootId {
         assert_eq!(capability.binding, self.publication_binding(), "root admission capability does not match prepared root");
+
+        // Publish the validated compositor batch before making the root resident.
         let batch = self.batch.take().expect("prepared root batch is single-use");
         let _ = batch.commit();
         let mut orchestrator = self.orchestrator.take().expect("prepared root orchestrator is single-use");
+
         if let Some((gate, preparation_identity)) = self.application_participation.take() {
             gate.commit(preparation_identity);
         }
+
         orchestrator.activate_prepared_root();
         match self.registry.compositor_identity {
             Some(identity) => assert_eq!(identity, orchestrator.compositor_identity),
             None => self.registry.compositor_identity = Some(orchestrator.compositor_identity),
         }
+
         let replaced = self.registry.roots.insert(self.root_id, orchestrator);
         assert!(replaced.is_none(), "prepared root ID became resident");
+
         self.staged_surfaces.clear();
         self.completed = true;
+
         self.root_id
     }
 
@@ -1878,6 +1956,7 @@ impl PreparedRegistryRoot<'_, '_> {
         if self.completed {
             return;
         }
+
         if let Some(batch) = self.batch.take() {
             let compositor = batch.abort();
             for surface in self.staged_surfaces.drain(..).rev() {
@@ -1885,9 +1964,11 @@ impl PreparedRegistryRoot<'_, '_> {
                 debug_assert!(removed, "hidden prepared-root surface disappeared");
             }
         }
+
         if let Some((gate, preparation_identity)) = self.application_participation.take() {
             gate.abort(preparation_identity);
         }
+
         self.orchestrator.take();
         self.registry.release_band(self.band_index);
         self.completed = true;
@@ -1901,6 +1982,11 @@ impl Drop for PreparedRegistryRoot<'_, '_> {
 }
 
 /// Prepared destruction of every surface in one externally detached live root.
+///
+/// Retains a validated surface-destruction batch and exclusive mechanical
+/// preparation. Publication still belongs to the internal retirement owner,
+/// including any required domain-guard participation. Abort or drop discards
+/// the pending batch and releases only this preparation's leases.
 pub struct PreparedRootSurfaceTeardown<'registry, 'compositor> {
     registry:                       &'registry mut NavigationRootRegistry,
     mechanics:                      Rc<RefCell<NavigationSurfaceMechanics>>,
@@ -2000,6 +2086,7 @@ struct PreparedRootTeardownPeerOverlayExit {
 }
 
 impl PreparedRootSurfaceTeardown<'_, '_> {
+    /// Capture the exact root, preparation, generation and terminating-surface set.
     pub fn publication_binding(&self) -> RootSurfaceTeardownPublicationBinding {
         RootSurfaceTeardownPublicationBinding {
             root_id:              self.root_id,
@@ -2009,10 +2096,15 @@ impl PreparedRootSurfaceTeardown<'_, '_> {
         }
     }
 
+    /// Borrow the surface/reason records prepared for teardown, before commit.
     pub fn terminating_surfaces(&self) -> &[(CompositorSurfaceId, SurfaceTerminationReason)] {
         &self.terminated_surfaces
     }
 
+    /// Abandon the prepared teardown without removing the resident root.
+    ///
+    /// Discards the pending surface batch and releases matching preparation leases;
+    /// drop uses the same cleanup when no internal publication has occurred.
     pub fn abort(mut self) {
         self.abort_inner();
     }
@@ -2020,6 +2112,8 @@ impl PreparedRootSurfaceTeardown<'_, '_> {
     pub(crate) fn commit_guarded(mut self, capability: RootSurfaceTeardownPublicationCapability) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
         assert_eq!(capability.binding, self.publication_binding(), "root teardown capability does not match prepared root");
         assert_eq!(capability.participation, self.frame_projection_participation, "root teardown capability does not prove frame participation");
+
+        // Publish only the complete validated batch bound to this retirement.
         let batch = self.batch.take().expect("prepared root teardown batch is single-use");
         let _ = batch.commit();
 
@@ -2031,6 +2125,7 @@ impl PreparedRootSurfaceTeardown<'_, '_> {
             peer_mechanics.live_preparation = None;
         }
 
+        // Retire root mechanics after any explicitly included peer-overlay revision.
         let mut mechanics = self.mechanics.borrow_mut();
         assert_eq!(mechanics.live_preparation, Some(self.preparation_identity), "prepared root teardown lost its exclusive lease");
         assert_eq!(mechanics.generation, self.expected_generation);
@@ -2046,6 +2141,7 @@ impl PreparedRootSurfaceTeardown<'_, '_> {
         assert!(removed.is_some(), "prepared teardown root disappeared");
         self.registry.release_band(self.band_index);
         self.completed = true;
+
         self.terminated_surfaces.clone()
     }
 
@@ -2053,19 +2149,23 @@ impl PreparedRootSurfaceTeardown<'_, '_> {
         if self.completed {
             return;
         }
+
         if let Some(batch) = self.batch.take() {
             let _ = batch.abort();
         }
+
         if let Some(peer_overlay_exit) = self.peer_overlay_exit.take() {
             let mut peer_mechanics = peer_overlay_exit.mechanics.borrow_mut();
             if peer_mechanics.live_preparation == Some(self.preparation_identity) {
                 peer_mechanics.live_preparation = None;
             }
         }
+
         let mut mechanics = self.mechanics.borrow_mut();
         if mechanics.live_preparation == Some(self.preparation_identity) {
             mechanics.live_preparation = None;
         }
+
         self.completed = true;
     }
 }
@@ -2079,6 +2179,10 @@ impl Drop for PreparedRootSurfaceTeardown<'_, '_> {
 /// Registry for multiple independent navigation roots sharing a compositor (SPEC-HAL-237).
 /// Each root is an authority island: no cross-root surface ownership, focus, or overlay leakage.
 /// Z-index bands are partitioned per-root to prevent cross-root collisions.
+///
+/// Owns root residency, compositor affinity and reusable z-bands, not application
+/// routing, focus or overlay-owner registration. Compound application admission
+/// and retirement coordinate those authorities before registry publication.
 pub struct NavigationRootRegistry {
     roots:               HashMap<NavigationRootId, NavigationSurfaceOrchestrator>,
     compositor_identity: Option<CompositorIdentity>,
@@ -2087,6 +2191,7 @@ pub struct NavigationRootRegistry {
 }
 
 impl NavigationRootRegistry {
+    /// Create an empty registry with no compositor affinity until its first root commits.
     pub fn new() -> Self {
         Self {
             roots:               HashMap::new(),
@@ -2096,6 +2201,9 @@ impl NavigationRootRegistry {
         }
     }
 
+    /// Return the compositor affinity established by the first committed root.
+    ///
+    /// Removing every root does not reset this registry identity.
     pub const fn compositor_identity(&self) -> Option<CompositorIdentity> {
         self.compositor_identity
     }
@@ -2104,8 +2212,10 @@ impl NavigationRootRegistry {
         if let Some(index) = self.free_band_indices.pop() {
             return Ok(index);
         }
+
         let index = self.next_band_index;
         self.next_band_index = self.next_band_index.checked_add(1).ok_or(NavigationRootPreparationError::Exhausted)?;
+
         Ok(index)
     }
 
@@ -2115,6 +2225,12 @@ impl NavigationRootRegistry {
         }
     }
 
+    /// Stage a hidden non-resident root and its complete initial surface batch.
+    ///
+    /// Checks root-ID uniqueness and compositor affinity, reserves a checked z-band,
+    /// and validates the whole initial batch. The current surface becomes visible
+    /// only when the internal admission owner publishes it; until then the returned
+    /// value retains the registry/compositor borrows and cleans up on abort or drop.
     pub fn prepare_create_root<'registry, 'compositor>(
         &'registry mut self,
         root_id: NavigationRootId,
@@ -2126,15 +2242,20 @@ impl NavigationRootRegistry {
         if self.roots.contains_key(&root_id) {
             return Err(NavigationRootPreparationError::DuplicateRoot(root_id));
         }
+
+        // A registry stays bound to its first committed compositor.
         if self.compositor_identity.is_some_and(|identity| identity != compositor.identity()) {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
+
         let preparation_identity = allocate_surface_transition_identity().ok_or(NavigationRootPreparationError::Exhausted)?;
         let band_index = self.allocate_band()?;
+
         let Some(z_base) = band_index.checked_mul(Z_BAND_SIZE) else {
             self.release_band(band_index);
             return Err(NavigationRootPreparationError::Exhausted);
         };
+
         let (orchestrator, staged_surfaces) = NavigationSurfaceOrchestrator::new_hidden_with_z_base(host, viewport, compositor, allocator, z_base);
 
         let path = orchestrator.nav_host.path_entries();
@@ -2144,6 +2265,8 @@ impl NavigationRootRegistry {
             .get(orchestrator.nav_host.state().current())
             .expect("prepared root current surface exists")
             .surface;
+
+        // Plan the complete initial path while the created surfaces remain hidden.
         let mut mechanical_batch = SurfaceMutationBatch::new();
         for (depth, entry) in path.iter().enumerate() {
             let surface = mechanics.entry_surface_map[entry].surface;
@@ -2160,6 +2283,7 @@ impl NavigationRootRegistry {
             self.release_band(band_index);
             return Err(error.into());
         }
+
         let batch = compositor
             .prepare_surface_batch(mechanical_batch)
             .expect("prepared-root batch changed after validation");
@@ -2178,6 +2302,15 @@ impl NavigationRootRegistry {
     }
 
     /// Compatibility root creation lowered through hidden prepared admission.
+    ///
+    /// Publishes the staged root immediately through the registry compatibility path.
+    /// Application-owned routing, focus and overlay associations still require their
+    /// coordinator; this wrapper does not create those registrations.
+    ///
+    /// # Panics
+    ///
+    /// Panics when root preparation fails, including duplicate identity, compositor
+    /// affinity, checked-capacity or surface-batch refusal.
     pub fn create_root(
         &mut self,
         root_id: NavigationRootId,
@@ -2189,10 +2322,17 @@ impl NavigationRootRegistry {
         let prepared = self
             .prepare_create_root(root_id, host, viewport, compositor, allocator)
             .expect("duplicate or exhausted navigation root admission");
+
         let capability = RootAdmissionPublicationCapability::new(prepared.publication_binding());
         let _ = prepared.commit_guarded(capability);
     }
 
+    /// Prepare complete surface teardown for an externally detached root.
+    ///
+    /// Checks compositor, generation, exclusive preparation and complete surface
+    /// ownership. This unguarded entry refuses active commit participation that
+    /// requires a domain guard; compound application retirement supplies its own
+    /// guarded path. No root or surface is removed until internal publication.
     pub fn prepare_root_surface_teardown<'registry, 'compositor>(
         &'registry mut self,
         root_id: NavigationRootId,
@@ -2649,34 +2789,54 @@ impl NavigationRootRegistry {
     }
 
     /// Compatibility teardown lowered through the explicit whole-root path.
+    ///
+    /// Returns an empty vector for an unknown root. For a live root, callers must
+    /// already have detached external routing, focus, overlay-owner and projection
+    /// consumers; application-owned retirement coordinates them through its owner.
+    ///
+    /// # Panics
+    ///
+    /// Panics when preparation is refused, including guard-required participation,
+    /// stale/busy mechanics, compositor mismatch or an unqualified external overlay.
     pub fn destroy_root(&mut self, root_id: NavigationRootId, compositor: &mut Compositor) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
         let Some(generation) = self.roots.get(&root_id).map(NavigationSurfaceOrchestrator::orchestration_generation) else {
             return Vec::new();
         };
+
         let prepared = self
             .prepare_root_surface_teardown(root_id, generation, compositor)
             .expect("navigation root teardown preparation failed");
+
         let capability = RootSurfaceTeardownPublicationCapability::new(&prepared, None);
         prepared.commit_guarded(capability)
     }
 
     /// Dispatch a navigation intent to a specific root.
     /// Returns None if root_id is not registered.
+    ///
+    /// Selects no fallback root. This compatibility dispatch supplies no domain
+    /// transition token; routed application navigation retains its coordinator path.
     pub fn dispatch(&mut self, root_id: NavigationRootId, intent: NavigationIntent, compositor: &mut Compositor) -> Option<OrchestratedNavigationResult> {
         self.roots.get_mut(&root_id).map(|orch| orch.dispatch(intent, compositor))
     }
 
     /// Read-only: reference to a root's orchestrator.
+    ///
+    /// Only resident roots are exposed; a hidden staged admission is not included.
     pub fn root(&self, root_id: NavigationRootId) -> Option<&NavigationSurfaceOrchestrator> {
         self.roots.get(&root_id)
     }
 
     /// Mutable reference to a root's orchestrator (for overlay operations, guard changes, etc.).
+    ///
+    /// The borrow does not replace required routing/focus/overlay coordination.
     pub fn root_mut(&mut self, root_id: NavigationRootId) -> Option<&mut NavigationSurfaceOrchestrator> {
         self.roots.get_mut(&root_id)
     }
 
     /// Number of registered roots.
+    ///
+    /// Hidden staged admissions are excluded until publication.
     pub fn root_count(&self) -> usize {
         self.roots.len()
     }
