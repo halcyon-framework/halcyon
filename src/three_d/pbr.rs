@@ -370,12 +370,15 @@ impl PbrMaterialSource3D {
     }
 
     pub(crate) fn validate(&self) -> Result<(), PbrError3D> {
+        // Require an identified immutable material generation.
         if self.identity == 0 || self.revision == 0 {
             return Err(PbrError3D::Source {
                 field: "material identity/revision",
                 cause: "missing",
             });
         }
+
+        // Keep color factors and material response factors within their source domains.
         for (field, values) in [
             ("base RGBA", self.base_rgba.as_slice()),
             ("emissive RGB", self.emissive_rgb.as_slice()),
@@ -388,22 +391,30 @@ impl PbrMaterialSource3D {
                 });
             }
         }
+
+        // Normal XY scaling has its own signed source domain.
         if !self.normal_scale.is_finite() || !(-1024.0..=1024.0).contains(&self.normal_scale) {
             return Err(PbrError3D::Source {
                 field: "normal scale",
                 cause: "must be finite in [-1024,1024]",
             });
         }
+
+        // The Mask cutoff is nonnegative without an upper clamp.
         if !self.cutoff.is_finite() || self.cutoff < 0.0 {
             return Err(PbrError3D::Source {
                 field: "alpha cutoff",
                 cause: "must be finite and nonnegative",
             });
         }
+
         for role in ROLES {
+            // Required roles cannot be absent.
             if self.required[role as usize] && self.roles[role as usize].is_none() {
                 return Err(PbrError3D::RequiredRole(role));
             }
+
+            // Present handles must agree with the explicit sampling family.
             if let Some(binding) = &self.roles[role as usize] {
                 if !matches!(
                     (self.sampling, binding),
@@ -413,6 +424,7 @@ impl PbrMaterialSource3D {
                 }
             }
         }
+
         Ok(())
     }
 
@@ -476,11 +488,15 @@ impl PbrState3D {
             .map(|i| (self.defaults.textures[i].handle().clone(), self.defaults.samplers[i].handle().clone()))
             .collect()
     }
+
     pub(super) fn new(context: &Context3D) -> Result<Self, PbrError3D> {
         let mut textures = Vec::new();
         let mut samplers = Vec::new();
+
+        // Keep registrations provisional until all five texture/sampler pairs exist.
         let result = (|| {
             for role in ROLES {
+                // Use sRGB for color roles and linear bytes for numerical roles.
                 let color = matches!(role, PbrRole3D::Base | PbrRole3D::Emissive);
                 let texels = match role {
                     PbrRole3D::Normal => [128, 128, 255, 255],
@@ -494,10 +510,14 @@ impl PbrState3D {
                             field: "default texture",
                             cause: "invalid constant",
                         })?;
+
+                // Retain each registration for cleanup if a later role fails.
                 let texture = context.register_texture(texture)?;
                 textures.push(texture);
                 samplers.push(context.register_sampler(super::Sampler3D::default())?);
             }
+
+            // Assemble the complete arrays only after every registration succeeded.
             let texture_leases = textures.clone();
             let sampler_leases = samplers.clone();
             Ok(Self {
@@ -508,6 +528,8 @@ impl PbrState3D {
                 program:  Mutex::new(None),
             })
         })();
+
+        // Retire every registration collected by a failed attempt.
         if result.is_err() {
             for handle in textures {
                 let _ = context.retire_texture(handle.handle());
@@ -516,6 +538,7 @@ impl PbrState3D {
                 let _ = context.retire_sampler(handle.handle());
             }
         }
+
         result
     }
 }
@@ -677,6 +700,7 @@ impl Context3D {
     }
 
     pub(super) fn check_pbr_geometry_limits(&self, source: &super::geometry::PbrGeometrySource3D) -> Result<u64, PbrError3D> {
+        // Size the stored streams with checked arithmetic before applying budgets.
         let vertices = u64::try_from(source.vertices.len()).map_err(|_| PbrError3D::Association("vertex count"))?;
         let elements = u64::try_from(source.element_count()).map_err(|_| PbrError3D::Association("element count"))?;
         let index_bytes = match &source.indices {
@@ -687,16 +711,21 @@ impl Context3D {
         .ok_or(Context3DError::ArithmeticOverflow {
             operation: "sizing PBR indices",
         })?;
+
         let vertex_bytes = vertices.checked_mul(VERTEX_BYTES).ok_or(Context3DError::ArithmeticOverflow {
             operation: "sizing PBR vertices",
         })?;
         let total = vertex_bytes.checked_add(index_bytes).ok_or(Context3DError::ArithmeticOverflow {
             operation: "sizing PBR geometry",
         })?;
+
+        // Apply the independent per-mesh policy limits.
         let p = self.limits().policy;
         budget(self, super::PolicyBudget3D::MeshVertices, vertices, u64::from(p.max_vertices_per_mesh))?;
         budget(self, super::PolicyBudget3D::MeshIndices, elements, u64::from(p.max_indices_per_mesh))?;
         budget(self, super::PolicyBudget3D::MeshBytes, total, p.max_mesh_bytes)?;
+
+        // Each physical buffer must fit the captured hard device limit.
         if vertex_bytes > self.limits().hard.max_buffer_size || index_bytes > self.limits().hard.max_buffer_size {
             return Err(Context3DError::HardDeviceLimitExceeded {
                 limit:     super::HardLimit3D::BufferSize,
@@ -705,6 +734,8 @@ impl Context3D {
             }
             .into());
         }
+
+        // Compute CPU source data and certificate metadata separately from GPU stream bytes.
         let metadata = vertices
             .checked_mul(std::mem::size_of::<super::geometry::PbrVertexSource3D>() as u64)
             .and_then(|v| v.checked_add(index_bytes))
@@ -713,6 +744,7 @@ impl Context3D {
             .ok_or(Context3DError::ArithmeticOverflow {
                 operation: "sizing PBR source metadata",
             })?;
+
         Ok(metadata)
     }
 
