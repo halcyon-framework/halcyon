@@ -1068,17 +1068,23 @@ impl InputFusion {
     ) {
         let key = (window_id, contact_id);
         let finite_position = pos.x.is_finite() && pos.y.is_finite();
+
         match phase {
             TouchPhase::Started => {
                 if !finite_position || self.touch_contacts.get(&key).is_some_and(|c| time < c.time) {
                     return;
                 }
+
+                // A valid restart cancels this native contact's prior lifetime first.
                 if let Some(previous) = self.touch_contacts.remove(&key) {
                     let previous_pos = previous.pos;
                     Self::emit_touch_cancel(window_id, time, previous, previous_pos, out);
                 }
+
                 let pointer_id = PointerId(self.next_touch_pointer_id);
                 self.next_touch_pointer_id = self.next_touch_pointer_id.checked_add(1).expect("INV-TOUCH-POINTER-NONREUSE");
+
+                // Carry the supplied qualification into this new press reservation.
                 let press = qualification.map(|qualification| {
                     qualification.registry.reserve_physical_press(
                         qualification.domain,
@@ -1090,6 +1096,7 @@ impl InputFusion {
                         qualification.tree.geometry_causal_cutoff(),
                     )
                 });
+
                 let contact = TouchContactState {
                     pointer_id,
                     native_contact: contact_id,
@@ -1099,6 +1106,7 @@ impl InputFusion {
                     time,
                     press,
                 };
+
                 out.emit_touch(
                     FusedInputEvent::TouchDown {
                         window_id,
@@ -1111,18 +1119,23 @@ impl InputFusion {
                     &contact,
                     pos,
                 );
+
                 self.touch_contacts.insert(key, contact);
             }
             TouchPhase::Moved => {
                 let Some(contact) = self.touch_contacts.get_mut(&key) else {
                     return;
                 };
+
+                // Ignore stale or non-finite motion without replacing the stored sample.
                 if time < contact.time || !finite_position {
                     return;
                 }
+
                 let delta = (pos.x - contact.pos.x, pos.y - contact.pos.y);
                 let mut buttons = PointerButtonsState::new();
                 buttons.set(PointerButton::Primary, true);
+
                 out.emit_touch(
                     FusedInputEvent::TouchMove {
                         window_id,
@@ -1135,6 +1148,8 @@ impl InputFusion {
                     contact,
                     pos,
                 );
+
+                // Advance the stored sample only after emitting this movement.
                 contact.pos = pos;
                 contact.time = time;
             }
@@ -1142,6 +1157,8 @@ impl InputFusion {
                 let Some(contact) = self.touch_contacts.remove(&key) else {
                     return;
                 };
+
+                // Cancellation never rewinds time; a finite explicit Cancel keeps its position, while other invalid endings use the stored one.
                 if phase == TouchPhase::Cancelled || time < contact.time || !finite_position {
                     let last_time = contact.time;
                     let last_position = contact.pos;
@@ -1164,6 +1181,7 @@ impl InputFusion {
                         &contact,
                         pos,
                     );
+
                     if let Some(press) = contact.press {
                         press.physical_release.set(true);
                     }
@@ -1196,6 +1214,7 @@ impl InputFusion {
             .map(|(key, contact)| (*key, contact.pointer_id))
             .collect();
         contacts.sort_by_key(|(_, pointer_id)| pointer_id.0);
+
         for (key, _) in contacts {
             let contact = self.touch_contacts.remove(&key).expect("active touch contact remains during cancellation");
             let pos = contact.pos;
