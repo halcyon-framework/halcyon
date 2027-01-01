@@ -30,10 +30,17 @@ pub(crate) const PADDING_Y: f32 = 4.0;
 /// Consumer-owned text and world point for one occurrence of an admitted PBR scene.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PbrSpatialHudAnchor3D {
-    pub label_id:    NonZeroU64,
+    /// Consumer label identity, nonzero and unique within this admitted batch.
+    pub label_id: NonZeroU64,
+
+    /// Occurrence slot in the exact admitted PBR scene; it is not a product-part ID.
     pub packet_slot: u32,
-    pub world:       WorldPoint3,
-    pub text:        Arc<str>,
+
+    /// Consumer world-space anchor; occurrence admission does not prove its visibility.
+    pub world: WorldPoint3,
+
+    /// Single-line immutable label text, limited to 96 UTF-8 bytes at admission.
+    pub text: Arc<str>,
 }
 
 struct HudSource {
@@ -65,12 +72,16 @@ pub(crate) fn refused(cause: &'static str) -> PbrSourceError3D {
 
 impl PbrSpatialHud3D {
     pub(super) fn validate_context(&self, context: &Context3D) -> PbrSourceResult3D<()> {
+        // The immutable HUD remains bound to its original Context identity.
         if !self.0.context.same_as(&context.context_identity()) {
             return Err(Context3DError::ContextMismatch.into());
         }
+
+        // Retired renderer or Device ownership revokes optional HUD eligibility.
         if context.device_failure().is_some() || !context.gpu_resources()?.private_hdr_owner_live() {
             return Err(refused("renderer or Device retired"));
         }
+
         self.0.scene.0.snapshot.validate_live_resources(context)?;
         Ok(())
     }
@@ -91,28 +102,46 @@ impl PbrSpatialHud3D {
 impl Context3D {
     /// Associate immutable passive labels with exact PBR occurrence slots.
     /// Slot admission does not qualify the visibility of any supplied point.
+    ///
+    /// Admits at most eight anchors with unique label IDs and bounded single-line
+    /// text. Projection, whole-pair depth visibility and optional text realization
+    /// remain later target-qualified stages.
     pub fn admit_pbr_spatial_hud(&self, scene: &PbrScene3D, anchors: &[PbrSpatialHudAnchor3D]) -> PbrSourceResult3D<PbrSpatialHud3D> {
         let gpu = self.gpu_resources()?;
+
+        // Check the existing renderer and Device before accepting source custody.
         if self.device_failure().is_some() || !gpu.private_hdr_owner_live() {
             return Err(refused("renderer or Device retired"));
         }
+
         scene.0.validate(self)?;
         qualify_depth_device(&gpu, scene.0.samples)?;
         scene.0.snapshot.validate_live_resources(self)?;
+
+        // Bound the ordered batch before checking individual anchor facts.
         if anchors.len() > MAX_LABELS {
             return Err(refused("label count exceeds eight"));
         }
+
+        // Account owner storage, anchor records and each physically shared text once.
         let mut retained = std::mem::size_of::<HudSource>() + 2 * std::mem::size_of::<usize>() + std::mem::size_of_val(anchors);
         for (i, anchor) in anchors.iter().enumerate() {
+            // Label IDs are unique only within this explicit ordered batch.
             if anchors[..i].iter().any(|a| a.label_id == anchor.label_id) {
                 return Err(refused("duplicate label ID"));
             }
+
+            // Require an actual PBR occurrence in the captured source.
             if !matches!(scene.0.snapshot.packets.get(anchor.packet_slot as usize), Some(CommittedMaterialPacket3D::PbrMaterial { .. })) {
                 return Err(refused("anchor slot is not an occurrence of this PBR scene"));
             }
+
+            // A finite world point is required independently of occurrence membership.
             if ![anchor.world.x(), anchor.world.y(), anchor.world.z()].iter().all(|v| v.is_finite()) {
                 return Err(refused("nonfinite anchor"));
             }
+
+            // Reject multiline or oversized text without truncating the caller's content.
             if anchor.text.len() > 96
                 || anchor
                     .text
@@ -121,11 +150,16 @@ impl Context3D {
             {
                 return Err(refused("label must be one line of at most 96 UTF-8 bytes"));
             }
+
+            // Shared immutable text allocations retain one physical byte charge.
             if !anchors[..i].iter().any(|a| Arc::ptr_eq(&a.text, &anchor.text)) {
                 retained += 2 * std::mem::size_of::<usize>() + anchor.text.len();
             }
         }
+
+        // Reserve the complete retained batch before cloning scene and anchor custody.
         let charge = self.reserve_dynamic_storage(0, 0, 0, retained as u64)?;
+
         Ok(PbrSpatialHud3D(Arc::new(HudSource {
             context: self.context_identity(),
             scene:   scene.clone(),

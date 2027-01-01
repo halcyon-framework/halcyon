@@ -18,12 +18,16 @@ fn refused(cause: &'static str) -> PbrSourceError3D {
 }
 
 fn live_context(context: &Context3D) -> PbrSourceResult3D<()> {
+    // Device failure and renderer-owner retirement are distinct eligibility checks.
     if let Some(failure) = context.device_failure() {
         return Err(PbrSourceError3D::Gpu(format!("{failure:?}")));
     }
+
+    // The existing renderer owner must still admit private HDR work.
     if !context.gpu_resources()?.private_hdr_owner_live() {
         return Err(PbrSourceError3D::Gpu("HAL374 renderer owner retired".into()));
     }
+
     Ok(())
 }
 
@@ -50,23 +54,32 @@ impl std::fmt::Debug for PbrOutlineSelection3D {
 }
 
 impl PbrOutlineSelection3D {
+    /// Returns the admitted, sorted unique occurrence slots in the exact captured scene.
     pub fn packet_slots(&self) -> &[u32] {
         &self.0.membership.slots
     }
+
+    /// Returns another handle to the exact admitted scene allocation.
     pub fn source(&self) -> PbrScene3D {
         PbrScene3D(self.0.scene.clone())
     }
+
     pub(crate) fn matches(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0.scene, &other.0.scene) && self.0.membership.slots == other.0.membership.slots
     }
+
     pub(crate) fn matches_source(&self, source: &Arc<super::pbr::MaterialSceneSource3D>) -> bool {
         Arc::ptr_eq(&self.0.scene, source)
     }
+
     pub(crate) fn current(&self, context: &Context3D) -> PbrSourceResult3D<()> {
         live_context(context)?;
+
+        // The selection cannot cross to another Context identity.
         if !self.0.context.same_as(&context.context_identity()) {
             return Err(super::Context3DError::ContextMismatch.into());
         }
+
         self.0.scene.snapshot.validate_live_resources(context)?;
         Ok(())
     }
@@ -78,7 +91,9 @@ pub struct PbrOutlineRequest3D {
     pub(crate) selection: PbrOutlineSelection3D,
     pub(crate) epoch:     u64,
 }
+
 impl PbrOutlineRequest3D {
+    /// Returns the scene-bound selection captured by this viewport request receipt.
     pub fn selection(&self) -> &PbrOutlineSelection3D {
         &self.selection
     }
@@ -87,41 +102,59 @@ impl PbrOutlineRequest3D {
 impl Context3D {
     /// Admit caller-selected occurrence slots under HAL374 §8.1.
     /// Does not choose semantic membership or allocate a render target.
+    ///
+    /// Requires a nonempty unique set of in-range slots in a complete certified
+    /// opaque PBR scene. Admitted slots are sorted; semantic selection remains caller-owned.
     pub fn admit_pbr_outline_selection(&self, scene: &PbrScene3D, packet_slots: &[u32]) -> PbrSourceResult3D<PbrOutlineSelection3D> {
         live_context(self)?;
         scene.0.validate(self)?;
         scene.0.snapshot.validate_live_resources(self)?;
         let n = scene.0.snapshot.packets.len();
+
+        // Bound the occurrence set before allocating any selection membership.
         if n == 0 || n > MAX_EXACT_TAG || packet_slots.is_empty() || packet_slots.len() > n {
             return Err(refused("empty, oversized or inexact occurrence set"));
         }
+
+        // All replay contributors must qualify, including unselected occluders.
         for packet in scene.0.snapshot.packets.iter() {
             let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, material, .. } = packet else {
                 return Err(refused("complete winner replay requires PBR packets only"));
             };
+
+            // The complete scene requires opaque materials and certified geometry.
             if material.data.source.alpha_mode != super::pbr::PbrAlphaMode3D::Opaque || geometry.data.source.certified_input().is_none() {
                 return Err(refused("complete winner replay requires certified opaque geometry/materials"));
             }
         }
+
+        // Count sparse selected slots, dense membership and owner metadata together.
         let bytes = n
             .checked_add(packet_slots.len())
             .and_then(|v| v.checked_mul(4))
             .and_then(|v| v.checked_add(std::mem::size_of::<SelectionSource>() + std::mem::size_of::<Membership>() + 4 * std::mem::size_of::<usize>()))
             .ok_or_else(|| refused("selection storage overflow"))?;
+
+        // Reserve the full membership storage before copying caller-selected slots.
         let charge = self.reserve_dynamic_storage(0, 0, 0, bytes as u64)?;
         let mut slots = Vec::new();
         slots.try_reserve_exact(packet_slots.len()).map_err(|_| refused("selection allocation"))?;
         slots.extend_from_slice(packet_slots);
         slots.sort_unstable();
+
+        // Sorting must still leave a unique in-range occurrence set.
         if slots.last().is_none_or(|&s| s as usize >= n) || slots.windows(2).any(|s| s[0] == s[1]) {
             return Err(refused("foreign, duplicate or out-of-range occurrence slot"));
         }
+
+        // Build dense replay membership without assigning semantic identities.
         let mut selected = Vec::new();
         selected.try_reserve_exact(n).map_err(|_| refused("membership allocation"))?;
         selected.resize(n, 0);
         for &slot in &slots {
             selected[slot as usize] = 1;
         }
+
         Ok(PbrOutlineSelection3D(Arc::new(SelectionSource {
             context:    self.context_identity(),
             scene:      scene.0.clone(),
