@@ -653,13 +653,19 @@ fn multiply(m: [[f32; 4]; 4], v: [f32; 4]) -> [f32; 4] {
 }
 fn projected(p: [f32; 3], object: [[f32; 4]; 4], view: [[f32; 4]; 4], extent: (u32, u32)) -> PbrSourceResult3D<[f32; 2]> {
     let q = multiply(view, multiply(object, [p[0], p[1], p[2], 1.0]));
+
+    // Refuse source edges outside the qualified finite near/far projection domain.
     if q.iter().any(|v| !v.is_finite()) || q[3] <= 0.0 || q[2] <= 0.0 || q[2] >= q[3] {
         return Err(refused("near/far-plane or nonfinite source edge is outside qualified projection"));
     }
+
     let point = [(q[0] / q[3] * 0.5 + 0.5) * extent.0 as f32, (0.5 - q[1] / q[3] * 0.5) * extent.1 as f32];
+
+    // Projected physical endpoints must remain finite after the perspective divide.
     if point.iter().any(|v| !v.is_finite()) {
         return Err(refused("nonfinite physical source edge"));
     }
+
     Ok(point)
 }
 
@@ -686,6 +692,8 @@ impl OutlineGpuTarget {
         let gpu = context.gpu_resources()?;
         let policy = context.limits().policy;
         let device_limits = gpu.device.limits();
+
+        // Require the actual target extent, full draw list and canonical View80 bytes.
         if extent.0 == 0
             || extent.1 == 0
             || extent.0.max(extent.1) > policy.max_target_dimension_2d
@@ -695,6 +703,8 @@ impl OutlineGpuTarget {
         {
             return Err(refused("private target/frame shape mismatch"));
         }
+
+        // Include private and canonical attachments plus the original Direct pool in one cap.
         let pixels = u64::from(extent.0).checked_mul(u64::from(extent.1)).ok_or_else(arithmetic)?;
         let attachment_bytes = pixels.checked_mul(16 * u64::from(n) + 8).ok_or_else(arithmetic)?;
         let canonical = pixels.checked_mul(20 * u64::from(n) + 16).ok_or_else(arithmetic)?;
@@ -703,9 +713,12 @@ impl OutlineGpuTarget {
             .and_then(|b| b.checked_add(if source.direct.is_some() { super::direct_shadow::POOL_BYTES } else { 0 }))
             .ok_or_else(arithmetic)?;
         limit(context, super::PolicyBudget3D::SingleTargetAttachmentBytes, combined, policy.max_single_target_attachment_bytes)?;
+
         // Canonical HDR owns the active pixel credit. Only new private payload
         // is reserved here; old/in-flight generations keep their actual leases.
         let attachments = context.reserve_target_budget(0, attachment_bytes)?;
+
+        // Bound expanded vertices from only the explicitly selected certified triangles.
         let count = draws.len();
         let triangle_count = draws
             .iter()
@@ -717,23 +730,31 @@ impl OutlineGpuTarget {
             })?;
         let vertex_count = triangle_count.checked_mul(18).ok_or_else(arithmetic)?;
         let vertex_bytes = vertex_count.checked_mul(std::mem::size_of::<EdgeVertex>()).ok_or_else(arithmetic)? as u64;
+
         if vertex_count == 0 || vertex_count > u32::MAX as usize {
             return Err(refused("empty or oversized source edge set"));
         }
+
+        // Use real uniform alignment and the complete occurrence table for storage costs.
         let stride = u64::from(device_limits.min_uniform_buffer_offset_alignment).max(16).next_power_of_two();
         let tag_bytes = stride.checked_mul(count as u64).ok_or_else(arithmetic)?;
         let membership_bytes = (count as u64).checked_mul(4).ok_or_else(arithmetic)?;
         let storage_bytes = tag_bytes.checked_add(membership_bytes).and_then(|b| b.checked_add(20)).ok_or_else(arithmetic)?;
         let uploads = storage_bytes.checked_add(vertex_bytes).ok_or_else(arithmetic)?;
+
         limit(context, super::PolicyBudget3D::MeshBytes, vertex_bytes, policy.max_mesh_bytes)?;
         let complete_upload = canonical_upload_bytes.checked_add(uploads).ok_or_else(arithmetic)?;
         limit(context, super::PolicyBudget3D::UploadBytesPerFrame, complete_upload, policy.max_upload_bytes_per_frame)?;
+
+        // Account complete replay, selected edge draws and composition under the draw budget.
         let extra_draws = (count as u64)
             .checked_add(selection.packet_slots().len() as u64)
             .and_then(|v| v.checked_add(1))
             .ok_or_else(arithmetic)?;
         limit(context, super::PolicyBudget3D::DrawPacketsPerSnapshot, extra_draws, u64::from(policy.max_draw_packets_per_snapshot))?;
         limit(context, super::PolicyBudget3D::DynamicStorageBytesPerTarget, storage_bytes, policy.max_dynamic_storage_bytes_per_target)?;
+
+        // Device buffer and dynamic-offset bounds are independent of policy admission.
         if vertex_bytes > device_limits.max_buffer_size
             || tag_bytes > device_limits.max_buffer_size
             || membership_bytes > u64::from(device_limits.max_storage_buffer_binding_size)
@@ -741,6 +762,8 @@ impl OutlineGpuTarget {
         {
             return Err(refused("private buffer/offset Device limit"));
         }
+
+        // Reserve CPU descriptors, uploads and GPU storage before packing edge vertices.
         let cpu_bytes = vertex_bytes
             .checked_add(tag_bytes)
             .and_then(|b| b.checked_add((count as u64).checked_mul(72)?))
@@ -752,15 +775,20 @@ impl OutlineGpuTarget {
         let geometry = context.reserve_controlled_geometry_bytes(vertex_bytes)?;
         let mut vertices = Vec::new();
         vertices.try_reserve_exact(vertex_count).map_err(|_| refused("bounded edge packing capacity"))?;
+
         let vp = matrix(view_bytes);
         let mut duplicates = Vec::new();
         duplicates.try_reserve_exact(count).map_err(|_| refused("source ambiguity check capacity"))?;
+
+        // Use each original canonical object matrix and retain full-scene ambiguity evidence.
         for (slot, draw) in draws.iter_mut().enumerate() {
             let offset = draw.object_offset as usize;
             let object = object_bytes.get(offset..offset + 64).ok_or_else(|| refused("canonical Object112 offset"))?;
             let identity = Arc::as_ptr(&draw.source.data) as usize;
             duplicates.push((identity, <[u8; 64]>::try_from(object).expect("fixed object matrix")));
             let start = vertices.len() as u32;
+
+            // Only selected occurrences expand their actual original triangle edges.
             if selection.0.membership.selected[slot] != 0 {
                 let input = draw
                     .source
@@ -769,6 +797,7 @@ impl OutlineGpuTarget {
                     .certified_input()
                     .ok_or_else(|| refused("missing original triangle proof"))?;
                 let m = matrix(object);
+
                 for triangle in 0..input.triangles.len() {
                     let mut points = [[0.0; 3]; 3];
                     for (corner, point) in points.iter_mut().enumerate() {
@@ -780,15 +809,20 @@ impl OutlineGpuTarget {
                         };
                         *point = input.original.vertices[index].position;
                     }
+
+                    // Project each true source edge before constructing its six stroke-quad vertices.
                     for (a, b) in [(points[0], points[1]), (points[1], points[2]), (points[2], points[0])] {
                         let p = projected(a, m, vp, extent)?;
                         let q = projected(b, m, vp, extent)?;
                         let dx = q[0] - p[0];
                         let dy = q[1] - p[1];
                         let squared = dx * dx + dy * dy;
+
+                        // Refuse zero-length or overflowing projected edges instead of inventing a substitute.
                         if !squared.is_finite() || squared == 0.0 {
                             return Err(refused("degenerate or overflowing projected original edge"));
                         }
+
                         for corner in [[0., -1.], [1., -1.], [1., 1.], [0., -1.], [1., 1.], [0., 1.]] {
                             vertices.push(EdgeVertex {
                                 a,
@@ -800,16 +834,25 @@ impl OutlineGpuTarget {
                     }
                 }
             }
+
+            // Keep each draw's exact expanded edge interval, including empty unselected ranges.
             draw.edge_vertices = start..vertices.len() as u32;
         }
+
+        // Refuse repeated geometry at the same actual transform with undefined depth ties.
         duplicates.sort_unstable();
+
         if duplicates.windows(2).any(|w| w[0] == w[1]) {
             return Err(refused("duplicate geometry at the same actual transform has undefined depth ties"));
         }
+
+        // Reuse compatible programs while keeping this target's resources distinct.
         let programs = match previous.filter(|p| p.samples == n && p.work.programs.context.same_as(&context.context_identity())) {
             Some(p) => p.work.programs.clone(),
             None => Programs::new(context, n)?,
         };
+
+        // Write original occurrence tags into the actual aligned per-draw slots.
         let mut tag_data = Vec::new();
         tag_data
             .try_reserve_exact(tag_bytes as usize)
@@ -818,6 +861,7 @@ impl OutlineGpuTarget {
         for slot in 0..count {
             tag_data[slot * stride as usize..slot * stride as usize + 4].copy_from_slice(&((slot + 1) as f32).to_ne_bytes());
         }
+
         let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let tex = |format, samples, usage, label| {
@@ -837,6 +881,8 @@ impl OutlineGpuTarget {
                 texture_binding_view_dimension: None,
             })
         };
+
+        // Create distinct winner tags, replay depth, MAX stroke and one composed output.
         let read_color = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         let tags = tex(wgpu::TextureFormat::R32Float, n, read_color, "HAL374 exact occurrence winners");
         let depth = tex(wgpu::TextureFormat::Depth32Float, n, wgpu::TextureUsages::RENDER_ATTACHMENT, "HAL374 original opaque replay depth");
@@ -846,6 +892,8 @@ impl OutlineGpuTarget {
         let depth_view = depth.create_view(&Default::default());
         let stroke_view = stroke.create_view(&Default::default());
         let output_view = output.create_view(&Default::default());
+
+        // Upload the admitted edge vertices and constant tag bytes unchanged.
         let edges = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label:    Some("HAL374 36-byte original p0/p1/corner/slot edge vertices"),
             contents: bytemuck::cast_slice(&vertices),
@@ -856,23 +904,27 @@ impl OutlineGpuTarget {
             contents: &tag_data,
             usage:    wgpu::BufferUsages::UNIFORM,
         });
+
         let membership = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label:    Some("HAL374 sealed source membership"),
             contents: bytemuck::cast_slice(&selection.0.membership.selected),
             usage:    wgpu::BufferUsages::STORAGE,
         });
+
         let size = [extent.0, extent.1, n, count as u32];
         let uniforms = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label:    Some("HAL374 actual target and exact tag range"),
             contents: bytemuck::bytes_of(&size),
             usage:    wgpu::BufferUsages::UNIFORM,
         });
+
         let invalid = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("HAL374 fail-closed decoded-tag witness"),
             size:               4,
             usage:              wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+
         let binding = |layout: &wgpu::BindGroupLayout, buffer: &wgpu::Buffer, bytes| {
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("HAL374 actual canonical buffer capture"),
@@ -887,9 +939,12 @@ impl OutlineGpuTarget {
                 }],
             })
         };
+
+        // Bind the original canonical view/object buffers without rebuilding their source.
         let view_binding = binding(&programs.view, view_buffer, 80);
         let object_binding = binding(&programs.object, objects_buffer, 112);
         let tag_binding = binding(&programs.tag, &tags_uniform, 16);
+
         let edge_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("HAL374 same-frame winners and source group"),
             layout:  &programs.edge_input,
@@ -912,11 +967,16 @@ impl OutlineGpuTarget {
                 },
             ],
         });
+
         let validation = pollster::block_on(validation_scope.pop());
         let allocation = pollster::block_on(allocation_scope.pop());
+
+        // Refuse scoped GPU failure before retaining the completed private target work.
         if let Some(error) = validation.or(allocation) {
             return Err(PbrSourceError3D::Gpu(error.to_string()));
         }
+
+        // Retain actual membership, attribution, capture and charged resources together.
         let work = Arc::new(GpuWork {
             programs,
             _tags: tags,
@@ -948,9 +1008,12 @@ impl OutlineGpuTarget {
             _geometry: geometry.commit(),
             _storage: storage,
         });
+
+        // Register this private output with the same retained work owner.
         let output = gpu
             .loading_presence_output(crate::utils::id::WidgetInternalId::new().raw(), output_view, work.clone(), None)
             .map_err(|e| PbrSourceError3D::Gpu(e.into()))?;
+
         Ok(Self {
             gpu,
             work,
@@ -965,13 +1028,18 @@ impl OutlineGpuTarget {
     /// Consumes original-buffer capture inside the original PBR encoder. Any
     /// capture failure leaves no eligible overlay and cannot fail ordinary PBR.
     pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        // Consume the original-buffer capture once; unavailable capture admits no overlay.
         let capture = match self.work.capture.lock() {
             Ok(mut c) => c.take(),
             Err(_) => None,
         };
+
         let Some(capture) = capture else { return };
+
         let w = &self.work;
         encoder.clear_buffer(&w.invalid, 0, None);
+
+        // Replay every original opaque occurrence in the same canonical encoder.
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label:                    Some("HAL374 SAME encoder complete opaque occurrence replay"),
@@ -997,6 +1065,8 @@ impl OutlineGpuTarget {
                 occlusion_query_set:      None,
             });
             pass.set_bind_group(0, &capture.view, &[]);
+
+            // Original draw order and per-occurrence tags determine the winning member.
             for (slot, draw) in capture.draws.iter().enumerate() {
                 pass.set_pipeline(&w.programs.replay[usize::from(draw.cull)]);
                 pass.set_bind_group(1, &capture.objects, &[draw.object_offset]);
@@ -1010,6 +1080,8 @@ impl OutlineGpuTarget {
                 }
             }
         }
+
+        // Rasterize selected edges against read-only replay depth with the MAX stroke pipeline.
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label:                    Some("HAL374 actual projected edges over READ-ONLY replay depth"),
@@ -1042,6 +1114,7 @@ impl OutlineGpuTarget {
                 }
             }
         }
+
         // Captured base buffers/leases are no longer held by the private target.
         // The original PreparedMaterialScene's same-Queue retirement covers them.
         w.encoded.store(true, std::sync::atomic::Ordering::Release);
@@ -1053,9 +1126,12 @@ impl OutlineGpuTarget {
         pin: &crate::renderer::custom_render_pass::HdrFrontPin,
         tuple: &super::viewport::MaterialViewport3DTuple,
     ) -> PbrSourceResult3D<bool> {
+        // Composition waits for replay completion and exclusive output write eligibility.
         if self.composed || !self.work.encoded.load(std::sync::atomic::Ordering::Acquire) || !self.output.can_write() {
             return Ok(false);
         }
+
+        // Require this exact Context/source and an actually registered pinned canonical front.
         if !self.work._context.same_as(&context.context_identity())
             || context.device_failure().is_some()
             || !self.work._source.ptr_eq(&Arc::downgrade(tuple.source()))
@@ -1063,12 +1139,15 @@ impl OutlineGpuTarget {
         {
             return Err(refused("unregistered or mismatched canonical frame"));
         }
+
+        // Reserve queued read custody before capturing the canonical input.
         let capture = context.reserve_dynamic_storage(
             0,
             0,
             0,
             (std::mem::size_of::<OutlineFrontRead>() + std::mem::size_of::<wgpu::BindGroup>() + 4 * std::mem::size_of::<usize>()) as u64,
         )?;
+
         let binding = self.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("HAL374 registered immutable F and same-frame stroke"),
             layout:  &self.work.programs.compose_input,
@@ -1087,6 +1166,7 @@ impl OutlineGpuTarget {
                 },
             ],
         });
+
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("HAL374 qualified one-output composition"),
         });
@@ -1111,6 +1191,8 @@ impl OutlineGpuTarget {
             pass.set_bind_group(0, &binding, &[]);
             pass.draw(0..3, 0..1);
         }
+
+        // Retain immutable source attribution and the real full-front read lease through submission.
         let read = OutlineFrontRead {
             _source:   Arc::downgrade(tuple.source()),
             _context:  context.context_identity(),
@@ -1120,6 +1202,8 @@ impl OutlineGpuTarget {
             _revision: tuple.view_revision(),
         };
         let retained: Arc<crate::renderer::gpu_custody::GpuCharge> = Arc::new((self.work.clone(), pin.read_lease(), binding, read, capture));
+
+        // Mark composition complete only when the output owner accepts queued work.
         if self.output.queue(encoder.finish(), retained).map_err(|e| PbrSourceError3D::Gpu(e.into()))? {
             self.composed = true;
             Ok(true)
@@ -1127,6 +1211,7 @@ impl OutlineGpuTarget {
             Ok(false)
         }
     }
+
     pub(crate) fn composed(&self) -> bool {
         self.composed
     }
