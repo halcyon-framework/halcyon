@@ -849,13 +849,17 @@ impl ViewDescriptor3 {
     }
 
     pub(crate) fn prepared_matrices(self, render_origin: WorldPoint3, physical_width: u32, physical_height: u32) -> Result<PreparedViewMatrices3, Math3DError> {
+        // Apply the inverse camera pose after checked render-origin subtraction.
         let camera_relative = self.pose.translation.render_relative_to(render_origin)?;
         let inverse_orientation = self.pose.orientation.to_quat().conjugate();
         let view_translation = -(inverse_orientation * camera_relative.to_vec3());
         let view =
             Matrix4F32::try_from_glam(Mat4::from_rotation_translation(inverse_orientation, view_translation), Math3DError::NonRepresentableViewTransform)?;
+
+        // Build target-dependent projection and the checked combined matrix in f32.
         let projection = self.projection.matrix(physical_width, physical_height)?;
         let view_projection = Matrix4F32::try_from_glam(projection.to_glam() * view.to_glam(), Math3DError::NonRepresentableViewTransform)?;
+
         Ok(PreparedViewMatrices3 {
             view,
             projection,
@@ -1702,31 +1706,42 @@ fn checked_world_difference(point: WorldPoint3, origin: WorldPoint3) -> Result<D
 }
 
 fn checked_f32(value: f64, error: Math3DError) -> Result<f32, Math3DError> {
+    // Reject nonfinite or out-of-range values before narrowing.
     if !value.is_finite() || value < -(f32::MAX as f64) || value > f32::MAX as f64 {
         return Err(error);
     }
+
+    // Narrowed output must stay finite and keep nonzero input nonzero.
     let narrowed = value as f32;
+
     if !narrowed.is_finite() || (value != 0.0 && narrowed == 0.0) {
         return Err(error);
     }
+
     Ok(narrowed)
 }
 
 fn checked_aspect_ratio(physical_width: u32, physical_height: u32) -> Result<(f32, f64), Math3DError> {
+    // Validate nonzero physical area before deriving either precision's aspect ratio.
     if physical_width == 0 || physical_height == 0 {
         return Err(Math3DError::InvalidPhysicalExtent);
     }
+
     let aspect = physical_width as f64 / physical_height as f64;
     let aspect_f32 = checked_f32(aspect, Math3DError::NonRepresentableProjection)?;
+
     if aspect_f32 <= 0.0 {
         return Err(Math3DError::NonRepresentableProjection);
     }
+
     Ok((aspect_f32, aspect))
 }
 
 fn perspective_matrix(projection: PerspectiveProjection, aspect: f32) -> Result<Mat4, Math3DError> {
+    // Derive checked lateral scales before choosing reverse-Z depth coefficients.
     let focal = checked_f32(1.0 / (projection.vertical_fov_radians as f64 * 0.5).tan(), Math3DError::NonRepresentableProjection)?;
     let x_scale = checked_f32(focal as f64 / aspect as f64, Math3DError::NonRepresentableProjection)?;
+
     let near = projection.near as f64;
     let (depth_scale, depth_translation) = match projection.far {
         PerspectiveFar::Finite(far) => {
@@ -1737,6 +1752,7 @@ fn perspective_matrix(projection: PerspectiveProjection, aspect: f32) -> Result<
         PerspectiveFar::Infinite => (0.0, projection.near),
     };
 
+    // Reverse-Z uses the checked depth coefficients; homogeneous W is -camera Z.
     Ok(Mat4::from_cols(
         Vec4::new(x_scale, 0.0, 0.0, 0.0),
         Vec4::new(0.0, focal, 0.0, 0.0),
@@ -1746,12 +1762,15 @@ fn perspective_matrix(projection: PerspectiveProjection, aspect: f32) -> Result<
 }
 
 fn orthographic_matrix(projection: OrthographicProjection, aspect: f32) -> Result<Mat4, Math3DError> {
+    // Keep lateral scale and finite reverse-Z depth coefficients independently checked.
     let y_scale = checked_f32(2.0 / projection.vertical_span as f64, Math3DError::NonRepresentableProjection)?;
     let x_scale = checked_f32(y_scale as f64 / aspect as f64, Math3DError::NonRepresentableProjection)?;
+
     let range = projection.far as f64 - projection.near as f64;
     let depth_scale = checked_f32(1.0 / range, Math3DError::NonRepresentableProjection)?;
     let depth_translation = checked_f32(projection.far as f64 / range, Math3DError::NonRepresentableProjection)?;
 
+    // Orthographic W stays one while Z maps the finite near/far interval in reverse.
     Ok(Mat4::from_cols(
         Vec4::new(x_scale, 0.0, 0.0, 0.0),
         Vec4::new(0.0, y_scale, 0.0, 0.0),
