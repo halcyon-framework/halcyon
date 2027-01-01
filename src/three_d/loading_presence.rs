@@ -732,13 +732,17 @@ fn spectral_contour(q: vec2<i32>, count: u32, base: vec3<f32>) -> vec3<f32> {{
 
 impl PresenceGpuPrograms {
     pub(crate) fn new(context: &super::Context3D, samples: u32) -> Result<Self, LoadingPresenceError3D> {
+        // Only the admitted single- and four-sample variants have private layouts.
         if !matches!(samples, 1 | 4) {
             return Err(LoadingPresenceError3D::Association("invalid preview sample count"));
         }
+
         let gpu = context.gpu_resources()?;
         let limits = gpu.device.limits();
         let color = wgpu::TextureFormat::Rgba16Float.guaranteed_format_features(gpu.device.features());
         let depth = wgpu::TextureFormat::Depth32Float.guaranteed_format_features(gpu.device.features());
+
+        // Check actual format, sample and binding limits before reserving programs.
         if !color
             .allowed_usages
             .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
@@ -755,6 +759,8 @@ impl PresenceGpuPrograms {
         {
             return Err(LoadingPresenceError3D::Device("preview format/sample/layout capability".into()));
         }
+
+        // Reserve all three pipeline variants and shader-module custody before creation.
         let raster = context.raster_gpu()?;
         let mut pipelines = [
             raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?,
@@ -762,6 +768,8 @@ impl PresenceGpuPrograms {
             raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?,
         ];
         let reservation = context.reserve_controlled_shader_modules(3)?;
+
+        // Validate the generated modules before creating Device shader objects.
         let sources = [PREVIEW_SHADER.to_owned(), composition_shader(samples, false), composition_shader(samples, true)];
         let mut ir = Vec::with_capacity(3);
         for source in &sources {
@@ -771,6 +779,7 @@ impl PresenceGpuPrograms {
                 .map_err(|e| LoadingPresenceError3D::Device(e.emit_to_string(source)))?;
             ir.push(module);
         }
+
         let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let modules: [wgpu::ShaderModule; 3] = std::array::from_fn(|_| {
@@ -779,6 +788,8 @@ impl PresenceGpuPrograms {
                 source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(ir.remove(0))),
             })
         });
+
+        // Keep private Style64/View80 and Object112 separate from canonical layouts.
         let style_view = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("HAL381 Style64 and semantic View80"),
             entries: &[
@@ -790,6 +801,8 @@ impl PresenceGpuPrograms {
             label:   Some("HAL381 semantic Object112"),
             entries: &[uniform(0, 112, wgpu::ShaderStages::VERTEX)],
         });
+
+        // Waiting has no full-front input; the ready layout admits that binding explicitly.
         let waiting_input = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("HAL381 waiting: no full front binding"),
             entries: &[texture(0, samples), uniform(2, 32, wgpu::ShaderStages::FRAGMENT)],
@@ -798,18 +811,21 @@ impl PresenceGpuPrograms {
             label:   Some("HAL381 registered pinned full front"),
             entries: &[texture(0, samples), texture(1, 1), uniform(2, 32, wgpu::ShaderStages::FRAGMENT)],
         });
+
         let make = |module: &wgpu::ShaderModule, layouts: &[Option<&wgpu::BindGroupLayout>], geometry: bool| {
             let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label:              Some("HAL381 distinct private layout"),
                 bind_group_layouts: layouts,
                 immediate_size:     0,
             });
+
             let attributes = wgpu::vertex_attr_array![0=>Float32x3, 1=>Float32x3, 2=>Float32x3];
             let buffer = Some(wgpu::VertexBufferLayout {
                 array_stride: 36,
                 step_mode:    wgpu::VertexStepMode::Vertex,
                 attributes:   &attributes,
             });
+
             gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label:          Some("HAL381 private viewport evaluator"),
                 layout:         Some(&layout),
@@ -848,18 +864,26 @@ impl PresenceGpuPrograms {
                 cache:          None,
             })
         };
+
+        // Create the proxy and both compose stages from their distinct layouts.
         let preview = make(&modules[0], &[Some(&style_view), Some(&object)], true);
         let waiting = make(&modules[1], &[Some(&waiting_input)], false);
         let ready = make(&modules[2], &[Some(&ready_input)], false);
+
         let validation = pollster::block_on(validation_scope.pop());
         let allocation = pollster::block_on(allocation_scope.pop());
+
+        // Refuse either scoped GPU failure before committing program reservations.
         if let Some(error) = validation.or(allocation) {
             return Err(LoadingPresenceError3D::Device(error.to_string()));
         }
+
+        // Commit the module and pipeline reservations only after both scopes succeed.
         let _module_charge = reservation.commit_all();
         for p in &mut pipelines {
             p.commit();
         }
+
         Ok(Self {
             preview,
             waiting,
@@ -1017,15 +1041,19 @@ impl PresenceTerminalFactory {
         pin: &crate::renderer::custom_render_pass::HdrFrontPin,
         source: super::viewport::MaterialViewport3DTuple,
     ) -> Result<crate::renderer::wgpu_renderer::PresenceOutput, LoadingPresenceError3D> {
+        // Reserve the terminal output's attribution and custody record before capture.
         let charge = context.reserve_dynamic_storage(
             0,
             0,
             1,
             crate::renderer::wgpu_renderer::GpuResources::loading_presence_metadata_bytes() + std::mem::size_of::<PresenceFrontSource>() as u64,
         )?;
+
+        // Retain a physical front read pin without forming a Queue-to-Context cycle.
         let id = crate::utils::id::WidgetInternalId::new().raw();
         let source = PresenceFrontSource::new(context, &source, self.cpu.clone(), self.source.clone());
         let retained: Arc<crate::renderer::gpu_custody::GpuCharge> = Arc::new((pin.read_lease(), self.terminal.clone(), source, charge));
+
         self.gpu
             .loading_presence_output(id, pin.view().clone(), retained, Some(self.terminal.clone()))
             .map_err(|s| LoadingPresenceError3D::Resource(s.into()))
@@ -1046,6 +1074,8 @@ impl PresenceGpuTarget {
         let gpu = context.gpu_resources()?;
         let limits = gpu.device.limits();
         let policy = context.limits().policy;
+
+        // Validate the physical extent and admitted sample count against both limit owners.
         if width == 0
             || height == 0
             || width.max(height) > limits.max_texture_dimension_2d
@@ -1054,25 +1084,36 @@ impl PresenceGpuTarget {
         {
             return Err(LoadingPresenceError3D::Capacity);
         }
+
+        // Account private attachments together with the existing canonical target minimum.
         let pixels = u64::from(width) * u64::from(height);
         // One central read and 68 admitted neighbors per sample, plus F when ready.
         pixels.checked_mul(69 * u64::from(samples) + 1).ok_or(LoadingPresenceError3D::Capacity)?;
         let bytes = pixels.checked_mul(12 * u64::from(samples) + 8).ok_or(LoadingPresenceError3D::Capacity)?;
         let full = pixels.checked_mul(20 * u64::from(samples) + 16).ok_or(LoadingPresenceError3D::Capacity)?;
+
+        // Separate leases must not bypass the single-target attachment cap.
         if bytes.checked_add(full).is_none_or(|n| n > policy.max_single_target_attachment_bytes) {
             return Err(LoadingPresenceError3D::Capacity);
         }
+
+        // A supplied active-target credit must belong to this Context and pixel extent.
         if active.as_ref().is_some_and(|a| !a.active_for(context, pixels)) {
             return Err(LoadingPresenceError3D::Association("foreign active-target credit"));
         }
+
         let active = match active {
             Some(a) => a,
             None => Arc::new(context.reserve_target_budget(pixels, 0)?),
         };
         let attachments = context.reserve_target_budget(0, bytes)?;
+
+        // Use actual uniform alignment and expanded vertex bytes for storage admission.
         let stride = u64::from(limits.min_uniform_buffer_offset_alignment).max(112).next_power_of_two();
         let uniform_bytes = stride.checked_mul(4).ok_or(LoadingPresenceError3D::Capacity)?;
         let vertex_bytes = std::mem::size_of_val(&*cpu.vertices) as u64;
+
+        // Check mesh, upload and dynamic limits before allocating their GPU storage.
         if vertex_bytes > policy.max_mesh_bytes
             || vertex_bytes > policy.max_upload_bytes_per_frame
             || vertex_bytes > limits.max_buffer_size
@@ -1083,6 +1124,8 @@ impl PresenceGpuTarget {
         {
             return Err(LoadingPresenceError3D::Capacity);
         }
+
+        // Reserve dynamic and geometry custody before creating buffers and targets.
         let dynamic = context.reserve_dynamic_storage(
             uniform_bytes,
             1,
@@ -1090,7 +1133,10 @@ impl PresenceGpuTarget {
             uniform_bytes + std::mem::size_of::<PresenceGpuWork>() as u64 + crate::renderer::wgpu_renderer::GpuResources::loading_presence_metadata_bytes(),
         )?;
         let geometry = context.reserve_controlled_geometry_bytes(vertex_bytes)?;
+
         let programs = PresenceGpuPrograms::new(context, samples)?;
+
+        // Reserve terminal shader and pipeline custody through their existing owners.
         let mut terminal_pipeline = context.raster_gpu()?.reserve_controlled_pipeline(policy.max_pipeline_variants)?;
         let terminal_module = context.reserve_controlled_shader_module()?;
         let terminal = Arc::new(
@@ -1100,6 +1146,7 @@ impl PresenceGpuTarget {
             })
             .map_err(|s| LoadingPresenceError3D::Device(s.into()))?,
         );
+
         let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let texture = |format, samples, usage, label| {
@@ -1119,6 +1166,8 @@ impl PresenceGpuTarget {
                 texture_binding_view_dimension: None,
             })
         };
+
+        // Allocate proxy color/depth plus one sample-one presentation texture.
         let proxy_texture = texture(
             wgpu::TextureFormat::Rgba16Float,
             samples,
@@ -1135,6 +1184,8 @@ impl PresenceGpuTarget {
             "HAL381 single presentation output",
         );
         let output_view = output_texture.create_view(&Default::default());
+
+        // Upload only the already prepared triangle buffer and allocate aligned uniforms.
         let vertex = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label:    Some("HAL381 source-derived expanded triangles"),
             contents: bytemuck::cast_slice(&cpu.vertices),
@@ -1146,6 +1197,7 @@ impl PresenceGpuTarget {
             usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+
         let buffer = |offset, size| {
             wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                 buffer: &uniforms,
@@ -1153,6 +1205,8 @@ impl PresenceGpuTarget {
                 size: std::num::NonZeroU64::new(size),
             })
         };
+
+        // Bind the existing private block sizes at their admitted aligned offsets.
         let style_view = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("HAL381 Style64 + View80"),
             layout:  &programs.style_view,
@@ -1175,6 +1229,8 @@ impl PresenceGpuTarget {
                 resource: buffer(stride * 2, 112),
             }],
         });
+
+        // The waiting binding set contains no canonical full-front texture.
         let waiting = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("HAL381 waiting: no full-front binding"),
             layout:  &programs.waiting_input,
@@ -1189,11 +1245,16 @@ impl PresenceGpuTarget {
                 },
             ],
         });
+
         let validation = pollster::block_on(validation_scope.pop());
         let allocation = pollster::block_on(allocation_scope.pop());
+
+        // Refuse scoped allocation or validation failure before publishing work ownership.
         if let Some(e) = validation.or(allocation) {
             return Err(LoadingPresenceError3D::Device(e.to_string()));
         }
+
+        // Keep all CPU, resource and GPU budget leases with the created work.
         let work = Arc::new(PresenceGpuWork {
             programs,
             terminal,
@@ -1215,9 +1276,12 @@ impl PresenceGpuTarget {
             _dynamic: dynamic,
             _geometry: geometry.commit(),
         });
+
+        // Register the one private output with the same retained work owner.
         let output = gpu
             .loading_presence_output(crate::utils::id::WidgetInternalId::new().raw(), output_view, work.clone(), None)
             .map_err(|s| LoadingPresenceError3D::Resource(s.into()))?;
+
         Ok(Self {
             context: context.clone(),
             gpu,
@@ -1256,13 +1320,19 @@ impl PresenceGpuTarget {
         pin: Option<&crate::renderer::custom_render_pass::HdrFrontPin>,
         source: Option<super::viewport::MaterialViewport3DTuple>,
     ) -> Result<bool, LoadingPresenceError3D> {
+        // An already queued presentation revision needs no second presentation write.
         if self.revision == Some(revision) {
             return Ok(false);
         }
+
         checkpoint(&self.work.cpu.cancel)?;
+
+        // Queued readers must release the private output before it can be written again.
         if !self.output.can_write() {
             return Ok(false);
         }
+
+        // Reserve the queued read-custody record before capturing its contributors.
         let capture = self.context.reserve_dynamic_storage(
             0,
             0,
@@ -1275,6 +1345,8 @@ impl PresenceGpuTarget {
                 super::context::DynamicStorageLease3D,
             )>() + 2 * std::mem::size_of::<usize>()) as u64,
         )?;
+
+        // Derive View80 and Object112 from the same current render-relative origin.
         let origin = view.pose().translation();
         let matrices = view
             .prepared_matrices(origin, self.extent.0, self.extent.1)
@@ -1300,6 +1372,8 @@ impl PresenceGpuTarget {
             ],
         );
         let view = super::appearance::ViewBlockBytes::new(matrices.view_projection().columns(), [camera.x(), camera.y(), camera.z()]);
+
+        // Pack the existing spectral basis and owner-supplied phase/weight unchanged.
         let [x, y, z, half_span] = self.work.cpu.spectral_basis;
         let style: [[f32; 4]; 4] = [
             [0.10, 0.22, 0.29, x],
@@ -1308,11 +1382,15 @@ impl PresenceGpuTarget {
             [phase, z, half_span, 0.0],
         ];
         let compose: [[f32; 4]; 2] = [[NEUTRAL[0], NEUTRAL[1], NEUTRAL[2], 1.0], [weight, 1.0 / self.samples as f32, 0.0, 0.0]];
+
+        // Write the four fixed blocks into their admitted aligned buffer slots.
         let w = &self.work;
         self.gpu.queue.write_buffer(&w.uniforms, 0, bytemuck::bytes_of(&style));
         self.gpu.queue.write_buffer(&w.uniforms, w.stride, bytemuck::bytes_of(&view));
         self.gpu.queue.write_buffer(&w.uniforms, w.stride * 2, bytemuck::bytes_of(&object));
         self.gpu.queue.write_buffer(&w.uniforms, w.stride * 3, bytemuck::bytes_of(&compose));
+
+        // Bind the canonical input only when an actual full-front pin is supplied.
         let ready = pin.map(|pin| {
             self.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label:   Some("HAL381 actual pinned full front"),
@@ -1337,9 +1415,12 @@ impl PresenceGpuTarget {
                 ],
             })
         });
+
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("HAL381 bounded viewport presentation"),
         });
+
+        // First render the source-derived proxy with its own reverse-Z self-occlusion.
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label:                    Some("HAL381 real proxy self-occlusion"),
@@ -1370,6 +1451,8 @@ impl PresenceGpuTarget {
             pass.set_vertex_buffer(0, w.vertex.slice(..));
             pass.draw(0..w.cpu.vertices.len() as u32, 0..1);
         }
+
+        // Then compose the neutral-backed waiting or ready result into one private output.
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label:                    Some("HAL381 G/H one private output"),
@@ -1391,10 +1474,14 @@ impl PresenceGpuTarget {
             pass.set_bind_group(0, ready.as_ref().unwrap_or(&w.waiting), &[]);
             pass.draw(0..3, 0..1);
         }
+
+        // Keep exact source attribution and physical read custody through queued work.
         let source = source
             .as_ref()
             .map(|s| PresenceFrontSource::new(&self.context, s, w.cpu.clone(), w._source.clone()));
         let retained: Arc<crate::renderer::gpu_custody::GpuCharge> = Arc::new((w.clone(), pin.map(|p| p.read_lease()), ready, source, capture));
+
+        // Record the revision only when the output owner accepts this queued write.
         if self
             .output
             .queue(encoder.finish(), retained)
