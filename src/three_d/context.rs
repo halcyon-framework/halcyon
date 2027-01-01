@@ -2509,6 +2509,8 @@ impl Context3D {
         let accounting = &self.core.dynamic_state_accounting;
         let maximum = self.core.limits.policy.max_retained_model_states;
         let mut current = accounting.retained_model_states.load(Ordering::Acquire);
+
+        // Recheck overflow and policy against the observed count after each failed exchange.
         let requested = loop {
             let requested = current.checked_add(1).ok_or(Context3DError::ArithmeticOverflow {
                 operation: "counting retained immutable 3D model states",
@@ -2522,7 +2524,10 @@ impl Context3D {
                 Err(observed) => current = observed,
             }
         };
+
+        // Only a successful admission contributes to the retained-state high-water mark.
         accounting.retained_model_states_high_water.fetch_max(requested, Ordering::AcqRel);
+
         Ok(ModelStateLease3D {
             accounting: self.core.dynamic_state_accounting.clone(),
         })
@@ -2539,13 +2544,17 @@ impl Context3D {
             .state
             .lock()
             .map_err(|_| Context3DError::PendingWorkAccountingUnavailable)?;
+
+        // Check the next pending-request count before recording its reservation.
         let requested = state.requests.checked_add(1).ok_or(Context3DError::PolicyBudgetExceeded {
             budget:    PolicyBudget3D::PendingRequests,
             requested: u64::MAX,
             maximum:   u64::from(self.core.limits.policy.max_pending_requests),
         })?;
         validate_policy_budget(PolicyBudget3D::PendingRequests, u64::from(requested), u64::from(self.core.limits.policy.max_pending_requests))?;
+
         state.requests = requested;
+
         Ok(PendingRequestLease3D {
             accounting: self.core.pending_work_accounting.clone(),
         })
@@ -2558,13 +2567,17 @@ impl Context3D {
             .state
             .lock()
             .map_err(|_| Context3DError::PendingWorkAccountingUnavailable)?;
+
+        // Check the next pending-publication count before recording its reservation.
         let requested = state.publications.checked_add(1).ok_or(Context3DError::PolicyBudgetExceeded {
             budget:    PolicyBudget3D::PendingPublications,
             requested: u64::MAX,
             maximum:   u64::from(self.core.limits.policy.max_pending_publications),
         })?;
         validate_policy_budget(PolicyBudget3D::PendingPublications, u64::from(requested), u64::from(self.core.limits.policy.max_pending_publications))?;
+
         state.publications = requested;
+
         Ok(PendingPublicationLease3D {
             accounting: self.core.pending_work_accounting.clone(),
         })
