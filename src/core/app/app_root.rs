@@ -3,6 +3,7 @@ use super::*;
 impl AppRoot {
     pub(super) fn attach_ordinary_menu_host(&mut self, tree: &mut WidgetTree) {
         let screen_host = self.root_node;
+
         match crate::platform::menu_host::resolve_menu_host_kind() {
             crate::platform::menu_host::MenuHostKind::MacOsNative => {
                 #[cfg(target_os = "macos")]
@@ -16,16 +17,20 @@ impl AppRoot {
             }
             crate::platform::menu_host::MenuHostKind::InWindow => {
                 use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
+
                 let mailbox = std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
                 let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
+
                 // z_order 100: above base content in sibling ordering,
                 // below the toast overlay (200).
                 let node = tree.add_child(screen_host, Box::new(bar), None, 100);
+
                 if let Some(n) = tree.node_mut(screen_host) {
                     if let Some(sh) = n.widget.as_any_mut().downcast_mut::<crate::widgets::screen_host::ScreenHost>() {
                         sh.set_menu_bar_child(Some(node));
                     }
                 }
+
                 self.set_menu_host(Box::new(InWindowMenuHost::new(mailbox)), Some(node));
             }
         }
@@ -59,16 +64,18 @@ impl AppRoot {
         }
     }
 
-    /// Set the base/root node used for rendering.
+    /// Stores `node` as the root of the current composition.
     ///
-    /// Future stages will let screens/modals update this.
+    /// This setter does not validate the node or change the widget tree.
+    /// Screen and modal stacks are unchanged.
     pub fn set_root_node(&mut self, node: NodeId) {
         self.root_node = node;
     }
 
-    /// Get the currently active root node for rendering.
+    /// Returns the node ID stored as this composition's root.
     ///
-    /// Stage 3: just returns the base root. Modal/screen composition comes later.
+    /// This getter does not inspect the Screen stack or choose a mounted modal.
+    /// [`Self::active_input_root_node`] applies the mounted-modal selection rule.
     pub fn active_root_node(&self) -> NodeId {
         self.root_node
     }
@@ -87,6 +94,7 @@ impl AppRoot {
 
     #[cfg(any(target_arch = "wasm32", test))]
     pub(super) fn browser_paste_root(&self) -> Option<NodeId> {
+        // Pending exit or construction work cannot lend a stable editor root.
         if self.context.exit_requested()
             || !self.pending_widget_teardowns.is_empty()
             || self.screens.stack.last().is_some_and(|entry| entry.needs_rebuild)
@@ -94,10 +102,14 @@ impl AppRoot {
         {
             return None;
         }
+
         let root = self.active_input_root_node();
+
+        // The top overlay must expose the same mounted input root.
         if self.overlay_root.top().is_some_and(|entry| entry.mounted_node != Some(root)) {
             return None;
         }
+
         Some(root)
     }
 
