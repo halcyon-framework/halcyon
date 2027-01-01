@@ -1019,10 +1019,12 @@ impl FocusResolver {
         let capability_binding = Self::validate_capability(capability, manager)?;
         let removal_set = Self::validated_domain_set(retiring_focus_domains)?;
         let complete_domain_set = manager.focus_domains.keys().copied().collect::<HashSet<_>>();
+
         if removal_set != complete_domain_set {
             if let Some(missing) = complete_domain_set.difference(&removal_set).next().copied() {
                 return Err(FocusAuthorityError::IncompleteSubtreeRemoval(missing));
             }
+
             let unknown = removal_set
                 .difference(&complete_domain_set)
                 .next()
@@ -1030,16 +1032,21 @@ impl FocusResolver {
                 .expect("unequal focus-domain sets must have one differing member");
             return Err(FocusAuthorityError::UnknownFocusDomain(unknown));
         }
+
         let matched = Self::validate_top_tokens(manager, top_first_overlay_restoration_tokens)?;
+
         if matched.remaining_len != 0 {
             return Err(FocusAuthorityError::RestorationFrameBlocked);
         }
+
         if manager.active_focus_domain.is_some_and(|domain_id| !removal_set.contains(&domain_id)) {
             return Err(FocusAuthorityError::InconsistentFocusState);
         }
+
         let preparation_identity = NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
             .map_err(|_| FocusAuthorityError::Exhausted)?;
+
         Ok(PreparedCompleteFocusDomainRetirement {
             preparation_identity,
             capability_binding,
@@ -1071,11 +1078,16 @@ impl FocusResolver {
             manager
                 .restoration_stack
                 .iter()
-                .map(|frame| { (frame.generation, frame.activated_domain, frame.superseded_domain, frame.superseded_target,) })
+                .map(|frame| {
+                    // Bind the entire saved restoration destination into the preparation preimage.
+                    (frame.generation, frame.activated_domain, frame.superseded_domain, frame.superseded_target)
+                })
                 .collect::<Vec<_>>(),
             prepared.before_restoration_frames,
             "focus restoration stack changed after complete retirement preparation"
         );
+
+        // Publish the empty graph and focus only after every captured preparation preimage matches.
         manager.focus_domains.clear();
         manager.commit_focus_domain(None, None);
         manager.restoration_stack.clear();
@@ -1094,6 +1106,7 @@ impl FocusResolver {
         let before_active_focus_domain = manager.active_focus_domain;
         let mut focus_domains = manager.focus_domains.clone();
         let removal_set = Self::validated_domain_set(removals)?;
+
         for domain_id in &removal_set {
             if !focus_domains.contains_key(domain_id) {
                 return Err(FocusAuthorityError::UnknownFocusDomain(*domain_id));
@@ -1101,21 +1114,27 @@ impl FocusResolver {
         }
 
         let mut addition_ids = HashSet::new();
+
+        // Admit disjoint, unique additions in order, then require a surviving or earlier-added parent.
         for addition in additions {
             if removal_set.contains(&addition.domain_id) {
                 return Err(FocusAuthorityError::DuplicateFocusDomain(addition.domain_id));
             }
+
             if !addition_ids.insert(addition.domain_id) || focus_domains.contains_key(&addition.domain_id) {
                 return Err(FocusAuthorityError::DuplicateFocusDomain(addition.domain_id));
             }
+
             if let Some(parent) = addition.parent {
                 if removal_set.contains(&parent) {
                     return Err(FocusAuthorityError::ParentRemoved(parent));
                 }
+
                 if !focus_domains.contains_key(&parent) {
                     return Err(FocusAuthorityError::ParentUnavailable(parent));
                 }
             }
+
             focus_domains.insert(
                 addition.domain_id,
                 FocusDomainRecord {
@@ -1133,6 +1152,7 @@ impl FocusResolver {
         }
 
         let mut restoration_stack = manager.restoration_stack.clone();
+
         match active_transition {
             FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(_) => {
                 let affected_frame_start = Self::validate_graph_restoration_disposition(manager, &removal_set, restoration_tokens)?;
@@ -1152,15 +1172,18 @@ impl FocusResolver {
         let (active_focus_domain, focused) = match active_transition {
             FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(replacement) => {
                 let active_is_removed = manager.active_focus_domain.is_some_and(|domain_id| removal_set.contains(&domain_id));
+
                 if active_is_removed || manager.active_focus_domain.is_none() {
                     match replacement {
                         Some(domain_id) => {
                             if removal_set.contains(&domain_id) {
                                 return Err(FocusAuthorityError::ReplacementInsideRemovedSubtree(domain_id));
                             }
+
                             if !focus_domains.contains_key(&domain_id) {
                                 return Err(FocusAuthorityError::UnknownFocusDomain(domain_id));
                             }
+
                             let focused = Self::resolve_target(&focus_domains, domain_id, None)?;
                             (Some(domain_id), focused)
                         }
@@ -1170,17 +1193,21 @@ impl FocusResolver {
                     if let Some(domain_id) = replacement {
                         return Err(FocusAuthorityError::UnexpectedReplacement(domain_id));
                     }
+
                     let active = manager.active_focus_domain;
                     let focused = match active {
                         Some(domain_id) => {
                             let resolved = Self::resolve_target(&focus_domains, domain_id, manager.focused)?;
+
                             if resolved != manager.focused {
                                 return Err(FocusAuthorityError::InconsistentFocusState);
                             }
+
                             resolved
                         }
                         None => None,
                     };
+
                     (active, focused)
                 }
             }
@@ -1190,14 +1217,17 @@ impl FocusResolver {
                         return Err(FocusAuthorityError::RestorationFrameBlocked);
                     }
                 }
+
                 match final_active_domain {
                     Some(domain_id) => {
                         if removal_set.contains(&domain_id) {
                             return Err(FocusAuthorityError::ReplacementInsideRemovedSubtree(domain_id));
                         }
+
                         if !focus_domains.contains_key(&domain_id) {
                             return Err(FocusAuthorityError::UnknownFocusDomain(domain_id));
                         }
+
                         let preferred = (manager.active_focus_domain == Some(domain_id)).then_some(manager.focused).flatten();
                         let focused = Self::resolve_target(&focus_domains, domain_id, preferred)?;
                         (Some(domain_id), focused)
@@ -1211,6 +1241,7 @@ impl FocusResolver {
         let preparation_identity = NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
             .map_err(|_| FocusAuthorityError::Exhausted)?;
+
         Ok(PreparedFocusDomainGraphMutation {
             preparation_identity,
             state: Self::prepared_state(manager, binding, Some(focus_domains), active_focus_domain, focused, Some(restoration_stack), None),
@@ -1230,15 +1261,19 @@ impl FocusResolver {
         if capability.binding.interaction_domain_id != manager.interaction_domain_id {
             return Err(FocusAuthorityError::CapabilityMismatch);
         }
+
+        // Validate domain ownership and cross-domain target uniqueness before trusting current focus.
         let mut claimed_targets = HashSet::new();
         for record in manager.focus_domains.values() {
             if record.interaction_domain_id != manager.interaction_domain_id || record.targets.keys().any(|target| !claimed_targets.insert(*target)) {
                 return Err(FocusAuthorityError::InconsistentFocusState);
             }
         }
+
         match manager.active_focus_domain {
             Some(domain_id) => {
                 let domain = manager.focus_domains.get(&domain_id).ok_or(FocusAuthorityError::InconsistentFocusState)?;
+
                 if manager.focused.is_some_and(|target| !domain.targets.get(&target).is_some_and(|r| r.eligible)) {
                     return Err(FocusAuthorityError::InconsistentFocusState);
                 }
@@ -1248,11 +1283,13 @@ impl FocusResolver {
             }
             None => {}
         }
+
         if let Some(frame) = manager.restoration_stack.last() {
             if manager.active_focus_domain != Some(frame.activated_domain) {
                 return Err(FocusAuthorityError::InconsistentFocusState);
             }
         }
+
         Ok(capability.binding)
     }
 
@@ -1283,11 +1320,13 @@ impl FocusResolver {
         preferred: Option<TreeWidgetId>,
     ) -> Result<Option<TreeWidgetId>, FocusAuthorityError> {
         let domain = focus_domains.get(&domain_id).ok_or(FocusAuthorityError::UnknownFocusDomain(domain_id))?;
+
         if let Some(target) = preferred {
             if domain.targets.get(&target).is_some_and(|record| record.eligible) {
                 return Ok(Some(target));
             }
         }
+
         Ok(domain
             .targets
             .iter()
@@ -1302,6 +1341,7 @@ impl FocusResolver {
                 return Err(FocusAuthorityError::UnknownFocusDomain(*domain_id));
             }
         }
+
         let mut predecessor = None;
         for domain_id in domains.iter().copied() {
             if let Some(parent) = predecessor {
@@ -1309,23 +1349,29 @@ impl FocusResolver {
                     return Err(FocusAuthorityError::InvalidOverlayDomainOrder(domain_id));
                 }
             }
+
             predecessor = Some(domain_id);
         }
+
         Ok(())
     }
 
     fn is_descendant(domains: &HashMap<FocusDomainId, FocusDomainRecord>, candidate: FocusDomainId, ancestor: FocusDomainId) -> bool {
         let mut cursor = domains.get(&candidate).and_then(|record| record.parent);
         let mut visited = HashSet::new();
+
         while let Some(domain_id) = cursor {
             if domain_id == ancestor {
                 return true;
             }
+
             if !visited.insert(domain_id) {
                 return false;
             }
+
             cursor = domains.get(&domain_id).and_then(|record| record.parent);
         }
+
         false
     }
 
@@ -1342,15 +1388,19 @@ impl FocusResolver {
     fn has_ancestor_in_set(domains: &HashMap<FocusDomainId, FocusDomainRecord>, domain_id: FocusDomainId, candidates: &HashSet<FocusDomainId>) -> bool {
         let mut cursor = domains.get(&domain_id).and_then(|record| record.parent);
         let mut visited = HashSet::new();
+
         while let Some(parent) = cursor {
             if candidates.contains(&parent) {
                 return true;
             }
+
             if !visited.insert(parent) {
                 return false;
             }
+
             cursor = domains.get(&parent).and_then(|record| record.parent);
         }
+
         false
     }
 
@@ -1363,6 +1413,7 @@ impl FocusResolver {
         removal_set: &HashSet<FocusDomainId>,
         tokens: &[FocusRestorationToken],
     ) -> Result<usize, FocusAuthorityError> {
+        // A surviving activation must retain the domain it will later restore.
         for frame in &manager.restoration_stack {
             if !removal_set.contains(&frame.activated_domain) {
                 if let Some(superseded_domain) = frame.superseded_domain {
@@ -1376,6 +1427,7 @@ impl FocusResolver {
             }
         }
 
+        // All frames affected by graph removal must form one consumable top-first suffix.
         let affected = |frame: &FocusRestorationFrame| {
             removal_set.contains(&frame.activated_domain) || frame.superseded_domain.is_some_and(|domain_id| removal_set.contains(&domain_id))
         };
@@ -1389,12 +1441,15 @@ impl FocusResolver {
             }
             None => 0,
         };
+
         if affected_count != tokens.len() {
             return Err(FocusAuthorityError::RestorationTokenMismatch);
         }
+
         for (token, frame) in tokens.iter().zip(manager.restoration_stack.iter().rev().take(affected_count)) {
             Self::validate_token(manager.interaction_domain_id, token, frame)?;
         }
+
         Ok(first_affected.unwrap_or(manager.restoration_stack.len()))
     }
 
@@ -1406,6 +1461,7 @@ impl FocusResolver {
             if removal_set.contains(&frame.activated_domain) {
                 return Err(FocusAuthorityError::RestorationFrameBlocked);
             }
+
             if let Some(superseded_domain) = frame.superseded_domain {
                 if removal_set.contains(&superseded_domain) {
                     return Err(FocusAuthorityError::PeerRestorationDependency {
@@ -1415,13 +1471,16 @@ impl FocusResolver {
                 }
             }
         }
+
         Ok(())
     }
 
     fn validate_top_tokens<'a>(manager: &'a FocusManager, tokens: &[FocusRestorationToken]) -> Result<MatchedRestorationFrames<'a>, FocusAuthorityError> {
+        // Check suffix bounds and active top before matching individual frame identities.
         if tokens.len() > manager.restoration_stack.len() {
             return Err(FocusAuthorityError::RestorationTokenMismatch);
         }
+
         if let Some(top) = manager.restoration_stack.last() {
             if manager.active_focus_domain != Some(top.activated_domain) {
                 return Err(FocusAuthorityError::InconsistentFocusState);
@@ -1429,10 +1488,12 @@ impl FocusResolver {
         } else if !tokens.is_empty() {
             return Err(FocusAuthorityError::RestorationTokenMismatch);
         }
+
         let frames_top_first = manager.restoration_stack.iter().rev().take(tokens.len()).collect::<Vec<_>>();
         for (token, frame) in tokens.iter().zip(&frames_top_first) {
             Self::validate_token(manager.interaction_domain_id, token, frame)?;
         }
+
         Ok(MatchedRestorationFrames {
             remaining_len: manager.restoration_stack.len() - tokens.len(),
             frames_top_first,
@@ -1451,6 +1512,7 @@ impl FocusResolver {
         {
             return Err(FocusAuthorityError::RestorationTokenMismatch);
         }
+
         Ok(())
     }
 }
