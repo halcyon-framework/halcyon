@@ -778,13 +778,27 @@ impl InputFusion {
         native: Option<NativePointerSample>,
         out: &mut Vec<SessionQualifiedInput>,
     ) {
-        self.incoming_native = native.filter(|sample| sample.window() == raw.window_id() && match &raw {
-            RawInputEvent::PointerMoved { .. } => true,
-            RawInputEvent::PointerButton { button: PointerButton::Primary, state, .. } => {
-                sample.phase == match state { RawButtonState::Pressed => NativePointerPhase::Down, RawButtonState::Released => NativePointerPhase::Up }
-            }
-            _ => false,
+        // Qualify the native sample against this event's window and raw pointer kind.
+        self.incoming_native = native.filter(|sample| {
+            sample.window() == raw.window_id()
+                && match &raw {
+                    RawInputEvent::PointerMoved { .. } => true,
+                    RawInputEvent::PointerButton {
+                        button: PointerButton::Primary,
+                        state,
+                        ..
+                    } => {
+                        sample.phase
+                            == match state {
+                                RawButtonState::Pressed => NativePointerPhase::Down,
+                                RawButtonState::Released => NativePointerPhase::Up,
+                            }
+                    }
+                    _ => false,
+                }
         });
+
+        // Reserve the original Down press before ordinary raw-event processing.
         if let RawInputEvent::PointerButton {
             window_id,
             button,
@@ -804,6 +818,7 @@ impl InputFusion {
                 self.incoming_native.clone(),
             ));
         }
+
         self.process_raw_impl(
             raw,
             relative_gate,
@@ -814,6 +829,8 @@ impl InputFusion {
                 tree,
             }),
         );
+
+        // Normalization consumes the incoming press before clearing its native sample.
         assert!(self.incoming_press.is_none(), "INV-ABSOLUTE-PRESS-NORMALIZATION");
         self.incoming_native = None;
     }
