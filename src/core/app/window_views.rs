@@ -2521,32 +2521,41 @@ pub(super) fn rebuild_retained_window_views(
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
+
+    // Reconcile retained Screens in stable WindowId order.
     for (window, key) in order {
         let child = children.get_mut(&key).unwrap();
         let view = child.retained.as_mut().unwrap();
+
         let Some(state) = domains.resolve_window_mut(window) else {
             continue;
         };
+
         with_attachment_text_scale(renderer, child.scale_factor, |renderer| {
             root.with_window_composition(window, tree, |root, tree| {
                 // Signal callbacks may have enqueued local navigation. Reconcile
                 // before this attachment's one retained Screen update.
                 root.process_nav_queue_with_actions(tree, &mut view.router, state, renderer.text_engine_mut());
                 root.rebuild_active_view(tree);
+
                 let mount = tree
                     .node(root.root_node)
                     .and_then(|node| tree.concrete_mount(node.id))
                     .expect("live attachment host");
                 let removed = tree.drain_pending_removals_for_host(&mount, false);
+
                 if !removed.is_empty() {
                     for owner in &removed {
                         transitions.cancel_animation_owner(crate::core::animation::AnimationOwnerId::new(owner.0));
                     }
+
                     view.router.on_widgets_destroyed(&removed, state);
+
                     if state.focus_manager.focused().is_some_and(|owner| removed.contains(&owner)) {
                         let old_index = state.focus_manager.focused().and_then(|owner| state.focus_manager.focus_chain_index(owner));
                         view.router.clear_focus_with_text_engine(tree, state, Some(renderer.text_engine_mut()));
                         state.focus_manager.rebuild_focus_chain(tree, root.root_node);
+
                         if let Some(owner) = old_index
                             .and_then(|index| state.focus_manager.focus_chain_at(index))
                             .or_else(|| state.focus_manager.focus_chain_at(0))
@@ -2555,12 +2564,18 @@ pub(super) fn rebuild_retained_window_views(
                         }
                     }
                 }
+
+                // Restore scope consistency after removed-owner cleanup.
                 view.router.sync_focus_scopes(tree, &root.modal_mounted_nodes(), state);
-                view.router.ensure_focus_within_active_scope_with_text_engine(tree, state, Some(renderer.text_engine_mut()));
+                view.router
+                    .ensure_focus_within_active_scope_with_text_engine(tree, state, Some(renderer.text_engine_mut()));
             });
         });
+
         apply_window_cursor(child.window.as_ref(), &mut view.router, false, EventRouter::relative_ingress_gate(state).is_some());
     }
+
+    // Drain signal subscribers after all attachment rebuilds have reconciled removals.
     let removed = tree.drain_pending_node_removals();
     if !removed.is_empty() {
         root.context.signals.remove_subscribers(&removed);
@@ -2583,20 +2598,25 @@ pub(super) fn settle_retained_window_roles(
         .map(|(key, child)| (child.window_id, *key))
         .collect();
     order.sort_by_key(|(id, _)| id.0);
+
     for (window, key) in order {
         let child = children.get_mut(&key).unwrap();
         let view = child.retained.as_mut().unwrap();
+
         let Some(state) = domains.resolve_window_mut(window) else {
             continue;
         };
+
         with_attachment_text_scale(renderer, child.scale_factor, |renderer| {
             root.with_window_composition(window, tree, |root, tree| {
                 let frame_time = view.router.frame_time_ms();
                 tree.process_composite_choice_work_in_root(&mut view.router, state, renderer.text_engine_mut(), frame_time, Some(root.root_node));
+
                 root.observe_action_window(active);
                 root.observe_action_route(tree, state);
                 root.publish_action_exposures(tree);
                 root.publish_menu_host(tree);
+
                 if tree.has_pending_widget_availability_in_root(root.root_node) {
                     crate::core::widget_availability::apply_pending_widget_availability_in_root(
                         tree,
@@ -2633,15 +2653,20 @@ pub(super) fn prepare_window_frames(
     transfers: FlatViewport3DFrameTransfer<'_>,
 ) -> Vec<SceneBuildContinuation> {
     assert!(targets.windows(2).all(|pair| pair[0].allocation.window.0 < pair[1].allocation.window.0), "INV-411-ALLOCATION-ORDER");
+
+    // Settle target-local text handoffs and observed geometry before common Update.
     for target in targets.iter_mut() {
         let allocation = &target.allocation;
         renderer.text_engine_mut().set_scale(allocation.scale);
         tree.process_text_field_handoffs_in_root(renderer.text_engine_mut(), theme, Some(allocation.root));
         tree.observe_host_allocation(allocation.root, allocation.constraints, allocation.scale);
+
         if let Some(state) = domains.resolve_window_mut(allocation.window) {
             geometry_effect_checkpoint(tree, target.router, state, Some((&*transitions, &*transition_layer)), target.pending_focus_reveal);
         }
     }
+
+    // Capture each target's appearance before Update can change its owners.
     let mut appearances: Vec<_> = targets
         .iter()
         .map(|target| {
@@ -2649,23 +2674,32 @@ pub(super) fn prepare_window_frames(
             (allocation.root, FrameworkAppearanceSnapshot::capture_for_root(domains, allocation.window, tree, allocation.root), allocation.scale)
         })
         .collect();
+
     for (target, (_, appearance, _)) in targets.iter_mut().zip(&appearances) {
         publish_framework_appearance(tree, target.cache, appearance.as_ref());
     }
+
     let admitted_roots: Vec<_> = targets.iter().map(|target| target.allocation.root).collect();
     pre_layout_sync_scroll_to_lists_in_roots(tree, Some(&admitted_roots));
+
+    // One Update guard covers all admitted allocations.
     {
         let _update = UpdateAuthorityGuard::enter();
         if let Err(error) = transitions.retire_stale_mounted(tree, topology, transition_layer) {
             tracing::debug!(?error, "HAL078 mounted retirement refused unqualified evidence");
         }
+
         pre_layout_update_widgets_for_allocations(tree, topology, frame_dt, transition_layer, theme, None, transfers, Some(transitions), 1.0, &appearances);
+
+        // Refresh appearance and capture changes after the shared widget update.
         for (target, (_, appearance, _)) in targets.iter_mut().zip(&mut appearances) {
             let allocation = &target.allocation;
             if let Some(state) = domains.resolve_window_mut(allocation.window) {
                 geometry_effect_checkpoint(tree, target.router, state, Some((&*transitions, &*transition_layer)), target.pending_focus_reveal);
             }
+
             *appearance = FrameworkAppearanceSnapshot::capture_for_root(domains, allocation.window, tree, allocation.root);
+
             for owner in target.router.take_geometry_capture_changes(tree) {
                 if let (Some(snapshot), Some(node)) = (appearance.as_ref(), tree.find_by_id(owner)) {
                     if tree.is_descendant_or_same(node, allocation.root) {
@@ -2678,13 +2712,16 @@ pub(super) fn prepare_window_frames(
                     }
                 }
             }
+
             publish_framework_appearance(tree, target.cache, appearance.as_ref());
+
             // There is one existing inbox, consumed only by its actual host's
             // cache. A second target neither copies nor drains its requests.
             let owns_inbox = tree.presentation_inbox.as_ref().is_some_and(|inbox| {
                 tree.find_by_id(inbox.configuration.owner)
                     .is_some_and(|node| tree.is_descendant_or_same(node, allocation.root))
             });
+
             if owns_inbox {
                 let mut presentation = target.cache.presentation.take().unwrap_or_default();
                 let active = tree.presentation_inbox.as_ref().is_some_and(|inbox| {
@@ -2696,6 +2733,7 @@ pub(super) fn prepare_window_frames(
                 let captured = domains
                     .resolve_window_mut(allocation.window)
                     .is_some_and(|state| state.pointer_capture_manager.is_any_captured());
+
                 presentation.update(
                     tree,
                     transition_layer,
@@ -2707,16 +2745,21 @@ pub(super) fn prepare_window_frames(
             }
         }
     }
+
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_started();
+
+    // One Layout guard resolves the admitted forest and its geometry-dependent requests.
     {
         let _layout = LayoutAuthorityGuard::enter();
         let allocations: Vec<_> = targets.iter().map(|target| target.allocation.clone()).collect();
         layout_window_topology(tree, topology, &allocations, theme, renderer, signals);
         tree.complete_geometry_allocation();
+
         tree.sync_linked_horizontal_scroll_projections_in_roots(Some(&admitted_roots));
         post_layout_populate_input_projections_in_roots(tree, Some(&admitted_roots));
         post_layout_resolve_scroll_anchors_in_roots(tree, Some(&admitted_roots));
+
         for target in targets.iter_mut() {
             let state = domains.state(domains.domain_for_window(target.allocation.window).expect("admitted reveal domain"));
             let context = target.strip_input_root.as_ref().map(|input_root| TabStripRevealContext {
@@ -2726,13 +2769,19 @@ pub(super) fn prepare_window_frames(
             });
             post_layout_reveal_requests(tree, target.allocation.root, target.pending_focus_reveal, target.pending_tab_strip_reveal.take(), state, context);
         }
+
         post_layout_sync_scroll_to_lists_in_roots(tree, Some(&admitted_roots));
+
+        // Anchored surfaces settle against their own allocation scale.
         for allocation in &allocations {
             super::anchored_popover::settle_geometry(tree, allocation.root, allocation.scale);
         }
     }
+
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_ended();
+
+    // Transition projection observes actual capture within the admitted roots.
     let captured: Vec<_> = targets
         .iter()
         .filter(|target| {
@@ -2746,9 +2795,13 @@ pub(super) fn prepare_window_frames(
     let interpolated =
         prepare_layout_transition_projection_scoped(tree, topology, transitions, transition_layer, false, presentation, &captured, Some(&admitted_roots));
     super::anchored_popover::qualify_interpolation(tree, &interpolated);
+
+    // Select target continuations after the shared geometry work.
     let mut output = Vec::with_capacity(targets.len());
     for (target, (_, appearance, _)) in targets.iter_mut().zip(appearances) {
         let allocation = &target.allocation;
+
+        // A deferred target must not suppress already-qualified peers.
         if allocation.target.is_none() || !target.content_ready {
             output.push(SceneBuildContinuation::Deferred(SceneBuildOutcome {
                 scene:            None,
@@ -2759,6 +2812,8 @@ pub(super) fn prepare_window_frames(
             }));
             continue;
         }
+
+        // Unsettled widget or anchored geometry requests the next ordinary frame.
         if tree.has_pending_widget_availability_in_root(allocation.root)
             || tree.node(allocation.root).is_some_and(|node| node.dirty_layout)
             || super::anchored_popover::pending_publication(tree, allocation.root)
@@ -2772,6 +2827,7 @@ pub(super) fn prepare_window_frames(
             }));
             continue;
         }
+
         let scoped_rects = interpolated
             .iter()
             .filter(|(owner, _)| tree.find_by_id(**owner).is_some_and(|node| tree.is_descendant_or_same(node, allocation.root)))
@@ -2785,6 +2841,8 @@ pub(super) fn prepare_window_frames(
         let keyboard = appearance
             .as_ref()
             .map_or(KeyboardAuthorityMode::Navigation, FrameworkAppearanceSnapshot::keyboard_mode);
+
+        // Lower only this target's qualified appearance and transition rectangles.
         renderer.text_engine_mut().set_scale(allocation.scale);
         output.push(finish_scene_preparation(
             tree,
@@ -2808,9 +2866,11 @@ pub(super) fn prepare_window_frames(
             target.requires_output,
         ));
     }
+
     if let Some(primary) = targets.first().filter(|target| target.allocation.window == WindowId::PRIMARY) {
         renderer.text_engine_mut().set_scale(primary.allocation.scale);
     }
+
     // The global ingress capability is reconciled only after all domain work.
     let gate = domains
         .active_window()
@@ -2818,6 +2878,7 @@ pub(super) fn prepare_window_frames(
         .and_then(|domain| domains.state(domain))
         .and_then(EventRouter::relative_ingress_gate);
     fusion.reconcile_relative_ingress(gate.as_ref());
+
     output
 }
 
