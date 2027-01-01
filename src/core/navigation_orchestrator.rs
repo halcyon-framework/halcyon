@@ -2029,17 +2029,23 @@ impl PreparedDomainSurfaceTeardown<'_, '_> {
         assert_eq!(self.interaction_domain_id, guard.interaction_domain_id());
         assert_eq!(self.guard_generation, guard.generation());
         let participation = navigation_commit_participation_identity(guard);
+
+        // Every included root must still match this same domain guard.
         for root in &self.roots {
             if let Some(required) = root.frame_projection_participation {
                 assert_eq!(required, participation, "domain teardown guard does not match frame participation");
             }
         }
+
+        // Publish the complete compositor batch before retiring root bookkeeping.
         let batch = self.batch.take().expect("prepared domain teardown batch is single-use");
         let _ = batch.commit();
+
         for root in &self.roots {
             let mut mechanics = root.mechanics.borrow_mut();
             assert_eq!(mechanics.live_preparation, Some(self.preparation_identity), "prepared domain root teardown lost its exclusive lease");
             assert_eq!(mechanics.generation, root.expected_generation);
+
             mechanics.entry_surface_map.clear();
             mechanics.overlay_stack.clear();
             mechanics.active_surface = None;
@@ -2047,12 +2053,16 @@ impl PreparedDomainSurfaceTeardown<'_, '_> {
             mechanics.generation = root.next_generation;
             mechanics.live_preparation = None;
         }
+
+        // Remove residency and return bands only after all root mechanics are retired.
         for root in &self.roots {
             let removed = self.registry.roots.remove(&root.root_id);
             assert!(removed.is_some(), "prepared domain teardown root disappeared");
             self.registry.release_band(root.band_index);
         }
+
         self.completed = true;
+
         self.terminated_surfaces.clone()
     }
 
@@ -2060,15 +2070,19 @@ impl PreparedDomainSurfaceTeardown<'_, '_> {
         if self.completed {
             return;
         }
+
         if let Some(batch) = self.batch.take() {
             let _ = batch.abort();
         }
+
+        // Abandon only the leases still carrying this preparation identity.
         for root in &self.roots {
             let mut mechanics = root.mechanics.borrow_mut();
             if mechanics.live_preparation == Some(self.preparation_identity) {
                 mechanics.live_preparation = None;
             }
         }
+
         self.completed = true;
     }
 }
@@ -2349,10 +2363,14 @@ impl NavigationRootRegistry {
         active_overlay_exit: Option<DomainSurfaceTeardownOverlayExit<'_>>,
         guard: &DomainTransitionGuardToken,
     ) -> Result<PreparedDomainSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError> {
+        // Every root in this batch must retain the registry's compositor identity.
         if self.compositor_identity.is_some_and(|identity| identity != compositor.identity()) {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
+
         requests.sort_by_key(|request| request.root_id.0);
+
+        // Reject duplicate requests before constructing per-root ownership candidates.
         if requests.windows(2).any(|pair| pair[0].root_id == pair[1].root_id) {
             return Err(NavigationRootPreparationError::DuplicateRoot(
                 requests
@@ -2383,25 +2401,33 @@ impl NavigationRootRegistry {
                 .roots
                 .get(&request.root_id)
                 .ok_or(NavigationRootPreparationError::UnknownRoot(request.root_id))?;
+
             if orchestrator.compositor_identity != compositor.identity() {
                 return Err(NavigationRootPreparationError::WrongCompositor);
             }
+
             let commit_participation = orchestrator.nav_host.commit_participation_gate();
             let frame_projection_participation =
                 validate_frame_projection_publication_guard(&commit_participation, Some(guard)).map_err(|error| match error {
                     FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
                     FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
                 })?;
+
             let path = orchestrator.nav_host.path_entries();
             let mechanics_ref = Rc::clone(&orchestrator.mechanics);
             let (overlays, navigation_surfaces, next_generation, band_index) = {
                 let mechanics = mechanics_ref.borrow();
+
+                // The captured root must remain available for one exclusive teardown.
                 if mechanics.live_preparation.is_some() {
                     return Err(NavigationRootPreparationError::Busy);
                 }
+
+                // Retain the generation requested for this same root.
                 if mechanics.generation != request.expected_generation {
                     return Err(NavigationRootPreparationError::StaleGeneration);
                 }
+
                 let next_generation = mechanics.generation.checked_next().ok_or(NavigationRootPreparationError::Exhausted)?;
                 let overlays = mechanics.overlay_stack.iter().rev().map(|record| record.surface).collect::<Vec<_>>();
                 let navigation_surfaces = path
@@ -2409,16 +2435,21 @@ impl NavigationRootRegistry {
                     .rev()
                     .map(|entry| mechanics.entry_surface_map.get(entry).expect("live root mapping is complete").surface)
                     .collect::<Vec<_>>();
+
                 (overlays, navigation_surfaces, next_generation, orchestrator.z_base / Z_BAND_SIZE)
             };
+
+            // Qualify explicit overlay exits against this root's captured navigation surfaces.
             let navigation_surface_set = navigation_surfaces.iter().copied().collect::<HashSet<_>>();
             let compatibility_overlay_set = overlays.iter().copied().collect::<HashSet<_>>();
             let mut authorized_overlays = compatibility_overlay_set.clone();
             let mut external_overlays = Vec::new();
+
             if let Some(exit) = active_overlay_exit.filter(|exit| exit.root_id == request.root_id) {
                 if exit.testimony.disposition() != OverlayDisposition::Dismiss {
                     return Err(NavigationRootPreparationError::OverlayExitMustDismiss(exit.testimony.owner_id()));
                 }
+
                 for surface in exit.testimony.surfaces_top_first().iter().copied() {
                     if !authorized_overlays.insert(surface) {
                         if compatibility_overlay_set.contains(&surface) {
@@ -2426,6 +2457,7 @@ impl NavigationRootRegistry {
                         }
                         return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface));
                     }
+
                     if !compositor.has_surface(surface) {
                         return Err(NavigationRootPreparationError::OverlayExitSurfaceMissing {
                             owner_id: exit.testimony.owner_id(),
@@ -2433,6 +2465,7 @@ impl NavigationRootRegistry {
                             surface,
                         });
                     }
+
                     let Some(parent) = compositor.overlay_parent(surface) else {
                         return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
                             owner_id: exit.testimony.owner_id(),
@@ -2440,6 +2473,7 @@ impl NavigationRootRegistry {
                             surface,
                         });
                     };
+
                     if !navigation_surface_set.contains(&parent) {
                         return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
                             owner_id: exit.testimony.owner_id(),
@@ -2447,14 +2481,18 @@ impl NavigationRootRegistry {
                             surface,
                         });
                     }
+
                     external_overlays.push(surface);
                 }
             }
+
             for surface in overlays.iter().chain(&navigation_surfaces) {
                 if !compositor.has_surface(*surface) {
                     return Err(NavigationRootPreparationError::MissingSurface(*surface));
                 }
             }
+
+            // Do not silently remove an attached overlay absent from this root's authorization.
             for surface in &navigation_surfaces {
                 if let Some(overlay) = compositor
                     .overlays_of(*surface)
@@ -2465,11 +2503,14 @@ impl NavigationRootRegistry {
                     return Err(NavigationRootPreparationError::ExternalOverlayAttached { surface: *surface, overlay });
                 }
             }
+
+            // A surface cannot belong to two root candidates in the same complete batch.
             for surface in external_overlays.iter().chain(&overlays).chain(&navigation_surfaces) {
                 if !all_scheduled_surfaces.insert(*surface) {
                     return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(*surface));
                 }
             }
+
             candidates.push(Candidate {
                 root_id: request.root_id,
                 mechanics: mechanics_ref,
@@ -2483,10 +2524,12 @@ impl NavigationRootRegistry {
                 navigation_surfaces,
             });
         }
+
         if active_overlay_exit.is_some_and(|exit| !candidates.iter().any(|candidate| candidate.root_id == exit.root_id)) {
             return Err(NavigationRootPreparationError::UnknownRoot(active_overlay_exit.expect("missing active overlay root was detected").root_id));
         }
 
+        // Build one complete transaction after all root and overlay identities are qualified.
         let preparation_identity = allocate_surface_transition_identity().ok_or(NavigationRootPreparationError::Exhausted)?;
         let mut mechanical_batch = SurfaceMutationBatch::new();
         let mut terminated_surfaces = Vec::new();
@@ -2495,12 +2538,17 @@ impl NavigationRootRegistry {
                 mechanical_batch.destroy(*surface);
                 terminated_surfaces.push((*surface, SurfaceTerminationReason::OverlayClosed));
             }
+
             for surface in candidate.overlays.iter().chain(&candidate.navigation_surfaces) {
                 mechanical_batch.destroy(*surface);
                 terminated_surfaces.push((*surface, SurfaceTerminationReason::HostTeardown));
             }
         }
+
+        // Validate the complete compositor transaction before claiming any root lease.
         compositor.validate_surface_batch(&mechanical_batch)?;
+
+        // Retain participation errors so earlier leases can be unwound before refusal.
         let mut leased: Vec<Rc<RefCell<NavigationSurfaceMechanics>>> = Vec::new();
         for candidate in &candidates {
             let mut mechanics = candidate.mechanics.borrow_mut();
@@ -2508,6 +2556,7 @@ impl NavigationRootRegistry {
                 FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
                 FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
             });
+
             if mechanics.live_preparation.is_some()
                 || mechanics.generation != candidate.expected_generation
                 || participation.as_ref().ok() != Some(&candidate.frame_projection_participation)
@@ -2518,17 +2567,22 @@ impl NavigationRootRegistry {
                         mechanics.live_preparation = None;
                     }
                 }
+
                 return Err(match participation {
                     Err(error) => error,
                     Ok(_) => NavigationRootPreparationError::Busy,
                 });
             }
+
             mechanics.live_preparation = Some(preparation_identity);
             leased.push(Rc::clone(&candidate.mechanics));
         }
+
+        // All root leases now protect the already validated surface batch.
         let batch = compositor
             .prepare_surface_batch(mechanical_batch)
             .expect("domain teardown batch changed after validation");
+
         Ok(PreparedDomainSurfaceTeardown {
             registry: self,
             batch: Some(batch),
@@ -2573,29 +2627,39 @@ impl NavigationRootRegistry {
         peer_overlay_exit: Option<RootTeardownPeerOverlayExit<'_>>,
         guard: Option<&DomainTransitionGuardToken>,
     ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError> {
+        // Registry affinity and root residency must refer to the supplied compositor.
         if self.compositor_identity.is_some_and(|identity| identity != compositor.identity()) {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
+
         let orchestrator = self.roots.get(&root_id).ok_or(NavigationRootPreparationError::UnknownRoot(root_id))?;
+
         if orchestrator.compositor_identity != compositor.identity() {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
+
         let commit_participation = orchestrator.nav_host.commit_participation_gate();
         let path = orchestrator.nav_host.path_entries();
         let band_index = orchestrator.z_base / Z_BAND_SIZE;
         let mechanics_ref = Rc::clone(&orchestrator.mechanics);
         let (overlays, navigation_surfaces, next_generation, frame_projection_participation) = {
             let mechanics = mechanics_ref.borrow();
+
+            // Capture only a root without a competing mechanical preparation.
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationRootPreparationError::Busy);
             }
+
             let frame_projection_participation = validate_frame_projection_publication_guard(&commit_participation, guard).map_err(|error| match error {
                 FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
                 FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
             })?;
+
+            // The captured mechanical generation must match the caller's root snapshot.
             if mechanics.generation != expected_generation {
                 return Err(NavigationRootPreparationError::StaleGeneration);
             }
+
             let next_generation = mechanics.generation.checked_next().ok_or(NavigationRootPreparationError::Exhausted)?;
             let overlays = mechanics.overlay_stack.iter().rev().map(|record| record.surface).collect::<Vec<_>>();
             let navigation_surfaces = path
@@ -2603,17 +2667,21 @@ impl NavigationRootRegistry {
                 .rev()
                 .map(|entry| mechanics.entry_surface_map.get(entry).expect("live root mapping is complete").surface)
                 .collect::<Vec<_>>();
+
             (overlays, navigation_surfaces, next_generation, frame_projection_participation)
         };
 
+        // Authorize overlay exits only against their captured root ownership.
         let navigation_surface_set = navigation_surfaces.iter().copied().collect::<HashSet<_>>();
         let compatibility_overlay_set = overlays.iter().copied().collect::<HashSet<_>>();
         let mut retiring_external_overlays = Vec::new();
         let mut authorized_retiring_overlays = compatibility_overlay_set.clone();
+
         if let Some(exit) = retiring_root_overlay_exit {
             if exit.disposition() != OverlayDisposition::Dismiss {
                 return Err(NavigationRootPreparationError::OverlayExitMustDismiss(exit.owner_id()));
             }
+
             for surface in exit.surfaces_top_first().iter().copied() {
                 if !authorized_retiring_overlays.insert(surface) {
                     if compatibility_overlay_set.contains(&surface) {
@@ -2621,6 +2689,7 @@ impl NavigationRootRegistry {
                     }
                     return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface));
                 }
+
                 if !compositor.has_surface(surface) {
                     return Err(NavigationRootPreparationError::OverlayExitSurfaceMissing {
                         owner_id: exit.owner_id(),
@@ -2628,6 +2697,7 @@ impl NavigationRootRegistry {
                         surface,
                     });
                 }
+
                 let Some(parent) = compositor.overlay_parent(surface) else {
                     return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
                         owner_id: exit.owner_id(),
@@ -2635,6 +2705,7 @@ impl NavigationRootRegistry {
                         surface,
                     });
                 };
+
                 if !navigation_surface_set.contains(&parent) {
                     return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
                         owner_id: exit.owner_id(),
@@ -2642,6 +2713,7 @@ impl NavigationRootRegistry {
                         surface,
                     });
                 }
+
                 retiring_external_overlays.push(surface);
             }
         }
@@ -2651,6 +2723,8 @@ impl NavigationRootRegistry {
                 return Err(NavigationRootPreparationError::MissingSurface(*surface));
             }
         }
+
+        // Reject every remaining external attachment before preparing destruction.
         for surface in &navigation_surfaces {
             if let Some(overlay) = compositor
                 .overlays_of(*surface)
@@ -2662,29 +2736,38 @@ impl NavigationRootRegistry {
             }
         }
 
+        // Peer testimony must qualify a separate live root before its exit can join this batch.
         let prepared_peer_overlay_exit = if let Some(peer_exit) = peer_overlay_exit {
             if peer_exit.root_id == root_id {
                 return Err(NavigationRootPreparationError::UnknownRoot(peer_exit.root_id));
             }
+
+            // An included peer exit must dismiss its explicitly testified overlay stack.
             if peer_exit.testimony.disposition() != OverlayDisposition::Dismiss {
                 return Err(NavigationRootPreparationError::OverlayExitMustDismiss(peer_exit.testimony.owner_id()));
             }
+
             let peer_orchestrator = self
                 .roots
                 .get(&peer_exit.root_id)
                 .ok_or(NavigationRootPreparationError::UnknownRoot(peer_exit.root_id))?;
+
             if peer_orchestrator.compositor_identity != compositor.identity() {
                 return Err(NavigationRootPreparationError::WrongCompositor);
             }
+
             let peer_mechanics = Rc::clone(&peer_orchestrator.mechanics);
             let peer_next_generation = {
                 let mechanics = peer_mechanics.borrow();
+
                 if mechanics.live_preparation.is_some() {
                     return Err(NavigationRootPreparationError::Busy);
                 }
+
                 if mechanics.generation != peer_exit.expected_generation {
                     return Err(NavigationRootPreparationError::StaleGeneration);
                 }
+
                 let peer_navigation_surfaces = mechanics.entry_surface_map.values().map(|record| record.surface).collect::<HashSet<_>>();
                 let peer_compatibility_overlays = mechanics.overlay_stack.iter().map(|record| record.surface).collect::<HashSet<_>>();
                 let mut seen = HashSet::new();
@@ -2692,6 +2775,7 @@ impl NavigationRootRegistry {
                     if !seen.insert(surface) || peer_compatibility_overlays.contains(&surface) || authorized_retiring_overlays.contains(&surface) {
                         return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface));
                     }
+
                     if !compositor.has_surface(surface) {
                         return Err(NavigationRootPreparationError::OverlayExitSurfaceMissing {
                             owner_id: peer_exit.testimony.owner_id(),
@@ -2699,6 +2783,7 @@ impl NavigationRootRegistry {
                             surface,
                         });
                     }
+
                     let Some(parent) = compositor.overlay_parent(surface) else {
                         return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
                             owner_id: peer_exit.testimony.owner_id(),
@@ -2706,6 +2791,7 @@ impl NavigationRootRegistry {
                             surface,
                         });
                     };
+
                     if !peer_navigation_surfaces.contains(&parent) {
                         return Err(NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
                             owner_id: peer_exit.testimony.owner_id(),
@@ -2714,8 +2800,10 @@ impl NavigationRootRegistry {
                         });
                     }
                 }
+
                 mechanics.generation.checked_next().ok_or(NavigationRootPreparationError::Exhausted)?
             };
+
             Some((peer_mechanics, peer_exit.expected_generation, peer_next_generation, peer_exit.testimony.surfaces_top_first().to_vec()))
         } else {
             None
@@ -2725,22 +2813,29 @@ impl NavigationRootRegistry {
         let mut mechanical_batch = SurfaceMutationBatch::new();
         let peer_surface_count = prepared_peer_overlay_exit.as_ref().map_or(0, |(_, _, _, surfaces)| surfaces.len());
         let mut terminated_surfaces = Vec::with_capacity(peer_surface_count + retiring_external_overlays.len() + overlays.len() + navigation_surfaces.len());
+
+        // Preserve explicit peer-overlay termination before the retiring root's host teardown.
         if let Some((_, _, _, surfaces)) = &prepared_peer_overlay_exit {
             for surface in surfaces.iter().copied() {
                 mechanical_batch.destroy(surface);
                 terminated_surfaces.push((surface, SurfaceTerminationReason::OverlayClosed));
             }
         }
+
         for surface in retiring_external_overlays.into_iter().chain(overlays).chain(navigation_surfaces) {
             mechanical_batch.destroy(surface);
             terminated_surfaces.push((surface, SurfaceTerminationReason::HostTeardown));
         }
+
+        // Validate every scheduled destruction before reserving mechanical owners.
         compositor.validate_surface_batch(&mechanical_batch)?;
         {
             let mut mechanics = mechanics_ref.borrow_mut();
+
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationRootPreparationError::Busy);
             }
+
             if validate_frame_projection_publication_guard(&commit_participation, guard).map_err(|error| match error {
                 FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
                 FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
@@ -2748,20 +2843,28 @@ impl NavigationRootRegistry {
             {
                 return Err(NavigationRootPreparationError::FrameProjectionGuardMismatch);
             }
+
             if mechanics.generation != expected_generation {
                 return Err(NavigationRootPreparationError::StaleGeneration);
             }
+
             mechanics.live_preparation = Some(preparation_identity);
         }
+
+        // Claim the peer only after the root; unwind that root lease if the peer changed.
         if let Some((peer_mechanics, expected, _, _)) = &prepared_peer_overlay_exit {
             let mut mechanics = peer_mechanics.borrow_mut();
+
             if mechanics.live_preparation.is_some() || mechanics.generation != *expected {
                 let mut retiring_mechanics = mechanics_ref.borrow_mut();
                 retiring_mechanics.live_preparation = None;
                 return Err(NavigationRootPreparationError::Busy);
             }
+
             mechanics.live_preparation = Some(preparation_identity);
         }
+
+        // Matching leases now protect the complete already validated batch.
         let batch = compositor
             .prepare_surface_batch(mechanical_batch)
             .expect("root teardown batch changed after validation");
