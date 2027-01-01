@@ -1003,7 +1003,7 @@ impl PbrMipSampler3D {
 /// within-level filter, independent of interlevel blending.
 ///
 /// For each axis, sort/deduplicate 0,1 and both levels' texel-center fractions
-/// (2*j+1)/(2*extent) for linear filtering, or internal j/extent for nearest.
+/// `(2*j+1)/(2*extent)` for linear filtering, or internal j/extent for nearest.
 /// Linear `u`/`v` index consecutive grid intervals. Nearest indices alternate
 /// grid points at even indices and open intervals at odd indices. At a nearest
 /// tie, independently enumerate addressed lower/upper-level texel choices in
@@ -1013,42 +1013,71 @@ impl PbrMipSampler3D {
 /// from a different UV location may be assigned independent blending weights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PbrNormalCell3D {
-    pub mag:      bool,
-    pub linear:   bool,
-    pub lower:    u32,
-    pub upper:    u32,
-    pub u:        u32,
-    pub v:        u32,
+    /// Whether this is the authored magnification branch.
+    pub mag: bool,
+
+    /// Whether filtering within each level is linear.
+    pub linear: bool,
+
+    /// Lower mip level of this branch.
+    pub lower: u32,
+
+    /// Upper mip level; equal to the lower level for a single-level branch.
+    pub upper: u32,
+
+    /// Canonical U-axis grid state within the joint level partition.
+    pub u: u32,
+
+    /// Canonical V-axis grid state within the joint level partition.
+    pub v: u32,
+
+    /// Addressed U-axis tie-choice index for a nearest boundary.
     pub u_choice: u8,
+
+    /// Addressed V-axis tie-choice index for a nearest boundary.
     pub v_choice: u8,
 }
+
+/// Producer-supplied direction and positive projection claim for a source-domain region.
 #[derive(Debug, Clone, Copy)]
 pub struct PbrNormalWitness3D {
     /// Finite nonzero separator; its mathematical unit interpretation is
     /// independently outward-enclosed by the existing source checker.
     pub direction: [f64; 3],
+
     /// Claimed projection bound on every real response corner, strictly above
     /// binary64 1/510 by at least its next representable value.
-    pub lower:     f64,
+    pub lower: f64,
 }
+
+/// One dyadic subdivision leaf and its supplied normal-domain witness.
 #[derive(Debug, Clone, Copy)]
 pub struct PbrNormalBox3D {
     /// At most20 octree levels. Each successive3-bit octant uses bit0 for u,
     /// bit1 for v, bit2 for fractional LOD, with the root octant most significant.
     /// The depth0 whole-domain box has path0. Coordinates are dyadic subdivisions
     /// of this SAME cell, not independent per-mip UV coordinates.
-    pub path:    u64,
-    pub depth:   u8,
+    pub path: u64,
+
+    /// Morton-prefix depth, with at most twenty subdivision levels.
+    pub depth: u8,
+
+    /// Witness checked for every real response corner of this leaf.
     pub witness: PbrNormalWitness3D,
 }
+
+/// Explicit witness subdivision for one named common-UV cell.
 #[derive(Debug, Clone)]
 pub struct PbrNormalException3D {
-    pub cell:   PbrNormalCell3D,
+    /// Canonical common-UV cell covered by the explicit leaf partition.
+    pub cell: PbrNormalCell3D,
+
     /// Sorted, prefix-free leaves covering the entire cell. At depth d, each
-    /// leaf occupies [path << (60-3*d), (path+1) << (60-3*d)) in Morton order;
+    /// leaf occupies `[path << (60-3*d), (path+1) << (60-3*d))` in Morton order;
     /// these intervals must partition [0,2^60) exactly without gaps/overlap.
     pub leaves: Arc<[PbrNormalBox3D]>,
 }
+
 /// Complete SOURCE proof; no Boolean badge, callback or generated witness.
 /// Unlisted cells use `default`; exceptions are strictly increasing by cell
 /// key. `cells` is the complete reachable count, including nearest ties and MAG,
@@ -1058,18 +1087,40 @@ pub struct PbrNormalException3D {
 /// generation, policy and exact material scale bits must all agree.
 #[derive(Debug, Clone)]
 pub struct PbrNormalCertificate3D {
-    pub identity:               u64,
-    pub revision:               u64,
-    pub source:                 Arc<PbrMipChainDescriptor3D>,
-    pub sampler:                PbrMipSampler3D,
-    pub policy:                 PbrMipSamplerDescriptor3D,
-    pub normal_scale_bits:      u32,
-    pub cells:                  u64,
-    pub maximum_work:           u64,
+    /// Nonzero identity of this source certificate.
+    pub identity: u64,
+
+    /// Nonzero revision of this source certificate.
+    pub revision: u64,
+
+    /// Exact source descriptor referent captured by this proof.
+    pub source: Arc<PbrMipChainDescriptor3D>,
+
+    /// Captured sampler generation used by the source-domain proof.
+    pub sampler: PbrMipSampler3D,
+
+    /// Authored sampler policy that must match the captured generation.
+    pub policy: PbrMipSamplerDescriptor3D,
+
+    /// Original material normal-scale value as exact binary32 bits.
+    pub normal_scale_bits: u32,
+
+    /// Declared complete reachable-cell count, including MAG and nearest ties.
+    pub cells: u64,
+
+    /// Finite bound on the verifier's cumulative work charges.
+    pub maximum_work: u64,
+
+    /// Finite retained certificate and exception-metadata allowance in bytes.
     pub maximum_metadata_bytes: u64,
-    pub default:                PbrNormalWitness3D,
-    pub exceptions:             Arc<[PbrNormalException3D]>,
+
+    /// Witness used for every cell without an explicit exception.
+    pub default: PbrNormalWitness3D,
+
+    /// Strictly ordered explicit cell partitions overriding the default witness.
+    pub exceptions: Arc<[PbrNormalException3D]>,
 }
+
 impl From<PbrNormalWitness3D> for m::NormalWitness3D {
     fn from(v: PbrNormalWitness3D) -> Self {
         Self {
@@ -1078,6 +1129,7 @@ impl From<PbrNormalWitness3D> for m::NormalWitness3D {
         }
     }
 }
+
 impl Context3D {
     /// Admits an authored sampler policy, or its checked successor.
     ///
@@ -1098,6 +1150,12 @@ impl Context3D {
         Ok(PbrMipChain3D(self.register_mip_chain(input.private()?, previous.map(|h| &h.0))?))
     }
 
+    /// Admits an original normal chain with its complete producer-supplied domain proof.
+    ///
+    /// The proof must capture the exact supplied descriptor, sampler generation,
+    /// policy and original scale. The existing source owner checks stored-parent
+    /// moments, every reachable cell and corner, and finite work/metadata bounds.
+    /// A previous handle requests a checked successor with preserved source identity.
     pub fn admit_pbr_certified_normal_chain(
         &self,
         input: Arc<PbrMipChainDescriptor3D>,
@@ -1106,9 +1164,12 @@ impl Context3D {
         proof: PbrNormalCertificate3D,
         previous: Option<&PbrMipChain3D>,
     ) -> PbrSourceResult3D<PbrMipChain3D> {
+        // Require the exact public source referent captured by the supplied certificate.
         if !Arc::ptr_eq(&input, &proof.source) {
             return Err(PbrSourceError3D::Association("normal proof does not capture the supplied source referent"));
         }
+
+        // Reserve the complete descriptor and explicit-leaf conversion storage first.
         let mut temporary = conversion_bytes(&[
             (input.levels.len(), std::mem::size_of::<m::MipLevel3D>()),
             (proof.exceptions.len(), std::mem::size_of::<m::NormalException3D>()),
@@ -1119,8 +1180,12 @@ impl Context3D {
                 .ok_or(PbrSourceError3D::Association("normal adapter storage overflow"))?;
         }
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, temporary)?;
+
+        // Reuse a prior source referent only through the existing exact-capture adapter.
         let prior = previous.map(|h| self.lease_mip_chain(&h.0)).transpose()?;
         let source = input.private_reusing(prior.as_ref().map(|p| p.source.as_ref()))?;
+
+        // Convert the supplied cell keys and complete leaf partitions without reinterpretation.
         let mut exceptions = Vec::new();
         exceptions
             .try_reserve_exact(proof.exceptions.len())
@@ -1145,6 +1210,8 @@ impl Context3D {
                 .into(),
             });
         }
+
+        // Capture the same sampler, scale and source-domain claims for private verification.
         let mut certificate = m::NormalDomainCertificate3D {
             identity:               proof.identity,
             revision:               proof.revision,
@@ -1159,9 +1226,11 @@ impl Context3D {
             exceptions:             exceptions.into(),
             digest:                 [0; 32],
         };
+
         // This is the private owner's canonical body checksum, not a proof or
         // preintegrator. Every supplied corner inequality is independently checked.
         certificate.digest = certificate.computed_digest();
+
         Ok(PbrMipChain3D(self.register_certified_normal_chain(source, &sampler.0, normal_scale, Arc::new(certificate), previous.map(|h| &h.0))?))
     }
 
