@@ -16,21 +16,12 @@
 
 use crate::core::animation::{AnimationContext, AnimationOwnerId, Timeline, TransitionHandle};
 
-/// TransitionLayer: engine-owned subsystem for animation lifetimes and policy.
+/// Engine-owned primary timeline and animation capability (INV-TL-4).
 ///
-/// Responsibilities:
-/// - Own one or more Timelines
-/// - Advance timelines when explicitly told (via `advance()`)
-/// - Decide when animation capability exists
-/// - Provide scoped animation capability to routing
-///
-/// Does NOT:
-/// - Know about widgets
-/// - Know about layout
-/// - Dispatch events
-/// - Schedule frames
-///
-/// INV-TL-4: This is the sole animation policy owner.
+/// The engine advances this timeline at the frame's animation checkpoint, then
+/// grants scoped [`AnimationContext`] access where animation is permitted.
+/// Widgets retain handles and read already-computed values; the layer owns the
+/// timeline's lifetime without dispatching input or scheduling frames.
 pub struct TransitionLayer {
     /// Primary timeline for widget animations.
     /// INV-TL-3: Timeline is passive; it does not request frames.
@@ -49,50 +40,57 @@ impl TransitionLayer {
         Self { timeline: Timeline::new() }
     }
 
-    /// Advance all owned timelines to the given time.
+    /// Advance the primary timeline to the frame's captured absolute time.
     ///
-    /// Must be called exactly once per frame, before layout.
-    /// This is the only method that mutates timeline state.
+    /// `now_secs` is monotonic engine time in seconds, not a frame delta. The
+    /// engine calls this once after input fusion and before event routing.
+    /// Starting or cancelling animations later in the frame changes their state
+    /// without advancing the timeline again.
     ///
-    /// # Arguments
-    /// * `now_secs` - Current time in seconds (monotonic)
+    /// Frame admission remains the engine's responsibility (INV-TL-3).
     ///
-    /// INV-TL-3: Timeline does not request frames; caller decides when to call.
+    /// # Panics
+    ///
+    /// Panics if [`Timeline::update`] rejects the timestamp or an animation's
+    /// computed position. Debug builds also reject advancement during layout.
     pub fn advance(&mut self, now_secs: f64) {
         self.timeline.update(now_secs).expect("EngineTicker supplied an invalid animation timestamp");
     }
 
-    /// Returns true if there are any active animations.
+    /// Return whether any active animation has a live or unassigned owner.
     ///
-    /// Used by the engine to determine if Animation frame reason should be set.
-    /// Does NOT schedule frames - that decision is external.
+    /// Completed, cancelled and retired-owner entries do not count as active.
+    /// The engine uses this observation when choosing its animation frame
+    /// reason; the query itself schedules no frame.
     pub fn has_active_animations(&self) -> bool {
         self.timeline.has_active_animations()
     }
 
-    /// Provide scoped animation capability for event routing.
+    /// Borrow the primary timeline as scoped animation capability for routing.
     ///
-    /// Returns an AnimationContext that can be passed to EventRouter for
-    /// injection into EventContext where animation is valid (hover, pointer, focus).
-    ///
-    /// The returned context is valid only for the duration of the borrow.
-    /// INV-TL-2: Router accepts this but does not own or create it.
+    /// The returned [`AnimationContext`] permits the operations authorized by
+    /// that context and remains valid only for this mutable borrow. Routing
+    /// receives the capability without owning the timeline or creating another
+    /// clock, frame scheduler or focus authority (INV-TL-2).
     pub fn animation_context(&mut self) -> AnimationContext<'_> {
         AnimationContext::new(&mut self.timeline)
     }
 
-    /// Get read-only access to the timeline for paint-time value queries.
+    /// Borrow the timeline for read-only queries of this frame's sampled values.
     ///
-    /// Used by PaintContext to retrieve interpolated animation values.
-    /// INV-TL-1: Widgets query values via handles, not references.
+    /// Paint consumers resolve stored transition handles against these values.
+    /// This shared borrow cannot start, cancel or advance animations (INV-TL-1).
     pub fn timeline(&self) -> &Timeline {
         &self.timeline
     }
 
-    /// SPEC-HAL-078 Stage 2: Cancel an animation by handle.
+    /// Cancel an active animation before installing a replacement.
     ///
-    /// Used by layout transition binding to cancel existing transitions
-    /// before starting replacements (no blending).
+    /// The matching active handle becomes cancelled; an unknown or already
+    /// inactive handle leaves the timeline unchanged. The terminal entry remains
+    /// observable until the next advance retires it. Layout-transition binding
+    /// uses this operation to replace a transition without blending
+    /// (SPEC-HAL-078 Stage 2).
     pub fn cancel_animation(&mut self, handle: TransitionHandle) {
         self.timeline.cancel(handle);
     }

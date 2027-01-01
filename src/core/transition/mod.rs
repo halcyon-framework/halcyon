@@ -1,25 +1,12 @@
-// ============================================================================
-// SPEC-HAL-021 Stage 3: Transition Layer Module
-// ============================================================================
-//
-// This module provides the TransitionLayer subsystem, which owns animation
-// lifetimes and policy without embedding animation into widgets or routing.
-//
-// ARCHITECTURAL INVARIANTS:
-//
-// INV-TL-1: Widgets do not own animation lifetimes
-//   Widgets store TransitionHandles (IDs), not Timelines or references.
-//
-// INV-TL-2: Routing does not decide animation existence
-//   EventRouter accepts animation capability but does not own or create it.
-//
-// INV-TL-3: Timeline does not request frames
-//   Timeline is a passive value store. Frame scheduling is external.
-//
-// INV-TL-4: TransitionLayer is the sole animation policy owner
-//   Only TransitionLayer decides when animation capability exists.
-//
-// ============================================================================
+//! Engine-owned animation lifetimes and routing capability.
+//!
+//! [`TransitionLayer`] owns the primary widget-animation timeline. The engine
+//! supplies each admitted frame's captured time and retains frame scheduling;
+//! the timeline never requests a frame.
+//!
+//! Widgets retain transition handles. Routing receives a scoped animation
+//! context when animation is allowed, without acquiring the timeline's lifetime
+//! or policy ownership (SPEC-HAL-021, INV-TL-1 through INV-TL-4).
 
 mod transition_layer;
 
