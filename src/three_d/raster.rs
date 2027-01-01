@@ -6462,6 +6462,7 @@ impl PackedUniforms {
 }
 
 fn retained_prepared_cpu_bytes(packed: &PackedUniforms, packet_count: usize) -> Result<u64, Context3DError> {
+    // Add packet-indexed resource and draw entries to the packed CPU charge.
     let mut bytes = packed.retained_cpu_staging_bytes()?;
     for element_size in [
         std::mem::size_of::<wgpu::BindGroup>(),
@@ -6472,6 +6473,7 @@ fn retained_prepared_cpu_bytes(packed: &PackedUniforms, packet_count: usize) -> 
     ] {
         bytes = checked_accumulate_payload_bytes(bytes, packet_count, element_size)?;
     }
+
     Ok(bytes)
 }
 
@@ -6491,12 +6493,16 @@ fn checked_accumulate_payload_bytes(current: u64, count: usize, element_size: us
 }
 
 fn validate_model(snapshot: &RenderSnapshot, model: &ModelState) -> Result<(), HeadlessRaster3DError> {
+    // Structural reuse requires the snapshot's exact model identity.
     if !model.matches_snapshot(snapshot) {
         return Err(ModelStateError::StructuralIdentityMismatch.into());
     }
+
+    // The same structure must retain one placement for every draw packet.
     if snapshot.draw_packets().len() != model.placements().len() {
         return Err(HeadlessRaster3DError::SnapshotInvariant);
     }
+
     Ok(())
 }
 
@@ -6507,6 +6513,8 @@ fn checked_uniform_arena_size(stride: u64, count: usize, maximum: u64) -> Result
     let size = stride.checked_mul(count).ok_or(Context3DError::ArithmeticOverflow {
         operation: "sizing 3D uniform arena",
     })?;
+
+    // Reject a sized arena beyond the captured buffer-size limit.
     if size > maximum {
         return Err(Context3DError::HardDeviceLimitExceeded {
             limit: super::HardLimit3D::BufferSize,
@@ -6515,10 +6523,12 @@ fn checked_uniform_arena_size(stride: u64, count: usize, maximum: u64) -> Result
         }
         .into());
     }
+
     Ok(size)
 }
 
 fn zeroed_uniform_bytes(size: u64, block: &'static str, maximum: u64) -> Result<Vec<u8>, HeadlessRaster3DError> {
+    // Reject an oversized arena before requesting CPU storage.
     if size > maximum {
         return Err(Context3DError::HardDeviceLimitExceeded {
             limit: super::HardLimit3D::BufferSize,
@@ -6527,12 +6537,15 @@ fn zeroed_uniform_bytes(size: u64, block: &'static str, maximum: u64) -> Result<
         }
         .into());
     }
+
+    // Represent the accepted byte count before reserving and zeroing the payload.
     let size_usize = usize::try_from(size).map_err(|_| HeadlessRaster3DError::UniformStorageUnavailable { block, bytes: size })?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(size_usize)
         .map_err(|_| HeadlessRaster3DError::UniformStorageUnavailable { block, bytes: size })?;
     bytes.resize(size_usize, 0);
+
     Ok(bytes)
 }
 
@@ -7143,12 +7156,15 @@ impl HeadlessRasterOutput {
 
     #[cfg(test)]
     pub(crate) fn readback_rgba8(&self, gpu: &GpuResources) -> Result<Vec<[u8; 4]>, HeadlessRaster3DError> {
+        // Readback accepts only the existing four-byte RGBA and BGRA formats.
         if !matches!(
             self.format,
             wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
         ) {
             return Err(HeadlessRaster3DError::UnsupportedReadbackFormat { format: self.format });
         }
+
+        // Align copy rows and size the staging buffer with checked arithmetic.
         let unpadded = self.extent[0].checked_mul(4).ok_or(Context3DError::ArithmeticOverflow {
             operation: "sizing 3D readback row",
         })?;
@@ -7163,12 +7179,16 @@ impl HeadlessRasterOutput {
             .ok_or(Context3DError::ArithmeticOverflow {
                 operation: "sizing 3D readback buffer",
             })?;
+
+        // Allocate the readback staging buffer after sizing its aligned rows.
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Halcyon 3D Headless Readback"),
             size:               buffer_size,
             usage:              wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+
+        // Copy the complete single-sample color texture into the aligned staging rows.
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Halcyon 3D Headless Readback Encoder"),
         });
@@ -7195,6 +7215,7 @@ impl HeadlessRasterOutput {
         );
         gpu.queue.submit(std::iter::once(encoder.finish()));
 
+        // Wait for the map callback before exposing staging bytes to the CPU.
         use std::sync::atomic::{AtomicBool, Ordering};
         let done = Arc::new(AtomicBool::new(false));
         let succeeded = Arc::new(AtomicBool::new(false));
@@ -7208,9 +7229,13 @@ impl HeadlessRasterOutput {
         while !done.load(Ordering::Acquire) {
             let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         }
+
+        // A completed callback must also report a successful mapping.
         if !succeeded.load(Ordering::Acquire) {
             return Err(HeadlessRaster3DError::ReadbackFailed);
         }
+
+        // Read mapped storage only after the mapping result is known.
         let mapped = slice.get_mapped_range().map_err(|_| HeadlessRaster3DError::ReadbackFailed)?;
         let pixel_count = usize::try_from(
             u64::from(self.extent[0])
@@ -7222,8 +7247,12 @@ impl HeadlessRasterOutput {
         .map_err(|_| Context3DError::ArithmeticOverflow {
             operation: "representing 3D readback pixels",
         })?;
+
+        // Reserve the checked pixel count before removing row padding.
         let mut pixels = Vec::new();
         pixels.try_reserve_exact(pixel_count).map_err(|_| HeadlessRaster3DError::ReadbackFailed)?;
+
+        // Convert stored BGRA channels while retaining row and column order.
         for row in 0..self.extent[1] as usize {
             let row_start = row * padded as usize;
             for column in 0..self.extent[0] as usize {
@@ -7236,8 +7265,11 @@ impl HeadlessRasterOutput {
                 pixels.push(rgba);
             }
         }
+
+        // Release the mapped view before unmapping its buffer.
         drop(mapped);
         buffer.unmap();
+
         Ok(pixels)
     }
 }
@@ -7252,8 +7284,11 @@ pub(crate) fn render_headless_snapshot(
     extent: [u32; 2],
     sample_count: u32,
 ) -> Result<HeadlessRasterOutput, HeadlessRaster3DError> {
+    // Validate one retained color target before preparing the shared raster resources.
     let target = validate_target(context, extent[0], extent[1], sample_count, 1)?;
     let prepared = prepare_snapshot_raster(context, snapshot, model, view, render_origin, target)?;
+
+    // Allocate the single-sample color texture used by the final headless output.
     let raster_gpu = &prepared._raster_gpu;
     let back_texture = raster_gpu.device.create_texture(&wgpu::TextureDescriptor {
         label:                          Some("Halcyon 3D Headless Single-Sample Color"),
@@ -7267,6 +7302,8 @@ pub(crate) fn render_headless_snapshot(
         texture_binding_view_dimension: None,
     });
     let back_view = back_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+    // Retain a private multisample attachment only for the four-sample path.
     let multisample_texture = (target.sample_count == 4).then(|| {
         raster_gpu.device.create_texture(&wgpu::TextureDescriptor {
             label:                          Some("Halcyon 3D Headless Private MSAA Color"),
@@ -7283,6 +7320,8 @@ pub(crate) fn render_headless_snapshot(
     let multisample_view = multisample_texture
         .as_ref()
         .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
+
+    // Depth uses the same extent and sample count as the color pass.
     let depth_texture = raster_gpu.device.create_texture(&wgpu::TextureDescriptor {
         label:                          Some("Halcyon 3D Headless Private Reverse-Z Depth"),
         size:                           target.extent,
@@ -7295,15 +7334,19 @@ pub(crate) fn render_headless_snapshot(
         texture_binding_view_dimension: None,
     });
     let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+    // Encode and submit through the same prepared draw path as the viewport.
     let mut encoder = raster_gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("Halcyon 3D Headless Raster Encoder"),
     });
     prepared.encode(&mut encoder, &back_view, &depth_view, multisample_view.as_ref());
     raster_gpu.queue.submit(std::iter::once(encoder.finish()));
 
+    // Copy the CPU proof before handing dynamic-storage retirement to queue completion.
     let uniform_proof = prepared.packed.proof.clone();
     let layout_contract = raster_gpu.layout_contract;
     prepared.retire_after_submitted_work();
+
     Ok(HeadlessRasterOutput {
         texture: back_texture,
         extent,
