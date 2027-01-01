@@ -8949,61 +8949,125 @@ pub enum AppEvent {
     Custom(&'static str),
 }
 
-/// SPEC-HAL-018 Stage 9: Navigation commands queued by screens/modals.
+/// Deferred screen-stack and modal-stack requests handled by [`AppRoot`].
 ///
-/// Screens request navigation via ScreenContext helpers (nav_push_screen, etc.).
-/// Commands are queued in AppContext and processed by AppRoot::process_nav_queue()
-/// once per frame, after input handling but before rebuild_active_view.
-///
-/// This decouples navigation requests from immediate execution, allowing
-/// screens to request navigation without directly touching ScreenStack/ModalStack.
+/// [`AppContext::queue_nav`] targets the legacy primary composition; bound
+/// [`ScreenContext`] helpers retain their originating attachment for local settlement.
+/// Constructing a command does not execute navigation inline.
+/// With Web route navigation installed, AppRoot refuses the screen-stack variants;
+/// route screens must submit typed navigation intents instead.
 pub enum NavCommand {
+    /// Request a push of the supplied screen onto the owning screen stack.
     PushScreen(Box<dyn Screen>),
+
+    /// Request a pop of the current screen from the owning screen stack.
     PopScreen,
+
+    /// Request replacement of the current screen with the supplied screen.
     ReplaceScreen(Box<dyn Screen>),
+
+    /// Request clearing the owning screen stack.
     ClearScreens,
+
+    /// Request opening the supplied screen on the owning modal stack.
     OpenModal(Box<dyn Screen>),
+
+    /// Request closure of the current modal.
     CloseModal,
+
+    /// Request closure of every modal on the owning modal stack.
     CloseAllModals,
 }
 
+/// Deferred native child-window request queued by [`AppContext::request_child_window`].
+///
+/// Receiving or constructing this descriptor does not create an OS window.
+/// The native runtime consumes it through [`AppContext::take_child_window_requests`].
 #[derive(Debug, Clone)]
 pub struct ChildWindowRequest {
-    pub id:            WindowId,
-    pub parent:        WindowId,
-    pub title:         String,
-    pub width:         u32,
-    pub height:        u32,
+    /// Allocated runtime ID carried by this request.
+    pub id: WindowId,
+
+    /// Requested parent window identity.
+    pub parent: WindowId,
+
+    /// Requested native window title.
+    pub title: String,
+
+    /// Requested raw width forwarded to the native runtime.
+    pub width: u32,
+
+    /// Requested raw height forwarded to the native runtime.
+    pub height: u32,
+
+    /// Initial value carried by this request.
     pub initial_value: String,
 }
 
+/// Current state supplied to [`Screen::paint_child_window_scene`].
+///
+/// This describes a legacy scene-only child window without a separate widget tree.
+/// Use [`ScreenContext::open_window`] for a retained screen in its own native window.
 #[derive(Debug, Clone)]
 pub struct ChildWindowSceneState {
-    pub window_id:        WindowId,
+    /// Runtime identity of the child window being painted.
+    pub window_id: WindowId,
+
+    /// Runtime identity of this child window's parent.
     pub parent_window_id: WindowId,
-    pub title:            String,
-    pub bounds:           RectF,
-    pub edit_buffer:      String,
-    pub hovered_action:   Option<ChildWindowAction>,
-    pub armed_action:     Option<ChildWindowAction>,
+
+    /// Current title associated with the child window.
+    pub title: String,
+
+    /// Current child-scene bounds supplied to the paint callback.
+    pub bounds: RectF,
+
+    /// Current child-window edit buffer, available to the paint callback.
+    pub edit_buffer: String,
+
+    /// Action currently hovered in this child window, if any.
+    pub hovered_action: Option<ChildWindowAction>,
+
+    /// Action currently armed in this child window, if any.
+    pub armed_action: Option<ChildWindowAction>,
 }
 
+/// Hit-region action in a legacy scene-only child window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChildWindowAction {
+    /// Confirmation action selected by a child-window hit region.
     Confirm,
+
+    /// Cancellation action selected by a child-window hit region.
     Cancel,
 }
 
+/// A child-window scene rectangle associated with one [`ChildWindowAction`].
 #[derive(Debug, Clone, Copy)]
 pub struct ChildWindowActionRegion {
+    /// Action reported when this region is activated.
     pub action: ChildWindowAction,
-    pub rect:   RectF,
+
+    /// Scene-space rectangle used for child-window hit testing.
+    pub rect: RectF,
 }
 
+/// Borrowed paint inputs and candidate outputs for [`Screen::paint_child_window_scene`].
+///
+/// The scene and action regions are accepted together only when the callback
+/// returns `true`; a `false` return discards both candidate outputs.
+/// Text-engine caches and other callback effects are not rolled back.
 pub struct ChildWindowPaintContext<'a> {
-    pub theme:          &'a Theme,
-    pub text_engine:    &'a mut dyn TextEngine,
-    pub scene:          &'a mut dyn crate::core::paint::PaintSink,
+    /// Theme borrowed for this child-window scene.
+    pub theme: &'a Theme,
+
+    /// Text engine borrowed for this callback; cache effects are retained.
+    pub text_engine: &'a mut dyn TextEngine,
+
+    /// Candidate scene primitives produced by this invocation.
+    pub scene: &'a mut dyn crate::core::paint::PaintSink,
+
+    /// Candidate hit regions accepted or discarded with the scene.
     pub action_regions: &'a mut Vec<ChildWindowActionRegion>,
 }
 
