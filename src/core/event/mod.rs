@@ -1644,16 +1644,21 @@ pub struct FocusManager {
     pub(crate) active_focus_domain:         Option<FocusDomainId>,
     pub(crate) restoration_stack:           Vec<FocusRestorationFrame>,
     pub(crate) next_restoration_generation: u64,
+
     // Cached in tree traversal order for the root used at rebuild.
-    focus_chain:                            Vec<TreeWidgetId>,
+    focus_chain: Vec<TreeWidgetId>,
+
     // The top scope supplies the root for a scoped chain rebuild.
-    focus_scope_stack:                      Vec<NodeId>,
+    focus_scope_stack: Vec<NodeId>,
+
     // Deactivation memory is consumed by a restoration attempt.
-    last_focused_before_deactivate:         Option<TreeWidgetId>,
+    last_focused_before_deactivate: Option<TreeWidgetId>,
+
     // Changed requests are recorded separately from deactivation memory.
-    last_user_focused:                      Option<TreeWidgetId>,
+    last_user_focused: Option<TreeWidgetId>,
+
     // Records the scope where an availability change deliberately left focus empty.
-    availability_cleared_focus:             Option<Option<NodeId>>,
+    availability_cleared_focus: Option<Option<NodeId>>,
 }
 
 impl FocusManager {
@@ -1933,11 +1938,16 @@ impl FocusManager {
             tree.find_node_by_widget_id(owner)
                 .is_some_and(|node| node == split || tree.is_descendant_or_same(node, auxiliary))
         };
+
         self.focus_scope_stack.retain(|node| !tree.is_descendant_or_same(*node, auxiliary));
         self.focus_chain.retain(|owner| !excluded(*owner));
+
+        // Retirement clears two independent histories for excluded owners:
+        // remembered deactivation focus and the last changed focus request.
         if self.last_focused_before_deactivate.is_some_and(excluded) {
             self.last_focused_before_deactivate = None;
         }
+
         if self.last_user_focused.is_some_and(excluded) {
             self.last_user_focused = None;
         }
@@ -4476,6 +4486,7 @@ impl InteractionDomainState {
         {
             return;
         }
+
         self.scroll_capture_owner = None;
         self.scroll_touch_source.replace(Some(TouchScrollAuthority::Kinetic { source, owner }));
     }
@@ -4641,14 +4652,18 @@ impl InteractionDomains {
 
     pub(crate) fn prepare_domain_unregistration(&self, interaction_domain_id: InteractionDomainId) -> Option<PreparedInteractionDomainUnregistration> {
         self.state_by_domain.get(&interaction_domain_id)?;
+
+        // Capture the domain's exact single window mapping before preparing its removal.
         let mut matching_windows = self
             .primary_by_window
             .iter()
             .filter_map(|(window_id, domain_id)| (*domain_id == interaction_domain_id).then_some(*window_id));
         let window_id = matching_windows.next()?;
+
         if matching_windows.next().is_some() {
             return None;
         }
+
         Some(PreparedInteractionDomainUnregistration {
             interaction_domain_id,
             window_id,
@@ -4662,6 +4677,7 @@ impl InteractionDomains {
             "interaction-domain window mapping changed after unregistration preparation"
         );
         assert!(self.state_by_domain.contains_key(&prepared.interaction_domain_id), "interaction-domain state changed after unregistration preparation");
+
         self.primary_by_window.remove(&prepared.window_id);
         self.state_by_domain.remove(&prepared.interaction_domain_id);
         if self.active_window == Some(prepared.window_id) {
