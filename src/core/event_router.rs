@@ -4640,6 +4640,7 @@ impl EventRouter {
         animation: Option<crate::core::animation::AnimationContext<'_>>,
         facts: Option<RelativePointerWindowFacts>,
     ) -> bool {
+        // Only an unreserved, non-repeat Escape reaches residual qualification.
         let FusedInputEvent::KeyDown {
             key_code: KeyCode::Escape,
             modifiers,
@@ -4650,6 +4651,8 @@ impl EventRouter {
         else {
             return false;
         };
+
+        // Require Navigation policy/mode, no competing owner and matching window facts.
         if *modifiers != Modifiers::default()
             || input.is_replayed()
             || input.registered_global_shortcut().is_some()
@@ -4668,6 +4671,8 @@ impl EventRouter {
         {
             return false;
         }
+
+        // Resolve the concrete focused occurrence before offering residual work.
         let Some(mount) = state.focus_manager.focused_mount(tree) else {
             return false;
         };
@@ -4675,6 +4680,8 @@ impl EventRouter {
         let Some(node_id) = tree.find_node_by_widget_id(owner) else {
             return false;
         };
+
+        // Revalidate this occurrence's root, visibility, readiness and availability.
         if !mount.is_live()
             || !tree.is_descendant_of_node(owner, root)
             || !tree.focus_branch_visible(node_id)
@@ -4687,6 +4694,8 @@ impl EventRouter {
         {
             return false;
         }
+
+        // Offer row dismissal once; only an unhandled result may hide the navigation cue.
         self.enter_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "residual_row_escape");
         let handled = self.dispatch_widget_input(
             tree,
@@ -4700,6 +4709,7 @@ impl EventRouter {
             WidgetInput::ClearRowSelectionOnEscape,
         );
         self.exit_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "residual_row_escape");
+
         handled || state.focus_manager.dismiss_navigation_cue(mount)
     }
 
