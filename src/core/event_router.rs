@@ -370,6 +370,7 @@ impl EventRouter {
         else {
             return false;
         };
+
         match event {
             FusedInputEvent::RelativePointerMotion {
                 lease_id,
@@ -823,6 +824,7 @@ impl EventRouter {
     }
 
     fn process_lifecycle_requests(&mut self, widget_id: TreeWidgetId, cx: &crate::core::widget::EventContext<'_>, domain_state: &mut InteractionDomainState) {
+        // Settle the lifecycle owner's mouse-capture release.
         if cx.is_release_requested() {
             domain_state.pointer_capture_manager.release_capture(PointerId::MOUSE, widget_id);
             if domain_state.pointer_capture.captured_widget == Some(widget_id) {
@@ -830,9 +832,13 @@ impl EventRouter {
             }
             self.restore_hidden_cursor_for_widget(widget_id);
         }
+
+        // Propagate this lifecycle callback's repaint request.
         if cx.continuous_frames_requested() {
             self.continuous_frames_requested = true;
         }
+
+        // Publish the lifecycle callback's cursor request.
         if let Some(cursor) = cx.cursor_requested() {
             self.record_cursor_request(widget_id, cursor, domain_state);
         }
@@ -1708,6 +1714,7 @@ impl EventRouter {
 
         // Execute the resolved action in a temporary Routing context.
         let previous = self.current_phase.replace(Some(InputPipelinePhase::Routing));
+
         let (outcome, effects) = {
             let mut cx = crate::core::widget::EventContext::new(
                 owner,
@@ -1720,6 +1727,7 @@ impl EventRouter {
                 false,
                 domain.keyboard_mode,
             );
+
             let outcome = tree.node_mut(node).unwrap().widget.execute_action(&mut cx, request, subject);
             (outcome, cx.take_dispatch_effects())
         };
