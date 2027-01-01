@@ -33,27 +33,36 @@ impl PasteListener {
         let canvas = window.canvas().ok_or_else(|| JsValue::from_str("App canvas unavailable"))?;
         let window_id = window.id();
         let target = canvas.clone();
+
+        // The canvas callback keeps a weak reference to the current App handler.
         let handler = Rc::downgrade(handler);
         let callback = Closure::wrap(Box::new(move |event: web_sys::ClipboardEvent| {
             let document = target.owner_document();
             let focused = document
                 .as_ref()
                 .is_some_and(|document| document.has_focus().unwrap_or(false) && document.active_element().as_ref() == Some(target.as_ref()));
+
+            // Require the original trusted uncanceled event on the focused canvas.
             if !event.is_trusted() || !event.cancelable() || event.default_prevented() || !focused || event.target().as_ref() != Some(target.as_ref()) {
                 return;
             }
+
             let Some(handler) = handler.upgrade() else {
                 return;
             };
+
             let Ok(mut handler) = handler.try_borrow_mut() else {
                 tracing::warn!("Browser Paste refused: runtime busy");
                 return;
             };
+
             if let Some(handler) = handler.as_mut() {
                 handler(AppLoopEvent::Paste { window: window_id, event }, None);
             }
         }) as Box<dyn FnMut(web_sys::ClipboardEvent)>);
+
         canvas.add_event_listener_with_callback("paste", callback.as_ref().unchecked_ref())?;
+
         Ok(Self { canvas, callback })
     }
 }
@@ -74,14 +83,19 @@ impl Drop for PasteListener {
 /// Only editor policy, representability and actual fallible intake allocation
 /// bound the payload. JS getData and downstream allocations have separate owners.
 pub(crate) fn read_paste_text(event: &web_sys::ClipboardEvent, policy: PasteTextPolicy) -> Result<String, PasteRefusal> {
+    // Validate the actual clipboard source before invoking its getData method.
     if !event.is_trusted() {
         return Err(PasteRefusal::UntrustedSource);
     }
+
     let data = event.clipboard_data().ok_or(PasteRefusal::Unavailable)?;
     let plain_text = JsValue::from_str("text/plain");
+
+    // Only the advertised plain-text format enters the existing editor intake.
     if !data.types().iter().any(|kind| kind == plain_text) {
         return Err(PasteRefusal::NonText);
     }
+
     let get_data = js_sys::Reflect::get(data.as_ref(), &JsValue::from_str("getData"))
         .map_err(|_| PasteRefusal::Unavailable)?
         .dyn_into::<js_sys::Function>()
@@ -90,13 +104,18 @@ pub(crate) fn read_paste_text(event: &web_sys::ClipboardEvent, policy: PasteText
         .call1(data.as_ref(), &JsValue::from_str("text/plain"))
         .map_err(|_| PasteRefusal::Unavailable)?;
     let text = value.dyn_into::<js_sys::JsString>().map_err(|_| PasteRefusal::NonText)?;
+
+    // Refuse invalid UTF-16 before copying the observation into the editor buffer.
     if !text.is_valid_utf16() {
         return Err(PasteRefusal::InvalidUnicode);
     }
+
     let mut output = PasteTextBuffer::new(policy);
     let total = text.length();
     let mut start = 0;
     let mut units = [0_u16; PASTE_SCRATCH_UNITS];
+
+    // Keep the existing chunk boundaries and fallible editor-buffer intake.
     while start < total {
         let end = paste_chunk_end(start, total, |index| text.char_code_at(index) as u16);
         let chunk = text.substring(start, end);
@@ -104,9 +123,11 @@ pub(crate) fn read_paste_text(event: &web_sys::ClipboardEvent, policy: PasteText
         for (index, unit) in units[..count].iter_mut().enumerate() {
             *unit = chunk.char_code_at(index as u32) as u16;
         }
+
         output.append_utf16_chunk(&units[..count])?;
         start = end;
     }
+
     output.finish()
 }
 
@@ -169,10 +190,13 @@ impl BrowserAppLoop {
         let target = handler.clone();
         let text: Rc<RefCell<Option<BrowserTextBridge>>> = Rc::new(RefCell::new(None));
         let dispatch_text = text.clone();
+
+        // Bootstrap resolves only on the primary window's first nonempty native resize.
         let mut resolve_size = None;
         let promise = js_sys::Promise::new(&mut |resolve, _reject| {
             resolve_size = Some(resolve);
         });
+
         event_loop.spawn_app(BrowserEventHandler(move |event, active: &ActiveEventLoop| {
             let mut target = target.borrow_mut();
             if let Some(handler) = target.as_mut() {
@@ -180,7 +204,10 @@ impl BrowserAppLoop {
                 if let Some(text) = text.as_ref() {
                     text.begin_dispatch();
                 }
+
                 handler(AppLoopEvent::from_native(event), Some(active));
+
+                // Focus restoration may reenter App after this callback borrow ends.
                 drop(target);
                 if let Some(text) = text.as_ref() {
                     text.finish_dispatch();
@@ -190,11 +217,13 @@ impl BrowserAppLoop {
                 event: WindowEvent::Resized(size),
             } if *window_id == primary && size.width > 0 && size.height > 0)
             {
+                // Taking the resolver makes bootstrap readiness one-shot.
                 if let Some(resolve) = resolve_size.take() {
                     resolve.call0(&JsValue::UNDEFINED).expect("internal browser size promise must resolve");
                 }
             }
         }));
+
         Self {
             handler,
             text,
@@ -208,9 +237,12 @@ impl BrowserAppLoop {
     }
 
     pub(crate) fn refuse_startup(self, window: &winit::window::Window, choice_overlay: Option<web_sys::HtmlElement>) {
+        // Retire the startup canvas and optional choice transport together.
+        // This refusal path installs no input bridge.
         if let Some(canvas) = window.canvas() {
             canvas.remove();
         }
+
         if let Some(overlay) = choice_overlay {
             overlay.remove();
         }
@@ -224,6 +256,8 @@ impl BrowserAppLoop {
             _ => {}
         })));
         assert!(previous.is_none(), "App startup refusal precedes runtime installation");
+
+        // Wake the exit handler, or clear its slot when the loop cannot be woken.
         if self.proxy.send_event(AppWakeEvent::External).is_err() {
             self.handler.replace(None);
         }
@@ -235,9 +269,11 @@ impl BrowserAppLoop {
         choice_overlay: Option<web_sys::HtmlElement>,
         mut handler: impl FnMut(AppLoopEvent, Option<&ActiveEventLoop>) + 'static,
     ) -> Result<(), JsValue> {
+        // Construct input bridges before publishing the single runtime callback.
         let listener = PasteListener::install(window, &self.handler)?;
         let choice = choice_overlay.and_then(|overlay| choice_picker::BrowserChoiceBridge::install(window, overlay, &self.handler).ok());
         let text = BrowserTextBridge::install(window, &self.handler, choice)?;
+
         self.text.replace(Some(text.clone()));
         let previous = self.handler.replace(Some(Box::new(move |event, active| {
             let _listener_lifetime = &listener;
@@ -247,8 +283,11 @@ impl BrowserAppLoop {
             };
             handler(event, active);
         })));
+
         assert!(previous.is_none(), "browser runtime is installed exactly once");
+
         self.proxy.send_event(AppWakeEvent::External).expect("browser activation wake failed");
+
         Ok(())
     }
 }
