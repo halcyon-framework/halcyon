@@ -1068,10 +1068,12 @@ fn allocate_preparation_identity() -> Result<u64, NavigationRootFocusBindingErro
         .map_err(|_| NavigationRootFocusBindingError::Exhausted)
 }
 
+/// Checked published revision of one interaction domain's navigation routing state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NavigationRoutingGeneration(u64);
 
 impl NavigationRoutingGeneration {
+    /// Read the captured published router revision.
     pub const fn get(self) -> u64 {
         self.0
     }
@@ -1081,15 +1083,26 @@ impl NavigationRoutingGeneration {
     }
 }
 
+/// Visibility phase of one domain's combined router publication.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationRoutingSnapshotPhase {
+    /// Published state may be observed; a pending preparation can still exclude mutation.
     Stable,
+
+    /// Combined publication is in progress and route candidates must retry.
     Committing,
 }
 
+/// Directed source/target pair stored in the strict LIFO delegation stack.
+///
+/// Returning consumes the same pair; it does not reverse or reinterpret navigation
+/// history and does not choose another root implicitly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DelegationFrame {
+    /// Root suspended by this stored delegation edge.
     pub source_root: NavigationRootId,
+
+    /// Root selected by this stored delegation edge.
     pub target_root: NavigationRootId,
 }
 
@@ -1160,40 +1173,106 @@ struct NavigationDomainRouterInner {
     domains:     RefCell<HashMap<InteractionDomainId, InteractionDomainNavigationState>>,
 }
 
+/// Shared router for root associations, focus claims, priming and LIFO delegation.
+///
+/// Clones share the same coordinator-bound domain state. Guarded preparation reserves
+/// a domain lease without publishing successor claims or routing. Prepared publication
+/// uses begin, any required apply stages, then finish under the same live domain guard.
+///
+/// Before begin, dropping a prepared value releases only its matching reservation.
+/// After begin, route snapshots retry and the coordinating owner must finish the exact
+/// sequence: Drop does not roll back a publication that has entered Committing.
+/// Graph, input focus, overlay owners, navigation hosts and surfaces keep their own
+/// prepared operations; this router does not infer their policy or publish for them.
 #[derive(Debug, Clone)]
 pub struct NavigationDomainRouter {
     inner: Rc<NavigationDomainRouterInner>,
 }
 
+/// Refusal to register, observe, prepare or mutate a domain's navigation routing state.
+///
+/// Identity/ownership, graph testimony, captured revisions, delegation eligibility and
+/// busy admission remain distinct from overlay-coordinator failures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationDomainRouterError {
+    /// The selected interaction domain is not registered at the required owner.
     UnknownInteractionDomain(InteractionDomainId),
+
+    /// The interaction domain already has router state.
     DuplicateInteractionDomain(InteractionDomainId),
+
+    /// The domain still contains navigation state requiring retirement.
     DomainNotEmpty(InteractionDomainId),
+
+    /// The root is absent or not eligible for the requested root operation.
     UnknownRoot(NavigationRootId),
+
+    /// The root ID is already associated within this router.
     DuplicateRoot(NavigationRootId),
+
+    /// The overlay owner is already associated with a root.
     DuplicateOverlayOwner(OverlayOwnerId),
+
+    /// The selected domain has no root association for this overlay owner.
     UnknownOverlayOwner(OverlayOwnerId),
+
+    /// The focus-binding port ID already has a root claim.
     DuplicateFocusBindingPort(NavigationRootFocusBindingPortId),
+
+    /// A requested focus domain already has a router ownership claim.
     DuplicateFocusDomain(FocusDomainId),
+
+    /// The snapshot or testimony does not share the operation's guard/domain binding.
     RootDomainMismatch,
+
+    /// Prepared identity, association, ownership or captured preimage does not match.
     PreparedValueMismatch,
+
+    /// Graph preparation identity or additions/removals differ from the port testimony.
     FocusGraphMismatch,
+
+    /// Captured routing, port or delegation state no longer matches the current state.
     StaleGeneration,
+
+    /// The root is suspended by an active delegation frame.
     SuspendedRoot(NavigationRootId),
+
+    /// A root cannot be primed while delegation is active.
     DelegationActive,
+
+    /// There is no top delegation frame to return through.
     DelegationUnavailable,
+
+    /// The requested source is not the domain's current effective root.
     InvalidDelegationSource {
+        /// Effective source root required by the domain, if any.
         expected: Option<NavigationRootId>,
-        actual:   NavigationRootId,
+
+        /// Source root supplied by the caller.
+        actual: NavigationRootId,
     },
+
+    /// The destination would repeat a root in the active delegation chain.
     DelegationCycle(NavigationRootId),
+
+    /// The requested root or focus binding cannot currently provide an eligible route.
     RoutingUnavailable,
+
+    /// Publication, another preparation or an eligibility lease excludes this operation.
     Busy,
+
+    /// A checked routing revision or preparation identity cannot advance.
     Exhausted,
+
+    /// The overlay/domain coordinator refused its part of the operation.
     Overlay(OverlayDomainError),
 }
 
+/// Prepared admission of one root association and its focus/port ownership claims.
+///
+/// Requires the captured port admission, graph candidate and overlay registration to
+/// match during publication. Drop releases the router lease only before begin;
+/// a begun admission must complete its apply and finish sequence.
 #[derive(Debug)]
 pub struct PreparedRootAssociation {
     router:                             NavigationDomainRouter,
@@ -1214,6 +1293,10 @@ pub struct PreparedRootAssociation {
     completed:                          bool,
 }
 
+/// Router half of a prepared navigation/current-focus-binding replacement.
+///
+/// Finish validates the exact committed successor port before advancing routing once.
+/// Drop abandons the reservation only before begin; begun publication is not rolled back.
 #[derive(Debug)]
 pub struct PreparedRoutedNavigationRouterCommit {
     router:                             NavigationDomainRouter,
@@ -1232,6 +1315,10 @@ pub struct PreparedRoutedNavigationRouterCommit {
     completed:                          bool,
 }
 
+/// Prepared push from the current effective root to a distinct eligible root.
+///
+/// Captures both owners and the destination focus-binding preimage. Drop releases its
+/// router reservation only before begin; after begin, complete the matching finish.
 #[derive(Debug)]
 pub struct PreparedDelegationPush {
     router:                         NavigationDomainRouter,
@@ -1249,18 +1336,22 @@ pub struct PreparedDelegationPush {
 }
 
 impl PreparedDelegationPush {
+    /// Read the directed delegation frame that publication will push.
     pub const fn frame(&self) -> DelegationFrame {
         self.frame
     }
 
+    /// Read the overlay owner of the source root being suspended.
     pub const fn source_owner_id(&self) -> OverlayOwnerId {
         self.source_owner_id
     }
 
+    /// Read the overlay owner of the destination root.
     pub const fn target_owner_id(&self) -> OverlayOwnerId {
         self.target_owner_id
     }
 
+    /// Borrow the destination port snapshot captured for publication revalidation.
     pub const fn destination_focus_binding(&self) -> &NavigationRootFocusBindingSnapshot {
         &self.destination_focus_binding
     }
@@ -1274,6 +1365,10 @@ impl Drop for PreparedDelegationPush {
     }
 }
 
+/// Prepared return through the exact top delegation frame.
+///
+/// The frame's original source is the return destination. Drop releases its reservation
+/// only before begin; begun publication must finish its strict top-frame removal.
 #[derive(Debug)]
 pub struct PreparedDelegationReturn {
     router:                         NavigationDomainRouter,
@@ -1291,18 +1386,22 @@ pub struct PreparedDelegationReturn {
 }
 
 impl PreparedDelegationReturn {
+    /// Read the original top frame being popped; its source is the return destination.
     pub const fn frame(&self) -> DelegationFrame {
         self.frame
     }
 
+    /// Read the overlay owner of the original source root being resumed.
     pub const fn source_owner_id(&self) -> OverlayOwnerId {
         self.source_owner_id
     }
 
+    /// Read the overlay owner of the original target root being left.
     pub const fn target_owner_id(&self) -> OverlayOwnerId {
         self.target_owner_id
     }
 
+    /// Borrow the original source root's captured destination binding for return.
     pub const fn destination_focus_binding(&self) -> &NavigationRootFocusBindingSnapshot {
         &self.destination_focus_binding
     }
@@ -1332,6 +1431,10 @@ impl Drop for PreparedRootAssociation {
     }
 }
 
+/// Prepared router claim change paired with a complete port membership/graph change.
+///
+/// Retains both ownership sets and exact port/graph identities. Drop releases the
+/// reservation only before begin; after begin the apply/finish sequence is mandatory.
 #[derive(Debug)]
 pub struct PreparedRootFocusMembershipChange {
     router:                           NavigationDomainRouter,
@@ -1354,6 +1457,10 @@ pub struct PreparedRootFocusMembershipChange {
     completed:                        bool,
 }
 
+/// Prepared ordered retirement of one root's claims, routing and association.
+///
+/// Captures the exact port/graph retirement and delegation-unwind plan. Drop releases
+/// the reservation only before begin; it cannot roll back begun retirement stages.
 #[derive(Debug)]
 pub struct PreparedRootRetirement {
     router:                              NavigationDomainRouter,
@@ -1413,10 +1520,12 @@ struct PreparedNavigationDomainRootRetirement {
 }
 
 impl PreparedRootRetirement {
+    /// Read the overlay owner that must retire before association removal.
     pub const fn overlay_owner_id(&self) -> OverlayOwnerId {
         self.overlay_owner_id
     }
 
+    /// Borrow the captured delegation suffix in required top-first unwind order.
     pub fn unwound_delegation_frames_top_first(&self) -> &[DelegationFrame] {
         &self.unwound_delegation_frames_top_first
     }
@@ -1458,16 +1567,35 @@ impl From<OverlayDomainError> for NavigationDomainRouterError {
     }
 }
 
+/// Owned route candidate captured from a stable router and focus-binding port.
+///
+/// This data can become stale and is revalidated by guarded preparation. Explicit root
+/// scope selects a candidate without changing priming or acquiring routing authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutedNavigationSnapshot {
+    /// Interaction domain in which this candidate was collected.
     pub interaction_domain_id: InteractionDomainId,
-    pub root_id:               NavigationRootId,
-    pub overlay_owner_id:      OverlayOwnerId,
-    pub router_generation:     NavigationRoutingGeneration,
-    pub focus_binding:         NavigationRootFocusBindingSnapshot,
-    pub explicitly_scoped:     bool,
+
+    /// Selected eligible navigation root.
+    pub root_id: NavigationRootId,
+
+    /// Overlay owner associated with that root.
+    pub overlay_owner_id: OverlayOwnerId,
+
+    /// Router revision used for candidate collection and later revalidation.
+    pub router_generation: NavigationRoutingGeneration,
+
+    /// Current port association, owned focus trees and port revision captured together.
+    pub focus_binding: NavigationRootFocusBindingSnapshot,
+
+    /// Whether the caller selected this root explicitly instead of using the effective root.
+    pub explicitly_scoped: bool,
 }
 
+/// Captured retirement observations plus a shared handle to the live focus-binding port.
+///
+/// The snapshot and revision describe capture time; the retained port can later change.
+/// Retirement preparation must revalidate both with its guard and prepared testimony.
 #[derive(Debug, Clone)]
 pub struct NavigationRootRetirementSnapshot {
     interaction_domain_id: InteractionDomainId,
@@ -1495,6 +1623,10 @@ impl NavigationDomainRetirementSnapshot {
     }
 }
 
+/// Captured delegation/priming plan for retiring one root without implicit reselection.
+///
+/// Records the exact stack suffix to unwind top first and the expected effective roots.
+/// This observation reserves no router mutation and is revalidated during retirement.
 #[derive(Debug, Clone)]
 pub struct NavigationRootDelegationRetirementPlan {
     guard_binding:                       DomainGuardBinding,
@@ -1510,61 +1642,81 @@ pub struct NavigationRootDelegationRetirementPlan {
 }
 
 impl NavigationRootDelegationRetirementPlan {
+    /// Borrow the captured delegation suffix in required top-first unwind order.
     pub fn unwound_frames_top_first(&self) -> &[DelegationFrame] {
         &self.unwound_delegation_frames_top_first
     }
 
+    /// Read the effective root expected before the retirement plan is applied.
     pub const fn current_effective_root(&self) -> Option<NavigationRootId> {
         self.current_effective_root
     }
 
+    /// Read the effective root expected after the planned unwind and explicit priming change.
     pub const fn final_effective_root(&self) -> Option<NavigationRootId> {
         self.final_effective_root
     }
 
+    /// Report whether this captured plan removes any delegation frames.
     pub const fn requires_delegation_unwind(&self) -> bool {
         !self.unwound_delegation_frames_top_first.is_empty()
     }
 }
 
 impl NavigationRootRetirementSnapshot {
+    /// Read the captured interaction domain.
     pub const fn interaction_domain_id(&self) -> InteractionDomainId {
         self.interaction_domain_id
     }
 
+    /// Read the root selected for retirement.
     pub const fn root_id(&self) -> NavigationRootId {
         self.root_id
     }
 
+    /// Read the captured overlay owner association.
     pub const fn overlay_owner_id(&self) -> OverlayOwnerId {
         self.overlay_owner_id
     }
 
+    /// Borrow the shared live port handle retained alongside the captured snapshot.
     pub fn focus_binding_port(&self) -> &NavigationRootFocusBindingPort {
         &self.focus_binding_port
     }
 
+    /// Borrow the focus-binding snapshot captured for retirement revalidation.
     pub const fn focus_binding(&self) -> &NavigationRootFocusBindingSnapshot {
         &self.focus_binding
     }
 
+    /// Read the router revision captured by this retirement observation.
     pub const fn router_generation(&self) -> NavigationRoutingGeneration {
         self.router_generation
     }
 
+    /// Report whether this root was primed when the snapshot was captured.
     pub const fn is_primed(&self) -> bool {
         self.primed
     }
 }
 
+/// Result of collecting and revalidating a route candidate without publishing a route.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoutedNavigationCandidate {
+    /// A candidate survived router/port revalidation and is ready for guarded preparation.
     Snapshot(RoutedNavigationSnapshot),
+
+    /// No registered, eligible and unsuspended root can serve the requested scope.
     RoutingUnavailable,
+
+    /// The router/port is committing or unstable, or changed during candidate collection.
     Retry,
 }
 
 impl NavigationDomainRouter {
+    /// Create shared router state bound to the supplied overlay/domain coordinator.
+    ///
+    /// No interaction domain or default root is registered implicitly.
     pub fn new(coordinator: OverlayDomainCoordinator) -> Self {
         Self {
             inner: Rc::new(NavigationDomainRouterInner {
@@ -1574,6 +1726,10 @@ impl NavigationDomainRouter {
         }
     }
 
+    /// Register empty router state for an existing interaction domain.
+    ///
+    /// Require that InteractionDomains knows the ID and the coordinator admits its transition;
+    /// reject duplicate router registration. Root admission and priming remain separate.
     pub fn register_domain(
         &self,
         interaction_domains: &InteractionDomains,
@@ -1582,16 +1738,24 @@ impl NavigationDomainRouter {
         if interaction_domains.state(interaction_domain_id).is_none() {
             return Err(NavigationDomainRouterError::UnknownInteractionDomain(interaction_domain_id));
         }
+
         let guard = self.inner.coordinator.begin_domain_transition(interaction_domain_id)?;
         self.inner.coordinator.validate_transition_guard(&guard)?;
         let mut domains = self.inner.domains.borrow_mut();
+
         if domains.contains_key(&interaction_domain_id) {
             return Err(NavigationDomainRouterError::DuplicateInteractionDomain(interaction_domain_id));
         }
+
         domains.insert(interaction_domain_id, InteractionDomainNavigationState::new());
+
         Ok(())
     }
 
+    /// Validate that root, overlay-owner and port identities are available for admission.
+    ///
+    /// Require a matching live guard and mutable domain state, then check claims across this
+    /// router's domains. This validation does not reserve a new preparation or create claims.
     pub fn validate_root_admission_absence_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1605,42 +1769,58 @@ impl NavigationDomainRouter {
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         domain.prepare_mutation()?;
+
+        // Admission identities must be absent across every domain owned by this router.
         if domains.values().any(|state| state.roots.contains_key(&root_id)) {
             return Err(NavigationDomainRouterError::DuplicateRoot(root_id));
         }
+
         if domains
             .values()
             .any(|state| state.roots.values().any(|binding| binding.overlay_owner_id == overlay_owner_id))
         {
             return Err(NavigationDomainRouterError::DuplicateOverlayOwner(overlay_owner_id));
         }
+
         if domains
             .values()
             .any(|state| state.focus_binding_port_claims.contains_key(&focus_binding_port_id))
         {
             return Err(NavigationDomainRouterError::DuplicateFocusBindingPort(focus_binding_port_id));
         }
+
         Ok(())
     }
 
+    /// Collect a candidate for an explicit root or the domain's current effective root.
+    ///
+    /// Explicit scope never changes priming or falls back to another root. Missing, suspended
+    /// or unroutable selections are unavailable. Revalidate router phase/revision, association
+    /// and the port candidate before returning; committing or unstable observations retry.
+    /// The returned snapshot holds no domain guard or mutation lease.
     pub fn route_snapshot(&self, interaction_domain_id: InteractionDomainId, explicitly_scoped_root: Option<NavigationRootId>) -> RoutedNavigationCandidate {
         let (generation, root_id, owner_id, port) = {
             let domains = self.inner.domains.borrow();
             let Some(state) = domains.get(&interaction_domain_id) else {
                 return RoutedNavigationCandidate::RoutingUnavailable;
             };
+
             if state.snapshot_phase != NavigationRoutingSnapshotPhase::Stable {
                 return RoutedNavigationCandidate::Retry;
             }
+
             let Some(root_id) = explicitly_scoped_root.or_else(|| state.effective_root()) else {
                 return RoutedNavigationCandidate::RoutingUnavailable;
             };
+
             if state.root_is_suspended(root_id) {
                 return RoutedNavigationCandidate::RoutingUnavailable;
             }
+
             let Some(binding) = state.roots.get(&root_id) else {
                 return RoutedNavigationCandidate::RoutingUnavailable;
             };
+
             if !binding.routable {
                 return RoutedNavigationCandidate::RoutingUnavailable;
             }
@@ -1650,6 +1830,7 @@ impl NavigationDomainRouter {
         let NavigationRootFocusBindingCandidate::Stable(before_identity) = port.candidate_identity() else {
             return RoutedNavigationCandidate::Retry;
         };
+
         let Some(focus_binding) = port.snapshot_candidate(before_identity) else {
             return RoutedNavigationCandidate::Retry;
         };
@@ -1675,6 +1856,7 @@ impl NavigationDomainRouter {
         if port.candidate_identity() != NavigationRootFocusBindingCandidate::Stable(before_identity) {
             return RoutedNavigationCandidate::Retry;
         }
+
         RoutedNavigationCandidate::Snapshot(RoutedNavigationSnapshot {
             interaction_domain_id,
             root_id,
@@ -1685,6 +1867,10 @@ impl NavigationDomainRouter {
         })
     }
 
+    /// Validate an explicit root's current focus binding for passive projection.
+    ///
+    /// Require stable unleased router state, a routable association and a nonempty stable port
+    /// snapshot. This lookup does not choose the effective root or grant input-route eligibility.
     pub fn validate_projection_root_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1695,26 +1881,35 @@ impl NavigationDomainRouter {
         let state = domains
             .get(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
+
         if state.snapshot_phase != NavigationRoutingSnapshotPhase::Stable
             || state.pending_preparation.is_some()
             || state.eligibility_lease.as_ref().is_some_and(|lease| lease.get())
         {
             return Err(NavigationDomainRouterError::Busy);
         }
+
         let binding = state.roots.get(&root_id).ok_or(NavigationDomainRouterError::UnknownRoot(root_id))?;
         if !binding.routable {
             return Err(NavigationDomainRouterError::RoutingUnavailable);
         }
+
         let snapshot = binding.focus_binding_port.snapshot_guarded(guard).map_err(|error| match error {
             NavigationRootFocusBindingError::Busy => NavigationDomainRouterError::Busy,
             _ => NavigationDomainRouterError::RoutingUnavailable,
         })?;
+
         if snapshot.owned_focus_domains.is_empty() {
             return Err(NavigationDomainRouterError::RoutingUnavailable);
         }
+
         Ok(snapshot)
     }
 
+    /// Capture one routable root's association, port snapshot, priming flag and router revision.
+    ///
+    /// Require stable unleased state under the live guard. The returned shared port handle and
+    /// copied snapshot are revalidated when preparing the complete retirement transaction.
     pub fn root_retirement_snapshot_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1738,9 +1933,11 @@ impl NavigationDomainRouter {
             }
             (binding.overlay_owner_id, binding.focus_binding_port.clone(), state.state_generation, state.primed_root == Some(root_id))
         };
+
         let focus_binding = focus_binding_port
             .snapshot_guarded(guard)
             .map_err(|_| NavigationDomainRouterError::PreparedValueMismatch)?;
+
         Ok(NavigationRootRetirementSnapshot {
             interaction_domain_id: guard.interaction_domain_id(),
             root_id,
@@ -1778,6 +1975,11 @@ impl NavigationDomainRouter {
         Ok(NavigationDomainRetirementSnapshot { roots, router_generation })
     }
 
+    /// Plan the exact delegation suffix and priming change needed to retire this root.
+    ///
+    /// Unwind from its first stack reference, top first. A replacement primed root is accepted
+    /// only when retiring the current primed root, and must be a distinct routable association.
+    /// Capture revisions and expected stack state without reserving or publishing the plan.
     pub fn root_delegation_retirement_plan_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1790,6 +1992,7 @@ impl NavigationDomainRouter {
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         state.prepare_mutation()?;
+
         if !state.roots.get(&root_id).is_some_and(|binding| binding.routable) {
             return Err(NavigationDomainRouterError::UnknownRoot(root_id));
         }
@@ -1809,9 +2012,11 @@ impl NavigationDomainRouter {
             .delegation_stack
             .iter()
             .position(|frame| frame.source_root == root_id || frame.target_root == root_id);
+
         if retiring_primed_root && !state.delegation_stack.is_empty() && first_reference != Some(0) {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         let remaining_delegation_len = first_reference.unwrap_or(state.delegation_stack.len());
         let mut unwound_delegation_frames_top_first = state.delegation_stack[remaining_delegation_len..].to_vec();
         unwound_delegation_frames_top_first.reverse();
@@ -1881,6 +2086,11 @@ impl NavigationDomainRouter {
         Ok(port)
     }
 
+    /// Prepare routing publication for an exact snapshot and port-replacement testimony.
+    ///
+    /// Validate guard/domain, captured surface/focus/revisions, effective or explicit root
+    /// scope, suspension, owner association and the shared port instance. Reserve the router
+    /// lease without changing routing; the coordinated owner publishes the port separately.
     pub fn prepare_routed_navigation_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1888,9 +2098,11 @@ impl NavigationDomainRouter {
         replacement: PreparedRootFocusBindingReplacementTestimony<'_>,
     ) -> Result<PreparedRoutedNavigationRouterCommit, NavigationDomainRouterError> {
         self.validate_guard(guard)?;
+
         if snapshot.interaction_domain_id != guard.interaction_domain_id() || replacement.guard_binding != DomainGuardBinding::from_guard(guard) {
             return Err(NavigationDomainRouterError::RootDomainMismatch);
         }
+
         if replacement.port.root_id() != snapshot.root_id
             || replacement.port.port_id() != snapshot.focus_binding.focus_binding_port_id
             || replacement.expected_generation != snapshot.focus_binding.generation
@@ -1905,26 +2117,34 @@ impl NavigationDomainRouter {
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         state.prepare_mutation()?;
+
         if state.state_generation != snapshot.router_generation {
             return Err(NavigationDomainRouterError::StaleGeneration);
         }
+
         if state.root_is_suspended(snapshot.root_id) {
             return Err(NavigationDomainRouterError::SuspendedRoot(snapshot.root_id));
         }
+
         if !snapshot.explicitly_scoped && state.effective_root() != Some(snapshot.root_id) {
             return Err(NavigationDomainRouterError::StaleGeneration);
         }
+
         let binding = state
             .roots
             .get(&snapshot.root_id)
             .ok_or(NavigationDomainRouterError::UnknownRoot(snapshot.root_id))?;
+
         if !binding.routable || binding.overlay_owner_id != snapshot.overlay_owner_id || !Rc::ptr_eq(&binding.focus_binding_port.inner, &replacement.port.inner)
         {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         let next_router_generation = state.state_generation.checked_next().ok_or(NavigationDomainRouterError::Exhausted)?;
         let preparation_identity = allocate_router_preparation_identity()?;
+
         state.pending_preparation = Some(preparation_identity);
+
         Ok(PreparedRoutedNavigationRouterCommit {
             router: self.clone(),
             guard_binding: DomainGuardBinding::from_guard(guard),
@@ -1943,9 +2163,15 @@ impl NavigationDomainRouter {
         })
     }
 
+    /// Begin the prepared routed-navigation publication and hide intermediate routing state.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, lost domain/lease/revision, non-stable phase or repeated begin.
     pub fn begin_routed_navigation_commit_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedRoutedNavigationRouterCommit) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
@@ -1954,14 +2180,27 @@ impl NavigationDomainRouter {
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
         assert_eq!(state.state_generation, prepared.expected_router_generation);
         assert!(!prepared.begun);
+
+        // From here the coordinating owner must complete publication; Drop cannot roll it back.
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
         prepared.begun = true;
     }
 
+    /// Finish routing after the captured successor port replacement has committed.
+    ///
+    /// Validate its exact port preparation/revision/surface/focus, advance routing once and
+    /// restore stable snapshots.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a foreign guard/router, invalid begin/lease/phase/revision, missing root,
+    /// or a port successor that differs from the prepared replacement.
     pub fn finish_routed_navigation_commit_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedRoutedNavigationRouterCommit) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
         assert!(prepared.begun);
+
+        // Require the exact successor port before exposing the new router revision.
         let port_state = prepared.focus_binding_port.inner.state.borrow();
         assert_eq!(port_state.generation, prepared.next_port_generation);
         assert_eq!(port_state.last_preparation_identity, prepared.focus_binding_preparation_identity);
@@ -1978,12 +2217,18 @@ impl NavigationDomainRouter {
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
         assert_eq!(state.state_generation, prepared.expected_router_generation);
         assert!(state.roots.contains_key(&prepared.root_id));
+
         state.state_generation = prepared.next_router_generation;
         state.pending_preparation = None;
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
         prepared.completed = true;
     }
 
+    /// Prepare delegation from the current effective root to a distinct eligible destination.
+    ///
+    /// Reject repeated roots/cycles, suspended or unroutable participants and missing owner
+    /// registrations. Capture the destination port snapshot and reserve the router lease;
+    /// this does not yet push a frame or move domain focus/overlay ownership.
     pub fn prepare_delegation_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1996,12 +2241,16 @@ impl NavigationDomainRouter {
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         state.prepare_mutation()?;
+
+        // Delegation starts only at the current effective root.
         if state.effective_root() != Some(source_root) {
             return Err(NavigationDomainRouterError::InvalidDelegationSource {
                 expected: state.effective_root(),
                 actual:   source_root,
             });
         }
+
+        // The active delegation chain must remain acyclic.
         if source_root == target_root
             || state
                 .delegation_stack
@@ -2010,28 +2259,38 @@ impl NavigationDomainRouter {
         {
             return Err(NavigationDomainRouterError::DelegationCycle(target_root));
         }
+
         let source_binding = state.roots.get(&source_root).ok_or(NavigationDomainRouterError::UnknownRoot(source_root))?;
         if !source_binding.routable || state.root_is_suspended(source_root) {
             return Err(NavigationDomainRouterError::SuspendedRoot(source_root));
         }
+
         let source_owner_id = source_binding.overlay_owner_id;
+
         let target_binding = state.roots.get(&target_root).ok_or(NavigationDomainRouterError::UnknownRoot(target_root))?;
         if !target_binding.routable {
             return Err(NavigationDomainRouterError::RoutingUnavailable);
         }
+
         if state.root_is_suspended(target_root) {
             return Err(NavigationDomainRouterError::SuspendedRoot(target_root));
         }
+
         let target_owner_id = target_binding.overlay_owner_id;
         let destination_focus_binding_port = target_binding.focus_binding_port.clone();
+
         self.inner.coordinator.owner_registration_generation(source_owner_id)?;
         self.inner.coordinator.owner_registration_generation(target_owner_id)?;
+
         let destination_focus_binding = destination_focus_binding_port
             .snapshot_guarded(guard)
             .map_err(|_| NavigationDomainRouterError::PreparedValueMismatch)?;
+
         let next_router_generation = state.state_generation.checked_next().ok_or(NavigationDomainRouterError::Exhausted)?;
         let preparation_identity = allocate_router_preparation_identity()?;
+
         state.pending_preparation = Some(preparation_identity);
+
         Ok(PreparedDelegationPush {
             router: self.clone(),
             guard_binding: DomainGuardBinding::from_guard(guard),
@@ -2048,9 +2307,15 @@ impl NavigationDomainRouter {
         })
     }
 
+    /// Begin a prepared delegation push while retaining the source as the expected effective root.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, changed source/domain/lease/revision/phase or repeated begin.
     pub fn begin_delegation_commit_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedDelegationPush) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
@@ -2060,14 +2325,24 @@ impl NavigationDomainRouter {
         assert_eq!(state.state_generation, prepared.expected_router_generation);
         assert_eq!(state.effective_root(), Some(prepared.frame.source_root));
         assert!(!prepared.begun);
+
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
         prepared.begun = true;
     }
 
+    /// Publish the prepared delegation frame after coordinated owner/focus work.
+    ///
+    /// Revalidate the destination port and both root/owner associations, push exactly this
+    /// frame, advance routing once and restore stable snapshots.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an invalid begun publication or changed captured destination/source/target state.
     pub fn finish_delegation_commit_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedDelegationPush) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
         assert!(prepared.begun);
+
         let destination_focus_state = prepared.destination_focus_binding_port.inner.state.borrow();
         assert!(!destination_focus_state.retired);
         assert_eq!(destination_focus_state.generation, prepared.destination_focus_binding.generation);
@@ -2095,6 +2370,8 @@ impl NavigationDomainRouter {
             .expect("prepared delegation target must remain resident");
         assert!(target.routable);
         assert_eq!(target.overlay_owner_id, prepared.target_owner_id);
+
+        // Publish the exact frame only after validating both participants and the destination.
         state.delegation_stack.push(prepared.frame);
         state.state_generation = prepared.next_router_generation;
         state.pending_preparation = None;
@@ -2102,6 +2379,11 @@ impl NavigationDomainRouter {
         prepared.completed = true;
     }
 
+    /// Prepare return through the exact current top delegation frame.
+    ///
+    /// Require the original source still suspended and both participants routable with live
+    /// owner registrations. Capture the original source's destination binding and reserve
+    /// the router lease; no alternative frame or root is selected.
     pub fn prepare_delegation_return_guarded(&self, guard: &DomainTransitionGuardToken) -> Result<PreparedDelegationReturn, NavigationDomainRouterError> {
         self.validate_guard(guard)?;
         let mut domains = self.inner.domains.borrow_mut();
@@ -2109,37 +2391,49 @@ impl NavigationDomainRouter {
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         state.prepare_mutation()?;
+
         let frame = state
             .delegation_stack
             .last()
             .copied()
             .ok_or(NavigationDomainRouterError::DelegationUnavailable)?;
         assert_eq!(state.effective_root(), Some(frame.target_root));
+
         let source_binding = state
             .roots
             .get(&frame.source_root)
             .ok_or(NavigationDomainRouterError::UnknownRoot(frame.source_root))?;
+
         if !source_binding.routable || !state.root_is_suspended(frame.source_root) {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         let source_owner_id = source_binding.overlay_owner_id;
         let destination_focus_binding_port = source_binding.focus_binding_port.clone();
+
         let target_binding = state
             .roots
             .get(&frame.target_root)
             .ok_or(NavigationDomainRouterError::UnknownRoot(frame.target_root))?;
+
         if !target_binding.routable || state.root_is_suspended(frame.target_root) {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         let target_owner_id = target_binding.overlay_owner_id;
+
         self.inner.coordinator.owner_registration_generation(source_owner_id)?;
         self.inner.coordinator.owner_registration_generation(target_owner_id)?;
+
         let destination_focus_binding = destination_focus_binding_port
             .snapshot_guarded(guard)
             .map_err(|_| NavigationDomainRouterError::PreparedValueMismatch)?;
+
         let next_router_generation = state.state_generation.checked_next().ok_or(NavigationDomainRouterError::Exhausted)?;
         let preparation_identity = allocate_router_preparation_identity()?;
+
         state.pending_preparation = Some(preparation_identity);
+
         Ok(PreparedDelegationReturn {
             router: self.clone(),
             guard_binding: DomainGuardBinding::from_guard(guard),
@@ -2156,9 +2450,15 @@ impl NavigationDomainRouter {
         })
     }
 
+    /// Begin returning through the prepared top frame and hide intermediate routing state.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, changed domain/lease/revision/top frame/phase or repeated begin.
     pub fn begin_delegation_return_commit_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedDelegationReturn) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
@@ -2168,14 +2468,24 @@ impl NavigationDomainRouter {
         assert_eq!(state.state_generation, prepared.expected_router_generation);
         assert_eq!(state.delegation_stack.last(), Some(&prepared.frame));
         assert!(!prepared.begun);
+
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
         prepared.begun = true;
     }
 
+    /// Publish the prepared strict LIFO return after coordinated owner/focus work.
+    ///
+    /// Revalidate the destination binding and both participants, remove exactly the captured
+    /// top frame, advance routing once and restore stable snapshots.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an invalid begun publication or changed captured destination/participants/top frame.
     pub fn finish_delegation_return_commit_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedDelegationReturn) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
         assert!(prepared.begun);
+
         let destination_focus_state = prepared.destination_focus_binding_port.inner.state.borrow();
         assert!(!destination_focus_state.retired);
         assert_eq!(destination_focus_state.generation, prepared.destination_focus_binding.generation);
@@ -2203,6 +2513,8 @@ impl NavigationDomainRouter {
             .expect("prepared return target must remain resident");
         assert!(target.routable);
         assert_eq!(target.overlay_owner_id, prepared.target_owner_id);
+
+        // Consume only the still-matching top frame, then expose the successor revision.
         assert_eq!(state.delegation_stack.pop(), Some(prepared.frame));
         state.state_generation = prepared.next_router_generation;
         state.pending_preparation = None;
@@ -2210,6 +2522,11 @@ impl NavigationDomainRouter {
         prepared.completed = true;
     }
 
+    /// Issue leased overlay-activation eligibility for one associated root owner.
+    ///
+    /// Require a mutable stable domain, unsuspended routable root, current port snapshot and
+    /// live owner registration. Bind owner/router/port revisions and complete owned domains
+    /// to the returned coordinator testimony while excluding competing router mutation.
     pub fn overlay_activation_eligibility_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -2226,19 +2543,25 @@ impl NavigationDomainRouter {
             .iter()
             .find(|(_, binding)| binding.overlay_owner_id == overlay_owner_id)
             .ok_or(NavigationDomainRouterError::UnknownOverlayOwner(overlay_owner_id))?;
+
         if state.root_is_suspended(*root_id) {
             return Err(NavigationDomainRouterError::SuspendedRoot(*root_id));
         }
+
         if !binding.routable {
             return Err(NavigationDomainRouterError::UnknownRoot(*root_id));
         }
+
         let snapshot = binding
             .focus_binding_port
             .snapshot_guarded(guard)
             .map_err(|_| NavigationDomainRouterError::PreparedValueMismatch)?;
+
         let owner_registration_generation = self.inner.coordinator.owner_registration_generation(overlay_owner_id)?;
+
         let lease = Rc::new(Cell::new(true));
         state.eligibility_lease = Some(lease.clone());
+
         Ok(RouterEligibilityTestimony::issue_leased(
             &self.inner.coordinator,
             guard.interaction_domain_id(),
@@ -2251,6 +2574,11 @@ impl NavigationDomainRouter {
         ))
     }
 
+    /// Select a routable root as the domain's explicit primed routing fallback.
+    ///
+    /// Reject active delegation or excluded mutation. Repeating the current selection keeps
+    /// the revision; changing it advances once through the committing/stable phases. This
+    /// does not itself activate a focus target or overlay owner.
     pub fn prime_root_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -2262,20 +2590,26 @@ impl NavigationDomainRouter {
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         state.prepare_mutation()?;
+
         if !state.roots.get(&root_id).is_some_and(|binding| binding.routable) {
             return Err(NavigationDomainRouterError::UnknownRoot(root_id));
         }
+
         if !state.delegation_stack.is_empty() {
             return Err(NavigationDomainRouterError::DelegationActive);
         }
+
         if state.primed_root == Some(root_id) {
             return Ok(state.state_generation);
         }
+
         let next_generation = state.state_generation.checked_next().ok_or(NavigationDomainRouterError::Exhausted)?;
+
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
         state.primed_root = Some(root_id);
         state.state_generation = next_generation;
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
+
         Ok(next_generation)
     }
 
@@ -2286,6 +2620,11 @@ impl NavigationDomainRouter {
 }
 
 impl NavigationDomainRouter {
+    /// Prepare a root association from matching port-admission and graph testimony.
+    ///
+    /// Validate complete additions and unique root/owner/port/focus-domain claims, capture
+    /// the next routing revision and reserve the domain lease without publishing claims.
+    /// Port and overlay-owner admissions are committed by their separate owners.
     pub fn prepare_root_association_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -2296,36 +2635,44 @@ impl NavigationDomainRouter {
     ) -> Result<PreparedRootAssociation, NavigationDomainRouterError> {
         self.validate_guard(guard)?;
         let guard_binding = DomainGuardBinding::from_guard(guard);
+
+        // Port admission and graph testimony must describe the same guarded candidate.
         if port_testimony.guard_binding != guard_binding
             || port_testimony.root_id != prepared_root_id
             || graph_testimony.interaction_domain_id() != guard.interaction_domain_id()
         {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         if port_testimony.focus_graph_preparation_identity != graph_testimony.preparation_identity() || !graph_testimony.removals().is_empty() {
             return Err(NavigationDomainRouterError::FocusGraphMismatch);
         }
+
         let graph_owned = graph_testimony.additions().iter().copied().collect::<HashSet<_>>();
         if graph_owned != *port_testimony.owned_focus_domains || !graph_owned.contains(&port_testimony.focus_domain_id) {
             return Err(NavigationDomainRouterError::FocusGraphMismatch);
         }
 
         let mut domains = self.inner.domains.borrow_mut();
+        // Claim uniqueness is checked before reserving this domain's publication lease.
         if domains.values().any(|state| state.roots.contains_key(&prepared_root_id)) {
             return Err(NavigationDomainRouterError::DuplicateRoot(prepared_root_id));
         }
+
         if domains
             .values()
             .any(|state| state.roots.values().any(|binding| binding.overlay_owner_id == overlay_owner_id))
         {
             return Err(NavigationDomainRouterError::DuplicateOverlayOwner(overlay_owner_id));
         }
+
         if domains
             .values()
             .any(|state| state.focus_binding_port_claims.contains_key(&port_testimony.port_id))
         {
             return Err(NavigationDomainRouterError::DuplicateFocusBindingPort(port_testimony.port_id));
         }
+
         if let Some(domain_id) = graph_owned
             .iter()
             .copied()
@@ -2333,13 +2680,16 @@ impl NavigationDomainRouter {
         {
             return Err(NavigationDomainRouterError::DuplicateFocusDomain(domain_id));
         }
+
         let state = domains
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         state.prepare_mutation()?;
         let next_generation = state.state_generation.checked_next().ok_or(NavigationDomainRouterError::Exhausted)?;
         let preparation_identity = allocate_router_preparation_identity()?;
+
         state.pending_preparation = Some(preparation_identity);
+
         Ok(PreparedRootAssociation {
             router: self.clone(),
             guard_binding,
@@ -2360,9 +2710,15 @@ impl NavigationDomainRouter {
         })
     }
 
+    /// Begin root association publication and hide its intermediate claim state.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, lost domain/lease/revision, non-stable phase or repeated begin.
     pub fn begin_root_association_commit_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedRootAssociation) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
@@ -2371,10 +2727,20 @@ impl NavigationDomainRouter {
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
         assert_eq!(state.state_generation, prepared.expected_generation);
         assert!(!prepared.begun);
+
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
         prepared.begun = true;
     }
 
+    /// Install the association and claims from the exact newly committed port admission.
+    ///
+    /// Validate its root/port/guard, admission/graph identities, initial revision and complete
+    /// binding, and require the overlay owner registration already committed.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an invalid begun/apply sequence, foreign or mismatched port admission,
+    /// missing owner/domain/lease/phase, or colliding root/port/focus claims.
     pub fn apply_root_association_commit_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -2383,12 +2749,14 @@ impl NavigationDomainRouter {
     ) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         assert!(prepared.begun && !prepared.applied);
         assert_eq!(newly_committed_focus_binding_port.root_id(), prepared.root_id);
         assert_eq!(newly_committed_focus_binding_port.port_id(), prepared.focus_binding_port_id);
         assert_eq!(newly_committed_focus_binding_port.inner.admission_preparation_identity, prepared.focus_binding_preparation_identity);
         assert_eq!(newly_committed_focus_binding_port.inner.admission_focus_graph_preparation_identity, prepared.focus_graph_preparation_identity);
         assert_eq!(newly_committed_focus_binding_port.interaction_domain_id(), guard.interaction_domain_id());
+
         let snapshot = newly_committed_focus_binding_port
             .snapshot_guarded(guard)
             .expect("new focus-binding port must match its committed admission");
@@ -2396,6 +2764,7 @@ impl NavigationDomainRouter {
         assert_eq!(snapshot.focus_domain_id, prepared.focus_domain_id);
         assert_eq!(snapshot.owned_focus_domains, prepared.owned_focus_domains);
         assert_eq!(snapshot.generation, NavigationRootFocusBindingGeneration(1));
+
         self.inner
             .coordinator
             .owner_registration_generation(prepared.overlay_owner_id)
@@ -2407,6 +2776,8 @@ impl NavigationDomainRouter {
             .expect("prepared router domain must remain registered");
         assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Committing);
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
+
+        // Publish the association and all ownership claims while snapshots remain blocked.
         assert!(
             state
                 .roots
@@ -2420,34 +2791,49 @@ impl NavigationDomainRouter {
                 )
                 .is_none()
         );
+
         assert!(
             state
                 .focus_binding_port_claims
                 .insert(prepared.focus_binding_port_id, prepared.root_id)
                 .is_none()
         );
+
         for domain_id in &prepared.owned_focus_domains {
             assert!(state.focus_domain_claims.insert(*domain_id, prepared.root_id).is_none());
         }
+
         prepared.applied = true;
     }
 
+    /// Finish an applied root association and publish its next stable router revision.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, missing begin/apply, domain/lease or committing phase.
     pub fn finish_root_association_commit_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedRootAssociation) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
         assert!(prepared.begun && prepared.applied);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
             .expect("prepared router domain must remain registered");
         assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Committing);
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
+
         state.state_generation = prepared.next_generation;
         state.pending_preparation = None;
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
         prepared.completed = true;
     }
 
+    /// Prepare complete focus-claim replacement from matching port and graph candidates.
+    ///
+    /// Recompute additions/removals, validate graph identity, captured router revision,
+    /// port identity, exact previous claims and nonconflicting new domains. Reserve the
+    /// lease without replacing claims or publishing the port/graph.
     pub fn prepare_root_focus_membership_change_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -2458,26 +2844,32 @@ impl NavigationDomainRouter {
     ) -> Result<PreparedRootFocusMembershipChange, NavigationDomainRouterError> {
         self.validate_guard(guard)?;
         let guard_binding = DomainGuardBinding::from_guard(guard);
+
         if port_testimony.guard_binding != guard_binding
             || port_testimony.root_id != root_id
             || graph_testimony.interaction_domain_id() != guard.interaction_domain_id()
         {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         if port_testimony.focus_graph_preparation_identity != graph_testimony.preparation_identity() {
             return Err(NavigationDomainRouterError::FocusGraphMismatch);
         }
+
+        // Recompute the complete successor ownership from this exact graph candidate.
         let mut computed_after = port_testimony.before_owned_focus_domains.clone();
         for domain_id in graph_testimony.removals() {
             if !computed_after.remove(domain_id) {
                 return Err(NavigationDomainRouterError::FocusGraphMismatch);
             }
         }
+
         for domain_id in graph_testimony.additions() {
             if !computed_after.insert(*domain_id) {
                 return Err(NavigationDomainRouterError::FocusGraphMismatch);
             }
         }
+
         if computed_after != *port_testimony.after_owned_focus_domains {
             return Err(NavigationDomainRouterError::FocusGraphMismatch);
         }
@@ -2487,13 +2879,16 @@ impl NavigationDomainRouter {
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         state.prepare_mutation()?;
+
         if state.state_generation != expected_router_generation {
             return Err(NavigationDomainRouterError::StaleGeneration);
         }
+
         let binding = state.roots.get(&root_id).ok_or(NavigationDomainRouterError::UnknownRoot(root_id))?;
         if binding.focus_binding_port.port_id() != port_testimony.port_id {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         let current_claims = state
             .focus_domain_claims
             .iter()
@@ -2507,6 +2902,7 @@ impl NavigationDomainRouter {
         {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         if let Some(domain_id) = port_testimony
             .after_owned_focus_domains
             .difference(port_testimony.before_owned_focus_domains)
@@ -2515,9 +2911,12 @@ impl NavigationDomainRouter {
         {
             return Err(NavigationDomainRouterError::DuplicateFocusDomain(domain_id));
         }
+
         let next_router_generation = state.state_generation.checked_next().ok_or(NavigationDomainRouterError::Exhausted)?;
         let preparation_identity = allocate_router_preparation_identity()?;
+
         state.pending_preparation = Some(preparation_identity);
+
         Ok(PreparedRootFocusMembershipChange {
             router: self.clone(),
             guard_binding,
@@ -2540,9 +2939,15 @@ impl NavigationDomainRouter {
         })
     }
 
+    /// Begin the prepared complete focus-membership claim publication.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, lost domain/lease/revision, non-stable phase or repeated begin.
     pub fn begin_root_focus_membership_commit_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedRootFocusMembershipChange) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
@@ -2551,61 +2956,91 @@ impl NavigationDomainRouter {
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
         assert_eq!(state.state_generation, prepared.expected_router_generation);
         assert!(!prepared.begun);
+
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
         prepared.begun = true;
     }
 
+    /// Replace focus claims after the exact port membership change has committed.
+    ///
+    /// Validate its preparation/graph identities, successor revision/current binding and
+    /// complete next membership before removing old claims and installing new ones.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an invalid begun/apply sequence, changed domain/lease/phase/port successor,
+    /// missing old claims or colliding new claims.
     pub fn apply_root_focus_membership_commit_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedRootFocusMembershipChange) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
         assert!(prepared.begun && !prepared.applied);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
             .expect("prepared router domain must remain registered");
         assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Committing);
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
+
         let binding = state.roots.get(&prepared.root_id).expect("prepared root association must remain resident");
         assert_eq!(binding.focus_binding_port.port_id(), prepared.focus_binding_port_id);
         let snapshot = binding
             .focus_binding_port
             .snapshot_guarded(guard)
             .expect("focus-binding membership commit must precede router claim publication");
+
         {
             let port_state = binding.focus_binding_port.inner.state.borrow();
             assert_eq!(port_state.last_preparation_identity, prepared.port_preparation_identity);
             assert_eq!(port_state.last_focus_graph_preparation_identity, Some(prepared.focus_graph_preparation_identity));
         }
+
         assert_eq!(prepared.expected_port_generation.checked_next(), Some(prepared.next_port_generation));
         assert_eq!(snapshot.generation, prepared.next_port_generation);
         assert_eq!(snapshot.navigation_surface_id, prepared.next_surface);
         assert_eq!(snapshot.focus_domain_id, prepared.next_focus_domain);
         assert_eq!(snapshot.owned_focus_domains, prepared.after_owned_focus_domains);
+
+        // Replace only the delta after verifying the complete committed port membership.
         for domain_id in prepared.before_owned_focus_domains.difference(&prepared.after_owned_focus_domains) {
             assert_eq!(state.focus_domain_claims.remove(domain_id), Some(prepared.root_id));
         }
+
         for domain_id in prepared.after_owned_focus_domains.difference(&prepared.before_owned_focus_domains) {
             assert!(state.focus_domain_claims.insert(*domain_id, prepared.root_id).is_none());
         }
+
         prepared.applied = true;
     }
 
+    /// Finish an applied membership claim change and publish its next stable revision.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, missing begin/apply, domain/lease or committing phase.
     pub fn finish_root_focus_membership_commit_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedRootFocusMembershipChange) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
         assert!(prepared.begun && prepared.applied);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
             .expect("prepared router domain must remain registered");
         assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Committing);
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
+
         state.state_generation = prepared.next_router_generation;
         state.pending_preparation = None;
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
         prepared.completed = true;
     }
 
+    /// Prepare one root's exact claims/routing retirement against its captured unwind plan.
+    ///
+    /// Validate guard, graph/port preparation identities, exact retiring ownership, router
+    /// revision, port lease/preimage, priming/stack plan and explicit replacement root.
+    /// Reserve the router lease without retiring claims, routing or association.
     pub fn prepare_root_retirement_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -2617,6 +3052,7 @@ impl NavigationDomainRouter {
     ) -> Result<PreparedRootRetirement, NavigationDomainRouterError> {
         self.validate_guard(guard)?;
         let guard_binding = DomainGuardBinding::from_guard(guard);
+
         if port_testimony.guard_binding != guard_binding
             || port_testimony.root_id != root_id
             || graph_testimony.interaction_domain_id() != guard.interaction_domain_id()
@@ -2626,6 +3062,7 @@ impl NavigationDomainRouter {
         {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         let graph_removals = graph_testimony.removals().iter().copied().collect::<HashSet<_>>();
         if port_testimony.focus_graph_preparation_identity != graph_testimony.preparation_identity()
             || !graph_testimony.additions().is_empty()
@@ -2639,19 +3076,23 @@ impl NavigationDomainRouter {
             .get_mut(&guard.interaction_domain_id())
             .ok_or(NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()))?;
         state.prepare_mutation()?;
+
         if state.state_generation != expected_router_generation {
             return Err(NavigationDomainRouterError::StaleGeneration);
         }
+
         if state.primed_root != delegation_plan.expected_primed_root
             || state.delegation_stack != delegation_plan.expected_delegation_stack
             || delegation_plan.remaining_delegation_len > state.delegation_stack.len()
         {
             return Err(NavigationDomainRouterError::StaleGeneration);
         }
+
         let binding = state.roots.get(&root_id).ok_or(NavigationDomainRouterError::UnknownRoot(root_id))?;
         if !binding.routable || binding.focus_binding_port.port_id() != port_testimony.port_id {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         {
             let port_state = binding.focus_binding_port.inner.state.borrow();
             if port_state.live_preparation != Some(port_testimony.preparation_identity)
@@ -2663,6 +3104,7 @@ impl NavigationDomainRouter {
                 return Err(NavigationDomainRouterError::PreparedValueMismatch);
             }
         }
+
         let current_claims = state
             .focus_domain_claims
             .iter()
@@ -2671,6 +3113,7 @@ impl NavigationDomainRouter {
         if current_claims != *port_testimony.owned_focus_domains || state.focus_binding_port_claims.get(&port_testimony.port_id) != Some(&root_id) {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
+
         match (state.primed_root == Some(root_id), delegation_plan.replacement_primed_root) {
             (false, Some(_)) => return Err(NavigationDomainRouterError::PreparedValueMismatch),
             (true, Some(replacement)) => {
@@ -2680,9 +3123,12 @@ impl NavigationDomainRouter {
             }
             _ => {}
         }
+
         let next_router_generation = state.state_generation.checked_next().ok_or(NavigationDomainRouterError::Exhausted)?;
         let preparation_identity = allocate_router_preparation_identity()?;
+
         state.pending_preparation = Some(preparation_identity);
+
         Ok(PreparedRootRetirement {
             router: self.clone(),
             guard_binding,
@@ -2817,9 +3263,15 @@ impl NavigationDomainRouter {
         })
     }
 
+    /// Begin the prepared root retirement and hide its intermediate claim/routing state.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, lost domain/lease/revision, non-stable phase or repeated begin.
     pub fn begin_root_retirement_commit_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedRootRetirement) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
@@ -2828,19 +3280,30 @@ impl NavigationDomainRouter {
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
         assert_eq!(state.state_generation, prepared.expected_router_generation);
         assert!(!prepared.begun);
+
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
         prepared.begun = true;
     }
 
+    /// Remove root focus/port claims after its exact port retirement has committed.
+    ///
+    /// Require the captured retirement/graph identity, next revision and empty retired port.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an invalid begun/claims stage, changed guard/router/domain/phase, mismatched
+    /// port retirement, or claims not owned by the captured root.
     pub fn apply_root_retirement_claims_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedRootRetirement) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         assert!(prepared.begun && !prepared.claims_applied);
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
             .expect("prepared router domain must remain registered");
         assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Committing);
+
         let binding = state.roots.get(&prepared.root_id).expect("prepared retiring root must remain associated");
         let port_state = binding.focus_binding_port.inner.state.borrow();
         assert!(port_state.retired);
@@ -2850,43 +3313,65 @@ impl NavigationDomainRouter {
         assert_eq!(port_state.last_focus_graph_preparation_identity, Some(prepared.focus_graph_preparation_identity));
         assert!(port_state.owned_focus_domains.is_empty());
         drop(port_state);
+
+        // Port retirement must precede removal of the router's exact ownership claims.
         for domain_id in &prepared.retiring_focus_domains {
             assert_eq!(state.focus_domain_claims.remove(domain_id), Some(prepared.root_id));
         }
         assert_eq!(state.focus_binding_port_claims.remove(&prepared.focus_binding_port_id), Some(prepared.root_id));
+
         prepared.claims_applied = true;
     }
 
+    /// Retire root routing and apply the captured delegation/priming plan after claim removal.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an invalid claims/routing stage, foreign router/guard, missing or unroutable
+    /// root, changed captured delegation/effective-root state, or an unexpected final route.
     pub fn apply_root_routing_retirement_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedRootRetirement) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         assert!(prepared.claims_applied && !prepared.routing_applied);
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
             .expect("prepared router domain must remain registered");
+
         let binding = state.roots.get_mut(&prepared.root_id).expect("prepared retiring root must remain associated");
         assert!(binding.routable);
+
         binding.routable = false;
         assert_eq!(state.delegation_stack, prepared.expected_delegation_stack);
         assert_eq!(state.effective_root(), prepared.current_effective_root);
+
         state.delegation_stack.truncate(prepared.remaining_delegation_len);
         if state.primed_root == Some(prepared.root_id) {
             state.primed_root = prepared.replacement_primed_root;
         }
+
         assert_eq!(state.effective_root(), prepared.final_effective_root);
         prepared.routing_applied = true;
     }
 
+    /// Remove the retired root association after its overlay owner has been unregistered.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an invalid routing/removal stage, foreign router/guard, still-registered
+    /// owner, missing association or a mismatched/still-routable root.
     pub fn remove_root_association_guarded(&self, guard: &DomainTransitionGuardToken, prepared: &mut PreparedRootRetirement) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
+
         assert!(prepared.routing_applied && !prepared.association_removed);
         assert_eq!(
             self.inner.coordinator.owner_registration_generation(prepared.overlay_owner_id),
             Err(OverlayDomainError::UnknownOwner(prepared.overlay_owner_id)),
             "overlay owner must be unregistered before router association removal"
         );
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
@@ -2894,19 +3379,27 @@ impl NavigationDomainRouter {
         let removed = state.roots.remove(&prepared.root_id).expect("prepared retiring root must remain associated");
         assert_eq!(removed.overlay_owner_id, prepared.overlay_owner_id);
         assert!(!removed.routable);
+
         prepared.association_removed = true;
     }
 
+    /// Finish root retirement after association removal and publish the next stable revision.
+    ///
+    /// # Panics
+    ///
+    /// Panics for another router/guard, missing removal/domain/lease or non-committing phase.
     pub fn finish_root_retirement_commit_guarded(&self, guard: &DomainTransitionGuardToken, mut prepared: PreparedRootRetirement) {
         self.assert_prepared_router(&prepared.router);
         self.assert_prepared_guard(guard, prepared.guard_binding);
         assert!(prepared.association_removed);
+
         let mut domains = self.inner.domains.borrow_mut();
         let state = domains
             .get_mut(&guard.interaction_domain_id())
             .expect("prepared router domain must remain registered");
         assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Committing);
         assert_eq!(state.pending_preparation, Some(prepared.preparation_identity));
+
         state.state_generation = prepared.next_router_generation;
         state.pending_preparation = None;
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
