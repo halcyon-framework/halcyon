@@ -618,6 +618,7 @@ fn claim(
             if exact_subject.is_some_and(|expected| *expected != subject) {
                 return Err(ActionRefusal::ObsoleteLifetime);
             }
+
             Ok(Some(Candidate {
                 action: QualifiedAction {
                     scope: scope.clone(),
@@ -652,6 +653,7 @@ impl AppRoot {
         if self.context.window_views.native && self.context.semantic_actions.publishing.get() {
             return self.context.window_views.lifecycle.borrow().is_window_alive(self.composition_window);
         }
+
         self.context
             .semantic_actions
             .active_window
@@ -688,12 +690,15 @@ impl AppRoot {
     }
 
     pub(super) fn index_screen_actions(&mut self) {
+        // Register both current Screen providers before invalidating action publications.
         if let Some(entry) = self.screens.stack.last() {
             Self::register_screen_action_definitions(&mut self.context.registry, entry.screen.action_definitions(), "base");
         }
+
         if let Some(entry) = self.modals.top_entry() {
             Self::register_screen_action_definitions(&mut self.context.registry, entry.screen.action_definitions(), "modal");
         }
+
         self.context.invalidate_actions();
     }
 
@@ -701,6 +706,7 @@ impl AppRoot {
         let Some(entry) = self.modals.top_entry().filter(|entry| entry.mounted_node.is_some()) else {
             return;
         };
+
         Self::register_screen_action_definitions(&mut self.context.registry, entry.screen.action_definitions(), "modal");
         self.context.invalidate_actions();
     }
@@ -714,6 +720,7 @@ impl AppRoot {
         } else {
             self.screens.stack.last().map(|entry| ActionOwner::Screen(entry.action_lifetime.clone()))
         };
+
         self.context.semantic_actions.active_provider = provider.map(ActionProviderId);
     }
 
@@ -741,6 +748,7 @@ impl AppRoot {
             keyboard_mode: Some(domain.keyboard_mode),
             interaction_policy: Some(domain.ui_interaction_policy()),
         };
+
         if route != self.context.semantic_actions.route {
             self.context.semantic_actions.route = route;
             self.context.semantic_actions.dirty = true;
@@ -752,12 +760,14 @@ impl AppRoot {
             if tree.concrete_mount(mount.owner()).as_ref() != Some(&mount) {
                 continue;
             }
+
             if let Some(node) = tree.find_node_by_widget_id(mount.owner()).and_then(|node| tree.node(node)) {
                 for definition in node.widget.action_definitions() {
                     if let Err(reason) = self.context.registry.register(*definition) {
                         tracing::warn!(id = definition.id.0, ?reason, "action definition rejected at provider mount");
                     }
                 }
+
                 self.context.invalidate_action_provider(&ActionProviderId(ActionOwner::Widget(mount)));
             }
         }
@@ -774,6 +784,7 @@ impl AppRoot {
         if !self.context.semantic_actions.publishing.get() {
             return self.evaluate_action_owner_at(tree, owner, scope, request, subject, false);
         }
+
         let participation = match &owner.0 {
             ActionOwner::Widget(mount) => {
                 let Some(node) = tree
@@ -782,10 +793,12 @@ impl AppRoot {
                 else {
                     return Err(ActionRefusal::ObsoleteLifetime);
                 };
+
                 tree.split_pane_participation_revision(node).ok_or(ActionRefusal::BlockedContext)?
             }
             _ => 0,
         };
+
         let cached = || {
             self.context
                 .semantic_actions
@@ -813,9 +826,11 @@ impl AppRoot {
                     entry.result.clone()
                 })
         };
+
         if let Some(result) = cached() {
             return result;
         }
+
         // Qualify the current subject once. An explicit, different snapshot is
         // evaluated separately and can never inherit the current target's facts.
         if subject.is_some() {
@@ -824,7 +839,9 @@ impl AppRoot {
                 return result;
             }
         }
+
         let result = self.evaluate_action_owner_at(tree, owner, scope, request, subject, false);
+
         self.context.semantic_actions.facts.borrow_mut().push(PublishedClaim {
             owner: owner.clone(),
             scope: scope.clone(),
@@ -835,6 +852,7 @@ impl AppRoot {
             participation,
             used: Cell::new(self.context.semantic_actions.publication),
         });
+
         result
     }
 
@@ -848,22 +866,29 @@ impl AppRoot {
         confirmation: bool,
     ) -> Result<Option<Candidate>, ActionRefusal> {
         let registry = &self.context.registry;
+
         if request.id().is_engine_action() {
             return Err(ActionRefusal::BlockedContext);
         }
+
         let definition = registry.definition(request.id()).ok_or(ActionRefusal::Absent)?;
+
         if !definition.accepts(request) {
             return Err(ActionRefusal::InvalidRequest);
         }
+
         let mut participation = 0;
         let found = match &owner.0 {
             ActionOwner::App(lifetime) => {
+                // The App provider must retain its original lifetime and remain outside an overlay.
                 if *lifetime != self.context.semantic_actions.app {
                     return Err(ActionRefusal::ObsoleteLifetime);
                 }
+
                 if scope.overlay.is_some() {
                     return Err(ActionRefusal::BlockedContext);
                 }
+
                 if let Some(operation) = registry.app_operation(request.id()) {
                     operation.evaluate(&self.context, request, subject)
                 } else if registry.app_handler(request.id()).is_some() {
@@ -876,15 +901,18 @@ impl AppRoot {
                 if scope.overlay.is_some() {
                     return Err(ActionRefusal::BlockedContext);
                 }
+
                 let entry = self
                     .screens
                     .stack
                     .last()
                     .filter(|entry| entry.action_lifetime == *lifetime)
                     .ok_or(ActionRefusal::ObsoleteLifetime)?;
+
                 if !matches_provider_definition(entry.screen.action_definitions(), definition)? {
                     return Ok(None);
                 }
+
                 if confirmation {
                     entry.screen.evaluate_action_confirmation(request, subject.expect("qualified confirmation"))
                 } else {
@@ -895,15 +923,18 @@ impl AppRoot {
                 if scope.overlay.as_ref() != Some(&(*id, lifetime.clone())) {
                     return Err(ActionRefusal::BlockedContext);
                 }
+
                 let entry = self
                     .overlay_root
                     .iter()
                     .zip(self.modals.stack.iter())
                     .find_map(|(overlay, entry)| (overlay.id == *id && entry.action_lifetime == *lifetime).then_some(entry))
                     .ok_or(ActionRefusal::ObsoleteLifetime)?;
+
                 if !matches_provider_definition(entry.screen.action_definitions(), definition)? {
                     return Ok(None);
                 }
+
                 if confirmation {
                     entry.screen.evaluate_action_confirmation(request, subject.expect("qualified confirmation"))
                 } else {
@@ -915,6 +946,7 @@ impl AppRoot {
                     .find_node_by_widget_id(mount.owner())
                     .filter(|_| tree.concrete_mount(mount.owner()).as_ref() == Some(mount))
                     .ok_or(ActionRefusal::ObsoleteLifetime)?;
+
                 let root = if scope.overlay.is_some() {
                     let (id, _) = scope.overlay.as_ref().unwrap();
                     self.overlay_root
@@ -927,17 +959,22 @@ impl AppRoot {
                 } else {
                     self.active_root_node()
                 };
+
                 if !tree.is_descendant_or_same(node, root) {
                     return Err(ActionRefusal::BlockedContext);
                 }
+
                 participation = tree.split_pane_participation_revision(node).ok_or(ActionRefusal::BlockedContext)?;
                 let widget = &tree.node(node).unwrap().widget;
+
                 if !matches_provider_definition(widget.action_definitions(), definition)? {
                     return Ok(None);
                 }
+
                 widget.evaluate_action(request, subject)
             }
         };
+
         claim(found, owner.clone(), request, scope, subject, participation)
     }
 
@@ -955,15 +992,20 @@ impl AppRoot {
         if !self.action_window_is_admitted() {
             return Err(ActionRefusal::BlockedContext);
         }
+
         let evaluate = |owner: ActionProviderId, subject| self.evaluate_action_owner(tree, &owner, scope, &exposure.request, subject);
+
         if let Some((owner, subject)) = &exposure.target.0 {
             return evaluate(owner.clone(), subject.as_ref())?.ok_or(ActionRefusal::Absent);
         }
+
         if let Some((id, lifetime)) = &scope.overlay {
             if let Some(candidate) = evaluate(ActionProviderId(ActionOwner::Overlay(lifetime.clone(), *id)), None)? {
                 return Ok(candidate);
             }
         }
+
+        // Resolve component providers only along the current focus ancestry within this root.
         if component_path {
             let root = self.active_modal_input_root_node().or(self.base_screen_node).unwrap_or(self.active_root_node());
             let mut cursor = self
@@ -975,6 +1017,7 @@ impl AppRoot {
                 .filter(|mount| tree.concrete_mount(mount.owner()).as_ref() == Some(*mount))
                 .and_then(|mount| tree.find_node_by_widget_id(mount.owner()))
                 .filter(|node| tree.is_descendant_or_same(*node, root));
+
             while let Some(node) = cursor {
                 if tree.node(node).is_some_and(|n| !n.widget.action_definitions().is_empty())
                     && let Some(provider) = tree.action_provider(node)
@@ -982,20 +1025,25 @@ impl AppRoot {
                 {
                     return Ok(candidate);
                 }
+
                 if node == root {
                     break;
                 }
+
                 cursor = tree.parent(node);
             }
         }
+
         if scope.overlay.is_some() {
             return Err(ActionRefusal::Absent);
         }
+
         if let Some(lifetime) = &scope.screen {
             if let Some(candidate) = evaluate(ActionProviderId(ActionOwner::Screen(lifetime.clone())), None)? {
                 return Ok(candidate);
             }
         }
+
         evaluate(ActionProviderId(ActionOwner::App(self.context.semantic_actions.app.clone())), None)?.ok_or(ActionRefusal::Absent)
     }
 
@@ -1010,12 +1058,15 @@ impl AppRoot {
         let Some(mut candidate) = candidate else {
             return LiveProjection::default();
         };
+
         if candidate.facts.availability == ActionAvailability::Hidden {
             return LiveProjection::default();
         }
+
         if !gate && candidate.facts.availability == ActionAvailability::Enabled {
             candidate.facts.availability = ActionAvailability::Disabled(None);
         }
+
         let id = candidate.action.request.id();
         let definition = *self.context.registry.definition(id).unwrap();
         let is_enabled = candidate.facts.availability == ActionAvailability::Enabled;
@@ -1028,6 +1079,7 @@ impl AppRoot {
         } else {
             self.context.semantic_actions.activation()
         };
+
         let route = &self.context.semantic_actions.route;
         let shortcut = match &candidate.action.owner.0 {
             ActionOwner::Widget(mount) if route.keyboard_mode == Some(KeyboardAuthorityMode::Capture) && route.focus.as_ref() == Some(mount) => tree
@@ -1058,6 +1110,7 @@ impl AppRoot {
                 .map(|binding| binding.shortcut()),
             _ => None,
         };
+
         let presentation = ActionProjection {
             action: id,
             activation,
@@ -1067,6 +1120,7 @@ impl AppRoot {
             shortcut,
             facts: candidate.facts,
         };
+
         LiveProjection {
             presentation: Some(presentation),
             qualification: Some(candidate.action),
@@ -1076,32 +1130,42 @@ impl AppRoot {
 
     pub(super) fn publish_action_exposures(&mut self, tree: &mut WidgetTree) {
         self.index_component_actions(tree);
+
         for owner in tree.take_action_invalidations() {
             match owner {
                 Some(mount) => self.context.invalidate_action_provider(&ActionProviderId(ActionOwner::Widget(mount))),
                 None => self.context.invalidate_actions(),
             }
         }
+
         let tree_revision = tree.action_revision();
+
         if self.context.semantic_actions.route.tree_revision != tree_revision {
             self.context.semantic_actions.route.tree_revision = tree_revision;
             self.context.semantic_actions.dirty = true;
         }
+
         let revision = self.context.registry.definition_revision();
+
         if self.context.semantic_actions.observed_registry != revision {
             self.context.semantic_actions.observed_registry = revision;
             self.context.invalidate_actions();
         }
+
         let menu_revision = self.context.menu_model.as_ref().map(|model| model.action_revision());
+
         if self.context.semantic_actions.observed_menu != menu_revision {
             self.context.semantic_actions.observed_menu = menu_revision;
             self.context.semantic_actions.dirty = true;
         }
+
         let binding_revision = self.context.registry.binding_registry.effective_revision();
+
         if self.context.semantic_actions.route.binding_revision != binding_revision {
             self.context.semantic_actions.route.binding_revision = binding_revision;
             self.context.semantic_actions.dirty = true;
         }
+
         let changed: Vec<_> = self
             .context
             .semantic_actions
@@ -1111,9 +1175,11 @@ impl AppRoot {
             .filter(|claim| self.provider_revision(tree, &claim.owner) != claim.revision)
             .map(|claim| claim.owner.clone())
             .collect();
+
         for owner in changed {
             self.context.invalidate_action_provider(&owner);
         }
+
         if self.context.semantic_actions.dropdowns.iter().any(|entry| {
             tree.find_node_by_widget_id(entry.mount.owner())
                 .and_then(|node| tree.node(node))
@@ -1122,16 +1188,21 @@ impl AppRoot {
         }) {
             self.context.semantic_actions.dirty = true;
         }
+
         let facts_revision = self.context.semantic_actions.facts_revision.get();
+
         if self.context.semantic_actions.observed_facts_revision != facts_revision {
             self.context.semantic_actions.observed_facts_revision = facts_revision;
             self.context.semantic_actions.dirty = true;
         }
+
         if !std::mem::take(&mut self.context.semantic_actions.dirty) {
             return;
         }
+
         self.context.semantic_actions.publication += 1;
         self.context.semantic_actions.publishing.set(true);
+
         let mut presentations = std::mem::take(&mut self.context.semantic_actions.discrete_presentations);
         presentations.retain(|entry| entry.mount.is_live() && tree.owns_mount_tree(&entry.mount));
         for entry in &mut presentations {
@@ -1141,6 +1212,7 @@ impl AppRoot {
             else {
                 continue;
             };
+
             let activation = tree.node(node).and_then(|node| node.widget.discrete_activation_state());
             let admitted = discrete_presentation_enabled(tree, node).is_some() && activation.is_some_and(|state| state.is_managed());
             let participation = if admitted { tree.split_pane_participation_revision(node) } else { None };
@@ -1149,12 +1221,15 @@ impl AppRoot {
                 self.projection(tree, candidate, &entry.live, entry.gate, participation)
             });
             let enabled = live.presentation.as_ref().is_some_and(|p| p.facts.availability == ActionAvailability::Enabled);
+
             // Binding/gate changes retire the live qualification before publication.
             // The installed snapshot is still the actual presentation to compare.
             let projection_changed = activation.is_some_and(|state| state.action_projection() != live.presentation.as_ref());
+
             if participation.is_some() && entry.enabled != Some(enabled) && tree.request_widget_enabled(node, enabled).is_ok() {
                 entry.enabled = Some(enabled);
             }
+
             if projection_changed {
                 tree.update_widget_with_effects(node, |widget, effects| {
                     if let Some(previous) = widget
@@ -1165,8 +1240,10 @@ impl AppRoot {
                     }
                 });
             }
+
             entry.live = live;
         }
+
         self.context.semantic_actions.discrete_presentations = presentations;
 
         let bindings: Vec<_> = self
@@ -1176,13 +1253,16 @@ impl AppRoot {
             .map(|model| model.managed_bindings().map(|(id, exposure)| (id, exposure.clone())).collect())
             .unwrap_or_default();
         let mut menu = std::mem::take(&mut self.context.semantic_actions.menu);
+
         for (id, exposure) in bindings {
             let candidate = self.resolve_action(tree, &exposure, true).ok();
             let previous = menu.remove(&id).unwrap_or_default();
             let live = self.projection(tree, candidate, &previous, true, 0);
+
             if self.context.menu_model.as_ref().unwrap().managed_projection(id) != live.presentation.as_ref() {
                 self.context.menu_model.as_mut().unwrap().publish_action(id, live.presentation.clone());
             }
+
             self.context.semantic_actions.menu.insert(id, live);
         }
 
@@ -1192,17 +1272,22 @@ impl AppRoot {
             let Some(node) = tree.find_node_by_widget_id(entry.mount.owner()) else {
                 continue;
             };
+
             let Some(widget) = tree.node(node).and_then(|n| n.widget.as_any().downcast_ref::<DropdownMenu>()) else {
                 continue;
             };
+
             let session = Some(widget.action_session());
             let open = widget.action_menu_open();
             let gate = !widget.is_disabled();
             let gate_revision = widget.action_gate_revision();
             let participation = tree.split_pane_participation_revision(node);
             let mut rows = Vec::with_capacity(entry.bindings.len());
+
             for (id, exposure) in &entry.bindings {
                 let previous = entry.rows.iter().find(|row| row.0 == *id).map(|row| &row.1);
+
+                // An open dropdown keeps its captured target; a new session resolves the exposure afresh.
                 let candidate = if participation.is_none() {
                     None
                 } else if open && session == entry.session {
@@ -1210,6 +1295,7 @@ impl AppRoot {
                         if action.scope != self.action_scope() {
                             return None;
                         }
+
                         self.evaluate_action_owner(tree, &action.owner, &action.scope, &action.request, Some(&action.subject))
                             .ok()
                             .flatten()
@@ -1217,14 +1303,18 @@ impl AppRoot {
                 } else {
                     self.resolve_action(tree, exposure, true).ok()
                 };
+
                 let previous = if session == entry.session {
                     previous.cloned().unwrap_or_default()
                 } else {
                     LiveProjection::default()
                 };
+
                 rows.push((*id, self.projection(tree, candidate, &previous, gate, participation.unwrap_or_default())));
             }
+
             let projections = rows.iter().map(|(id, live)| (*id, live.presentation.clone())).collect();
+
             if tree
                 .node_mut(node)
                 .and_then(|n| n.widget.as_any_mut().downcast_mut::<DropdownMenu>())
@@ -1232,19 +1322,25 @@ impl AppRoot {
             {
                 tree.mark_paint_dirty(node);
             }
+
             entry.rows = rows;
             entry.session = session;
             entry.gate_revision = gate_revision;
         }
+
         self.context.semantic_actions.dropdowns = dropdowns;
         self.refresh_action_chooser(tree);
+
+        // Retain only facts used by this publication within its own scope.
         let publication = self.context.semantic_actions.publication;
         let scope = self.action_scope();
+
         self.context
             .semantic_actions
             .facts
             .borrow_mut()
             .retain(|claim| claim.scope != scope || claim.used.get() == publication);
+
         self.context.semantic_actions.publishing.set(false);
     }
 
@@ -1263,14 +1359,18 @@ impl AppRoot {
         if !self.action_window_is_admitted() {
             return Err(ActionRefusal::BlockedContext);
         }
+
         let declared = |definitions: &[ActionDefinition]| definitions.iter().any(|definition| definition.id == id);
         let evaluate = |owner, request: Option<ActionRequest>| {
             let request = request.ok_or(ActionRefusal::InvalidRequest)?;
+
             if request.id() != id {
                 return Err(ActionRefusal::InvalidRequest);
             }
+
             self.evaluate_action_owner(tree, &owner, scope, &request, None)
         };
+
         if let Some((overlay_id, lifetime)) = &scope.overlay {
             let entry = self
                 .overlay_root
@@ -1278,6 +1378,7 @@ impl AppRoot {
                 .zip(self.modals.stack.iter())
                 .find_map(|(overlay, entry)| (overlay.id == *overlay_id && entry.action_lifetime == *lifetime).then_some(entry))
                 .ok_or(ActionRefusal::ObsoleteLifetime)?;
+
             if declared(entry.screen.action_definitions()) {
                 if let Some(candidate) =
                     evaluate(ActionProviderId(ActionOwner::Overlay(lifetime.clone(), *overlay_id)), entry.screen.default_action_request(id))?
@@ -1286,6 +1387,7 @@ impl AppRoot {
                 }
             }
         }
+
         if component_path {
             let mut cursor = self
                 .context
@@ -1297,6 +1399,7 @@ impl AppRoot {
                 .and_then(|mount| tree.find_node_by_widget_id(mount.owner()));
             let root = self.active_modal_input_root_node().or(self.base_screen_node).unwrap_or(self.active_root_node());
             cursor = cursor.filter(|node| tree.is_descendant_or_same(*node, root));
+
             while let Some(node) = cursor {
                 if let Some(widget) = tree.node(node)
                     && declared(widget.widget.action_definitions())
@@ -1306,12 +1409,15 @@ impl AppRoot {
                         return Ok(candidate);
                     }
                 }
+
                 if node == root {
                     break;
                 }
+
                 cursor = tree.parent(node);
             }
         }
+
         if scope.overlay.is_none() {
             if let Some(entry) = self.screens.stack.last()
                 && Some(&entry.action_lifetime) == scope.screen.as_ref()
@@ -1323,6 +1429,7 @@ impl AppRoot {
                     return Ok(candidate);
                 }
             }
+
             let request = if let Some(operation) = self.context.registry.app_operation(id) {
                 Some(operation.default_request(&self.context))
             } else if self.context.registry.app_handler(id).is_some() {
@@ -1330,6 +1437,7 @@ impl AppRoot {
             } else {
                 None
             };
+
             if let Some(request) = request {
                 if let Some(candidate) = evaluate(self.context.app_action_provider(), request)? {
                     return Ok(candidate);
@@ -1341,6 +1449,7 @@ impl AppRoot {
         {
             return Err(ActionRefusal::BlockedContext);
         }
+
         Err(ActionRefusal::Absent)
     }
 
@@ -1357,9 +1466,11 @@ impl AppRoot {
         let mut extend = |definitions: &[ActionDefinition]| {
             ids.extend(definitions.iter().map(|definition| definition.id).filter(|id| seen.insert(*id)));
         };
+
         if let Some(entry) = self.modals.top_entry() {
             extend(entry.screen.action_definitions());
         }
+
         let root = self.active_modal_input_root_node().or(self.base_screen_node).unwrap_or(self.active_root_node());
         let mut cursor = self
             .context
@@ -1370,31 +1481,40 @@ impl AppRoot {
             .filter(|mount| tree.concrete_mount(mount.owner()).as_ref() == Some(*mount))
             .and_then(|mount| tree.find_node_by_widget_id(mount.owner()))
             .filter(|node| tree.is_descendant_or_same(*node, root));
+
         while let Some(node) = cursor {
             if let Some(node) = tree.node(node) {
                 extend(node.widget.action_definitions());
             }
+
             if node == root {
                 break;
             }
+
             cursor = tree.parent(node);
         }
+
         if self.modals.is_empty() {
             if let Some(entry) = self.screens.stack.last() {
                 extend(entry.screen.action_definitions());
             }
             ids.extend(self.context.registry.app_action_ids().filter(|id| seen.insert(*id)));
         }
+
+        // Capture each palette row's current owner and subject before opening its chooser.
         self.context.semantic_actions.palette.clear();
         self.context.semantic_actions.chooser_rows.clear();
         self.context.action_palette_projection.clear();
         let scope = self.action_scope();
+
         for id in ids {
             if id.is_engine_action() || id == ActionId(2) {
                 continue;
             }
+
             let candidate = self.resolve_default_action(tree, id, true, &scope).ok();
             let live = self.projection(tree, candidate, &LiveProjection::default(), true, 0);
+
             if let (Some(projection), Some(qualification)) = (&live.presentation, &live.qualification) {
                 self.context.semantic_actions.palette.insert(projection.activation, qualification.clone());
                 self.context.action_palette_projection.push(projection.clone());
@@ -1405,6 +1525,7 @@ impl AppRoot {
                 });
             }
         }
+
         self.context.semantic_actions.publishing.set(publishing);
     }
 
@@ -1418,17 +1539,22 @@ impl AppRoot {
             self.context.semantic_actions.opening_chooser = true;
             return;
         }
+
         let bindings = modal.action_chooser_bindings();
+
         if bindings.is_empty() {
             return;
         }
+
         let publishing = self.context.semantic_actions.publishing.replace(true);
         let mut projections = Vec::with_capacity(bindings.len());
         self.context.semantic_actions.palette.clear();
         self.context.semantic_actions.chooser_rows.clear();
+
         for (id, exposure) in bindings {
             let candidate = self.resolve_action(tree, &exposure, true).ok();
             let live = self.projection(tree, candidate, &LiveProjection::default(), true, 0);
+
             if let (Some(projection), Some(qualification)) = (&live.presentation, &live.qualification) {
                 self.context.semantic_actions.palette.insert(projection.activation, qualification.clone());
                 self.context.semantic_actions.chooser_rows.push(ChooserRow {
@@ -1437,8 +1563,10 @@ impl AppRoot {
                     live:   live.clone(),
                 });
             }
+
             projections.push((id, live.presentation));
         }
+
         modal.publish_action_chooser(projections);
         self.context.semantic_actions.opening_chooser = true;
         self.context.semantic_actions.publishing.set(publishing);
@@ -1448,13 +1576,17 @@ impl AppRoot {
         let Some(chooser) = self.context.semantic_actions.palette_overlay else {
             return;
         };
+
         if self.overlay_root.top_id() != Some(chooser) {
             return;
         }
+
         let mut rows = std::mem::take(&mut self.context.semantic_actions.chooser_rows);
+
         if rows.is_empty() {
             return;
         }
+
         let scope = ActionScopeSnapshot {
             screen:  self.screens.stack.last().map(|entry| entry.action_lifetime.clone()),
             overlay: self
@@ -1465,9 +1597,11 @@ impl AppRoot {
                 .last()
                 .map(|(overlay, entry)| (overlay.id, entry.action_lifetime.clone())),
         };
+
         let mut modal = Vec::new();
         let mut palette = Vec::new();
         self.context.semantic_actions.palette.clear();
+
         for row in &mut rows {
             let origin = &row.origin;
             let candidate = (origin.scope == scope)
@@ -1477,19 +1611,24 @@ impl AppRoot {
                         .flatten()
                 })
                 .flatten();
+
             row.live = self.projection(tree, candidate, &row.live, true, 0);
+
             if let Some(projection) = &row.live.presentation
                 && projection.facts.availability == ActionAvailability::Enabled
             {
                 self.context.semantic_actions.palette.insert(projection.activation, origin.clone());
             }
+
             if let Some(item) = row.item {
                 modal.push((item, row.live.presentation.clone()));
             } else if let Some(projection) = &row.live.presentation {
                 palette.push(projection.clone());
             }
         }
+
         self.context.semantic_actions.chooser_rows = rows;
+
         if !modal.is_empty() {
             if let Some(entry) = self.modals.stack.last_mut() {
                 entry.screen.publish_action_chooser(modal);
@@ -1509,17 +1648,21 @@ impl AppRoot {
         if id.is_engine_action() {
             return false;
         }
+
         if id == ActionId(2) && self.context.registry.app_handler(id).is_some() {
             if self.context.semantic_actions.palette_overlay == self.overlay_root.top_id() && self.context.semantic_actions.palette_overlay.is_some() {
                 return true;
             }
+
             self.capture_palette_actions(tree);
             self.open_modal(Box::new(crate::core::action_palette_modal::ActionPaletteModal::new()));
             self.record_palette_overlay(self.overlay_root.top_id());
             return true;
         }
+
         let scope = self.action_scope();
         let candidate = self.resolve_default_action(tree, id, false, &scope);
+
         match candidate.and_then(Candidate::admit) {
             Ok(action) => {
                 if self.context.registry.app_handler(action.request.id()).is_some() && matches!(action.owner.0, ActionOwner::App(_)) {
@@ -1527,6 +1670,7 @@ impl AppRoot {
                 } else {
                     self.context.semantic_actions.pending.push_back(PendingAction::Shortcut(action));
                 }
+
                 true
             }
             Err(ActionRefusal::Absent) => false,
@@ -1542,16 +1686,20 @@ impl AppRoot {
         if self.context.registry.app_handler(id).is_some() {
             return true;
         }
+
         let route = &self.context.semantic_actions.route;
+
         if route.keyboard_mode == Some(KeyboardAuthorityMode::Capture) || route.interaction_policy == Some(UiInteractionPolicy::PointerDriven) {
             return modifiers.ctrl || modifiers.alt || modifiers.meta;
         }
+
         true
     }
 
     /// Invoke an owned typed operation through the ordinary active application scope.
     pub fn invoke_action(&mut self, tree: &mut WidgetTree, exposure: ActionExposure) -> ActionOutcome {
         let action = self.resolve_action(tree, &exposure, true).and_then(Candidate::admit);
+
         match action {
             Ok(action) => {
                 let outcome = self.execute_qualified_action(tree, action, None);
@@ -1574,13 +1722,16 @@ impl AppRoot {
         if domains.active_window().is_some_and(|window| window != self.composition_window) {
             return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
         }
+
         self.observe_action_window(domains.active_window());
         let Some(domain) = domains.resolve_window_mut(self.composition_window) else {
             return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
         };
+
         self.index_component_actions(tree);
         self.observe_action_route(tree, domain);
         let action = self.resolve_action(tree, &exposure, true).and_then(Candidate::admit);
+
         match action {
             Ok(action) => {
                 let mut resources = CompositeEditorScreenResources {
@@ -1589,6 +1740,7 @@ impl AppRoot {
                     domain,
                     text_engine,
                 };
+
                 let outcome = self.execute_qualified_action(tree, action, Some(resources.reborrow()));
                 self.settle_action_owner(tree, Some(resources));
                 outcome
@@ -1613,26 +1765,34 @@ impl AppRoot {
         mut resources: Option<CompositeEditorScreenResources<'_>>,
         confirming: bool,
     ) -> ActionOutcome {
+        // A published presentation is not execution permission: revalidate its original
+        // scope, provider, subject and participation before invoking the owner.
         if self.context.semantic_actions.active_provider.is_some() {
             return ActionOutcome::Rejected(ActionRefusal::Reentrant);
         }
+
         if !self.action_window_is_admitted() {
             return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
         }
+
         if self.action_scope() != action.scope {
             return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         }
+
         let admitted = self
             .evaluate_action_owner_at(tree, &action.owner, &action.scope, &action.request, Some(&action.subject), confirming)
             .and_then(|candidate| candidate.ok_or(ActionRefusal::ObsoleteLifetime))
             .and_then(Candidate::admit);
+
         match admitted {
             Err(reason) => return ActionOutcome::Rejected(reason),
             Ok(current) if current.participation != action.participation => return ActionOutcome::Rejected(ActionRefusal::BlockedContext),
             Ok(_) => {}
         }
+
         self.context.semantic_actions.active_provider = Some(action.owner.clone());
         self.context.semantic_actions.executing = !confirming;
+
         let outcome = match &action.owner.0 {
             ActionOwner::App(_) => {
                 if let Some(operation) = self.context.registry.app_operation(action.request.id()) {
@@ -1654,16 +1814,19 @@ impl AppRoot {
                     tree:              Some(tree),
                     composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
+
                 let outcome = if confirming {
                     entry.screen.complete_action(&mut cx, &action.request, &action.subject)
                 } else {
                     entry.screen.execute_action(&mut cx, &action.request, &action.subject)
                 };
+
                 if overlay {
                     self.modals.open_entry(entry);
                 } else {
                     self.screens.push_entry(entry);
                 }
+
                 outcome
             }
             ActionOwner::Widget(mount) => {
@@ -1676,40 +1839,55 @@ impl AppRoot {
                 }
             }
         };
+
         self.end_action_settlement();
         let state = &mut self.context.semantic_actions;
         state.executing = false;
         let issued = state.issued_confirmation.take();
+
         if let ActionOutcome::Deferred(token) = outcome {
             if issued != Some(token) {
                 return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
             }
+
             state.confirmations.insert(token, Confirmation { action, dialog: None });
         }
+
         outcome
     }
 
     pub(super) fn drain_action_activations(&mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>) {
         self.index_component_actions(tree);
+
         while let Some((mount, token, session, revision)) = tree.pop_action_activation_in_root(self.root_node) {
             self.context
                 .semantic_actions
                 .pending
                 .push_back(PendingAction::Widget(mount, token, session, revision));
         }
+
+        // Keep this drain bounded by its starting queue length across owner callbacks.
         let pending_count = self.context.semantic_actions.pending.len();
         for _ in 0..pending_count {
             self.publish_action_exposures(tree);
+
             let Some(pending) = self.context.semantic_actions.pending.pop_front() else {
                 break;
             };
+
             if let PendingAction::Widget(mount, token, None, revision) = &pending
-                && self.queue_chrome_activation(tree, mount, *token, *revision,
+                && self.queue_chrome_activation(
+                    tree,
+                    mount,
+                    *token,
+                    *revision,
                     resources.as_ref().map(|resources| resources.domain.focus_manager.interaction_domain_id()),
-                    self.context.semantic_actions.active_window)
+                    self.context.semantic_actions.active_window,
+                )
             {
                 continue;
             }
+
             let find = |live: &LiveProjection, token| {
                 live.presentation
                     .as_ref()
@@ -1717,6 +1895,7 @@ impl AppRoot {
                     .then(|| live.qualification.clone())
                     .flatten()
             };
+
             let legacy = match &pending {
                 PendingAction::Menu(activation) if activation.action_token().is_none() => self
                     .context
@@ -1739,6 +1918,7 @@ impl AppRoot {
                     .and_then(|candidate| candidate.admit().ok()),
                 _ => None,
             };
+
             let state = &mut self.context.semantic_actions;
             let action = match pending {
                 PendingAction::Shortcut(action) => Some(action),
@@ -1764,6 +1944,7 @@ impl AppRoot {
                     let node = tree
                         .find_node_by_widget_id(mount.owner())
                         .filter(|node| tree.concrete_mount(mount.owner()).as_ref() == Some(&mount) && tree.participates_in_frame(*node));
+
                     if let Some(session) = session {
                         node.and_then(|node| tree.node(node))
                             .and_then(|node| node.widget.as_any().downcast_ref::<DropdownMenu>())
@@ -1780,6 +1961,7 @@ impl AppRoot {
                     }
                 }
             };
+
             if let Some(action) = action {
                 self.execute_qualified_action(tree, action, resources.as_mut().map(|r| r.reborrow()));
                 self.settle_action_owner(tree, resources.as_mut().map(|r| r.reborrow()));
@@ -1794,6 +1976,7 @@ impl AppRoot {
             let Some(exposure) = tree.pop_component_action_request_in_root(self.root_node) else {
                 break;
             };
+
             if let Ok(action) = self.resolve_action(tree, &exposure, true).and_then(Candidate::admit) {
                 self.execute_qualified_action(tree, action, resources.as_mut().map(|r| r.reborrow()));
                 self.settle_action_owner(tree, resources.as_mut().map(|r| r.reborrow()));
@@ -1803,11 +1986,13 @@ impl AppRoot {
 
     fn settle_action_owner(&mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>) {
         self.flush_screen_action_reducers(tree, resources.as_mut().map(|r| r.reborrow()));
+
         if let Some(resources) = resources {
             self.process_nav_queue_with_actions(tree, resources.router, resources.domain, resources.text_engine);
         } else {
             self.process_nav_queue_inner(Some(tree));
         }
+
         self.publish_action_exposures(tree);
     }
 
@@ -1829,12 +2014,14 @@ impl AppRoot {
             self.context.semantic_actions.palette.clear();
             self.context.semantic_actions.chooser_rows.clear();
             self.context.action_palette_projection.clear();
+
             if let Some(action) = self.context.semantic_actions.deferred_chooser.take() {
                 self.execute_qualified_action(tree, action, Some(resources.reborrow()));
                 self.flush_screen_action_reducers(tree, Some(resources.reborrow()));
                 self.process_nav_queue_inner(Some(tree));
             }
         }
+
         while let Some((token, accepted)) = self.context.semantic_actions.completed_confirmations.pop_front() {
             if let Some(confirmation) = self.context.semantic_actions.confirmations.remove(&token)
                 && accepted
@@ -1844,12 +2031,15 @@ impl AppRoot {
                 self.process_nav_queue_inner(Some(tree));
             }
         }
+
         let scope = self.action_scope();
         let mut confirmations = std::mem::take(&mut self.context.semantic_actions.confirmations);
+
         confirmations.retain(|_, confirmation| {
             if !self.action_provider_is_live(tree, &confirmation.action.owner) {
                 return false;
             }
+
             if let Some(dialog) = confirmation.dialog {
                 self.overlay_root.iter().any(|entry| entry.id == dialog)
             } else if scope != confirmation.action.scope {
@@ -1859,6 +2049,7 @@ impl AppRoot {
                 false
             }
         });
+
         self.context.semantic_actions.confirmations = confirmations;
     }
 
