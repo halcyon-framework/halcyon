@@ -2128,6 +2128,7 @@ impl EventRouter {
         }
 
         self.composite_transaction_active = true;
+
         let result = (|| {
             let mut action_emitted = false;
             let mut last_session = None;
@@ -2144,6 +2145,7 @@ impl EventRouter {
                 } else {
                     reply.session = last_session;
                 }
+
                 reply.stage = crossing;
                 reply.host_action_already_emitted = action_emitted;
 
@@ -2161,6 +2163,7 @@ impl EventRouter {
 
                 let tree_ptr = tree as *mut WidgetTree;
                 let clipboard = self.clipboard_ptr();
+
                 // No child borrow or child context survives this boundary.
                 let (step, host_effects, extra_request) = {
                     let Some(node) = tree.node_mut(host) else {
@@ -2183,6 +2186,7 @@ impl EventRouter {
                         state.keyboard_mode,
                     );
                     cx.set_pointer_route_origin(route_origin);
+
                     let step = composite_edit_host::resume(node.widget.as_mut(), &mut cx, request.continuation, reply.clone());
                     (step, cx.take_dispatch_effects(), cx.take_composite_edit())
                 };
@@ -2240,6 +2244,7 @@ impl EventRouter {
         self.frame_time_ms = frame_time_ms;
         self.composite_transaction_active = true;
         let mut effects = crate::core::widget::EventContextEffects::empty();
+
         let reply = self.run_composite_child_scope(
             tree,
             id,
@@ -2279,6 +2284,7 @@ impl EventRouter {
         // A property request resumes the host through the bounded continuation.
         self.frame_time_ms = frame_time_ms;
         let mut effects = crate::core::widget::EventContextEffects::empty();
+
         let reply = self.run_composite_request(
             tree,
             id,
