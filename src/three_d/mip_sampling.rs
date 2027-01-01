@@ -2630,22 +2630,27 @@ struct Interval {
     lo: f64,
     hi: f64,
 }
+
 impl Interval {
     fn point(x: f64) -> Self {
         Self { lo: x, hi: x }
     }
+
     fn add(self, b: Self) -> Self {
         Self {
             lo: (self.lo + b.lo).next_down(),
             hi: (self.hi + b.hi).next_up(),
         }
     }
+
     fn neg(self) -> Self {
         Self { lo: -self.hi, hi: -self.lo }
     }
+
     fn sub(self, b: Self) -> Self {
         self.add(b.neg())
     }
+
     fn mul(self, b: Self) -> Self {
         let p = [self.lo * b.lo, self.lo * b.hi, self.hi * b.lo, self.hi * b.hi];
         Self {
@@ -2653,6 +2658,7 @@ impl Interval {
             hi: p.into_iter().fold(f64::NEG_INFINITY, f64::max).next_up(),
         }
     }
+
     fn div(self, b: Self) -> Option<Self> {
         if b.lo <= 0.0 && b.hi >= 0.0 {
             return None;
@@ -2662,22 +2668,27 @@ impl Interval {
             hi: (1.0 / b.lo).next_up(),
         }))
     }
+
     fn abs(self) -> f64 {
         self.lo.abs().max(self.hi.abs()).next_up()
     }
+
     fn finite(self) -> bool {
         self.lo.is_finite() && self.hi.is_finite()
     }
+
     fn expand(self, e: f64) -> Self {
         Self {
             lo: (self.lo - e).next_down(),
             hi: (self.hi + e).next_up(),
         }
     }
+
     fn bits(self) -> [u64; 2] {
         [self.lo.to_bits(), self.hi.to_bits()]
     }
 }
+
 #[cfg(test)]
 fn determinant(m: [[Interval; 3]; 3]) -> Interval {
     m[0][0]
@@ -2691,6 +2702,7 @@ fn screen_determinant(m: [[Interval; 3]; 3], centered: bool) -> Interval {
     if !centered {
         return determinant(m);
     }
+
     // For EVERY actual matrix enclosed by m, subtracting its first row from
     // rows1/2 leaves the determinant exactly unchanged. Outward differences
     // therefore enclose that same determinant, including independent vertex
@@ -2711,16 +2723,20 @@ fn plane(m: [[Interval; 3]; 3], v: [f32; 3], d: Interval, centered: bool) -> Res
         for i in 0..3 {
             replaced[i][j] = Interval::point(f64::from(v[i]));
         }
+
         // The SAME row identity applies to every Cramer numerator, including
         // the constant reciprocal-w and original UV source columns. No assumed
         // relationship between separate interval endpoints is required.
         p[j] = screen_determinant(replaced, centered).div(d).ok_or((j, d))?;
+
         if !p[j].finite() {
             return Err((j, p[j]));
         }
     }
+
     Ok(p)
 }
+
 #[cfg(test)]
 fn packed_possible_flush(a: Interval) -> Interval {
     let normal = f64::from(f32::MIN_POSITIVE);
@@ -2748,6 +2764,7 @@ fn packed_dot_coefficients(coefficient: impl Fn(usize) -> Interval, x: [Interval
         value = value.add(term);
         magnitude = magnitude.add(Interval::point(term.abs()));
     }
+
     // Seven rounded operations enclose both fused and separate four-term dots.
     // The absolute term also encloses implementations that flush subnormals.
     let u = 2.0_f64.powi(-24);
@@ -2756,6 +2773,7 @@ fn packed_dot_coefficients(coefficient: impl Fn(usize) -> Interval, x: [Interval
         .mul(magnitude)
         .add(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)))
         .hi;
+
     let result = value.expand(roundoff);
     if result.finite() && result.abs() <= f64::from(f32::MAX) { Ok(result) } else { Err(result) }
 }
