@@ -266,6 +266,7 @@ impl WindowContextBinding {
     pub fn is_modal(&self) -> bool {
         self.modal
     }
+
     pub fn for_entry(&self, entry: &crate::runtime::actions::ActionLifetime, modal: bool) -> Self {
         Self {
             handle: self.handle.clone(),
@@ -290,37 +291,37 @@ pub(super) enum WindowLocalCommand {
 /// Request storage is App-local. The lifecycle cell below is the same registry
 /// used by native delivery and retirement, not a second validity table.
 pub(super) struct WindowViews {
-    app:           Rc<()>,
-    pub native:    bool,
-    pub lifecycle: Rc<RefCell<crate::core::lifecycle::LifecycleRegistry>>,
-    receipts:      BTreeMap<u64, WindowViewHandle>,
-    pub opens:     VecDeque<WindowOpenRequest>,
-    pub closes:    HashSet<WindowId>,
-    pub commands:  VecDeque<WindowLocalCommand>,
-    pub revision:  u64,
+    app:            Rc<()>,
+    pub native:     bool,
+    pub lifecycle:  Rc<RefCell<crate::core::lifecycle::LifecycleRegistry>>,
+    receipts:       BTreeMap<u64, WindowViewHandle>,
+    pub opens:      VecDeque<WindowOpenRequest>,
+    pub closes:     HashSet<WindowId>,
+    pub commands:   VecDeque<WindowLocalCommand>,
+    pub revision:   u64,
     native_metrics: HashMap<WindowId, NativeMetricObservation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct NativeTargetMetrics {
-    pub size: winit::dpi::PhysicalSize<u32>,
+    pub size:    winit::dpi::PhysicalSize<u32>,
     pub density: f32,
 }
 
 struct NativeMetricObservation {
-    metrics: NativeTargetMetrics,
+    metrics:  NativeTargetMetrics,
     revision: u64,
-    pending: bool,
+    pending:  bool,
 }
 
 /// One immutable actual attachment/extent/scale basis of a Compile attempt.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct NativeFrameBasis {
-    pub window: WindowId,
+    pub window:  WindowId,
     pub surface: crate::compositor::SurfaceId,
     pub metrics: NativeTargetMetrics,
-    pub scale: f32,
-    revision: u64,
+    pub scale:   f32,
+    revision:    u64,
 }
 
 impl NativeTargetMetrics {
@@ -409,14 +410,14 @@ pub(super) fn admit_retained_native_metrics(
 impl WindowViews {
     pub fn new() -> Self {
         Self {
-            app:       Rc::new(()),
-            native:    false,
-            lifecycle: Rc::new(RefCell::new(crate::core::lifecycle::LifecycleRegistry::new())),
-            receipts:  BTreeMap::new(),
-            opens:     VecDeque::new(),
-            closes:    HashSet::new(),
-            commands:  VecDeque::new(),
-            revision:  0,
+            app:            Rc::new(()),
+            native:         false,
+            lifecycle:      Rc::new(RefCell::new(crate::core::lifecycle::LifecycleRegistry::new())),
+            receipts:       BTreeMap::new(),
+            opens:          VecDeque::new(),
+            closes:         HashSet::new(),
+            commands:       VecDeque::new(),
+            revision:       0,
             native_metrics: HashMap::new(),
         }
     }
@@ -431,8 +432,14 @@ impl WindowViews {
 
     pub(super) fn observe_native_metrics(&mut self, window: WindowId, size: winit::dpi::PhysicalSize<u32>, density: f32) {
         if self.native && self.lifecycle.borrow().is_window_alive(window) {
+            // A first sample starts pending; a changed sample advances its revision.
             let metrics = NativeTargetMetrics { size, density };
-            let observation = self.native_metrics.entry(window).or_insert(NativeMetricObservation { metrics, revision: 1, pending: true });
+            let observation = self.native_metrics.entry(window).or_insert(NativeMetricObservation {
+                metrics,
+                revision: 1,
+                pending: true,
+            });
+
             if observation.metrics != metrics {
                 observation.metrics = metrics;
                 observation.revision = observation.revision.checked_add(1).expect("native metrics revision exhausted");
@@ -477,20 +484,19 @@ impl WindowViews {
 
     /// Read pending navigation or rebuild that can invalidate admission of this exact
     /// primary base entry. The ordinary navigation owner still settles it.
-    pub(super) fn has_pending_primary_base_change(
-        &self,
-        entry: &crate::runtime::actions::ActionLifetime,
-        unbound: &[NavCommand],
-    ) -> bool {
+    pub(super) fn has_pending_primary_base_change(&self, entry: &crate::runtime::actions::ActionLifetime, unbound: &[NavCommand]) -> bool {
         let invalidates_base = |command: &NavCommand| {
             matches!(
                 command,
                 NavCommand::OpenModal(_) | NavCommand::PushScreen(_) | NavCommand::PopScreen | NavCommand::ReplaceScreen(_) | NavCommand::ClearScreens
             )
         };
+
         if unbound.iter().any(invalidates_base) {
             return true;
         }
+
+        // Bound work must still match this App, primary host and exact base entry.
         self.lifecycle.borrow().is_window_alive(WindowId::PRIMARY)
             && self.commands.iter().any(|command| {
                 let binding = match command {
@@ -498,10 +504,8 @@ impl WindowViews {
                     WindowLocalCommand::Rebuild(binding, false) => binding,
                     _ => return false,
                 };
-                Rc::ptr_eq(&binding.handle.app, &self.app)
-                    && binding.handle.id == WindowId::PRIMARY
-                    && !binding.modal
-                    && &binding.entry == entry
+
+                Rc::ptr_eq(&binding.handle.app, &self.app) && binding.handle.id == WindowId::PRIMARY && !binding.modal && &binding.entry == entry
             })
     }
 
@@ -518,12 +522,16 @@ impl WindowViews {
     pub fn bind_native_primary(&mut self) {
         assert!(!self.native, "INV-411-RUNTIME: App attached twice");
         self.native = true;
+
+        // Register the primary window and domain through the existing lifecycle owner.
         let mut life = self.lifecycle.borrow_mut();
         assert!(life.register_window(WindowId::PRIMARY));
         assert!(life.activate_window(WindowId::PRIMARY));
         assert!(life.register_domain(InteractionDomainId::PRIMARY));
         assert!(life.activate_domain(InteractionDomainId::PRIMARY));
         drop(life);
+
+        // End the lifecycle borrow before creating its progress receipt.
         self.receipt(WindowId::PRIMARY, WindowViewStatus::Queued);
     }
 
@@ -531,9 +539,11 @@ impl WindowViews {
         let Some(handle) = self.receipts.get(&window.0) else {
             return false;
         };
+
         if *handle.receipt.borrow() == status {
             return false;
         }
+
         *handle.receipt.borrow_mut() = status;
         self.revision = self.revision.checked_add(1).expect("window receipt revision exhausted");
         true
