@@ -1157,11 +1157,13 @@ impl EventRouter {
         if matches!(event.kind, PointerEventKind::Scroll { .. }) {
             for i in (0..event_path.len()).rev() {
                 let widget_id = event_path[i];
+
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     let wants_scroll = if let Some(node) = tree.node(node_id) { node.widget.wants_scroll() } else { false };
 
                     if wants_scroll {
                         let mut local_event = event.clone();
+
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
                             local_event.local_pos = (event.global_pos.0 + scroll_offset.0 - abs_rect.x, event.global_pos.1 + scroll_offset.1 - abs_rect.y);
@@ -1193,6 +1195,7 @@ impl EventRouter {
         for i in 0..target_idx {
             let widget_id = event_path[i];
             let mut local_event = event.clone();
+
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                 if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                     local_event.local_pos = (event.global_pos.0 - abs_rect.x, event.global_pos.1 - abs_rect.y);
@@ -1218,6 +1221,7 @@ impl EventRouter {
         // before subtracting its paint origin.
         let target_id = event_path[target_idx];
         let mut local_event = event.clone();
+
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
             if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                 let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -1244,6 +1248,7 @@ impl EventRouter {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
                 let mut local_event = event.clone();
+
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -1284,9 +1289,11 @@ impl EventRouter {
 
         let target_idx = event_path.len() - 1;
 
+        // Visit ancestors only; Capture coordinates omit cumulative ancestor scroll.
         for i in 0..target_idx {
             let widget_id = event_path[i];
             let mut local_event = event.clone();
+
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                 if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                     local_event.local_pos = (event.global_pos.0 - abs_rect.x, event.global_pos.1 - abs_rect.y);
@@ -1330,11 +1337,13 @@ impl EventRouter {
         if matches!(event.kind, PointerEventKind::Scroll { .. }) {
             for i in (0..event_path.len()).rev() {
                 let widget_id = event_path[i];
+
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     let wants_scroll = if let Some(node) = tree.node(node_id) { node.widget.wants_scroll() } else { false };
 
                     if wants_scroll {
                         let mut local_event = event.clone();
+
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
                             local_event.local_pos = (event.global_pos.0 + scroll_offset.0 - abs_rect.x, event.global_pos.1 + scroll_offset.1 - abs_rect.y);
@@ -1357,10 +1366,11 @@ impl EventRouter {
             return;
         }
 
+        // Target and Bubble use content-local coordinates, including cumulative scroll.
         let target_idx = event_path.len() - 1;
-
         let target_id = event_path[target_idx];
         let mut local_event = event.clone();
+
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
             if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                 let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -1381,10 +1391,12 @@ impl EventRouter {
             return;
         }
 
+        // Only an unhandled Target reaches these ancestor Bubble attempts.
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
                 let mut local_event = event.clone();
+
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
