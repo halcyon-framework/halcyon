@@ -958,6 +958,8 @@ impl DirectTarget3D {
         let program = &programs[0];
         let gpu = context.gpu_resources()?;
         let p = context.limits().policy;
+
+        // Qualify the complete HDR attachments and fixed shadow pool before reservation.
         let hdr = u64::from(extent.0)
             .checked_mul(u64::from(extent.1))
             .and_then(|n| n.checked_mul(super::hdr::SCENE_DEPTH_BYTES_PER_SAMPLE * u64::from(scene.samples) + super::hdr::FINAL_PAIR_BYTES_PER_PIXEL))
@@ -967,6 +969,8 @@ impl DirectTarget3D {
             .ok_or(PbrError3D::Association("complete direct target byte overflow"))?;
         validate_budget(PolicyBudget3D::SingleTargetAttachmentBytes, complete, p.max_single_target_attachment_bytes)?;
         validate_budget(PolicyBudget3D::TextureDimension2D, 1024, u64::from(p.max_texture_dimension_2d))?;
+
+        // Require the existing single-sample depth attachment and comparison-sampling capabilities.
         let feature = DEPTH_FORMAT.guaranteed_format_features(gpu.device.features());
         if !feature
             .allowed_usages
@@ -978,6 +982,8 @@ impl DirectTarget3D {
                 cause: "Depth32Float attachment/comparison sampling unavailable",
             });
         }
+
+        // Size aligned View80, Direct608 and Shadow1984 storage for all 31 faces.
         let align = u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment).max(16);
         let round = |n: u64| (n + align - 1) / align * align;
         let stride = round(80);
@@ -993,13 +999,18 @@ impl DirectTarget3D {
             p.max_dynamic_storage_bytes_per_target,
         )?;
         validate_budget(PolicyBudget3D::DynamicUploadBytesPerFrame, material_bytes + view_size + 2592 + 16, p.max_dynamic_upload_bytes_per_frame)?;
+
+        // Check each aligned uniform buffer against the actual Device allocation limit.
         if [view_size, light_size, transforms_size]
             .iter()
             .any(|n| *n > gpu.device.limits().max_buffer_size)
         {
             return Err(PbrError3D::Association("shadow uniform buffer exceeds Device limit"));
         }
+
         upload.consume(view_size + 2592)?;
+
+        // Count the captured source corners for the existing CPU custody and scratch bounds.
         let corners = scene.snapshot.packets.iter().try_fold(0u64, |n, p| {
             let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = p else {
                 return Err(PbrError3D::Association("D mixed packet"));
@@ -1007,6 +1018,7 @@ impl DirectTarget3D {
             n.checked_add(geometry.data.source.element_count() as u64)
                 .ok_or(PbrError3D::Association("shadow source corner count overflow"))
         })?;
+
         // Preserve the existing complete source/scratch bound. Move only its
         // source-array payload into one independently charged immutable lease;
         // each target still reserves the remaining projection/fit scratch and
@@ -1029,10 +1041,15 @@ impl DirectTarget3D {
         let qualified_bytes = qualified_payload
             .checked_add(RetainedQualifiedDirectSource3D::holder_bytes())
             .ok_or(PbrError3D::Association("qualified shadow source charge overflow"))?;
+
+        // Reuse a retained source qualification only when its existing association check matches.
         let qualified = previous.map(|old| &old.qualified_source).filter(|q| q.source.matches(context, scene, origin));
         let storage_charge = context.reserve_dynamic_storage(storage, scene.snapshot.packets.len() as u64, 1, host_bytes)?;
+
         #[cfg(any(test, feature = "test-harness"))]
         let slot_compare_start = timing.as_ref().map(|_| std::time::Instant::now());
+
+        // Try the supplied predecessor only when exact source reuse is unavailable.
         let mut slots = predecessor_scene.zip(previous).filter(|_| qualified.is_none()).and_then(|(predecessor, old)| {
             old.qualified_source.source.reserve_slot_successor(
                 context,
@@ -1049,11 +1066,15 @@ impl DirectTarget3D {
         {
             t.direct_slot_compare += start.elapsed();
         }
+
+        // Reserve a new source lease only when neither reuse route already owns one.
         let qualified_charge = if qualified.is_none() && slots.is_none() {
             Some(context.reserve_dynamic_storage(0, 0, 0, qualified_bytes)?)
         } else {
             None
         };
+
+        // Prepare current projection and face work with any admitted source reuse.
         #[cfg(any(test, feature = "test-harness"))]
         let projection_body_before = timing.as_ref().map_or(std::time::Duration::ZERO, |t| t.direct_projection_body);
         #[cfg(any(test, feature = "test-harness"))]
@@ -1070,6 +1091,7 @@ impl DirectTarget3D {
             #[cfg(any(test, feature = "test-harness"))]
             timing.as_deref_mut(),
         )?;
+
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
             let elapsed = start.elapsed();
@@ -1139,6 +1161,8 @@ impl DirectTarget3D {
                 ),
             );
         }
+
+        // Associate the prepared frame with its reused or newly charged source qualification.
         let qualified_source = match new_qualified {
             Some(source) => Arc::new(RetainedQualifiedDirectSource3D {
                 source,
@@ -1149,12 +1173,16 @@ impl DirectTarget3D {
             }),
             None => qualified.expect("exact qualified source retained").clone(),
         };
+
+        // Bound the current face-by-caster work before reserving the fixed pool.
         let draws = (frame.active_faces.len() as u64)
             .checked_mul(scene.snapshot.packets.len() as u64)
             .ok_or(PbrError3D::Association("shadow face/caster work overflow"))?;
         validate_budget(PolicyBudget3D::DrawPacketsPerSnapshot, draws, u64::from(p.max_draw_packets_per_snapshot))?;
         let attachment_charge = context.reserve_target_budget(0, POOL_BYTES)?;
         let texture_charge = context.reserve_shadow_texture_bytes(POOL_BYTES)?;
+
+        // Prepare each captured sampling/cull/cube pipeline combination once.
         let mut pipelines = HashMap::new();
         for packet in scene.snapshot.packets.iter() {
             let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { raster, material, .. } = packet else {
@@ -1173,6 +1201,8 @@ impl DirectTarget3D {
                 }
             }
         }
+
+        // Allocate the fixed seven 1024-square layers and twenty-four 512-square cube faces.
         #[cfg(any(test, feature = "test-harness"))]
         let creations = GpuCreations3D::default();
         let make_depth = |size, layers, label, binding_dimension| {
@@ -1194,8 +1224,11 @@ impl DirectTarget3D {
                 texture_binding_view_dimension: Some(binding_dimension),
             })
         };
+
         let depth_2d = make_depth(1024, 7, "R025 fixed seven1024 depth layers", wgpu::TextureViewDimension::D2Array);
         let depth_cube = make_depth(512, 24, "R025 fixed four512 depth cubes", wgpu::TextureViewDimension::CubeArray);
+
+        // Keep sampled array/cube views distinct from the writable single-face views.
         #[cfg(any(test, feature = "test-harness"))]
         creations.bump(3);
         let sampled_2d = depth_2d.create_view(&wgpu::TextureViewDescriptor {
@@ -1210,6 +1243,7 @@ impl DirectTarget3D {
             dimension: Some(wgpu::TextureViewDimension::CubeArray),
             ..Default::default()
         });
+
         let mut faces = Vec::with_capacity(31);
         for i in 0..31 {
             let (texture, layer) = if i < 7 { (&depth_2d, i) } else { (&depth_cube, i - 7) };
@@ -1223,6 +1257,8 @@ impl DirectTarget3D {
                 ..Default::default()
             }));
         }
+
+        // Allocate aligned light, transform and per-face view buffers.
         let make_uniform = |label, size| {
             #[cfg(any(test, feature = "test-harness"))]
             creations.bump(0);
@@ -1233,9 +1269,12 @@ impl DirectTarget3D {
                 mapped_at_creation: false,
             })
         };
+
         let light = make_uniform("R025 Direct608", light_size);
         let transforms = make_uniform("R025 Shadow1984", transforms_size);
         let views = make_uniform("R025 per-active-face exact View80 arena", view_size);
+
+        // Use the existing comparison sampler in the fixed direct-light bindings.
         #[cfg(any(test, feature = "test-harness"))]
         creations.bump(4);
         let sampler = direct_comparison_sampler(&gpu.device);
@@ -1279,6 +1318,8 @@ impl DirectTarget3D {
                 },
             ],
         });
+
+        // Bind per-face View80 separately from the fixed light/transform resources.
         #[cfg(any(test, feature = "test-harness"))]
         creations.bump(1);
         let view_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1293,14 +1334,19 @@ impl DirectTarget3D {
                 }),
             }],
         });
+
+        // Stage active face transforms into their aligned slots in the view arena.
         let mut view_bytes = vec![0u8; view_size as usize];
         for &i in &frame.active_faces {
             let view = ViewBlockBytes::new(frame.transforms.matrices[i], [0.0; 3]);
             let at = i * stride as usize;
             view_bytes[at..at + 80].copy_from_slice(bytemuck::bytes_of(&view));
         }
+
         #[cfg(any(test, feature = "test-harness"))]
         creations.add_to(timing.as_deref_mut());
+
+        // Retain the complete pool, pipeline and uniform charges with their GPU resources.
         Ok(Self {
             resources: Arc::new(DirectGpuRetention3D {
                 _depth_2d: depth_2d,
@@ -1328,6 +1374,7 @@ impl DirectTarget3D {
             view_stride: stride as u32,
         })
     }
+
     fn upload(&self, queue: &wgpu::Queue) {
         queue.write_buffer(&self.light, 0, bytemuck::bytes_of(&self.frame.light));
         queue.write_buffer(&self.transforms, 0, bytemuck::bytes_of(&self.frame.transforms));
