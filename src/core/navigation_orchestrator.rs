@@ -792,6 +792,7 @@ impl NavigationSurfaceOrchestrator {
             Ok(snapshot) => snapshot,
             Err(_) => return self.no_mutation_result(NavigationDecision::Retry, false),
         };
+
         let authorization = self.nav_host.authorize(&snapshot, intent, context, None);
         let authorization = match authorization {
             NavigationAuthorizationResult::Authorized(authorization) => authorization,
@@ -813,11 +814,13 @@ impl NavigationSurfaceOrchestrator {
             Ok(prepared) => prepared,
             Err(_) => return self.no_mutation_result(NavigationDecision::Retry, false),
         };
+
         let expected_generation = self.orchestration_generation();
         let prepared_surfaces = match self.prepare_navigation_surface_transition(&prepared_host, expected_generation, compositor) {
             Ok(prepared) => prepared,
             Err(_) => return self.no_mutation_result(NavigationDecision::Retry, false),
         };
+
         let publication = SurfaceTransitionPublicationCapability::new(&prepared_surfaces, None);
 
         let decision = match prepared_host.commit() {
@@ -1079,21 +1082,32 @@ impl NavigationSurfaceOrchestrator {
         if compositor.identity() != self.compositor_identity {
             return Err(NavigationSurfacePreparationError::WrongCompositor);
         }
+
+        // Qualify the complete exit against one committed mechanics snapshot.
         let next_generation = {
             let mechanics = self.mechanics.borrow();
+
+            // The preparation lease stays exclusive before its successor generation is assigned.
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
+
+            // An old exit plan cannot target a newer committed mapping.
             if mechanics.generation != expected_generation {
                 return Err(NavigationSurfacePreparationError::StaleGeneration);
             }
+
             let navigation_surfaces = mechanics.entry_surface_map.values().map(|record| record.surface).collect::<HashSet<_>>();
             let compatibility_overlays = mechanics.overlay_stack.iter().map(|record| record.surface).collect::<HashSet<_>>();
             let mut exit_surfaces = HashSet::new();
+
+            // Check each claimed surface before building exit commands.
             for surface in overlay_exit.surfaces_top_first().iter().copied() {
                 if !exit_surfaces.insert(surface) || compatibility_overlays.contains(&surface) {
                     return Err(NavigationSurfacePreparationError::OverlayExitOwnershipConflict(surface));
                 }
+
+                // Exit testimony cannot resurrect a surface dropped since its snapshot.
                 if !compositor.has_surface(surface) {
                     return Err(NavigationSurfacePreparationError::OverlayExitSurfaceMissing {
                         owner_id: overlay_exit.owner_id(),
@@ -1101,6 +1115,8 @@ impl NavigationSurfaceOrchestrator {
                         surface,
                     });
                 }
+
+                // Read actual compositor parentage rather than inferring it from the exit.
                 let Some(parent) = compositor.overlay_parent(surface) else {
                     return Err(NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
                         owner_id: overlay_exit.owner_id(),
@@ -1108,6 +1124,8 @@ impl NavigationSurfaceOrchestrator {
                         surface,
                     });
                 };
+
+                // Parent membership keeps this exit inside the owning navigation root.
                 if !navigation_surfaces.contains(&parent) {
                     return Err(NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
                         owner_id: overlay_exit.owner_id(),
@@ -1116,12 +1134,15 @@ impl NavigationSurfaceOrchestrator {
                     });
                 }
             }
+
             mechanics.generation.checked_next().ok_or(NavigationSurfacePreparationError::Exhausted)?
         };
 
         let transition_identity = allocate_surface_transition_identity().ok_or(NavigationSurfacePreparationError::Exhausted)?;
         let mut mechanical_batch = SurfaceMutationBatch::new();
         let mut terminated_surfaces = Vec::new();
+
+        // Preserve the owner's top-first exit order in the mechanical batch.
         for surface in overlay_exit.surfaces_top_first().iter().copied() {
             match overlay_exit.disposition() {
                 OverlayDisposition::Suspend => {
@@ -1133,20 +1154,29 @@ impl NavigationSurfaceOrchestrator {
                 }
             }
         }
+
         compositor.validate_surface_batch(&mechanical_batch)?;
+
+        // Claim the preparation only after the complete batch validates.
         {
             let mut mechanics = self.mechanics.borrow_mut();
+
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
+
+            // Recheck the committed generation before claiming the source lane.
             if mechanics.generation != expected_generation {
                 return Err(NavigationSurfacePreparationError::StaleGeneration);
             }
+
             mechanics.live_preparation = Some(transition_identity);
         }
+
         let prepared_batch = compositor
             .prepare_surface_batch(mechanical_batch)
             .expect("overlay surface batch changed after validation without compositor access");
+
         Ok(PreparedNavigationOverlaySurfaceExit {
             mechanics: Rc::clone(&self.mechanics),
             batch: Some(prepared_batch),
@@ -1169,38 +1199,55 @@ impl NavigationSurfaceOrchestrator {
         if compositor.identity() != self.compositor_identity {
             return Err(NavigationSurfacePreparationError::WrongCompositor);
         }
+
+        // The prepared host must still name this orchestrator's committed starting state.
         if self.nav_host.state() != *host_commit.from() {
             return Err(NavigationSurfacePreparationError::HostStateMismatch);
         }
+
         let commit_participation = self.nav_host.commit_participation_gate();
 
         let from_path = host_commit.from().path();
         let to_path = host_commit.to().path();
         let prefix_len = from_path.iter().zip(to_path.iter()).take_while(|(from, to)| from == to).count();
+
         if prefix_len == 0 {
             return Err(NavigationSurfacePreparationError::RootMutationForbidden);
         }
 
+        // Capture guarded mechanics and its checked successor before ending the read borrow.
         let (old_map, old_focused, old_overlays, next_generation, frame_projection_participation, window_surface) = {
             let mechanics = self.mechanics.borrow();
+
+            // Reject a competing preparation before taking the source snapshot.
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
+
             let frame_projection_participation = validate_frame_projection_publication_guard(&commit_participation, guard).map_err(|error| match error {
                 FrameProjectionPublicationGuardError::Required => NavigationSurfacePreparationError::FrameProjectionGuardRequired,
                 FrameProjectionPublicationGuardError::Mismatch => NavigationSurfacePreparationError::FrameProjectionGuardMismatch,
             })?;
+
+            // The source must still be at the caller's expected generation.
             if mechanics.generation != expected_generation {
                 return Err(NavigationSurfacePreparationError::StaleGeneration);
             }
+
+            // Require a complete mapping of the prepared host's original path.
             if mechanics.entry_surface_map.len() != from_path.len() || from_path.iter().any(|entry| !mechanics.entry_surface_map.contains_key(entry)) {
                 return Err(NavigationSurfacePreparationError::HostStateMismatch);
             }
+
+            // Check active-surface association separately from path membership.
             let expected_active = mechanics.entry_surface_map.get(host_commit.from().current()).map(|record| record.surface);
+
             if mechanics.active_surface != expected_active {
                 return Err(NavigationSurfacePreparationError::HostStateMismatch);
             }
+
             let next_generation = mechanics.generation.checked_next().ok_or(NavigationSurfacePreparationError::Exhausted)?;
+
             (
                 mechanics.entry_surface_map.clone(),
                 mechanics.focused_surface,
@@ -1216,20 +1263,25 @@ impl NavigationSurfaceOrchestrator {
                 return Err(NavigationSurfacePreparationError::MissingSurface(record.surface));
             }
         }
+
         for overlay in &old_overlays {
             if !compositor.has_surface(overlay.surface) {
                 return Err(NavigationSurfacePreparationError::MissingSurface(overlay.surface));
             }
         }
 
+        // Qualify explicit overlay exits without borrowing compatibility-stack ownership.
         let navigation_surfaces = old_map.values().map(|record| record.surface).collect::<HashSet<_>>();
         let compatibility_overlays = old_overlays.iter().map(|record| record.surface).collect::<HashSet<_>>();
         let mut exit_surfaces = HashSet::new();
+
         if let Some(exit) = overlay_exit {
             for surface in exit.surfaces_top_first().iter().copied() {
                 if !exit_surfaces.insert(surface) || compatibility_overlays.contains(&surface) {
                     return Err(NavigationSurfacePreparationError::OverlayExitOwnershipConflict(surface));
                 }
+
+                // Exit testimony cannot resurrect a surface dropped since its snapshot.
                 if !compositor.has_surface(surface) {
                     return Err(NavigationSurfacePreparationError::OverlayExitSurfaceMissing {
                         owner_id: exit.owner_id(),
@@ -1237,6 +1289,8 @@ impl NavigationSurfaceOrchestrator {
                         surface,
                     });
                 }
+
+                // Require the compositor's actual parent testimony.
                 let Some(parent) = compositor.overlay_parent(surface) else {
                     return Err(NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
                         owner_id: exit.owner_id(),
@@ -1244,6 +1298,8 @@ impl NavigationSurfaceOrchestrator {
                         surface,
                     });
                 };
+
+                // An exit may affect only overlays parented to this root's navigation surfaces.
                 if !navigation_surfaces.contains(&parent) {
                     return Err(NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
                         owner_id: exit.owner_id(),
@@ -1254,9 +1310,11 @@ impl NavigationSurfaceOrchestrator {
             }
         }
 
+        // A window projection keeps its single allocation; only separate path surfaces retire.
         let retired_path = if window_surface.is_some() { &[][..] } else { &from_path[prefix_len..] };
         for entry in retired_path.iter().rev() {
             let surface = old_map.get(entry).ok_or(NavigationSurfacePreparationError::HostStateMismatch)?.surface;
+
             for overlay in compositor.overlays_of(surface) {
                 let exits_before_parent =
                     exit_surfaces.contains(&overlay) && overlay_exit.is_some_and(|exit| exit.disposition() == OverlayDisposition::Dismiss);
@@ -1266,6 +1324,7 @@ impl NavigationSurfaceOrchestrator {
             }
         }
 
+        // Classify the path-tail change before installing new mechanics.
         let transition_identity = allocate_surface_transition_identity().ok_or(NavigationSurfacePreparationError::Exhausted)?;
         let removed = from_path.len() - prefix_len;
         let added = to_path.len() - prefix_len;
@@ -1275,10 +1334,12 @@ impl NavigationSurfaceOrchestrator {
             (1, 0) => StepTransition::Retreat,
             _ => StepTransition::Replace { removed, added },
         };
+
         if step_transition == StepTransition::NoOp && window_surface.is_none() {
             return Err(NavigationSurfacePreparationError::HostStateMismatch);
         }
 
+        // Preserve the shared prefix, then stage hidden surfaces for newly added entries.
         let mut new_map = HashMap::new();
         for entry in &to_path[..prefix_len] {
             let record = old_map.get(entry).ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
@@ -1304,10 +1365,12 @@ impl NavigationSurfaceOrchestrator {
             );
         }
 
+        // Assign the next lifecycle values in the private candidate map.
         let new_active = new_map
             .get(host_commit.to().current())
             .map(|record| record.surface)
             .ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
+
         for (depth, entry) in to_path.iter().enumerate() {
             let record = new_map.get_mut(entry).ok_or(NavigationSurfacePreparationError::HostStateMismatch)?;
             record.lifecycle = if depth + 1 == to_path.len() {
@@ -1317,6 +1380,7 @@ impl NavigationSurfaceOrchestrator {
             };
         }
 
+        // Build compositor commands without publishing the prepared host change.
         let mut mechanical_batch = SurfaceMutationBatch::new();
         if window_surface.is_none() {
             for (depth, entry) in to_path.iter().enumerate() {
@@ -1325,6 +1389,7 @@ impl NavigationSurfaceOrchestrator {
                 mechanical_batch.set_bounds(surface, self.viewport);
             }
         }
+
         mechanical_batch.set_visibility(new_active, SurfaceVisibility::Visible);
         if window_surface.is_none() {
             for entry in to_path.iter().take(to_path.len() - 1) {
@@ -1332,6 +1397,7 @@ impl NavigationSurfaceOrchestrator {
             }
         }
 
+        // Retire compatibility overlays, apply the explicit exit, then retire old path surfaces.
         let dismissed_overlay_count = overlay_exit
             .filter(|exit| exit.disposition() == OverlayDisposition::Dismiss)
             .map_or(0, |exit| exit.surfaces_top_first().len());
@@ -1340,6 +1406,7 @@ impl NavigationSurfaceOrchestrator {
             mechanical_batch.destroy(overlay.surface);
             terminated_surfaces.push((overlay.surface, SurfaceTerminationReason::OverlayReplaced));
         }
+
         if let Some(exit) = overlay_exit {
             for surface in exit.surfaces_top_first().iter().copied() {
                 match exit.disposition() {
@@ -1353,6 +1420,7 @@ impl NavigationSurfaceOrchestrator {
                 }
             }
         }
+
         if removed > 0 {
             let reason = Self::classify_termination_reason(removed, added, to_path.len());
             for entry in retired_path.iter().rev() {
@@ -1362,21 +1430,28 @@ impl NavigationSurfaceOrchestrator {
             }
         }
 
+        // Validate the complete batch and dispose hidden staging on this refusal path.
         if let Err(error) = compositor.validate_surface_batch(&mechanical_batch) {
             for surface in staged_surfaces {
                 compositor.destroy_surface(surface);
             }
+
             return Err(error.into());
         }
 
+        // Revalidate source custody before claiming the exclusive preparation lane.
         {
             let mut mechanics = self.mechanics.borrow_mut();
+
             if mechanics.live_preparation.is_some() {
                 for surface in staged_surfaces {
                     compositor.destroy_surface(surface);
                 }
+
                 return Err(NavigationSurfacePreparationError::Busy);
             }
+
+            // The publication capability must still match the proof captured above.
             if validate_frame_projection_publication_guard(&commit_participation, guard).map_err(|error| match error {
                 FrameProjectionPublicationGuardError::Required => NavigationSurfacePreparationError::FrameProjectionGuardRequired,
                 FrameProjectionPublicationGuardError::Mismatch => NavigationSurfacePreparationError::FrameProjectionGuardMismatch,
@@ -1385,14 +1460,19 @@ impl NavigationSurfaceOrchestrator {
                 for surface in staged_surfaces {
                     compositor.destroy_surface(surface);
                 }
+
                 return Err(NavigationSurfacePreparationError::FrameProjectionGuardMismatch);
             }
+
+            // Hidden staging cannot replace a changed committed generation.
             if mechanics.generation != expected_generation {
                 for surface in staged_surfaces {
                     compositor.destroy_surface(surface);
                 }
+
                 return Err(NavigationSurfacePreparationError::StaleGeneration);
             }
+
             mechanics.live_preparation = Some(transition_identity);
         }
 
