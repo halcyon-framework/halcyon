@@ -64,6 +64,7 @@ pub struct UiThreadCursorOutput {
 
 pub(super) fn channel() -> (CursorOutputSender, UiThreadCursorOutput) {
     let (sender, receiver) = mpsc::channel();
+
     (
         CursorOutputSender(sender),
         UiThreadCursorOutput {
@@ -84,6 +85,7 @@ impl UiThreadCursorOutput {
             if let Some(visible) = visible {
                 window.set_cursor_visible(visible);
             }
+
             if let Some(icon) = icon {
                 window.set_cursor(icon);
             }
@@ -97,6 +99,7 @@ impl UiThreadCursorOutput {
             if let Some(visible) = visible {
                 window.set_cursor_visible(visible);
             }
+
             if let Some(icon) = icon {
                 window.set_cursor(icon);
             }
@@ -122,6 +125,8 @@ impl UiThreadCursorOutput {
                 }
             }
         }
+
+        // Keep shutdown restoration pending until the host reports its relative lease ended.
         if self.restore_pending && !relative_locked {
             self.restore_pending = false;
             apply(Some(true), Some(winit::window::CursorIcon::Default));
