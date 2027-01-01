@@ -6968,10 +6968,13 @@ fn finish_compiled_app_attempt(
     context: &mut AppContext,
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] child_windows: &mut HashMap<winit::window::WindowId, window_views::RuntimeChildWindow>,
 ) -> bool {
+    // Keep compile diagnostics and target submission bound to this original attempt.
     let startup = attempt.native_startup_output(*primary_startup_complete, base_surface_id);
     let compile_us = attempt.compile_started.elapsed().as_micros();
     resize_profiler::add_compile_time_us(compile_us as u64);
     required_text_faults.compiled(attempt.id, compiled.plan());
+
+    // Snapshot primary Plot bindings before consuming the compiled frame.
     let plot_images: Vec<_> = if attempt.primary_output_ready {
         attempt
             .plots
@@ -6985,9 +6988,12 @@ fn finish_compiled_app_attempt(
     } else {
         Vec::new()
     };
+
     if let Some(recorder) = &mut attempt.recorder {
         recorder.compiled_frame(&compiled);
     }
+
+    // Consume the compiled frame through its existing rendering and custody owner.
     let render_start = Instant::now();
     let outputs = startup
         .require_success("Render failed", renderer.render_sdf_frame(compiled))
@@ -6995,29 +7001,38 @@ fn finish_compiled_app_attempt(
             tracing::error!(?error, "SDF output custody failed; frame cancelled before submission");
             Vec::new()
         });
+
     startup.require_primary(outputs.iter().map(|output| output.surface_id()));
     let no_outputs = outputs.is_empty();
     let render_us = render_start.elapsed().as_micros();
     resize_profiler::add_render_time_us(render_us as u64);
+
+    // Submit only outputs whose current resource evidence still permits presentation.
     let submit_start = Instant::now();
     let mut submitted_output = false;
     for output in outputs {
         let surface_id = output.surface_id();
         required_text_faults.assert_output_allowed(attempt.id, surface_id);
+
         if surface_id == base_surface_id {
+            // Primary Plot fronts must still match their required compiled image bindings.
             let mut first_refusal = None;
             for (front, binding) in &plot_images {
                 let Some(required) = front.required_binding() else {
                     continue;
                 };
+
                 let expected = required.identity();
                 let availability = (Some(expected) == *binding).then(|| required.availability());
+
                 if availability != Some(Ok(())) {
                     first_refusal.get_or_insert((front.texture_id(), expected, *binding, availability));
                     front.withdraw();
                     tracing::warn!(texture_id = front.texture_id(), "Current Plot image refused before target submission");
                 }
             }
+
+            // Report a refused primary Plot binding before any target submission.
             if let Some((texture_id, expected, compiled, availability)) = first_refusal {
                 renderer.gpu_resources().image_admission.notify();
                 startup.reject(format_args!(
@@ -7026,13 +7041,19 @@ fn finish_compiled_app_attempt(
                 continue;
             }
         }
+
+        // Output production and successful submission have separate recorder events.
         if let Some(recorder) = &mut attempt.recorder {
             recorder.output_produced(surface_id);
         }
+
+        // Preserve the primary-startup, retained-child and ordinary submission paths.
         let completes_primary_startup = !*primary_startup_complete && attempt.startup_ready && surface_id == base_surface_id;
         #[cfg(not(target_arch = "wasm32"))]
         let ordinary_output = if completes_primary_startup {
+            // The first primary output reveals its window through the startup callback.
             crate::platform::window::prepare_startup_visibility(window);
+
             if let Err(error) = startup.require_success(
                 "Startup submission failed",
                 renderer.submit_sdf_output_startup(output, || {
@@ -7048,19 +7069,24 @@ fn finish_compiled_app_attempt(
                 tracing::error!(?error, "Startup Image custody validation failed; target not presented");
                 continue;
             }
+
             crate::platform::window::finish_startup_visibility(window);
             #[cfg(target_os = "macos")]
             tracing::debug!(target: "halcyon::native_startup", event = "primary_present_called",
                 attempt = attempt.id.sequence(), surface = surface_id.raw());
+
             None
         } else if let Some(child) = child_windows
             .values_mut()
             .find(|child| child.surface_id == surface_id && child.retained.is_some())
         {
             let view = child.retained.as_mut().expect("retained output owner");
+
             if view.closing.is_some() {
                 continue;
             }
+
+            // A retained child submits once through startup or its already-visible path.
             let result = if !view.startup_complete {
                 crate::platform::window::prepare_startup_visibility(child.window.as_ref());
                 renderer.submit_sdf_output_startup(output, || {
@@ -7070,6 +7096,7 @@ fn finish_compiled_app_attempt(
             } else {
                 renderer.submit_sdf_output(output)
             };
+
             if let Err(error) = result {
                 window_views::begin_window_retirement(
                     context,
@@ -7082,33 +7109,45 @@ fn finish_compiled_app_attempt(
                 );
                 continue;
             }
+
+            // Complete child startup only after its submission was accepted.
             if !view.startup_complete {
                 crate::platform::window::finish_startup_visibility(child.window.as_ref());
                 #[cfg(target_os = "macos")]
                 drop(view.startup_presentation.take());
                 view.startup_complete = true;
             }
+
             view.cache.note_sdf_target_output(surface_id);
             if let Some(runtime) = &mut view.cache.presentation {
                 runtime.submitted(attempt.id, surface_id, renderer.frame_epoch());
             }
+
             None
         } else {
             Some(output)
         };
+
         #[cfg(target_arch = "wasm32")]
         let ordinary_output = Some(output);
+
+        // Ordinary output reaches its submission owner exactly once.
         if let Some(output) = ordinary_output
             && let Err(error) = renderer.submit_sdf_output(output)
         {
             tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
             continue;
         }
+
+        // Publish target success only after its submission path returned without refusal.
         if completes_primary_startup {
             *primary_startup_complete = true;
         }
         submitted_output = true;
         required_text_faults.submitted_and_presented(attempt.id, surface_id);
+
+        // Successful primary output publishes both Plot receipts and its retained
+        // SDF output basis; other targets retain their existing bookkeeping.
         if surface_id == base_surface_id {
             for (front, binding) in &plot_images {
                 if let Some(binding) = binding {
@@ -7116,23 +7155,30 @@ fn finish_compiled_app_attempt(
                 }
             }
         }
+
         if surface_id == base_surface_id {
             retained_scene_cache.note_sdf_target_output(surface_id);
         }
+
         context.ui_scale.set_output(surface_id, UiScaleTargetOutput::Submitted);
         if let Some(runtime) = &mut retained_scene_cache.presentation {
             runtime.submitted(attempt.id, surface_id, renderer.frame_epoch());
         }
+
         if let Some(recorder) = &mut attempt.recorder {
             recorder.submitted_and_presented(surface_id);
         }
     }
+
     let submit_us = submit_start.elapsed().as_micros();
     resize_profiler::add_submit_time_us(submit_us as u64);
+
+    // Advance only for empty output or at least one successful submission.
     let completed_frame = no_outputs || submitted_output;
     if completed_frame {
         renderer.advance_frame();
     }
+
     tracing::debug!(
         build_scene_us = attempt.build_scene_started.elapsed().as_micros(),
         draw_plan_us = attempt.draw_plan_us,
@@ -7141,12 +7187,15 @@ fn finish_compiled_app_attempt(
         submit_us,
         "frame: pipeline stages"
     );
+
+    // Flush the existing Metal transaction only after an output was submitted.
     #[cfg(target_os = "macos")]
     if submitted_output && renderer.uses_metal_backend() {
         unsafe {
             let _: () = objc2::msg_send![objc2::class!(CATransaction), flush];
         }
     }
+
     completed_frame
 }
 
