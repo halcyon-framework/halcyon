@@ -1414,6 +1414,7 @@ impl DirectSource3D {
                 && a.radius_m.to_bits() == b.radius_m.to_bits()
                 && a.range_m.to_bits() == b.range_m.to_bits()
         };
+
         self.identity == old.identity
             && match (&self.directional, &old.directional) {
                 (None, None) => true,
@@ -1446,11 +1447,13 @@ impl DirectSource3D {
                 .checked_add(geometry.data.source.element_count())
                 .ok_or(source("directional source storage", "source corner count overflow"))
         })?;
+
         // Exact capacities preserve the original source/fit reservation.
         let mut arrays = DirectGeometryArrays3D::with_capacity(source_corners, self.directional.is_some());
         for (packet, placement) in scene.snapshot.packets.iter().zip(scene.model.placements.iter()) {
             self.append_qualified_slot(packet, *placement, origin, &mut arrays)?;
         }
+
         Ok(self.qualified_geometry(scene, origin, source_corners, QualifiedGeometry3D::Flat(arrays)))
     }
 
@@ -1465,9 +1468,13 @@ impl DirectSource3D {
         let start = timing.as_ref().map(|_| std::time::Instant::now());
         #[cfg(any(test, feature = "test-harness"))]
         let rebuilt_before = timing.as_ref().map_or(std::time::Duration::ZERO, |t| t.direct_slot_rebuild);
+
+        // Allocate the successor slot vector in the reserved packet order.
         let directional = self.directional.is_some();
         let mut slots = Vec::with_capacity(reserved.predecessor.len());
         let mut source_corners = 0usize;
+
+        // Compare each current occurrence key with its predecessor slot.
         for (index, ((packet, placement), old)) in scene
             .snapshot
             .packets
@@ -1480,6 +1487,8 @@ impl DirectSource3D {
             source_corners = source_corners
                 .checked_add(corners)
                 .ok_or(source("directional source storage", "source corner count overflow"))?;
+
+            // Reuse a predecessor slot only after its complete key matches.
             if old.key == key {
                 slots.push(old.clone());
                 #[cfg(any(test, feature = "test-harness"))]
@@ -1489,6 +1498,8 @@ impl DirectSource3D {
             } else {
                 #[cfg(any(test, feature = "test-harness"))]
                 let slot_start = timing.as_ref().map(|_| std::time::Instant::now());
+
+                // Rebuild the complete changed occurrence and transfer its reserved charge.
                 let mut arrays = DirectGeometryArrays3D::with_capacity(corners, directional);
                 self.append_qualified_slot(packet, *placement, origin, &mut arrays)?;
                 slots.push(QualifiedDirectSlot3D::new(key, arrays, &mut reserved.charge));
@@ -1499,11 +1510,14 @@ impl DirectSource3D {
                 }
             }
         }
+
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (timing, start) {
             t.direct_slot_recompose += start.elapsed() - (t.direct_slot_rebuild - rebuilt_before);
             t.direct_slot_reserved_cpu_bytes = reserved.bytes;
         }
+
+        // The successor keeps its current source association; only geometry slots are reused.
         Ok(self.qualified_geometry(scene, origin, source_corners, QualifiedGeometry3D::Slots(slots)))
     }
 
@@ -1517,34 +1531,49 @@ impl DirectSource3D {
         let CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet else {
             unreachable!("D family validated")
         };
+
+        // Use the same authored metric for packed transforms and CPU geometry.
         let k = self.meters_per_scene_unit;
         let object = metric_object(placement, origin, k)?;
         let model_columns: [[f32; 4]; 4] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[..64]);
         let normal_columns: [[f32; 4]; 3] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[64..112]);
         let normal_matrix = glam::Mat3::from_cols_array_2d(&normal_columns.map(|c| [c[0], c[1], c[2]]));
+
+        // Transform source positions in f64 with the same origin and metric.
         let q = orientation64(placement.orientation());
         let s = placement.scale();
         let scale = DVec3::new(f64::from(s.x()), f64::from(s.y()), f64::from(s.z())) * k;
         let translation = (point64(placement.translation()) - point64(origin)) * k;
+
+        // Keep original triangle order and source winding for the geometric-face checks.
         for t in 0..geometry.data.source.element_count() / 3 {
             let p = geometry.data.source.triangle_positions(t)?;
             let original = p.map(DVec3::from_array);
             let face = unit((original[1] - original[0]).cross(original[2] - original[0]), "source winding face")?.as_vec3();
             let transformed_face = normal_matrix * face;
+
+            // The packed normal transform must produce a finite, nonzero geometric face.
             if !transformed_face.is_finite() || transformed_face.abs().max_element() == 0.0 {
                 return Err(source("geometric face f32", "true normal transform is not finite/nonzero"));
             }
+
+            // Reject invalid calibrated positions before retaining them.
             let p = p.map(|p| q * (DVec3::from_array(p) * scale) + translation);
+
             if p.iter().any(|p| !p.is_finite()) {
                 return Err(source("metric geometry", "nonfinite transformed source"));
             }
+
+            // Retain per-corner metric intervals only for directional fitting.
             if self.directional.is_some() {
                 for local in original {
                     arrays.metric_intervals.push(metric_position_intervals(model_columns, local)?);
                 }
             }
+
             arrays.triangles.push(p);
         }
+
         Ok(())
     }
 
