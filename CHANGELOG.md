@@ -13,6 +13,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.332.1-beta] - 2027-01-01
+
+- Give the Control Room Inspector filter and editor rows natural density-dependent height and balanced clearance, with padded section bodies that preserve aligned retained editors and vanish when empty.
+
 ## [0.332.0-beta] - 2027-01-01
 
 - Remove per-redraw HAL411 terminal observations while preserving native redraw admission, frame realization observers and submission.

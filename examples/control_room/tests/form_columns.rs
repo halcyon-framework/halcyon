@@ -12,6 +12,7 @@ use halcyon::{
     widgets::{combo_box::ComboBox, text_field::TextField},
 };
 
+#[track_caller]
 pub(super) fn close(a: f32, b: f32) {
     assert!((a - b).abs() < 0.03, "{a} differs from {b}");
 }
@@ -47,10 +48,46 @@ fn label_in(tree: &WidgetTree, parent: NodeId, text: &str) -> NodeId {
 
 pub(super) fn inspector_root(tree: &WidgetTree) -> NodeId {
     let mut node = label(tree, "I/O address");
-    while !tree.node(node).unwrap().widget().as_any().is::<halcyon::widgets::ControlAlignmentGroup>() {
+    let mut group = None;
+    while !tree.node(node).unwrap().widget().as_any().is::<halcyon::widgets::scroll_area::ScrollArea>() {
+        if tree.node(node).unwrap().widget().as_any().is::<halcyon::widgets::ControlAlignmentGroup>() {
+            group = Some(node);
+        }
+
         node = tree.parent(node).unwrap();
     }
-    node
+
+    group.expect("the Inspector's outer aligned form owner")
+}
+
+pub(super) fn inspector_rows(tree: &WidgetTree, root: NodeId) -> Vec<NodeId> {
+    // Logical rows exclude the non-painted section-padding containers.
+    let mut rows = Vec::new();
+    for (node, widget) in tree.iter_nodes().filter(|(node, _)| within(tree, *node, root)) {
+        if widget.widget().as_any().is::<halcyon::widgets::form_row::FormRow>() {
+            let parent = tree.parent(node).unwrap();
+            if tree
+                .node(parent)
+                .unwrap()
+                .widget()
+                .as_any()
+                .is::<halcyon::widgets::retained_slot::RetainedSlot>()
+            {
+                rows.push(parent);
+            }
+        }
+
+        if widget.widget().as_any().is::<halcyon::widgets::section_surfaces::DisclosureSectionHeader>() {
+            let mut slot = node;
+            while tree.parent(slot) != Some(root) {
+                slot = tree.parent(slot).unwrap();
+            }
+
+            rows.push(slot);
+        }
+    }
+
+    rows
 }
 
 fn field(tree: &WidgetTree, text: &str) -> NodeId {

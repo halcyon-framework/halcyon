@@ -422,8 +422,17 @@ impl Fields<'_> {
     }
 
     pub fn search(&mut self, tree: &mut WidgetTree, parent: NodeId, name: &'static str, initial: &str) -> WidgetHandle<TextField> {
+        self.search_with(name, initial, |input| super::compose::put(tree, parent, input, FlexParams::fixed(26.0)))
+    }
+
+    pub(super) fn search_with(
+        &mut self,
+        name: &'static str,
+        initial: &str,
+        install: impl FnOnce(TextField) -> WidgetHandle<TextField>,
+    ) -> WidgetHandle<TextField> {
         let key = self.register(name, Value::Text(initial.into()), Rule::Text { required: false });
-        self.text_control_with(key, false, Some(halcyon::core::icon::IconId::SEARCH), |input| super::compose::put(tree, parent, input, FlexParams::fixed(26.0)))
+        self.text_control_with(key, false, Some(halcyon::core::icon::IconId::SEARCH), install)
     }
 
     fn text_control_with(

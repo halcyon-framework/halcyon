@@ -17,7 +17,14 @@ use halcyon::{
         selection_resolver::{CommittedValue, OptionId, ResolverHandle},
     },
     widgets::{
-        checkbox::Checkbox, combo_box::ComboBox, flex::Flex, form_row::FormRow, label::Label, property_editor::PropertyEditor, retained_slot::RetainedSlot,
+        checkbox::Checkbox,
+        combo_box::ComboBox,
+        control_alignment_group::ControlAlignmentGroup,
+        flex::Flex,
+        form_row::{FormCaptionReserve, FormCaptionStyle, FormRow},
+        label::Label,
+        property_editor::PropertyEditor,
+        retained_slot::RetainedSlot,
         slider::Slider,
     },
 };
@@ -168,7 +175,13 @@ pub(super) fn mount_body(tree: &mut WidgetTree, parent: NodeId, shared: &Shared,
         ("Totaliser", "inspector.totaliser", &["Enabled", "Unit"]),
     ];
     let captions: Vec<_> = sections.iter().flat_map(|(_, _, captions)| captions.iter().copied()).collect();
-    let root = ui::FormRows::new(tree, body, &captions).root;
+    let style = FormCaptionStyle::default();
+    let reserve = FormCaptionReserve::new(captions.iter().copied(), style.clone())
+        .expect("Inspector caption reserve")
+        .with_spacing(12.0, 10.0)
+        .expect("Inspector caption spacing");
+    let stack = mount(tree, body, widget(ControlAlignmentGroup::column().with_full_width_rows(true)).capture()).expect("Inspector outer row stack");
+    let root = tree.resolve_widget(&stack).expect("Inspector outer row stack identity");
     let mut specs = Vec::new();
     let mut slots = Vec::new();
     let mut binding = Bindings { subject, shared, actions, ui };
@@ -182,8 +195,11 @@ pub(super) fn mount_body(tree: &mut WidgetTree, parent: NodeId, shared: &Shared,
             toggle: Some(super::model::FieldKey(key)),
         });
 
+        let body = section_body(tree, root, visible.clone(), specs.len()..specs.len() + captions.len());
+        let rows = ui::FormRows::reserved(tree, body, reserve.clone(), style.clone(), 12.0).root;
+
         for &caption in captions {
-            let slot = row_slot(tree, root, visible.clone(), specs.len(), true, &mut slots);
+            let slot = row_slot(tree, rows, visible.clone(), specs.len(), true, &mut slots);
             let height = if section == "General" { 28.0 } else { 34.0 };
             let row = mount(
                 tree,
@@ -192,7 +208,8 @@ pub(super) fn mount_body(tree: &mut WidgetTree, parent: NodeId, shared: &Shared,
                     FormRow::new()
                         .with_body_minimum(158.0)
                         .expect("inspector body minimum")
-                        .with_minimum_height(height)
+                        // Editor rows use FormRow's stock theme-derived body height.
+                        .with_minimum_height(if section == "General" { height } else { 0.0 })
                         .expect("inspector row height")
                         .with_vertical_padding((height - 26.0) * 0.5)
                         .expect("inspector row padding"),
@@ -301,6 +318,7 @@ pub(super) fn mount_body(tree: &mut WidgetTree, parent: NodeId, shared: &Shared,
         let parent = tree.resolve_widget(&parent).expect("inspector disclosure identity");
         let content = super::fold::bind(tree, parent, key, title, super::model::Group::Session, false, true, shared, actions, binding.ui)
             .expect("inspector section content");
+        let content = padded_body(tree, content);
         mount(
             tree,
             content,
@@ -428,6 +446,33 @@ pub(super) fn mount_body(tree: &mut WidgetTree, parent: NodeId, shared: &Shared,
             previous = Some(next);
         }
     }));
+}
+
+fn padded_body(tree: &mut WidgetTree, parent: NodeId) -> NodeId {
+    super::compose::padded(
+        tree,
+        parent,
+        FlexParams::default(),
+        halcyon::core::layout::EdgeInsets {
+            left:   0.0,
+            right:  0.0,
+            top:    6.0,
+            bottom: 6.0,
+        },
+        0.0,
+    )
+}
+
+fn section_body(tree: &mut WidgetTree, parent: NodeId, visible: Rc<RefCell<Vec<bool>>>, rows: std::ops::Range<usize>) -> NodeId {
+    let slot = mount(
+        tree,
+        parent,
+        widget(RetainedSlot::new().with_visibility(move || rows.clone().any(|index| visible.borrow().get(index).copied().unwrap_or(true)))).capture(),
+    )
+    .expect("retained Inspector section body");
+    let parent = tree.resolve_widget(&slot).expect("Inspector section body identity");
+
+    padded_body(tree, parent)
 }
 
 fn row_slot(

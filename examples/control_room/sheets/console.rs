@@ -440,16 +440,16 @@ fn inspector(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
     let filter_line = compose::padded(
         tree,
         pane,
-        FlexParams::fixed(34.0),
+        FlexParams::default(),
         halcyon::core::layout::EdgeInsets {
             left:   12.0,
             right:  12.0,
             top:    6.0,
-            bottom: 2.0,
+            bottom: 6.0,
         },
         0.0,
     );
-    let filter = fields.search(tree, filter_line, "inspector.filter", "");
+    let filter = fields.search_with("inspector.filter", "", |field| compose::put(tree, filter_line, field, FlexParams::default()));
     tree.update_widget(&filter, |field, effects| {
         field.set_placeholder("Filter properties");
         effects.invalidate_paint();

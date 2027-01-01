@@ -63,6 +63,11 @@ belongs to their editor regions; choices, numeric units and joined fields keep
 the same outer edges. Inspector columns remain stable while filtering or folding;
 hidden rows preserve their real editors and drafts in `RetainedSlot`. Raw and
 Scaled ranges use equal fields, and point units update the existing numeric editors.
+The Inspector filter uses its natural stock control height with 6px clearance above
+and below. Each present section body has 6px vertical edge padding, while empty or
+collapsed bodies occupy no space; all sections share the same immutable caption reserve.
+Editor rows use the stock theme-derived control height with their existing 4px
+vertical padding; the compact General readout rows retain their 28px minimum.
 
 Workspace navigation uses one ordinary `TabBar` with opt-in entry-description hints,
 alongside the real chooser Button and icon theme menu with TooltipHosts. Its intrinsic strip

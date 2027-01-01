@@ -452,7 +452,7 @@ fn control_room_window_fit_inspector_rows_collapse_restore_and_keep_the_actual_d
                     tree.compute_viewports(root);
                 }
                 tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, size.width, size.height));
-                let children = tree.children(rows);
+                let children = super::form_columns::inspector_rows(&tree, rows);
                 let visible = children.iter().filter(|&&id| tree.get_rect(id).unwrap().width > 0.0).count();
                 if let Some(count) = count {
                     assert_eq!(visible, count, "tab {tab} / {filter} / expanded {expanded}");
@@ -487,6 +487,245 @@ fn control_room_window_fit_inspector_rows_collapse_restore_and_keep_the_actual_d
             }
         }
     }
+}
+
+#[test]
+fn control_room_window_fit_inspector_spacing_tracks_retained_density_and_visibility() {
+    use halcyon::{
+        core::theme::DensityMode,
+        widgets::{control_alignment_group::ControlAlignmentGroup, form_row::FormRow},
+    };
+
+    fn rect(tree: &WidgetTree, node: NodeId) -> RectF {
+        tree.get_absolute_paint_rect(node).unwrap()
+    }
+
+    let mut measurements = 0;
+    for mut theme in [Theme::dark(), Theme::light()] {
+        let shared = Model::shared(Page::Console);
+        let actions: Actions = Rc::new(|_| {});
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let mut ui = sheets::mount(&mut tree, root, &shared, &actions);
+        let content = super::form_columns::inspector_root(&tree);
+        let key = commands::NumericKey {
+            point:    model::PointId(6),
+            property: model::InspectorProperty::Point(model::PointField::Low),
+        };
+        shared
+            .lock()
+            .unwrap()
+            .input_numeric(key, commands::NumericOrigin::Inspector, "3.".into())
+            .unwrap();
+        let snapshot = shared.lock().unwrap().clone();
+        ui.project(&mut tree, &snapshot);
+        let draft = tree
+            .iter_nodes()
+            .find_map(|(id, node)| {
+                node.widget()
+                    .as_any()
+                    .downcast_ref::<TextField>()
+                    .filter(|field| inside(&tree, id, content) && field.text() == "3.")
+                    .map(|_| id)
+            })
+            .unwrap();
+        let identity = tree.widget_id_for_node(draft).unwrap();
+        let filter = tree
+            .iter_nodes()
+            .find_map(|(id, node)| {
+                node.widget()
+                    .as_any()
+                    .downcast_ref::<TextField>()
+                    .filter(|field| field.placeholder() == Some("Filter properties"))
+                    .map(|_| id)
+            })
+            .unwrap();
+        let wrapper = tree.parent(filter).unwrap();
+        let pane = tree.parent(wrapper).unwrap();
+        let footer = *tree.children(pane).last().unwrap();
+        let groups: Vec<_> = tree
+            .iter_nodes()
+            .filter_map(|(id, node)| (id != content && inside(&tree, id, content) && node.widget().as_any().is::<ControlAlignmentGroup>()).then_some(id))
+            .collect();
+
+        assert_eq!(groups.len(), 6);
+
+        let mut text = FontManagerTextEngine::new();
+        let mut ticker = EngineTicker::new(web_time::Instant::now());
+        let mut heights = Vec::new();
+
+        for density in [DensityMode::Compact, DensityMode::Regular, DensityMode::Comfortable, DensityMode::Regular] {
+            let previous = theme.clone();
+            theme.set_density(density);
+            tree.invalidate_theme(root, &previous, &theme);
+            for size in [Size::new(1920.0, 1016.0), Size::new(1200.0, 704.0)] {
+                for (tab, query, expanded, records) in [
+                    (0, "", true, true),
+                    (1, "", true, false),
+                    (0, "delay", false, false),
+                    (0, "no matching property", true, false),
+                    (0, "", false, false),
+                    (2, "", true, false),
+                    (0, "", true, true),
+                ] {
+                    let mut model = shared.lock().unwrap();
+                    model.set_value(model::FieldKey("inspector.tab"), model::Value::Choice(tab)).unwrap();
+                    model.set_value(model::FieldKey("inspector.limits"), model::Value::Flag(expanded)).unwrap();
+                    for name in ["inspector.calibration", "inspector.maintenance"] {
+                        model.set_value(model::FieldKey(name), model::Value::Flag(records)).unwrap();
+                    }
+
+                    model.edit_text(model::FieldKey("inspector.filter"), query.into()).unwrap();
+                    drop(model);
+                    let snapshot = shared.lock().unwrap().clone();
+                    ui.project(&mut tree, &snapshot);
+                    ui.project_theme(&mut tree, &theme, &snapshot);
+
+                    ticker.begin_frame();
+                    {
+                        let _layout = LayoutAuthorityGuard::enter();
+                        layout_tree(&mut tree, root, Constraints::tight(size), &theme, &mut text, None);
+                        compute_absolute_positions(&mut tree, root, Point::zero());
+                        compute_absolute_paint_rects(&mut tree, root, Point::zero());
+                        tree.compute_viewports(root);
+                    }
+                    tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, size.width, size.height));
+
+                    let field_rect = rect(&tree, filter);
+                    let filter_rect = rect(&tree, wrapper);
+                    super::form_columns::close(field_rect.y - filter_rect.y, 6.0);
+                    super::form_columns::close(filter_rect.bottom() - field_rect.bottom(), 6.0);
+                    super::form_columns::close(field_rect.x - filter_rect.x, 12.0);
+                    super::form_columns::close(filter_rect.right() - field_rect.right(), 12.0);
+                    super::form_columns::close(field_rect.height, theme.geometry.text_field.height);
+                    let footer_rect = rect(&tree, footer);
+                    assert!(footer_rect.height >= 40.0 && footer_rect.bottom() <= size.height + 0.03);
+                    for button in tree.children(footer) {
+                        assert_eq!(rect(&tree, button).intersection(&footer_rect), Some(rect(&tree, button)));
+                    }
+
+                    let siblings = tree.children(content);
+                    let mut common_start = None;
+                    for (index, &group) in groups.iter().enumerate() {
+                        let padding = tree.parent(group).unwrap();
+                        let body = tree.parent(padding).unwrap();
+                        let allocation = rect(&tree, padding);
+                        let group_rect = rect(&tree, group);
+                        if group_rect.width == 0.0 || group_rect.height == 0.0 {
+                            assert_eq!((allocation.width, allocation.height), (0.0, 0.0), "absent body contributes no edge padding");
+                            assert_eq!((rect(&tree, body).width, rect(&tree, body).height), (0.0, 0.0));
+                            continue;
+                        }
+
+                        super::form_columns::close(group_rect.y - allocation.y, 6.0);
+                        super::form_columns::close(allocation.bottom() - group_rect.bottom(), 6.0);
+                        let position = siblings.iter().position(|&id| id == body).unwrap();
+                        let header = rect(&tree, siblings[position - 1]);
+                        super::form_columns::close(group_rect.y - header.bottom(), 6.0);
+                        if position == 1 {
+                            super::form_columns::close(header.y - field_rect.bottom(), 6.0);
+                        }
+
+                        let row_padding = if index == 0 { 1.0 } else { 4.0 };
+                        let mut last_body = None;
+                        for slot in tree.children(group).into_iter().filter(|&id| rect(&tree, id).height > 0.0) {
+                            let row = tree.children(slot)[0];
+                            assert!(tree.node(row).unwrap().widget().as_any().is::<FormRow>());
+                            let editor = tree.children(row)[1];
+                            let row_rect = rect(&tree, row);
+                            let editor_rect = rect(&tree, editor);
+                            super::form_columns::close(editor_rect.y - row_rect.y, row_padding);
+                            super::form_columns::close(row_rect.bottom() - editor_rect.bottom(), row_padding);
+
+                            for (control, node) in tree.iter_nodes().filter(|(id, _)| inside(&tree, *id, editor)) {
+                                let widget = node.widget().as_any();
+                                if widget.is::<TextField>()
+                                    || widget.is::<halcyon::widgets::combo_box::ComboBox>()
+                                    || widget.is::<halcyon::widgets::checkbox::Checkbox>()
+                                    || widget.is::<halcyon::widgets::slider::Slider>()
+                                {
+                                    let control_rect = rect(&tree, control);
+                                    assert!(
+                                        control_rect.x >= editor_rect.x - 0.03
+                                            && control_rect.y >= editor_rect.y - 0.03
+                                            && control_rect.right() <= editor_rect.right() + 0.03
+                                            && control_rect.bottom() <= editor_rect.bottom() + 0.03,
+                                        "actual control stays within its final row body: {control_rect:?} in {editor_rect:?}"
+                                    );
+                                }
+                            }
+
+                            if let Some(start) = common_start {
+                                super::form_columns::close(editor_rect.x, start);
+                            } else {
+                                common_start = Some(editor_rect.x);
+                            }
+
+                            last_body = Some(editor_rect);
+                        }
+                        let last = last_body.unwrap();
+                        assert!(
+                            (allocation.bottom() - last.bottom() - 6.0 - row_padding).abs() < 0.03,
+                            "body edge: group {index}, {density:?}, {size:?}, tab {tab}, query {query:?}; wrapper {allocation:?}, group {group_rect:?}, last body {last:?}"
+                        );
+                        if let Some(next) = siblings[position + 1..].iter().copied().find(|&id| rect(&tree, id).height > 0.0) {
+                            assert!(
+                                (rect(&tree, next).y - last.bottom() - 6.0 - row_padding).abs() < 0.03,
+                                "following band: group {index}, {density:?}, {size:?}, tab {tab}, query {query:?}; wrapper {allocation:?}, last body {last:?}, next {:?}",
+                                rect(&tree, next)
+                            );
+                        }
+                    }
+
+                    for caption in ["Last checked 2026-10-12 · sample record", "Next review 2027-04 · sample record"] {
+                        let label = tree
+                            .iter_nodes()
+                            .find_map(|(id, node)| node.widget().as_any().downcast_ref::<Label>().filter(|label| label.text == caption).map(|_| id))
+                            .unwrap();
+                        let row = tree.parent(label).unwrap();
+                        let padded = tree.parent(row).unwrap();
+                        let row_rect = rect(&tree, row);
+                        let padded_rect = rect(&tree, padded);
+                        if row_rect.height > 0.0 {
+                            super::form_columns::close(row_rect.y - padded_rect.y, 6.0);
+                            super::form_columns::close(padded_rect.bottom() - row_rect.bottom(), 6.0);
+                        } else {
+                            assert_eq!((padded_rect.width, padded_rect.height), (0.0, 0.0));
+                        }
+                    }
+
+                    let mut focus = halcyon::core::event::FocusManager::new();
+                    focus.rebuild_focus_chain(&tree, root);
+                    let hidden_roots = super::form_columns::inspector_rows(&tree, content)
+                        .into_iter()
+                        .chain(groups.iter().map(|&group| tree.parent(tree.parent(group).unwrap()).unwrap()));
+                    for slot in hidden_roots {
+                        let allocation = tree.get_rect(slot).unwrap();
+                        if allocation.width == 0.0 || allocation.height == 0.0 {
+                            let mut pending = vec![slot];
+                            while let Some(id) = pending.pop() {
+                                let allocation = tree.get_rect(id).unwrap();
+                                let identity = tree.widget_id_for_node(id).unwrap();
+                                assert_eq!((allocation.width, allocation.height), (0.0, 0.0));
+                                assert!(!focus.focus_chain().contains(&identity));
+                                assert_ne!(tree.hit_test(0.0, 0.0).map(|hit| hit.widget_id), Some(identity));
+                                pending.extend(tree.children(id));
+                            }
+                        }
+                    }
+
+                    assert_eq!(tree.widget_id_for_node(draft), Some(identity));
+                    assert_eq!(tree.node(draft).unwrap().widget().as_any().downcast_ref::<TextField>().unwrap().text(), "3.");
+                    measurements += 1;
+                }
+            }
+            heights.push(rect(&tree, filter).height);
+        }
+        assert!(heights[0] < heights[1] && heights[1] < heights[2]);
+        super::form_columns::close(heights[1], heights[3]);
+    }
+
+    assert_eq!(measurements, 112);
 }
 
 #[test]
