@@ -4403,14 +4403,18 @@ impl Viewport3D {
         intent: PbrSceneRequestIntent3D,
     ) -> Result<bool, super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
+
         #[cfg(any(test, feature = "test-harness"))]
         if let Some(t) = self.pbr_coarse_timing.as_mut() {
             *t = PbrCoarseTiming3D::default();
         }
+
         #[cfg(any(test, feature = "test-harness"))]
         let request_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         #[cfg(any(test, feature = "test-harness"))]
         let coarse_request_start = self.pbr_coarse_timing.as_ref().map(|_| std::time::Instant::now());
+
+        // Only the ordinary unlinked flat owner may accept this material source.
         if self.linked_writer_active()
             || !matches!(
                 &self.requested.source,
@@ -4423,42 +4427,61 @@ impl Viewport3D {
         {
             return Err(PbrError3D::Association("private material source requires an unlinked ordinary flat viewport"));
         }
+
+        // Independent replacement requires an existing PBR source and a new identity.
         if matches!(intent, PbrSceneRequestIntent3D::IndependentReplacement) {
             let RequestedSource3D::Material(current) = &self.requested.source else {
                 return Err(PbrError3D::Association("independent PBR replacement requires a current PBR source"));
             };
+
+            // Both the source allocation and HDR identity must differ from the current source.
             if Arc::ptr_eq(current.source(), &source) || current.hdr.identity == source.hdr.identity {
                 return Err(PbrError3D::Association("independent PBR replacement requires a different source Arc and HDR identity"));
             }
         }
+
         #[cfg(any(test, feature = "test-harness"))]
         let validation_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         #[cfg(any(test, feature = "test-harness"))]
         let coarse_validation_start = self.pbr_coarse_timing.as_ref().map(|_| std::time::Instant::now());
+
+        // Revalidate live dependencies before reusing a captured current source.
         let validation = match &self.requested.source {
             RequestedSource3D::Material(current) if Arc::ptr_eq(current.source(), &source) => {
                 super::pbr::validate_material_scene_source(&self.context, &source, Some(current)).map(|()| current.clone())
             }
             _ => super::pbr::ValidatedMaterialSceneSource3D::new(&self.context, source.clone()),
         };
+
+        // Retain both existing detailed and coarse measurements of this validation.
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), validation_start) {
             t.request_validation += start.elapsed();
         }
+
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_validation_start) {
             t.request_validation += start.elapsed();
         }
+
+        // Propagate validation failure before accepting any new request state.
         let captured = validation?;
+
+        // Independent replacement must still match live Context, model and resource custody.
         if matches!(intent, PbrSceneRequestIntent3D::IndependentReplacement) {
             if !captured.matches(&self.context, &source) {
                 return Err(PbrError3D::Association("independent PBR replacement Context/Device is not live"));
             }
+
+            // Every snapshot packet needs its corresponding model placement.
             if source.model.placements.len() != source.snapshot.packets.len() {
                 return Err(PbrError3D::Association("independent PBR replacement model/packet count mismatch"));
             }
+
             source.snapshot.validate_live_resources(&self.context)?;
         }
+
+        // A requested view revision cannot move backward.
         if view_revision < self.requested.view_revision {
             return Err(PbrError3D::Shader(
                 Viewport3DError::StaleViewRevision {
@@ -4468,11 +4491,16 @@ impl Viewport3D {
                 .to_string(),
             ));
         }
+
+        // Reusing a view revision requires identical view data.
         if view_revision == self.requested.view_revision && view != self.requested.view {
             return Err(PbrError3D::Shader(Viewport3DError::ReusedViewRevision { revision: view_revision }.to_string()));
         }
+
+        // Ordinary successors keep HDR identity and reject stale or reused revisions.
         if let (PbrSceneRequestIntent3D::Successor, RequestedSource3D::Material(current)) = (intent, &self.requested.source) {
             super::pbr::MaterialSceneSource3D::validate_successor(current, &source)?;
+
             if source.hdr.identity != current.hdr.identity
                 || source.hdr.revision < current.hdr.revision
                 || (source.hdr.revision == current.hdr.revision && !Arc::ptr_eq(current, &source))
@@ -4480,21 +4508,30 @@ impl Viewport3D {
                 return Err(PbrError3D::Association("stale/reused complete extension source revision"));
             }
         }
+
+        // Resolve sample compatibility before recognizing an unchanged request tuple.
         let samples = SampleCount3D::try_new(source.samples).map_err(|_| PbrError3D::Association("unsupported sample count"))?;
+
         if view_revision == self.requested.view_revision
             && samples == self.requested.sample_count
             && matches!(&self.requested.source, RequestedSource3D::Material(current) if Arc::ptr_eq(current, &source))
         {
             return Ok(false);
         }
+
+        // A different source withdraws optional presentation bound to the old allocation.
         if !matches!(&self.requested.source, RequestedSource3D::Material(old) if Arc::ptr_eq(old.source(), &source)) {
             self.retire_object_reveal();
             self.retire_pbr_outline();
             self.retire_spatial_hud();
         }
+
+        // Retire loading custody before installing the accepted PBR request.
         if self.presence.is_some() {
             self.retire_loading_presence();
         }
+
+        // Install the validated source, view and samples together under this intent.
         self.requested = RequestedSemanticState {
             view_revision,
             view,
@@ -4502,14 +4539,18 @@ impl Viewport3D {
             source: RequestedSource3D::Material(captured),
         };
         self.pbr_request_intent = intent;
+
+        // Complete the existing request measurements only after state acceptance.
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), request_start) {
             t.request_total = start.elapsed();
         }
+
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_request_start) {
             t.request_total = start.elapsed();
         }
+
         Ok(true)
     }
 
