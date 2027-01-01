@@ -5998,21 +5998,31 @@ impl EventRouter {
     pub(crate) fn retire_invalid_absolute_geometry(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) -> Vec<TreeWidgetId> {
         self.retire_invalid_native_geometry(tree, domain_state);
         let mut changed = Vec::new();
+
+        // Inspect only watches still owned by their current press and session.
         for (pointer, press, watch) in domain_state.gesture_registry.geometry_watches() {
             if domain_state.gesture_registry.session_id(pointer) != Some(press.session) || !domain_state.gesture_registry.owns_press(&press) {
                 continue;
             }
+
+            // Stale geometry completes the press before capture cancellation.
             if !tree.absolute_drag_geometry_is_current(&watch) {
                 press.state.set(crate::core::event::PhysicalPressState::Completed);
+
+                // Report captured owners only while their cutoff and widget belong to this tree.
                 if let Some(owner) = domain_state.pointer_capture_manager.current_capture(pointer) {
                     if tree.owns_geometry_cutoff(&press.cutoff) && tree.find_by_id(owner).is_some() {
                         changed.push(owner);
                     }
                 }
+
+                // Cancel through the session owner, then release its geometry protection.
                 self.cancel_pointer_session_with_tree(tree, pointer, CancellationReason::SystemCancel, domain_state);
                 tree.geometry_protected_owners.remove(&watch.owner);
             }
         }
+
+        // Return each affected owner once, in ID order.
         changed.sort_unstable_by_key(|owner| owner.0);
         changed.dedup();
         changed
@@ -6020,13 +6030,19 @@ impl EventRouter {
 
     pub(crate) fn retire_invalid_native_geometry(&mut self, tree: &mut WidgetTree, state: &mut InteractionDomainState) {
         let Some(owner) = state.native_geometry.as_mut() else { return };
+
+        // Live native ownership survives this retirement pass.
         if owner.live(tree, &state.gesture_registry, &state.pointer_capture_manager) {
             return;
         }
+
+        // Committed operations cancel the session; tentative ones retire candidates.
         if owner.committed(PointerId::MOUSE) {
             self.cancel_pointer_session_with_tree(tree, PointerId::MOUSE, CancellationReason::SystemCancel, state);
         } else {
             owner.retire_tentative(&mut state.gesture_registry);
+
+            // Clear candidate bookkeeping only when neither candidates nor capture remain.
             if !state.gesture_registry.has_candidates(PointerId::MOUSE) && !state.pointer_capture_manager.is_captured(PointerId::MOUSE) {
                 state.gesture_registry.clear_candidates(PointerId::MOUSE);
             }
@@ -6037,20 +6053,32 @@ impl EventRouter {
         if !state.native_geometry.as_ref().is_some_and(|owner| owner.has_interaction_intent()) {
             return;
         }
+
+        // Sample the platform basis only for an owner with interaction intent.
         #[cfg(target_os = "macos")]
         let observation = {
             use winit::platform::macos::WindowExtMacOS;
-            window.native_geometry_observation().map(crate::core::event::native_geometry::NativeGeometryObservation::from_platform)
+            window
+                .native_geometry_observation()
+                .map(crate::core::event::native_geometry::NativeGeometryObservation::from_platform)
         };
         #[cfg(not(target_os = "macos"))]
-        let observation = { let _ = window; None };
+        let observation = {
+            let _ = window;
+            None
+        };
+
+        // A stale observed basis uses the owner's existing terminal path.
         if state.native_geometry.as_ref().is_some_and(|owner| !owner.native_basis_current(observation)) {
             let owner = state.native_geometry.as_mut().expect("native owner");
+
             if owner.committed(PointerId::MOUSE) {
                 self.cancel_pointer_session_with_tree(tree, PointerId::MOUSE, CancellationReason::SystemCancel, state);
             } else {
                 owner.retire_tentative(&mut state.gesture_registry);
                 owner.cancel(None);
+
+                // Keep candidate bookkeeping while candidates or capture still own it.
                 if !state.gesture_registry.has_candidates(PointerId::MOUSE) && !state.pointer_capture_manager.is_captured(PointerId::MOUSE) {
                     state.gesture_registry.clear_candidates(PointerId::MOUSE);
                 }
