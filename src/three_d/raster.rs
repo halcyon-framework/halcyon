@@ -1383,12 +1383,17 @@ impl DirectTarget3D {
 }
 
 fn encode_direct_shadows(state: Option<&MaterialGpuRetention3D>, packed: &MaterialFrameBytes3D, encoder: &mut wgpu::CommandEncoder) {
+    // No shadow pass is needed without retained scene resources.
     let Some(state) = state else {
         return;
     };
+
+    // Only the retained direct-light family owns the shadow pool.
     let Some(direct) = &state.direct else {
         return;
     };
+
+    // Encode the current active faces using their separate writable depth views.
     for &face in &direct.frame.active_faces {
         #[cfg(test)]
         direct.passes_encoded.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1407,10 +1412,14 @@ fn encode_direct_shadows(state: Option<&MaterialGpuRetention3D>, packed: &Materi
             multiview_mask:           None,
             occlusion_query_set:      None,
         });
+
+        // Render every retained caster into this active face.
         for (i, draw) in state.draws.iter().enumerate() {
             let MaterialGeometry3D::Pbr { gpu, .. } = &draw.geometry else {
                 unreachable!("D source family qualified")
             };
+
+            // Select the retained pipeline by sampling family, source sidedness and cube face.
             let cull = !draw._material.as_ref().expect("D material").data.source.double_sided;
             let sampling = draw._material.as_ref().unwrap().data.source.sampling;
             pass.set_pipeline(&direct.pipelines[&(sampling, cull, face >= 7)].pipeline);
@@ -2623,12 +2632,14 @@ impl Drop for PreparedMaterialScene3D {
         if self.capacity_slot.take().is_some() {
             return;
         }
+
         if self.uploads.is_some() && self.source.direct.is_some() && self.source.indirect.is_none() {
             // The writer has never run. These D-only candidate destinations
             // have neither pending transfers nor submitted GPU use to retain.
             drop(self.retained.take());
             return;
         }
+
         if let Some(mut retained) = self.retained.take() {
             // Only actual resource/charge custody, not Context/Device/Queue owner,
             // enters this existing same-Queue completion observation.
@@ -2769,30 +2780,44 @@ impl PreparedMaterialScene3D {
     pub(crate) fn observation(&self) -> Option<&MaterialObservation3D> {
         self.retained()?.uniforms.observation.as_ref()
     }
+
     pub(crate) fn encode(&mut self, encoder: &mut wgpu::CommandEncoder, scene: &super::hdr::HdrScene3D, depth: &wgpu::TextureView) {
+        // Commit staged resource uploads before the encoder can read their destinations.
         if let Some(uploads) = self.uploads.take() {
             uploads.commit(&self.queue);
         }
+
+        // Keep prepared scene reuse from encoding new uniforms or shadow/color passes.
         if !self.write_scene {
             return;
         }
+
+        // Upload the captured view, object and material blocks before recording draws.
         if let Some(state) = self.retained.as_ref() {
             let u = &state.uniforms;
             self.queue.write_buffer(&u.view, 0, &self.packed.view);
             self.queue.write_buffer(&u.objects, 0, &self.packed.objects);
             self.queue.write_buffer(&u.materials, 0, &self.packed.materials);
+
+            // Update direct uniforms only when their shadow passes will also be rewritten.
             if let Some(direct) = &state.direct {
                 if self.write_shadows {
                     direct.upload(&self.queue);
                 }
             }
+
+            // Upload the prepared indirect blocks independently of shadow reuse.
             if let Some(indirect) = &state.indirect {
                 self.queue.write_buffer(&indirect.buffer, 0, &indirect.bytes);
             }
         }
+
+        // Encode any required shadow updates before the color pass.
         if self.write_shadows {
             encode_direct_shadows(self.retained.as_ref(), &self.packed, encoder);
         }
+
+        // Encode color into the caller's existing HDR and depth attachments.
         encode_material_scene(self.retained.as_ref(), &self.packed, encoder, scene, depth);
     }
 }
@@ -2808,6 +2833,8 @@ fn encode_material_scene(
     if let Some(observation) = state.and_then(|s| s.uniforms.observation.as_ref()) {
         encoder.clear_buffer(&observation.values, 0, None);
     }
+
+    // Clear the complete scene/depth attachments even when there are no retained draws.
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label:                    Some("R024 actual typed geometry/material -> R027 private scene; no resolve"),
         color_attachments:        &scene.attachments(),
@@ -2823,10 +2850,15 @@ fn encode_material_scene(
         multiview_mask:           None,
         occlusion_query_set:      None,
     });
+
+    // An empty scene keeps the clears above; only draw encoding requires retained state.
     let Some(state) = state else {
         return;
     };
+
     let u = &state.uniforms;
+
+    // Bind each captured pipeline family and object offset before selecting its geometry.
     for (i, draw) in state.draws.iter().enumerate() {
         match &draw.pipeline {
             MaterialPipeline3D::Legacy { pipeline, .. } => {
@@ -2838,11 +2870,14 @@ fn encode_material_scene(
                 pass.set_pipeline(&p.pipeline);
                 pass.set_bind_group(0, u.pbr_view.as_ref().expect("PBR view binding"), &[0]);
                 pass.set_bind_group(1, u.pbr_objects.as_ref().expect("PBR object binding"), &[packed.object_offsets[i]]);
+
+                // Use the combined indirect group when present, otherwise the D-only group.
                 if let Some(indirect) = &state.indirect {
                     pass.set_bind_group(3, &indirect.binding, &[i as u32 * indirect.stride]);
                 } else if let Some(direct) = &state.direct {
                     pass.set_bind_group(3, &direct.binding, &[]);
                 }
+
                 #[cfg(test)]
                 if let Some(observation) = &u.observation {
                     if state.direct.is_some() {
@@ -2853,10 +2888,14 @@ fn encode_material_scene(
                 }
             }
         }
+
+        // Keep each draw's material block paired with its captured geometry.
         pass.set_bind_group(2, &draw.binding, &[packed.material_offsets[i]]);
         match &draw.geometry {
             MaterialGeometry3D::Legacy(g) => {
                 pass.set_vertex_buffer(0, g.vertex_buffer().slice(..));
+
+                // Retain the canonical index width for indexed legacy draws.
                 if let Some(index) = g.index_buffer() {
                     let format = match g.index_format() {
                         CanonicalIndexFormat::Uint16 => wgpu::IndexFormat::Uint16,
@@ -2871,9 +2910,13 @@ fn encode_material_scene(
             }
             MaterialGeometry3D::Pbr { gpu, .. } => {
                 pass.set_vertex_buffer(0, gpu.vertex.slice(..));
+
+                // Bind the optional 12-byte source-face stream.
                 if let Some(face) = &gpu.face {
                     pass.set_vertex_buffer(1, face.slice(..));
                 }
+
+                // Use indexed drawing only with both the retained buffer and its format.
                 if let (Some(index), Some(format)) = (&gpu.index, gpu.index_format) {
                     pass.set_index_buffer(index.slice(..), format);
                     pass.draw_indexed(0..gpu.index_count, 0, 0..1);
