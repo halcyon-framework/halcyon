@@ -1312,6 +1312,7 @@ impl GeometryLease {
                 });
             }
         };
+
         Ok(Self {
             handle,
             descriptor,
@@ -1355,6 +1356,7 @@ impl TextureLease {
                 });
             }
         };
+
         Ok(Self {
             handle,
             descriptor,
@@ -1398,6 +1400,7 @@ impl SamplerLease {
                 });
             }
         };
+
         Ok(Self {
             handle,
             descriptor,
@@ -1452,6 +1455,7 @@ impl AppearanceLease {
                 });
             }
         };
+
         Ok(Self {
             handle,
             descriptor: resource.descriptor,
@@ -1559,12 +1563,15 @@ enum ContextGpuBindingRequest {
 
 impl ContextGpuBindingRequest {
     fn admit(self) -> Result<ContextGpuBinding, Context3DError> {
+        // Reject a live binding whose device no longer matches its renderer.
         match &self {
             Self::Live(gpu) if !gpu.renderer_device_matches() => {
                 return Err(Context3DError::GpuMaterializationUnavailable);
             }
             _ => {}
         }
+
+        // Attach the existing lifetime observation when constructing a live binding.
         Ok(match self {
             Self::Live(gpu) => ContextGpuBinding::Live {
                 device_lifetime: gpu.observe_device_lifetime(),
@@ -1638,13 +1645,17 @@ impl GeometryGpuAccounting {
     }
 
     fn reserve_resident_bytes(self: &Arc<Self>, bytes: u64, maximum: u64) -> Result<GeometryGpuReservation<'_>, Context3DError> {
+        // Serialize reservation and commit against other geometry materialization.
         let gate = self.materialization_gate.lock().map_err(|_| Context3DError::GeometryCacheUnavailable)?;
+
         let requested_resident_bytes = self.resident_bytes().checked_add(bytes).ok_or(Context3DError::PolicyBudgetExceeded {
             budget: PolicyBudget3D::ResidentGeometryBytes,
             requested: u64::MAX,
             maximum,
         })?;
         validate_policy_budget(PolicyBudget3D::ResidentGeometryBytes, requested_resident_bytes, maximum)?;
+
+        // Keep the gate in the reservation; resident bytes advance only on commit.
         Ok(GeometryGpuReservation {
             accounting: self,
             _gate: gate,
@@ -1658,6 +1669,8 @@ impl GeometryGpuAccounting {
             Ok(gate) => gate,
             Err(poisoned) => poisoned.into_inner(),
         };
+
+        // Apply the release while the original materialization gate remains held.
         let resident_bytes = self.resident_bytes();
         debug_assert!(resident_bytes >= bytes, "GPU geometry residency release exceeds committed residency");
         if let Some(remaining_bytes) = resident_bytes.checked_sub(bytes) {
@@ -1713,12 +1726,16 @@ impl TextureGpuAccounting {
     }
 
     fn reserve_resident_bytes(self: &Arc<Self>, bytes: u64, fallback_bytes: u64, maximum: u64) -> Result<TextureGpuReservation<'_>, Context3DError> {
+        // Serialize reservation and commit against other texture materialization.
         let gate = self.materialization_gate.lock().map_err(|_| Context3DError::TextureCacheUnavailable)?;
+
         let requested_resource_bytes = self.resident_bytes().checked_add(bytes).ok_or(Context3DError::PolicyBudgetExceeded {
             budget: PolicyBudget3D::ResidentTextureBytes,
             requested: u64::MAX,
             maximum,
         })?;
+
+        // Include fallback storage in admission without adding it to this resource charge.
         let requested_total_bytes = fallback_bytes
             .checked_add(requested_resource_bytes)
             .ok_or(Context3DError::PolicyBudgetExceeded {
@@ -1727,6 +1744,8 @@ impl TextureGpuAccounting {
                 maximum,
             })?;
         validate_policy_budget(PolicyBudget3D::ResidentTextureBytes, requested_total_bytes, maximum)?;
+
+        // Keep the gate in the reservation; commit publishes only resource residency.
         Ok(TextureGpuReservation {
             accounting: self,
             _gate: gate,
@@ -1740,6 +1759,8 @@ impl TextureGpuAccounting {
             Ok(gate) => gate,
             Err(poisoned) => poisoned.into_inner(),
         };
+
+        // Apply the release while the original materialization gate remains held.
         let resident_bytes = self.resident_bytes();
         debug_assert!(resident_bytes >= bytes, "GPU texture residency release exceeds committed residency");
         if let Some(remaining_bytes) = resident_bytes.checked_sub(bytes) {
@@ -3472,12 +3493,14 @@ struct ResourceLeaseOwnership {
 
 impl ResourceLeaseOwnership {
     fn acquire(record: Arc<ResourceGeneration>) -> Result<Arc<Self>, Context3DError> {
+        // Count one independent owner; clones of its returned Arc share that reservation.
         record
             .lease_owners
             .try_update(Ordering::AcqRel, Ordering::Acquire, |owners| owners.checked_add(1))
             .map_err(|_| Context3DError::ArithmeticOverflow {
                 operation: "counting resource lease owners",
             })?;
+
         Ok(Arc::new(Self { record }))
     }
 
@@ -3499,7 +3522,8 @@ impl Drop for ResourceLeaseOwnership {
 struct MaterializedGeometry {
     // Identity only. Context3D owns the captured Device; cached resources can
     // enter Queue completion custody and must not keep its callback owner alive.
-    device:        Weak<wgpu::Device>,
+    device: Weak<wgpu::Device>,
+
     vertex_buffer: Arc<wgpu::Buffer>,
     index_buffer:  Option<Arc<wgpu::Buffer>>,
     vertex_count:  u32,
