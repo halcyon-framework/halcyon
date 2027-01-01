@@ -4387,10 +4387,14 @@ impl PbrProgram3D {
 
     pub(super) fn shadow_pipeline(self: &Arc<Self>, context: &Context3D, cull: bool, cube: bool) -> super::gpu_preparation::PbrGpuResult3D<Arc<PbrPipeline3D>> {
         use super::pbr::PbrError3D;
+
+        // Reuse the shadow pipeline for the exact cull/cube cache key.
         let mut cache = self.shadow_pipelines.lock().map_err(|_| PbrError3D::Lock("shadow pipeline cache"))?;
         if let Some(p) = cache.get(&(cull, cube)) {
             return Ok(p.clone());
         }
+
+        // Resolve the matching browser candidate before creating another pipeline.
         #[cfg(target_arch = "wasm32")]
         let (preparation, candidate_key) = {
             use super::gpu_preparation::{CandidateKey3D, CandidatePoll3D};
@@ -4413,16 +4417,22 @@ impl PbrProgram3D {
             }
             (preparation, key)
         };
+
+        // Reserve the pipeline variant before creating Device resources.
         let charge = context
             .raster_gpu()?
             .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
         let gpu = context.gpu_resources()?;
+
+        // Keep the original 52-byte vertex and 12-byte face streams.
         const PRIMARY: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Unorm8x4,4=>Float32x4];
         const FACE: [wgpu::VertexAttribute; 1] = [wgpu::VertexAttribute {
             format:          wgpu::VertexFormat::Float32x3,
             offset:          0,
             shader_location: 5,
         }];
+
+        // Create the depth-only source/Mask pipeline under Device validation.
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label:          Some("R025 actual source geometry/Mask reverse-Z depth"),
@@ -4469,6 +4479,8 @@ impl PbrProgram3D {
             multiview_mask: None,
             cache:          None,
         });
+
+        // Carry validation with the pending browser pipeline and its program custody.
         let validation = validation_scope.pop();
         #[cfg(target_arch = "wasm32")]
         return preparation.defer(
@@ -4480,10 +4492,13 @@ impl PbrProgram3D {
             },
             super::gpu_preparation::ScopeCompletion3D::One(validation),
         );
+
+        // Native validation must succeed before the new pipeline enters the cache.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(e) = pollster::block_on(validation) {
             return Err((PbrError3D::Shader(e.to_string())).into());
         }
+
         #[cfg(not(target_arch = "wasm32"))]
         {
             let mut charge = charge;
@@ -4525,6 +4540,8 @@ impl PbrProgram3D {
         object_binding_bytes: u64,
     ) -> super::gpu_preparation::PbrGpuResult3D<Arc<Self>> {
         use super::pbr::PbrError3D;
+
+        // Reuse browser programs with the same profile, sampling and object ABI.
         #[cfg(target_arch = "wasm32")]
         let (preparation, candidate_key) = {
             use super::gpu_preparation::{CandidateKey3D, CandidatePoll3D};
@@ -4542,12 +4559,17 @@ impl PbrProgram3D {
             }
             (preparation, key)
         };
+
+        // Admit only the existing controlled D/E/G profile values.
         if profile.0 >= 8 {
             return Err((PbrError3D::Association("unknown controlled D/E/G profile")).into());
         }
+
         let direct_enabled = profile.direct();
         let gpu = context.gpu_resources()?;
         let limits = gpu.device.limits();
+
+        // Qualify the fixed R024 material, vertex and inter-stage interface.
         if limits.max_bind_groups < 3
             || limits.max_bindings_per_bind_group < 11
             || limits.max_sampled_textures_per_shader_stage < 5
@@ -4561,6 +4583,8 @@ impl PbrProgram3D {
         {
             return Err((PbrError3D::Association("Device cannot admit exact R024 ABI/stage limits")).into());
         }
+
+        // Qualify the additional source streams and shadow resources only when D is present.
         if direct_enabled
             && (limits.max_bind_groups < 4
                 || limits.max_vertex_buffers < 2
@@ -4579,6 +4603,8 @@ impl PbrProgram3D {
             })
             .into());
         }
+
+        // Qualify combined stage and array limits for the selected E/G and D presence.
         if profile.indirect()
             && (limits.max_bind_groups < 4
                 || limits.max_sampled_textures_per_shader_stage < 5 + u32::from(direct_enabled) * 2 + u32::from(profile.environment()) * 3
@@ -4592,6 +4618,8 @@ impl PbrProgram3D {
             })
             .into());
         }
+
+        // Reserve shader-module custody before constructing the selected source.
         let reservation = context.reserve_controlled_shader_module()?;
         let source = super::object_reveal::controlled_material_source(profile, sampling, object_binding_bytes == 128)?;
         #[cfg(test)]
@@ -4619,6 +4647,8 @@ impl PbrProgram3D {
         if profile.indirect() && !direct_enabled {
             source.push_str(super::indirect::PROBE_WGSL);
         }
+
+        // Parse the selected source and adapt only its color return packing to MRT4.
         let mut ir = naga::front::wgsl::parse_str(&source).map_err(|e| PbrError3D::Shader(e.emit_to_string(&source)))?;
         super::hdr::scene_fragment_outputs(
             &mut ir,
@@ -4631,6 +4661,8 @@ impl PbrProgram3D {
             ],
         )
         .map_err(PbrError3D::Shader)?;
+
+        // Validate the transformed module with its existing profile capability set.
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             if direct_enabled || profile.environment() {
@@ -4641,12 +4673,15 @@ impl PbrProgram3D {
         )
         .validate(&ir)
         .map_err(|e| PbrError3D::Shader(e.emit_to_string(&source)))?;
+
+        // Keep shader and layout construction inside the existing Device error scopes.
         let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label:  Some("Halcyon private controlled R024 PBR V1"),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(ir)),
         });
+
         let uniform = |binding, visibility, size| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -4657,6 +4692,8 @@ impl PbrProgram3D {
             },
             count: None,
         };
+
+        // Keep View80 and the selected object block in their fixed groups.
         let view = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("R024 View80"),
             entries: &[uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT, 80)],
@@ -4669,6 +4706,8 @@ impl PbrProgram3D {
             }),
             entries: &[uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT, object_binding_bytes)],
         });
+
+        // Keep Material64 and the five material texture roles in group2.
         let mut entries = vec![uniform(0, wgpu::ShaderStages::FRAGMENT, 64)];
         for binding in 1..=5 {
             entries.push(wgpu::BindGroupLayoutEntry {
@@ -4682,6 +4721,8 @@ impl PbrProgram3D {
                 count: None,
             });
         }
+
+        // Pair each material texture role with its existing filtering sampler.
         for binding in 6..=10 {
             entries.push(wgpu::BindGroupLayoutEntry {
                 binding,
@@ -4694,6 +4735,8 @@ impl PbrProgram3D {
             label:   Some("R024 Material64 five roles"),
             entries: &entries,
         });
+
+        // Extend the color layout only for the selected D/E/G presence.
         let layouts = [view, object, material];
         let direct_layout = if direct_enabled { Some(direct_bind_layout(&gpu.device)) } else { None };
         let color_layout = if profile.indirect() {
@@ -4710,6 +4753,8 @@ impl PbrProgram3D {
             bind_group_layouts: &group_layouts,
             immediate_size:     0,
         });
+
+        // Keep shadow source groups separate from the color lighting bindings.
         let shadow_layout = if direct_enabled {
             Some(gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label:              Some("R025 shadow depth reads material/source only, never writable depth"),
@@ -4719,6 +4764,7 @@ impl PbrProgram3D {
         } else {
             None
         };
+
         #[cfg(test)]
         let observation_layout = if direct_enabled {
             gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -4786,12 +4832,16 @@ impl PbrProgram3D {
             bind_group_layouts: &observation_groups,
             immediate_size:     0,
         });
+
+        // Carry both scoped Device results with the complete prepared program.
         let validation = validation_scope.pop();
         let allocation = allocation_scope.pop();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(error) = pollster::block_on(validation).or(pollster::block_on(allocation)) {
             return Err((PbrError3D::Shader(error.to_string())).into());
         }
+
+        // Retain the module charge and start with empty per-program pipeline caches.
         let program = Arc::new(Self {
             module,
             layouts,
@@ -4811,6 +4861,8 @@ impl PbrProgram3D {
             #[cfg(test)]
             observation_pipeline_layout,
         });
+
+        // Return through the existing browser or native completion route.
         #[cfg(target_arch = "wasm32")]
         return preparation.defer(context, candidate_key, program, super::gpu_preparation::ScopeCompletion3D::Pair(validation, allocation));
         #[cfg(not(target_arch = "wasm32"))]
@@ -4825,17 +4877,25 @@ impl PbrProgram3D {
         observe: bool,
     ) -> super::gpu_preparation::PbrGpuResult3D<Arc<PbrPipeline3D>> {
         use super::pbr::PbrError3D;
+
+        // Admit only the scene sample counts supported by this controlled family.
         if !matches!(samples, 1 | 4) {
             return Err((PbrError3D::Association("PBR sample count must be1 or4")).into());
         }
+
+        // Keep numeric observation outside production pipeline requests.
         #[cfg(not(test))]
         if observe {
             return Err((PbrError3D::Association("numeric observation is test-only")).into());
         }
+
+        // Reuse the exact sample/cull/observation cache entry.
         let mut pipelines = self.pipelines.lock().map_err(|_| PbrError3D::Lock("PBR pipeline cache"))?;
         if let Some(p) = pipelines.get(&(samples, cull, observe)) {
             return Ok(p.clone());
         }
+
+        // Use the same cache dimensions for pending browser preparation.
         #[cfg(target_arch = "wasm32")]
         let (preparation, candidate_key) = {
             use super::gpu_preparation::{CandidateKey3D, CandidatePoll3D};
@@ -4859,10 +4919,14 @@ impl PbrProgram3D {
             }
             (preparation, key)
         };
+
+        // Reserve a controlled pipeline variant before creating Device resources.
         let charge = context
             .raster_gpu()?
             .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
         let gpu = context.gpu_resources()?;
+
+        // Retain the canonical 52-byte PBR vertex interface.
         const ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
             wgpu::VertexAttribute {
                 format:          wgpu::VertexFormat::Float32x3,
@@ -4890,6 +4954,8 @@ impl PbrProgram3D {
                 shader_location: 4,
             },
         ];
+
+        // Select the existing color entry point and any test-only observation layout.
         let layout = &self.layout;
         #[cfg(test)]
         let mut layout = layout;
@@ -4905,6 +4971,8 @@ impl PbrProgram3D {
             layout = &self.observation_pipeline_layout;
             entry = if self.direct_layout.is_some() { "direct_observe_fragment" } else { "pbr_observe_fragment" };
         }
+
+        // Add the 12-byte face stream only for the existing direct-light family.
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let face_attributes = [wgpu::VertexAttribute {
             format:          wgpu::VertexFormat::Float32x3,
@@ -4923,6 +4991,8 @@ impl PbrProgram3D {
                 attributes:   &face_attributes,
             }));
         }
+
+        // Preserve the selected culling, reverse-Z depth and exact scene sample count.
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label:          Some("Halcyon controlled PbrMetallicRoughnessRealtimeF32V1"),
             layout:         Some(layout),
@@ -4958,6 +5028,8 @@ impl PbrProgram3D {
             multiview_mask: None,
             cache:          None,
         });
+
+        // Carry validation with the pending browser pipeline and its program custody.
         let validation = validation_scope.pop();
         #[cfg(target_arch = "wasm32")]
         return preparation.defer(
@@ -4969,10 +5041,13 @@ impl PbrProgram3D {
             },
             super::gpu_preparation::ScopeCompletion3D::One(validation),
         );
+
+        // Native validation must succeed before the new pipeline enters the cache.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(e) = pollster::block_on(validation) {
             return Err((PbrError3D::Shader(e.to_string())).into());
         }
+
         #[cfg(not(target_arch = "wasm32"))]
         {
             let mut charge = charge;
