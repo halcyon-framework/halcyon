@@ -131,9 +131,11 @@ pub struct OrchestratedNavigationResult {
     pub focus_transition:    Option<FocusTransition>,
 }
 
-/// Read-only projection of orchestrator state for passive consumers (SPEC-HAL-246).
-/// Pure snapshot. No authority. No behavior. No mutation capability.
-/// Reconstructible every frame without loss.
+/// Owned navigation-only snapshot of one committed context (SPEC-HAL-246).
+///
+/// Runtime glue obtains this value during a bounded frame pull. Overlay and focus
+/// testimony come from their separate owners. Reconstruct the snapshot for each
+/// pull; do not cache it across mutations or pass it to widgets or the renderer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationProjection {
     /// Ordered navigation surfaces from path bottom to top.
@@ -141,16 +143,28 @@ pub struct NavigationProjection {
     /// Directly sourced from the committed projection path through the
     /// entry-to-surface map in path order.
     pub navigation_surfaces: Vec<CompositorSurfaceId>,
+
     /// Currently active (topmost visible) navigation surface.
     /// Directly sourced from orchestrator's active_surface field.
-    pub active_surface:      Option<CompositorSurfaceId>,
+    /// A live frame-bound context must provide `Some`; successful projection
+    /// validates this value against the last committed path surface.
+    pub active_surface: Option<CompositorSurfaceId>,
 }
 
+/// Failure to obtain one complete committed navigation-context snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationProjectionError {
+    /// The handle's owning orchestrator has been dropped.
     SourceUnavailable,
+
+    /// A mutable mechanics borrow or prepared transition prevents a stable read.
     Busy,
+
+    /// The committed path is empty, differs from its host, lacks an exact mapping,
+    /// or contains a surface inconsistent with the window projection.
     PathMappingMismatch,
+
+    /// The committed active surface differs from the last mapped path surface.
     ActiveSurfaceMismatch,
 }
 
@@ -159,6 +173,7 @@ pub enum NavigationProjectionError {
 pub struct NavigationOrchestrationGeneration(u64);
 
 impl NavigationOrchestrationGeneration {
+    /// Return the checked lifecycle/mapping generation as its raw value.
     pub fn get(self) -> u64 {
         self.0
     }
@@ -297,6 +312,11 @@ pub struct NavigationSurfaceOrchestrator {
     viewport:            RectF,
 }
 
+/// Cloneable projection port for one orchestrator's committed mechanics.
+///
+/// Cloning retains shared mechanics, but does not keep the orchestrator alive.
+/// [`Self::project`] checks the owner's weak liveness token before reading.
+/// This public port grants no navigation, focus or surface-mutation authority.
 #[derive(Clone)]
 pub struct NavigationSurfaceOrchestratorHandle {
     mechanics:            Rc<RefCell<NavigationSurfaceMechanics>>,
@@ -324,6 +344,7 @@ impl PartialEq for NavigationSurfaceOrchestratorHandle {
 impl Eq for NavigationSurfaceOrchestratorHandle {}
 
 impl NavigationSurfaceOrchestratorHandle {
+    /// Return the owning compositor's opaque identity for binding validation.
     pub const fn compositor_identity(&self) -> CompositorIdentity {
         self.compositor_identity
     }
@@ -332,6 +353,7 @@ impl NavigationSurfaceOrchestratorHandle {
         if self.liveness.upgrade().is_none() {
             return false;
         }
+
         let mechanics = self.mechanics.borrow();
         !mechanics.entry_surface_map.is_empty() && mechanics.active_surface.is_some()
     }
@@ -376,10 +398,20 @@ impl NavigationSurfaceOrchestratorHandle {
         })
     }
 
+    /// Pull one complete navigation-only snapshot while its owner remains alive.
+    ///
+    /// Returns [`NavigationProjectionError::SourceUnavailable`] after owner drop,
+    /// [`NavigationProjectionError::Busy`] while mechanics are borrowed mutably
+    /// or a transition is prepared, and mapping errors for inconsistent committed
+    /// state. Failure returns no partial snapshot.
+    ///
+    /// Runtime glue uses the snapshot within its bounded frame pull. It must not
+    /// cache the value across mutations or expose it to widgets or the renderer.
     pub fn project(&self) -> Result<NavigationProjection, NavigationProjectionError> {
         if self.liveness.upgrade().is_none() {
             return Err(NavigationProjectionError::SourceUnavailable);
         }
+
         let mechanics = self.mechanics.try_borrow().map_err(|_| NavigationProjectionError::Busy)?;
         Self::project_mechanics(&mechanics)
     }
@@ -388,9 +420,11 @@ impl NavigationSurfaceOrchestratorHandle {
         if mechanics.live_preparation.is_some() {
             return Err(NavigationProjectionError::Busy);
         }
+
         if mechanics.projection_path.is_empty() || mechanics.entry_surface_map.len() != mechanics.projection_path.len() {
             return Err(NavigationProjectionError::PathMappingMismatch);
         }
+
         let navigation_surfaces = mechanics
             .projection_path
             .iter()
@@ -402,14 +436,17 @@ impl NavigationSurfaceOrchestratorHandle {
                     .ok_or(NavigationProjectionError::PathMappingMismatch)
             })
             .collect::<Result<Vec<_>, _>>()?;
+
         if mechanics.active_surface != navigation_surfaces.last().copied() {
             return Err(NavigationProjectionError::ActiveSurfaceMismatch);
         }
+
         if let Some(surface) = mechanics.window_surface {
             if navigation_surfaces.iter().any(|candidate| *candidate != surface) {
                 return Err(NavigationProjectionError::PathMappingMismatch);
             }
         }
+
         Ok(NavigationProjection {
             navigation_surfaces,
             active_surface: mechanics.active_surface,
@@ -537,6 +574,10 @@ impl NavigationSurfaceOrchestrator {
         Ok(())
     }
 
+    /// Create a cloneable read port without extending this orchestrator's lifetime.
+    ///
+    /// The handle retains mechanics for inspection but refuses projection after
+    /// this owner is dropped. It carries no navigation or surface-mutation API.
     pub fn projection_handle(&self) -> NavigationSurfaceOrchestratorHandle {
         NavigationSurfaceOrchestratorHandle {
             mechanics:            Rc::clone(&self.mechanics),
@@ -546,6 +587,7 @@ impl NavigationSurfaceOrchestrator {
         }
     }
 
+    /// Return the owning compositor's opaque identity for binding validation.
     pub const fn compositor_identity(&self) -> CompositorIdentity {
         self.compositor_identity
     }
@@ -979,15 +1021,21 @@ impl NavigationSurfaceOrchestrator {
         self.mechanics.borrow().overlay_stack.len()
     }
 
-    /// Read-only projection of orchestrator state (SPEC-HAL-246).
-    /// Pull-only. No side effects. No caching. No compositor calls.
-    /// Returns owned snapshot. Two consecutive calls without intervening mutation return identical values.
+    /// Pull one complete navigation-only snapshot from this live orchestrator.
+    ///
+    /// Validates the host path against committed surface mechanics, then rejects
+    /// busy preparation, incomplete mappings or an invalid active surface through
+    /// [`NavigationProjectionError`]. No partial snapshot or compositor mutation
+    /// is produced. Runtime glue consumes the owned result within its bounded
+    /// frame pull; it is not a cache or a renderer input (SPEC-HAL-246/248).
     pub fn project(&self) -> Result<NavigationProjection, NavigationProjectionError> {
         let path = self.nav_host.path_entries();
         let mechanics = self.mechanics.try_borrow().map_err(|_| NavigationProjectionError::Busy)?;
+
         if mechanics.projection_path != path {
             return Err(NavigationProjectionError::PathMappingMismatch);
         }
+
         NavigationSurfaceOrchestratorHandle::project_mechanics(&mechanics)
     }
 

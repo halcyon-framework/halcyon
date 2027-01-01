@@ -72,6 +72,11 @@ pub enum RoutedNavigationSnapshotResult {
     Retry,
 }
 
+/// Captured host and surface generations for a declared standalone domain.
+///
+/// Capture records the caller-supplied domain; it does not acquire a domain token
+/// or establish domain membership. Preparation later validates the authorization
+/// and current generations under that domain's guard.
 #[derive(Debug, Clone)]
 pub struct StandaloneNavigationSnapshot {
     interaction_domain_id:    InteractionDomainId,
@@ -80,30 +85,45 @@ pub struct StandaloneNavigationSnapshot {
 }
 
 impl StandaloneNavigationSnapshot {
+    /// Return the interaction domain declared when the snapshot was captured.
     pub fn interaction_domain_id(&self) -> InteractionDomainId {
         self.interaction_domain_id
     }
 
+    /// Borrow the captured host/history mechanics used for candidate resolution.
     pub fn host_snapshot(&self) -> &NavigationMechanicsSnapshot {
         &self.host
     }
 
+    /// Return the captured surface-lifecycle generation used for revalidation.
     pub fn orchestration_generation(&self) -> NavigationOrchestrationGeneration {
         self.orchestration_generation
     }
 }
 
+/// Result of capturing a coherent standalone navigation snapshot.
 #[derive(Debug, Clone)]
 pub enum StandaloneNavigationSnapshotResult {
+    /// A snapshot whose host and surface generations survived the bounded reread.
     Snapshot(StandaloneNavigationSnapshot),
+
+    /// A host read failed or a captured generation changed; no snapshot is returned.
     Retry,
 }
 
+/// Refusal while preparing a guarded standalone host/surface transaction.
 #[derive(Debug)]
 pub enum StandaloneNavigationPreparationError {
+    /// The domain has an active overlay requiring an explicit exit transaction.
     ActiveOverlayRequiresExit(ActiveOverlayStackBinding),
+
+    /// Host authorization, generation or exclusive preparation admission failed.
     Host(NavigationPreparationError),
+
+    /// Surface preparation or surface-generation validation failed.
     Surface(NavigationSurfacePreparationError),
+
+    /// The domain guard or overlay authority refused preparation.
     Overlay(OverlayDomainError),
 }
 
@@ -385,6 +405,11 @@ impl From<NavigationDomainRouterError> for NavigationDomainRetirementError {
     }
 }
 
+/// Application-owned entry point for navigation snapshot and transaction work.
+///
+/// Couples the supplied overlay-domain authority with its navigation-domain
+/// router. Navigation mechanics stay with each host, and scenario permission
+/// stays with the host's application guard.
 #[derive(Debug, Clone)]
 pub struct NavigationApplicationCoordinator {
     overlay_domains:    OverlayDomainCoordinator,
@@ -392,6 +417,7 @@ pub struct NavigationApplicationCoordinator {
 }
 
 impl NavigationApplicationCoordinator {
+    /// Create a navigation-domain router around the supplied overlay authority.
     pub fn new(overlay_domains: OverlayDomainCoordinator) -> Self {
         Self {
             navigation_domains: NavigationDomainRouter::new(overlay_domains.clone()),
@@ -399,14 +425,21 @@ impl NavigationApplicationCoordinator {
         }
     }
 
+    /// Borrow the explicit overlay-domain authority used by this coordinator.
     pub fn overlay_domains(&self) -> &OverlayDomainCoordinator {
         &self.overlay_domains
     }
 
+    /// Borrow the navigation-domain router coupled to that overlay authority.
     pub fn navigation_domains(&self) -> &NavigationDomainRouter {
         &self.navigation_domains
     }
 
+    /// Capture coherent host and surface generations before authorization.
+    ///
+    /// Rechecks both generations and returns [`StandaloneNavigationSnapshotResult::Retry`]
+    /// if a host read fails or the source changes. The supplied domain is recorded
+    /// as caller testimony; this operation acquires no domain guard.
     pub fn standalone_snapshot(
         &self,
         orchestrator: &NavigationSurfaceOrchestrator,
@@ -416,14 +449,17 @@ impl NavigationApplicationCoordinator {
             Ok(snapshot) => snapshot,
             Err(_) => return StandaloneNavigationSnapshotResult::Retry,
         };
+
         let orchestration_generation = orchestrator.orchestration_generation();
         let second_host_generation = match orchestrator.nav_host().snapshot() {
             Ok(snapshot) => snapshot.generation(),
             Err(_) => return StandaloneNavigationSnapshotResult::Retry,
         };
+
         if second_host_generation != host.generation() || orchestrator.orchestration_generation() != orchestration_generation {
             return StandaloneNavigationSnapshotResult::Retry;
         }
+
         StandaloneNavigationSnapshotResult::Snapshot(StandaloneNavigationSnapshot {
             interaction_domain_id,
             host,
@@ -431,6 +467,14 @@ impl NavigationApplicationCoordinator {
         })
     }
 
+    /// Resolve and authorize an intent against the captured standalone snapshot.
+    ///
+    /// Call before acquiring a domain transition token: this evaluates the
+    /// application guard against the captured host snapshot.
+    /// A changed host or surface generation returns [`NavigationAuthorizationResult::Retry`].
+    /// `context` is the application's opaque guard input; the optional context
+    /// generation is bound to the authorization for later revalidation.
+    /// An authorized result permits preparation; it does not commit navigation.
     pub fn authorize_standalone_navigation(
         &self,
         orchestrator: &NavigationSurfaceOrchestrator,
@@ -443,12 +487,21 @@ impl NavigationApplicationCoordinator {
             Ok(current) => current.generation(),
             Err(_) => return NavigationAuthorizationResult::Retry,
         };
+
         if current_host_generation != snapshot.host.generation() || orchestrator.orchestration_generation() != snapshot.orchestration_generation {
             return NavigationAuthorizationResult::Retry;
         }
+
         orchestrator.nav_host().authorize(&snapshot.host, intent, context, guard_context_generation)
     }
 
+    /// Acquire the declared domain guard and prepare an authorized standalone move.
+    ///
+    /// Rejects an active overlay, a stale surface generation or a failed host or
+    /// surface preparation. Host preparation also revalidates the captured host
+    /// and optional guard-context generations without invoking application code.
+    /// The returned transaction retains the guard until commit or drop; dropping
+    /// it abandons staging rather than committing history or surface publication.
     pub fn prepare_standalone_navigation<'compositor>(
         &self,
         orchestrator: &mut NavigationSurfaceOrchestrator,
@@ -458,15 +511,21 @@ impl NavigationApplicationCoordinator {
         current_guard_context_generation: Option<NavigationGuardContextGeneration>,
     ) -> Result<PreparedStandaloneNavigationTransaction<'compositor>, StandaloneNavigationPreparationError> {
         let guard = self.overlay_domains.begin_domain_transition(snapshot.interaction_domain_id)?;
+
+        // An active overlay requires an explicit exit plan, never implicit dismissal.
         if let Some(active_overlay) = self.overlay_domains.active_binding_guarded(&guard)? {
             return Err(StandaloneNavigationPreparationError::ActiveOverlayRequiresExit(active_overlay));
         }
+
+        // Revalidate surface state while the declared domain token is held.
         if orchestrator.orchestration_generation() != snapshot.orchestration_generation {
             return Err(StandaloneNavigationPreparationError::Surface(NavigationSurfacePreparationError::StaleGeneration));
         }
+
         let host_commit = orchestrator.prepare_host_commit_guarded(authorization, snapshot.host.generation(), current_guard_context_generation, &guard)?;
         let surface_transition =
             orchestrator.prepare_navigation_surface_transition_guarded(&host_commit, snapshot.orchestration_generation, compositor, &guard)?;
+
         Ok(PreparedStandaloneNavigationTransaction {
             surface_transition: Some(surface_transition),
             host_commit:        Some(host_commit),
@@ -1889,6 +1948,11 @@ pub struct CommittedNavigationRootRetirement {
     pub unwound_delegation_frames: Vec<DelegationFrame>,
 }
 
+/// Single-use standalone host/surface preparation holding one domain token.
+///
+/// [`Self::commit`] publishes the already-prepared host and surface changes.
+/// Dropping the value aborts surface staging, releases the host reservation, then
+/// releases the token without committing the navigation.
 pub struct PreparedStandaloneNavigationTransaction<'compositor> {
     surface_transition: Option<PreparedNavigationSurfaceTransition<'compositor>>,
     host_commit:        Option<PreparedNavigationCommit>,
@@ -1897,6 +1961,7 @@ pub struct PreparedStandaloneNavigationTransaction<'compositor> {
 }
 
 impl PreparedStandaloneNavigationTransaction<'_> {
+    /// Borrow the surface IDs staged by this still-live preparation.
     pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
         self.surface_transition
             .as_ref()
@@ -1904,6 +1969,7 @@ impl PreparedStandaloneNavigationTransaction<'_> {
             .staged_surfaces()
     }
 
+    /// Return the surface this prepared transition will make active on commit.
     pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
         self.surface_transition
             .as_ref()
@@ -1911,14 +1977,22 @@ impl PreparedStandaloneNavigationTransaction<'_> {
             .next_active_surface()
     }
 
+    /// Consume the preparation and publish its host and surface changes.
+    ///
+    /// Commits host/history first, then the matching guarded surface transition,
+    /// and releases the domain token only after publication. This prepared commit
+    /// does not reevaluate the application guard.
     pub fn commit(mut self) -> CommittedStandaloneNavigation {
         let guard = self.guard.as_ref().expect("prepared standalone-navigation guard is live");
+
         let outcome = self.host_commit.take().expect("prepared standalone host commit is live").commit();
         let surface_transition = self.surface_transition.take().expect("prepared standalone surface transition is live");
         let publication = SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
+
         self.completed = true;
         self.guard.take();
+
         CommittedStandaloneNavigation { outcome, surface_transition }
     }
 }
@@ -1928,23 +2002,31 @@ impl Drop for PreparedStandaloneNavigationTransaction<'_> {
         if self.completed {
             return;
         }
+
         self.surface_transition.take();
         self.host_commit.take();
         self.guard.take();
     }
 }
 
+/// Owned host outcome and surface facts from a committed standalone transaction.
+///
+/// These logical commit facts do not certify native presentation or scanout.
 #[derive(Debug, Clone)]
 pub struct CommittedStandaloneNavigation {
-    pub outcome:        NavigationOutcome,
+    /// Host outcome produced by the consumed prepared navigation commit.
+    pub outcome: NavigationOutcome,
+
     surface_transition: CommittedNavigationSurfaceTransition,
 }
 
 impl CommittedStandaloneNavigation {
+    /// Return the active surface reported by the committed surface transition.
     pub fn active_surface(&self) -> Option<crate::compositor::SurfaceId> {
         self.surface_transition.active_surface
     }
 
+    /// Borrow the exact surface/reason records terminated by this transaction.
     pub fn terminated_surfaces(&self) -> &[(crate::compositor::SurfaceId, crate::core::navigation_orchestrator::SurfaceTerminationReason)] {
         &self.surface_transition.terminated_surfaces
     }
