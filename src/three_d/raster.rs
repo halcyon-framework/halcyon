@@ -1831,6 +1831,8 @@ impl IndirectTarget3D {
     ) -> Result<(Self, Vec<super::indirect::DeferredEnvironmentUpload3D>), super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
         let gpu = context.gpu_resources()?;
+
+        // Size aligned Indirect112 slots within the combined material storage budget.
         let align = u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment).max(16);
         let stride = (112 + align - 1) / align * align;
         let size = stride
@@ -1840,25 +1842,35 @@ impl IndirectTarget3D {
             .checked_add(size)
             .ok_or(PbrError3D::Association("combined material/indirect storage overflow"))?;
         validate_budget(PolicyBudget3D::DynamicStorageBytesPerTarget, combined, context.limits().policy.max_dynamic_storage_bytes_per_target)?;
+
+        // Keep the complete arena within Device allocation and dynamic-offset limits.
         if size > gpu.device.limits().max_buffer_size || size > u64::from(u32::MAX) {
             return Err(PbrError3D::Association("indirect uniform Device/offset limit"));
         }
+
+        // Reserve the upload and CPU/GPU storage before packing or creating a buffer.
         upload.consume(size)?;
         let metadata = size
             .checked_add(std::mem::size_of::<Self>() as u64)
             .ok_or(PbrError3D::Association("indirect metadata overflow"))?;
         let storage = context.reserve_dynamic_storage(size, scene.snapshot.packets.len() as u64, 1, metadata)?;
+
+        // Pack the fixed Indirect112 blocks into zeroed aligned slots.
         let mut bytes = vec![0u8; size as usize];
         for i in 0..scene.snapshot.packets.len().max(1) {
             let at = i * stride as usize;
             bytes[at..at + 112].copy_from_slice(bytemuck::bytes_of(&source.block(i)));
         }
+
+        // Allocate the destination; the prepared-frame encoder owns its eventual upload.
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("R026 exact per-draw Indirect112 slots"),
             size,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+
+        // Retain environment GPU leases and defer any newly required texel uploads.
         let mut assets = Vec::with_capacity(3);
         let mut pending = Vec::with_capacity(3);
         let mut sampler = None;
@@ -1872,6 +1884,8 @@ impl IndirectTarget3D {
             }
             sampler = Some(context.materialize_sampler_lease(&e.sampler)?);
         }
+
+        // Keep optional direct-light resources in their existing bindings 0..5.
         let mut entries = Vec::with_capacity(11);
         if let Some(d) = direct {
             entries.extend([
@@ -1901,6 +1915,8 @@ impl IndirectTarget3D {
                 },
             ]);
         }
+
+        // Bind the fixed Indirect112 range for dynamic per-draw offsets.
         entries.push(wgpu::BindGroupEntry {
             binding:  6,
             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -1909,6 +1925,8 @@ impl IndirectTarget3D {
                 size:   NonZeroU64::new(112),
             }),
         });
+
+        // Only E adds the three environment views and their filtering sampler.
         if let Some(s) = &sampler {
             for (binding, asset) in (7..=9).zip(&assets) {
                 entries.push(wgpu::BindGroupEntry {
@@ -1921,11 +1939,14 @@ impl IndirectTarget3D {
                 resource: wgpu::BindingResource::Sampler(s.sampler()),
             });
         }
+
         let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("R026 complete captured D/E/G color association"),
             layout:  program.color_layout.as_ref().expect("E/G color layout"),
             entries: &entries,
         });
+
+        // Retain the captured source and resource leases beside the separately returned pending uploads.
         Ok((
             Self {
                 binding,
