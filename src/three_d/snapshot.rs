@@ -144,6 +144,7 @@ impl MaterialSnapshot3D {
         if !context.same_resource_family(&self.context) {
             return Err(Context3DError::ContextMismatch.into());
         }
+
         for packet in self.source.iter() {
             match packet {
                 MaterialPacketSource3D::LegacyAppearance(packet) => {
@@ -156,6 +157,7 @@ impl MaterialSnapshot3D {
                 }
             }
         }
+
         Ok(())
     }
 
@@ -163,13 +165,18 @@ impl MaterialSnapshot3D {
     pub(crate) fn source_packets(&self) -> &[MaterialPacketSource3D] {
         &self.source
     }
+
     pub(crate) fn validate_successor(current: &Arc<Self>, next: &Arc<Self>) -> Result<(), super::pbr::PbrError3D> {
+        // Successors must retain their current Context resource family.
         if !current.context.same_resource_family(&next.context) {
             return Err(Context3DError::ContextMismatch.into());
         }
+
+        // Equal revisions are valid only for the same immutable snapshot allocation.
         if next.revision < current.revision || (next.revision == current.revision && !Arc::ptr_eq(current, next)) {
             return Err(super::pbr::PbrError3D::Association("stale/reused material structural revision"));
         }
+
         Ok(())
     }
 }
@@ -188,12 +195,17 @@ impl Context3D {
         source: Vec<MaterialPacketSource3D>,
     ) -> Result<Arc<MaterialSnapshot3D>, super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
+
+        // Bound packet count before reserving lease storage or capturing resources.
         let count = u64::try_from(source.len()).map_err(|_| PbrError3D::Association("material packet count"))?;
         super::pbr::budget(self, super::PolicyBudget3D::DrawPacketsPerSnapshot, count, u64::from(self.limits().policy.max_draw_packets_per_snapshot))?;
+
         let mut packets = Vec::new();
         packets
             .try_reserve_exact(source.len())
             .map_err(|_| PbrError3D::Association("bounded material packet lease storage unavailable"))?;
+
+        // Capture each packet's actual resource leases before committing the snapshot.
         for packet in &source {
             packets.push(match packet {
                 MaterialPacketSource3D::LegacyAppearance(p) => {
@@ -201,9 +213,12 @@ impl Context3D {
                     let appearance = self.lease_appearance(p.appearance())?;
                     let required = appearance.descriptor().required_semantics();
                     let available = geometry.descriptor().semantics();
+
+                    // Legacy appearance requirements must be supplied by this geometry.
                     if !available.contains(required) {
                         return Err(Context3DError::MissingGeometrySemantics { required, available }.into());
                     }
+
                     CommittedMaterialPacket3D::LegacyAppearance {
                         geometry,
                         appearance,
@@ -219,10 +234,15 @@ impl Context3D {
                 } => {
                     let geometry = self.lease_pbr_geometry(geometry)?;
                     let material = self.lease_pbr_material(material)?;
+
+                    // PBR material roles must match the admitted original geometry source.
                     geometry.data.source.validate_roles(&material.data.source)?;
+
+                    // Packet culling must agree with the material's declared sidedness.
                     if raster.culls_back_faces() == material.data.source.double_sided {
                         return Err(PbrError3D::Association("PBR sidedness and packet raster class disagree"));
                     }
+
                     CommittedMaterialPacket3D::PbrMaterial {
                         geometry,
                         material,
@@ -232,12 +252,16 @@ impl Context3D {
                 }
             });
         }
+
+        // Record which admitted sampling families the complete packet set actually uses.
         let mut sampling_families = [false; 2];
         for p in &packets {
             if let CommittedMaterialPacket3D::PbrMaterial { material, .. } = p {
                 sampling_families[usize::from(material.data.source.sampling == super::mip_sampling::SamplingFamily3D::V2)] = true;
             }
         }
+
+        // Retain descriptors and captured packet leases in one immutable snapshot.
         Ok(Arc::new(MaterialSnapshot3D {
             context: self.clone(),
             revision,
@@ -254,23 +278,33 @@ impl Context3D {
         placements: Vec<ModelPlacement3>,
     ) -> Result<Arc<MaterialModelState3D>, super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
+
+        // The snapshot must belong to this current Context resource family.
         if !self.same_resource_family(&snapshot.context) {
             return Err(Context3DError::ContextMismatch.into());
         }
+
+        // Complete model state supplies one placement for every admitted packet.
         if placements.len() != snapshot.packets.len() {
             return Err(PbrError3D::Association("complete material model placement count"));
         }
+
+        // PBR placements retain the existing positive-scale ratio bound.
         for (packet, placement) in snapshot.packets.iter().zip(&placements) {
             if matches!(packet, CommittedMaterialPacket3D::PbrMaterial { .. }) {
                 let s = placement.scale();
                 let lo = s.x().min(s.y()).min(s.z());
                 let hi = s.x().max(s.y()).max(s.z());
+
                 if f64::from(hi) / f64::from(lo) > 64.0 {
                     return Err(PbrError3D::Association("PBR positive-scale ratio exceeds64"));
                 }
             }
         }
+
+        // Reserve the model-state lease before retaining placements and their snapshot.
         let lease = self.reserve_model_state()?;
+
         Ok(Arc::new(MaterialModelState3D {
             snapshot,
             revision,
