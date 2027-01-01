@@ -700,32 +700,63 @@ pub(crate) enum DomainRetentionKind3 {
     Frame,
 }
 
+/// Context-local count or byte budget for retained immutable domain metadata.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DomainRetentionBudget3D {
+    /// Distinct retained composition identities.
     LiveDomainCompositions,
+
+    /// Distinct retained domain-state identities.
     LiveDomainStates,
+
+    /// Distinct retained complete-frame identities.
     LiveDomainFrames,
+
+    /// Aggregate retained domain-metadata byte charges.
     RetainedDomainMetadataBytes,
 }
 
+/// Failure to configure or account for context-local domain metadata.
 #[non_exhaustive]
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum DomainRetentionError3D {
+    /// A configured domain-retention limit was zero.
     #[error("finite 3D domain-retention limit {field} must be non-zero")]
-    InvalidConfiguration { field: &'static str },
+    InvalidConfiguration {
+        /// Name of the limit that was zero.
+        field: &'static str,
+    },
+
+    /// The candidate would exceed a configured domain-retention maximum.
     #[error("3D domain-retention budget {budget:?} exceeded: requested {requested}, maximum {maximum}")]
     BudgetExceeded {
-        budget:    DomainRetentionBudget3D,
+        /// Count or byte budget that the candidate would exceed.
+        budget: DomainRetentionBudget3D,
+
+        /// Total charge that would result from admitting the candidate.
         requested: u64,
-        maximum:   u64,
+
+        /// Inclusive configured maximum for this budget.
+        maximum: u64,
     },
+
+    /// Checked domain-retention arithmetic could not represent a result.
     #[error("checked arithmetic overflow while {operation}")]
-    ArithmeticOverflow { operation: &'static str },
+    ArithmeticOverflow {
+        /// Arithmetic operation whose result was not representable.
+        operation: &'static str,
+    },
+
+    /// The context's domain-metadata accounting lock was poisoned.
     #[error("3D domain-metadata accounting is unavailable")]
     AccountingUnavailable,
 }
 
+/// Finite context-local limits for retained immutable domain identities and metadata.
+///
+/// Clones of one admitted composition, state or frame share its existing charge.
+/// These limits are independent of ordinary resource policy and GPU memory budgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DomainRetentionLimits3D {
     max_live_domain_compositions:       u32,
@@ -735,6 +766,7 @@ pub struct DomainRetentionLimits3D {
 }
 
 impl DomainRetentionLimits3D {
+    /// Return limits of 256 compositions, 1,024 states, 256 frames and 64 MiB of metadata.
     pub const fn conservative() -> Self {
         Self {
             max_live_domain_compositions:       256,
@@ -744,6 +776,10 @@ impl DomainRetentionLimits3D {
         }
     }
 
+    /// Construct explicit domain-retention limits.
+    ///
+    /// Every argument must be non-zero; otherwise returns
+    /// [`DomainRetentionError3D::InvalidConfiguration`] with the offending field name.
     pub fn try_new(
         max_live_domain_compositions: u32,
         max_live_domain_states: u32,
@@ -756,9 +792,11 @@ impl DomainRetentionLimits3D {
             ("max_live_domain_frames", u64::from(max_live_domain_frames)),
             ("max_retained_domain_metadata_bytes", max_retained_domain_metadata_bytes),
         ];
+
         if let Some((field, _)) = values.into_iter().find(|(_, value)| *value == 0) {
             return Err(DomainRetentionError3D::InvalidConfiguration { field });
         }
+
         Ok(Self {
             max_live_domain_compositions,
             max_live_domain_states,
@@ -767,18 +805,22 @@ impl DomainRetentionLimits3D {
         })
     }
 
+    /// Return the maximum number of distinct retained composition identities.
     pub const fn max_live_domain_compositions(self) -> u32 {
         self.max_live_domain_compositions
     }
 
+    /// Return the maximum number of distinct retained domain-state identities.
     pub const fn max_live_domain_states(self) -> u32 {
         self.max_live_domain_states
     }
 
+    /// Return the maximum number of distinct retained complete-frame identities.
     pub const fn max_live_domain_frames(self) -> u32 {
         self.max_live_domain_frames
     }
 
+    /// Return the aggregate retained domain-metadata byte limit.
     pub const fn max_retained_domain_metadata_bytes(self) -> u64 {
         self.max_retained_domain_metadata_bytes
     }
@@ -790,6 +832,10 @@ impl Default for DomainRetentionLimits3D {
     }
 }
 
+/// One copied snapshot of current and high-water domain-retention charges.
+///
+/// Each admitted immutable identity is counted once despite clones. Its charge
+/// remains live until the last owner of that identity releases it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DomainRetentionUsage3D {
     live_domain_compositions:                  u32,
@@ -803,34 +849,42 @@ pub struct DomainRetentionUsage3D {
 }
 
 impl DomainRetentionUsage3D {
+    /// Return the number of currently retained composition identities.
     pub const fn live_domain_compositions(self) -> u32 {
         self.live_domain_compositions
     }
 
+    /// Return the highest simultaneous retained composition count.
     pub const fn live_domain_compositions_high_water(self) -> u32 {
         self.live_domain_compositions_high_water
     }
 
+    /// Return the number of currently retained domain-state identities.
     pub const fn live_domain_states(self) -> u32 {
         self.live_domain_states
     }
 
+    /// Return the highest simultaneous retained domain-state count.
     pub const fn live_domain_states_high_water(self) -> u32 {
         self.live_domain_states_high_water
     }
 
+    /// Return the number of currently retained complete-frame identities.
     pub const fn live_domain_frames(self) -> u32 {
         self.live_domain_frames
     }
 
+    /// Return the highest simultaneous retained complete-frame count.
     pub const fn live_domain_frames_high_water(self) -> u32 {
         self.live_domain_frames_high_water
     }
 
+    /// Return the aggregate current domain-metadata byte charge.
     pub const fn retained_domain_metadata_bytes(self) -> u64 {
         self.retained_domain_metadata_bytes
     }
 
+    /// Return the highest simultaneous domain-metadata byte charge.
     pub const fn retained_domain_metadata_bytes_high_water(self) -> u64 {
         self.retained_domain_metadata_bytes_high_water
     }
@@ -864,6 +918,7 @@ pub(crate) struct DomainMetadataReservation3D<'a> {
 
 impl DomainMetadataReservation3D<'_> {
     pub(crate) fn commit(mut self) -> DomainMetadataLease3D {
+        // Publish the checked identity count and its high-water mark.
         match self.kind {
             DomainRetentionKind3::Composition => {
                 self.state.live_compositions = self.requested_count;
@@ -878,8 +933,11 @@ impl DomainMetadataReservation3D<'_> {
                 self.state.live_frames_high_water = self.state.live_frames_high_water.max(self.requested_count);
             }
         }
+
+        // Publish the same reservation's aggregate byte charge.
         self.state.retained_bytes = self.requested_bytes;
         self.state.retained_bytes_high_water = self.state.retained_bytes_high_water.max(self.requested_bytes);
+
         DomainMetadataLease3D {
             accounting:     Arc::clone(self.accounting),
             kind:           self.kind,
@@ -900,6 +958,8 @@ impl Drop for DomainMetadataLease3D {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
+
+        // Release this identity's charge without changing high-water marks.
         match self.kind {
             DomainRetentionKind3::Composition => {
                 debug_assert!(state.live_compositions > 0);
@@ -914,6 +974,7 @@ impl Drop for DomainMetadataLease3D {
                 state.live_frames = state.live_frames.saturating_sub(1);
             }
         }
+
         debug_assert!(state.retained_bytes >= self.retained_bytes);
         state.retained_bytes = state.retained_bytes.saturating_sub(self.retained_bytes);
     }
@@ -1834,6 +1895,9 @@ struct Context3DCore {
     geometry_materializations:    AtomicU64,
 }
 
+/// Shared 3D resource family bound to one captured GPU device, queue and surface format.
+///
+/// Clones share its identity, resource registries, policy and retention accounting.
 #[derive(Clone)]
 pub struct Context3D {
     core:                       Arc<Context3DCore>,
@@ -1858,15 +1922,24 @@ impl Context3D {
         Arc::ptr_eq(&self.core, &other.core)
     }
 
+    /// Create a resource family with conservative resource policy and domain-retention limits.
+    ///
+    /// The resource policy is clamped to the captured device limits. Baseline device,
+    /// ABI and renderer-binding validation must succeed before the context is returned.
     pub fn new(gpu: GpuResources) -> Result<Self, Context3DError> {
         Self::new_with_domain_retention_limits(gpu, DomainRetentionLimits3D::conservative())
     }
 
+    /// Create a resource family with device-clamped conservative policy and explicit domain limits.
+    ///
+    /// Baseline device, policy, ABI and renderer-binding validation must all succeed.
     pub fn new_with_domain_retention_limits(gpu: GpuResources, domain_retention_limits: DomainRetentionLimits3D) -> Result<Self, Context3DError> {
         let hard = DeviceLimits3D::from_device(&gpu.device);
         validate_baseline_device(hard)?;
+
         let policy = PolicyLimits3D::conservative().clamped_to(hard);
         policy.validate()?;
+
         Self::from_parts(
             ContextGpuBindingRequest::Live(gpu),
             EffectiveLimits3D {
@@ -1879,19 +1952,28 @@ impl Context3D {
         )
     }
 
+    /// Create a resource family with explicit resource policy and conservative domain limits.
+    ///
+    /// Invalid or device-incompatible policy is rejected without clamping.
     pub fn with_policy(gpu: GpuResources, policy: PolicyLimits3D) -> Result<Self, Context3DError> {
         Self::with_policy_and_domain_retention_limits(gpu, policy, DomainRetentionLimits3D::conservative())
     }
 
+    /// Create a resource family with explicit resource policy and domain-retention limits.
+    ///
+    /// Validates the policy against the captured device without clamping. Baseline
+    /// device, ABI and renderer-binding checks still apply.
     pub fn with_policy_and_domain_retention_limits(
         gpu: GpuResources,
         policy: PolicyLimits3D,
         domain_retention_limits: DomainRetentionLimits3D,
     ) -> Result<Self, Context3DError> {
         policy.validate()?;
+
         let hard = DeviceLimits3D::from_device(&gpu.device);
         validate_baseline_device(hard)?;
         validate_custom_policy_against_device(policy, hard)?;
+
         Self::from_parts(
             ContextGpuBindingRequest::Live(gpu),
             EffectiveLimits3D {
@@ -1913,10 +1995,12 @@ impl Context3D {
         if generation_ceiling == 0 {
             return Err(Context3DError::InvalidConfiguration { field: "generation_ceiling" });
         }
+
         let id = ContextId::new();
         let abi_layout = AbiLayout3D::try_new(limits.hard.min_uniform_buffer_offset_alignment)?;
         let binding = binding.admit()?;
         let resources = ResourceRegistry::new(id.clone(), limits, generation_ceiling);
+
         let context = Self {
             #[cfg(target_arch = "wasm32")]
             gpu_preparation:                                None,
@@ -1946,8 +2030,10 @@ impl Context3D {
                 geometry_materializations: AtomicU64::new(0),
             }),
         };
+
         #[cfg(test)]
         super::audit::record_context();
+
         Ok(context)
     }
 
@@ -1956,10 +2042,15 @@ impl Context3D {
         &self.core.limits
     }
 
+    /// Return the immutable domain-retention limits shared by this context's clones.
     pub fn domain_retention_limits(&self) -> DomainRetentionLimits3D {
         self.core.domain_retention_limits
     }
 
+    /// Read one locked snapshot of current and high-water domain-retention charges.
+    ///
+    /// Clones of the same admitted value share one charge. Returns
+    /// [`DomainRetentionError3D::AccountingUnavailable`] if the accounting lock is poisoned.
     pub fn domain_retention_usage(&self) -> Result<DomainRetentionUsage3D, DomainRetentionError3D> {
         let state = self
             .core
@@ -1967,6 +2058,7 @@ impl Context3D {
             .state
             .lock()
             .map_err(|_| DomainRetentionError3D::AccountingUnavailable)?;
+
         Ok(DomainRetentionUsage3D {
             live_domain_compositions:                  state.live_compositions,
             live_domain_compositions_high_water:       state.live_compositions_high_water,
@@ -1986,6 +2078,7 @@ impl Context3D {
     ) -> Result<DomainMetadataReservation3D<'_>, DomainRetentionError3D> {
         let accounting = &self.core.domain_metadata_accounting;
         let state = accounting.state.lock().map_err(|_| DomainRetentionError3D::AccountingUnavailable)?;
+
         let (current_count, maximum_count, budget) = match kind {
             DomainRetentionKind3::Composition => {
                 (state.live_compositions, self.core.domain_retention_limits.max_live_domain_compositions(), DomainRetentionBudget3D::LiveDomainCompositions)
@@ -1997,10 +2090,14 @@ impl Context3D {
                 (state.live_frames, self.core.domain_retention_limits.max_live_domain_frames(), DomainRetentionBudget3D::LiveDomainFrames)
             }
         };
+
+        // Check the identity count without publishing the reservation.
         let requested_count = current_count.checked_add(1).ok_or(DomainRetentionError3D::ArithmeticOverflow {
             operation: "counting retained immutable 3D domain values",
         })?;
         validate_domain_retention_budget(budget, u64::from(requested_count), u64::from(maximum_count))?;
+
+        // Check aggregate bytes under the same lock.
         let requested_bytes = state
             .retained_bytes
             .checked_add(retained_bytes)
@@ -2012,6 +2109,8 @@ impl Context3D {
             requested_bytes,
             self.core.domain_retention_limits.max_retained_domain_metadata_bytes(),
         )?;
+
+        // Retain the checked totals and lock; commit owns the counter changes.
         Ok(DomainMetadataReservation3D {
             accounting,
             state,
