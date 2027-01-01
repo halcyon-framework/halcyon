@@ -328,6 +328,7 @@ impl NativeGeometryOwner {
     pub(crate) fn set_admission(&mut self, app: &Rc<()>, window: WindowId, domain: InteractionDomainId, host: NodeId, tree: &WidgetTree, admitted: bool) {
         self.admitted =
             admitted && Rc::ptr_eq(app, &self.app) && window == self.window && domain == self.domain && current_node(tree, &self.host) == Some(host);
+
         if !self.admitted {
             self.desired = None;
         }
@@ -337,12 +338,16 @@ impl NativeGeometryOwner {
         if !self.admitted {
             return false;
         }
+
+        // Resolve both current mounts before inspecting their widgets.
         let (Some(host), Some(node)) = (current_node(tree, &self.host), current_node(tree, mount)) else {
             return false;
         };
+
         let Some(screen_host) = tree.node(host).and_then(|n| n.widget.as_any().downcast_ref::<ScreenHost>()) else {
             return false;
         };
+
         screen_host.is_chrome_member(tree, host, node)
             && tree
                 .node(node)
@@ -386,6 +391,7 @@ impl NativeGeometryOwner {
             return;
         };
 
+        // Require this domain's eligible primary-mouse Down and its native basis.
         if press.domain != self.domain
             || press.window != self.window
             || press.pointer_type != PointerType::Mouse
@@ -398,6 +404,7 @@ impl NativeGeometryOwner {
             return;
         }
 
+        // Publish the retained contender only after registry admission.
         if registry.register_candidate_request(pointer, mount.owner(), operation.gesture(), None) {
             let id = registry.candidates(pointer).last().expect("native candidate was registered").candidate_id;
             press.native_geometry.set(true);
@@ -485,6 +492,7 @@ impl NativeGeometryOwner {
     }
 
     pub(crate) fn retire_mounts(&mut self, owners: &[crate::utils::id::TreeWidgetId], registry: &mut GestureRegistry) {
+        // Complete a committed press; retire only the contender before commitment.
         if self
             .candidate
             .as_ref()
@@ -500,6 +508,8 @@ impl NativeGeometryOwner {
                 self.retire_tentative(registry);
             }
         }
+
+        // A removed region or host also invalidates its unissued request.
         if self
             .desired
             .as_ref()
@@ -511,14 +521,19 @@ impl NativeGeometryOwner {
 
     pub(crate) fn commit_winner(&mut self, winner: GestureCandidateId, captured: bool) -> bool {
         let Some(c) = self.candidate.as_mut() else { return true };
+
+        // Retire this contender when a different candidate wins.
         if c.id != winner {
             self.candidate = None;
             return true;
         }
+
+        // This contender needs both capture and its qualified start hit.
         if !captured || !c.commit_ready {
             self.candidate = None;
             return false;
         }
+
         c.committed = true;
         true
     }
@@ -527,45 +542,61 @@ impl NativeGeometryOwner {
     /// false for an active owner requests ordinary forced cancellation.
     pub(crate) fn observe_input(&mut self, input: &SessionQualifiedInput, registry: &mut GestureRegistry) -> bool {
         let Some(c) = self.candidate.as_mut() else { return true };
+
+        // Envelopes from another physical press remain with their existing owner.
         if !input.press.as_ref().is_some_and(|press| Rc::ptr_eq(press, &c.press)) {
             return true;
         }
+
         let event = input.event();
         let tentative = !c.committed;
+
+        // An uncommitted release retires only this contender.
         if tentative && matches!(event, FusedInputEvent::PointerUp { .. } | FusedInputEvent::DragEnd { cancelled: false, .. }) {
             self.retire_tentative(registry);
             return true;
         }
+
         if matches!(event, FusedInputEvent::PointerUp { .. }) {
             // A committed direct operation must have consumed the qualified
             // DragEnd before its ordinary PointerUp.
             return false;
         }
+
         let start = matches!(event, FusedInputEvent::DragStart { .. });
         let terminal = matches!(event, FusedInputEvent::DragEnd { cancelled: false, .. });
         let update = matches!(event, FusedInputEvent::DragUpdate { .. });
+
         if !start && !terminal && !update && !matches!(event, FusedInputEvent::PointerMove { .. }) {
             return true;
         }
+
+        // Lost native continuity retires a contender or forces active-owner cancellation.
         let sample = Self::qualified_sample(c, input);
         let Some(sample) = sample else {
             if tentative {
                 self.retire_tentative(registry);
                 return true;
             }
+
             return false;
         };
+
         c.last = sample.clone();
+
         if tentative {
             if start {
                 c.commit_ready = true;
             }
             return true;
         }
+
+        // Only committed update/terminal samples may replace the pending request.
         if update || terminal {
             let Some(desired) = desired_geometry(c.operation, c.down.geometry, c.down.desktop, sample.desktop) else {
                 return false;
             };
+
             self.desired = Some(NativeGeometryRequest {
                 window: self.window,
                 basis: c.down.geometry,
@@ -577,17 +608,22 @@ impl NativeGeometryOwner {
                 mount: c.mount.clone(),
                 operation: c.operation,
             });
+
             if terminal {
                 self.candidate = None;
             }
         }
+
         true
     }
 
     pub(crate) fn cancel(&mut self, session: Option<GestureSessionId>) {
+        // Retire session-owned work without clearing an unresolved native effect.
         if self.candidate.as_ref().is_some_and(|c| session.is_none_or(|id| id == c.press.session)) {
             self.candidate = None;
         }
+
+        // Apply the same optional session filter to the unissued request.
         if self.desired.as_ref().is_some_and(|request| session.is_none_or(|id| id == request.session)) {
             self.desired = None;
         }
@@ -599,6 +635,7 @@ impl NativeGeometryOwner {
             .as_ref()
             .map(|candidate| (candidate.down.geometry, !candidate.committed))
             .or_else(|| self.desired.as_ref().map(|request| (request.basis, false)));
+
         basis.is_none_or(|(basis, tentative)| {
             observation.is_some_and(|observed| {
                 observed.valid()
@@ -653,9 +690,11 @@ impl NativeGeometryOwner {
 /// clamping only the moving edges. No UI-scale or accumulated native deltas.
 fn desired_geometry(operation: WindowRegionOperation, observation: NativeGeometryObservation, origin: [f64; 2], sample: [f64; 2]) -> Option<[f64; 4]> {
     use WindowResizeDirection::*;
+
     if !observation.valid() {
         return None;
     }
+
     let delta = [sample[0] - origin[0], sample[1] - origin[1]];
     let mut rect = observation.outer;
 
@@ -664,14 +703,18 @@ fn desired_geometry(operation: WindowRegionOperation, observation: NativeGeometr
         let right = matches!(direction, Right | TopRight | BottomRight);
         let top = matches!(direction, Top | TopLeft | TopRight);
         let bottom = matches!(direction, Bottom | BottomLeft | BottomRight);
+
         for (axis, from_start, from_end) in [(0, left, right), (1, top, bottom)] {
             if from_start || from_end {
                 let old_extent = rect[axis + 2];
                 let extent = (old_extent + if from_start { -delta[axis] } else { delta[axis] })
                     .clamp(observation.minimum[axis].max(1.0 / observation.basis.scale), observation.maximum[axis]);
+
+                // Preserve the opposite edge when clamping a moving start edge.
                 if from_start {
                     rect[axis] += old_extent - extent;
                 }
+
                 rect[axis + 2] = extent;
             }
         }
