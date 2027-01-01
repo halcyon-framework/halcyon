@@ -2595,25 +2595,37 @@ impl EventRouter {
         let Some((candidate, mount, _)) = state.gesture_registry.touch_drag(motion.press) else {
             return false;
         };
+
         let owner = mount.owner();
+
+        // Decline unless this press still owns both the committed Drag and its capture.
         if state.gesture_registry.committed_gesture(pointer) != Some(*candidate) || state.pointer_capture_manager.current_capture(pointer) != Some(owner) {
             return false;
         }
+
+        // A stale winning owner takes the session cancellation path.
         if !mount.is_live() || !Self::gesture_owner_available(tree, owner) {
             self.cancel_pointer_session_with_tree(tree, pointer, CancellationReason::SystemCancel, state);
             return true;
         }
+
+        // Once ownership is established, missing geometry still ends this routing attempt.
         let Some(id) = tree.find_by_id(owner) else {
             return true;
         };
+
         let Some(rect) = tree.get_absolute_paint_rect(id) else {
             return true;
         };
+
         let (sx, sy) = tree.cumulative_scroll_offset(id);
         let local = Point::new(motion.position.x + sx - rect.x, motion.position.y + sy - rect.y);
+
         let tree_ptr = tree as *mut WidgetTree;
         let mut cx =
             crate::core::widget::EventContext::new(owner, tree_ptr, self.frame_time_ms, self.clipboard_ptr(), None, None, true, false, state.keyboard_mode);
+
+        // Only a finite local position reaches the widget callback.
         if local.x.is_finite()
             && local.y.is_finite()
             && let Some(node) = tree.node_mut(id)
@@ -2627,6 +2639,8 @@ impl EventRouter {
                 },
             );
         }
+
+        // Ownership stays claimed even when no callback was delivered.
         true
     }
 
@@ -2644,13 +2658,16 @@ impl EventRouter {
         let pointer = source.press.pointer;
         // SPEC-HAL-131A INV-SCROLL-INTENT-3 routes this captured touch motion only to its current owner.
         let capture = Self::current_touch_scroll_owner(tree, state, source).filter(|&owner| root.is_none_or(|root| tree.is_descendant_of_node(owner, root)));
+
         let Some(owner) = capture else {
             self.cancel_pointer_session_with_tree(tree, pointer, CancellationReason::SystemCancel, state);
             return true;
         };
+
         let tree_ptr = tree as *mut WidgetTree;
         let mut kinetic_requested = false;
         let combo_popup_hit = tree.combo_popup_input_geometry(owner);
+
         if let Some(node) = tree.find_node_by_widget_id(owner).and_then(|id| tree.node_mut(id)) {
             let mut cx =
                 crate::core::widget::EventContext::new(owner, tree_ptr, self.frame_time_ms, self.clipboard_ptr(), None, None, true, false, state.keyboard_mode);
@@ -2662,15 +2679,19 @@ impl EventRouter {
                 is_release,
                 sample: motion,
             });
+
             node.widget.on_touch_scroll_motion(&mut cx);
             kinetic_requested = cx.kinetic_scroll_requested();
         }
+
+        // Release drops pending intents before admitting requested kinetic continuation.
         if is_release {
             tree.discard_pending_scroll_intents();
             if kinetic_requested && let Some(mount) = tree.concrete_mount(owner) {
                 state.admit_kinetic_scroll(source, mount);
             }
         }
+
         true
     }
 
@@ -2679,6 +2700,8 @@ impl EventRouter {
         let pointer = source.press.pointer;
         let winner = state.gesture_registry.committed_candidate(pointer)?;
         let (candidate, mount) = state.gesture_registry.touch_scroll_mounts(pointer).first()?;
+
+        // The registry winner, captured press and current mount must agree.
         (winner.candidate_id == *candidate
             && owner == winner.widget_id
             && tree.concrete_mount(owner).as_ref() == Some(mount)
@@ -2692,6 +2715,7 @@ impl EventRouter {
     }
 
     pub(crate) fn retire_stale_touch_scroll(&mut self, tree: &mut WidgetTree, state: &mut InteractionDomainState) {
+        // Retire kinetic continuation whose owner is stale or outside the active scope.
         if let Some(mount) = state.kinetic_scroll_mount()
             && (!mount.is_live()
                 || !Self::gesture_owner_available(tree, mount.owner())
@@ -2702,6 +2726,8 @@ impl EventRouter {
         {
             state.interrupt_kinetic_scroll();
         }
+
+        // Retire captured touch scrolling when its original owner no longer qualifies.
         if let Some(source) = state.touch_scroll_source()
             && Self::current_touch_scroll_owner(tree, state, source).is_none()
         {
