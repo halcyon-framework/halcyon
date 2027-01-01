@@ -771,12 +771,14 @@ impl FrameInterval {
     fn point(x: f64) -> Self {
         Self { lo: x, hi: x }
     }
+
     fn checked(lo: f64, hi: f64) -> CertificateResult<Self> {
         if !lo.is_finite() || !hi.is_finite() || lo > hi {
             return Err(certificate_error(0, "nonfinite/unbounded certificate arithmetic"));
         }
         Ok(Self { lo, hi })
     }
+
     fn add(self, b: Self) -> CertificateResult<Self> {
         let (lo, hi) = (self.lo + b.lo, self.hi + b.hi);
         if !lo.is_finite() || !hi.is_finite() {
@@ -791,12 +793,15 @@ impl FrameInterval {
         }
         Self::checked(round_down(lo), round_up(hi))
     }
+
     fn neg(self) -> Self {
         Self { lo: -self.hi, hi: -self.lo }
     }
+
     fn sub(self, b: Self) -> CertificateResult<Self> {
         self.add(b.neg())
     }
+
     fn mul(self, b: Self) -> CertificateResult<Self> {
         if self.lo == 0.0 && self.hi == 0.0 || b.lo == 0.0 && b.hi == 0.0 {
             return Ok(Self::point(0.0));
@@ -813,6 +818,7 @@ impl FrameInterval {
         }
         Self::checked(round_down(p.into_iter().fold(f64::INFINITY, f64::min)), round_up(p.into_iter().fold(f64::NEG_INFINITY, f64::max)))
     }
+
     fn div(self, b: Self) -> CertificateResult<Self> {
         if b.lo <= 0.0 && b.hi >= 0.0 {
             return Err(certificate_error(0, "certificate denominator not separated from zero"));
@@ -829,6 +835,7 @@ impl FrameInterval {
         }
         Self::checked(round_down(r.into_iter().fold(f64::INFINITY, f64::min)), round_up(r.into_iter().fold(f64::NEG_INFINITY, f64::max)))
     }
+
     fn square(self) -> CertificateResult<Self> {
         if self.lo == self.hi {
             return self.mul(self);
@@ -840,6 +847,7 @@ impl FrameInterval {
         }
         Self::checked(if lo == 0.0 { 0.0 } else { round_down(lo) }, round_up(hi))
     }
+
     fn sqrt(self) -> CertificateResult<Self> {
         if self.lo < 0.0 {
             return Err(certificate_error(0, "certificate square root outside domain"));
@@ -850,24 +858,29 @@ impl FrameInterval {
         }
         Self::checked(if self.lo == 0.0 { 0.0 } else { round_down(self.lo.sqrt()) }, round_up(self.hi.sqrt()))
     }
+
     fn maximum_abs(self) -> f64 {
         self.lo.abs().max(self.hi.abs())
     }
 }
 
 type FrameVector = [FrameInterval; 3];
+
 fn frame_points(v: [f32; 3]) -> CertificateResult<FrameVector> {
     if v.iter().any(|v| !v.is_finite()) {
         return Err(certificate_error(0, "nonfinite original/packed direction"));
     }
     Ok(v.map(|v| FrameInterval::point(f64::from(v))))
 }
+
 fn frame_sub(a: FrameVector, b: FrameVector) -> CertificateResult<FrameVector> {
     Ok([a[0].sub(b[0])?, a[1].sub(b[1])?, a[2].sub(b[2])?])
 }
+
 fn frame_scale(a: FrameVector, b: FrameInterval) -> CertificateResult<FrameVector> {
     Ok([a[0].mul(b)?, a[1].mul(b)?, a[2].mul(b)?])
 }
+
 fn frame_cross(a: FrameVector, b: FrameVector) -> CertificateResult<FrameVector> {
     Ok([
         a[1].mul(b[2])?.sub(a[2].mul(b[1])?)?,
@@ -875,42 +888,54 @@ fn frame_cross(a: FrameVector, b: FrameVector) -> CertificateResult<FrameVector>
         a[0].mul(b[1])?.sub(a[1].mul(b[0])?)?,
     ])
 }
+
 fn frame_dot(a: FrameVector, b: FrameVector) -> CertificateResult<FrameInterval> {
     a[0].mul(b[0])?.add(a[1].mul(b[1])?)?.add(a[2].mul(b[2])?)
 }
+
 fn frame_length(a: FrameVector) -> CertificateResult<FrameInterval> {
     let sum = a[0].square()?.add(a[1].square()?)?.add(a[2].square()?)?;
     // Intersect with the proved real sum-of-squares domain. This tightens an
     // outward enclosure around zero; it never clamps source or shader data.
     FrameInterval::checked(sum.lo.max(0.0), sum.hi)?.sqrt()
 }
+
 fn frame_unit(a: FrameVector) -> CertificateResult<FrameVector> {
+    // Scale by a finite nonzero component bound before normalizing the interval vector.
     let m = a.iter().map(|v| v.maximum_abs()).fold(0.0, f64::max);
     if !m.is_finite() || m == 0.0 {
         return Err(certificate_error(0, "zero/unbounded original direction"));
     }
+
     let scaled = [
         a[0].div(FrameInterval::point(m))?,
         a[1].div(FrameInterval::point(m))?,
         a[2].div(FrameInterval::point(m))?,
     ];
     let length = frame_length(scaled)?;
+
+    // Normalization requires a strictly positive certified length.
     if length.lo <= 0.0 {
         return Err(certificate_error(0, "direction nonzero length not certified"));
     }
+
     Ok([scaled[0].div(length)?, scaled[1].div(length)?, scaled[2].div(length)?])
 }
+
 fn frame_witness(v: [f64; 3]) -> CertificateResult<FrameVector> {
     if v.iter().any(|v| !v.is_finite()) {
         return Err(certificate_error(0, "nonfinite separator representation"));
     }
     frame_unit(v.map(FrameInterval::point))
 }
+
 fn packed_direction(expected: FrameVector, supplied: [f32; 3]) -> CertificateResult<f64> {
     let packed = frame_points(supplied)?;
+
     if supplied.iter().all(|v| *v == 0.0) {
         return Err(certificate_error(0, "zero packed direction"));
     }
+
     for k in 0..3 {
         // Both bounds must round to the supplied f32. Equality treats signed
         // zero as the same real direction; ORIGINAL signed-zero bits are retained.
@@ -918,6 +943,7 @@ fn packed_direction(expected: FrameVector, supplied: [f32; 3]) -> CertificateRes
             return Err(certificate_error(0, "original/derived-to-packed direction not certified"));
         }
     }
+
     Ok(frame_length(frame_sub(packed, expected)?)?.hi)
 }
 
@@ -928,6 +954,7 @@ fn certified_element_count(indices: &GeometryIndices, vertices: usize) -> usize 
         GeometryIndices::U32(v) => v.len(),
     }
 }
+
 fn certified_index(indices: &GeometryIndices, element: usize, vertices: usize) -> CertificateResult<usize> {
     let index = match indices {
         GeometryIndices::Unindexed => element,
@@ -941,11 +968,15 @@ fn certified_index(indices: &GeometryIndices, element: usize, vertices: usize) -
         )
         .map_err(|_| certificate_error(element / 3, "unaddressable source index"))?,
     };
+
+    // The decoded index must address its own original/render source vertices.
     if index >= vertices {
         return Err(certificate_error(element / 3, "original/render index outside source"));
     }
+
     Ok(index)
 }
+
 fn certified_index_bytes(indices: &GeometryIndices) -> CertificateResult<u64> {
     let value = match indices {
         GeometryIndices::Unindexed => Some(0),
@@ -958,6 +989,8 @@ fn certified_index_bytes(indices: &GeometryIndices) -> CertificateResult<u64> {
 fn certified_capture_bounds(render_vertices: usize, render_elements: usize, input: &PbrCertifiedInput3D) -> CertificateResult<(u64, u64)> {
     let original = &input.original;
     let count = certified_element_count(&original.indices, original.vertices.len());
+
+    // Require the complete original triangle and render-corner association.
     if original.identity.source == 0
         || original.identity.revision == 0
         || count == 0
@@ -968,15 +1001,21 @@ fn certified_capture_bounds(render_vertices: usize, render_elements: usize, inpu
     {
         return Err(certificate_error(0, "incomplete identity/triangle/corner association"));
     }
+
+    // Mapped tangents cover every original corner; a supplied array is never partial.
     if input.mapped && original.signed_tangents.len() != count || !original.signed_tangents.is_empty() && original.signed_tangents.len() != count {
         return Err(certificate_error(0, "missing/incomplete original signed tangent corners"));
     }
+
+    // Keep retained-byte and verification-work totals checked for overflow.
     let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(|| certificate_error(0, "certified source size/work overflow"));
     let mul = |a: usize, b: usize| {
         (a as u64)
             .checked_mul(b as u64)
             .ok_or_else(|| certificate_error(0, "certified source size overflow"))
     };
+
+    // Count source payloads, certificate/frame records and ownership overhead.
     let mut bytes = std::mem::size_of::<PbrCertifiedGeometry3D>() as u64;
     for v in [
         mul(original.vertices.len(), std::mem::size_of::<PbrOriginalVertex3D>())?,
@@ -989,13 +1028,18 @@ fn certified_capture_bounds(render_vertices: usize, render_elements: usize, inpu
     ] {
         bytes = add(bytes, v)?;
     }
+
+    // Count finite verification work independently from retained bytes.
     let mut items = 0;
     for v in [original.vertices.len(), count, render_vertices, render_elements, input.triangles.len()] {
         items = add(items, v as u64)?;
     }
+
+    // Both producer limits must admit the complete capture.
     if bytes > input.maximum_certificate_bytes || items > input.maximum_verification_items {
         return Err(certificate_error(0, "producer certificate byte/work bound exceeded"));
     }
+
     Ok((bytes, items))
 }
 
