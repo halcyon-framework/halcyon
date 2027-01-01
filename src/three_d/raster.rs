@@ -6562,12 +6562,17 @@ fn validate_target(
     sample_count: u32,
     color_attachment_copies: u32,
 ) -> Result<ValidatedTarget, HeadlessRaster3DError> {
+    // Reject inactive physical extent before target or attachment work.
     if width == 0 || height == 0 {
         return Err(HeadlessRaster3DError::InactiveExtent { width, height });
     }
+
+    // Only baseline sample counts enter this target profile.
     if !matches!(sample_count, 1 | 4) {
         return Err(HeadlessRaster3DError::UnsupportedSampleCount { requested: sample_count });
     }
+
+    // Check dimensions against the captured device and current policy bounds.
     let requested_dimension = width.max(height);
     if requested_dimension > context.limits().hard.max_texture_dimension_2d {
         return Err(Context3DError::HardDeviceLimitExceeded {
@@ -6579,6 +6584,7 @@ fn validate_target(
     }
     validate_budget(PolicyBudget3D::TargetDimension2D, u64::from(requested_dimension), u64::from(context.limits().policy.max_target_dimension_2d))?;
 
+    // Validate baseline-guaranteed color usage, sample support and resolve.
     let format = context.surface_format();
     let required_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
     let color_features = format.guaranteed_format_features(wgpu::Features::empty());
@@ -6588,22 +6594,32 @@ fn validate_target(
     {
         return Err(HeadlessRaster3DError::UnsupportedTargetFormat { format, sample_count });
     }
+
+    // Depth retains its own render-attachment and sample-count checks.
     let depth_features = DEPTH_FORMAT.guaranteed_format_features(wgpu::Features::empty());
     if !depth_features.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) || !depth_features.flags.sample_count_supported(sample_count) {
         return Err(HeadlessRaster3DError::UnsupportedDepthFormat { sample_count });
     }
+
+    // Require one-by-one format blocks before sizing a color texel.
     if format.block_dimensions() != (1, 1) {
         return Err(HeadlessRaster3DError::UnsupportedTargetFormat { format, sample_count });
     }
+
+    // Read the checked byte size of one accepted color texel.
     let color_bytes = u64::from(
         format
             .block_copy_size(None)
             .ok_or(HeadlessRaster3DError::UnsupportedTargetFormat { format, sample_count })?,
     );
+
+    // Compute and check the active pixel charge before sizing attachments.
     let pixels = u64::from(width).checked_mul(u64::from(height)).ok_or(Context3DError::ArithmeticOverflow {
         operation: "counting 3D target pixels",
     })?;
     validate_budget(PolicyBudget3D::ActiveTargetPixels, pixels, context.limits().policy.max_active_target_pixels)?;
+
+    // Size color, depth and optional multisample storage with checked arithmetic.
     let single_color = pixels.checked_mul(color_bytes).ok_or(Context3DError::ArithmeticOverflow {
         operation: "sizing 3D color attachment",
     })?;
@@ -6620,9 +6636,13 @@ fn validate_target(
     } else {
         0
     };
+
+    // Check each per-attachment charge against its individual byte limit.
     for attachment in [single_color, depth, multisample_color] {
         validate_budget(PolicyBudget3D::SingleTargetAttachmentBytes, attachment, context.limits().policy.max_single_target_attachment_bytes)?;
     }
+
+    // Account retained color copies separately from depth and multisample storage.
     let retained_color = single_color
         .checked_mul(u64::from(color_attachment_copies))
         .ok_or(Context3DError::ArithmeticOverflow {
@@ -6789,6 +6809,7 @@ impl PreparedRaster3D {
         let Some(dynamic_storage) = self.dynamic_storage.take() else {
             return;
         };
+
         // The buffers may outlive their Rust handles while submitted work is in flight.
         // Keep their aggregate budget charged until the queue confirms completion.
         let queue = self._raster_gpu.queue.clone();
@@ -6802,10 +6823,14 @@ impl PreparedRaster3D {
         view: ViewDescriptor3,
         render_origin: WorldPoint3,
     ) -> Result<(), HeadlessRaster3DError> {
+        // Rewrite the supplied immutable dynamic inputs before buffer publication.
         let bytes_written =
             self.packed
                 .rewrite_dynamic(context, &self.snapshot, model, view, render_origin, self.target.extent.width, self.target.extent.height)?;
+
+        // Pass the rewritten payload through its existing dynamic-buffer owner.
         self.uniform_bindings.write_dynamic(&self._raster_gpu, &self.packed);
+
         #[cfg(test)]
         if bytes_written != 0 {
             super::audit::record_dynamic_write(bytes_written);
@@ -6832,9 +6857,12 @@ impl PreparedRaster3D {
         depth_view: &wgpu::TextureView,
         multisample_view: Option<&wgpu::TextureView>,
     ) {
+        // The multisample path resolves into the existing back view.
         debug_assert_eq!(self.target.sample_count == 4, multisample_view.is_some());
         let color_view = multisample_view.unwrap_or(back_view);
         let resolve_target = multisample_view.map(|_| back_view);
+
+        // Begin the pass with the existing transparent color and reverse-Z depth clears.
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label:                    Some("Halcyon 3D Offscreen Pass"),
             color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
@@ -6858,12 +6886,16 @@ impl PreparedRaster3D {
             occlusion_query_set:      None,
             timestamp_writes:         None,
         });
+
+        // Bind the common view once, then emit packets in retained structural order.
         pass.set_bind_group(0, &self.uniform_bindings.view, &[0]);
         for (index, ((pipeline, geometry), draw)) in self.pipelines.iter().zip(&self.geometries).zip(&self.draws).enumerate() {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(1, &self.uniform_bindings.object, &[self.packed.object_offsets[index]]);
             pass.set_bind_group(2, &self.uniform_bindings.appearances[index], &[self.packed.appearance_offsets[index]]);
             pass.set_vertex_buffer(0, geometry.vertex_buffer().slice(..));
+
+            // Select the already-validated indexed or unindexed draw form.
             match draw {
                 ValidatedDraw::Unindexed => pass.draw(0..geometry.vertex_count(), 0..1),
                 ValidatedDraw::Indexed16(index_buffer) => {
@@ -6898,13 +6930,20 @@ fn prepare_snapshot_raster(
     render_origin: WorldPoint3,
     target: ValidatedTarget,
 ) -> Result<PreparedRaster3D, HeadlessRaster3DError> {
+    // The snapshot must belong to this resource family.
     if !context.same_resource_family(snapshot.context()) {
         return Err(Context3DError::ContextMismatch.into());
     }
+
+    // Reject inconsistent descriptor and admitted-lease array lengths.
     if snapshot.draw_packets().len() != snapshot.committed_packets().len() {
         return Err(HeadlessRaster3DError::SnapshotInvariant);
     }
+
+    // Validate the complete model before packing or materialization.
     validate_model(snapshot, model)?;
+
+    // Prepare the dynamic uniform payload and reserve its retained storage budgets.
     let packed = PackedUniforms::new(context, snapshot, model, view, render_origin, target.extent.width, target.extent.height)?;
     let dynamic_storage_bytes = packed.dynamic_storage_bytes()?;
     let dynamic_object_capacity = u64::try_from(snapshot.draw_packets().len().max(1)).map_err(|_| Context3DError::ArithmeticOverflow {
@@ -6912,9 +6951,12 @@ fn prepare_snapshot_raster(
     })?;
     let retained_cpu_bytes = retained_prepared_cpu_bytes(&packed, snapshot.draw_packets().len())?;
     let dynamic_storage = context.reserve_dynamic_storage(dynamic_storage_bytes, dynamic_object_capacity, 1, retained_cpu_bytes)?;
+
+    // Account preparation upload independently of retained storage.
     let mut upload_budget = context.begin_preparation_upload_budget();
     upload_budget.consume(packed.upload_bytes()?)?;
 
+    // Admit packet appearances against each geometry's original semantic mask.
     let mut appearances = Vec::new();
     appearances
         .try_reserve_exact(snapshot.committed_packets().len())
@@ -6923,6 +6965,7 @@ fn prepare_snapshot_raster(
         appearances.push(context.admit_appearance_lease(packet.appearance(), packet.geometry().descriptor().semantics())?);
     }
 
+    // Create pipeline keys in immutable draw-packet order.
     let mut pipeline_requests = Vec::new();
     pipeline_requests
         .try_reserve_exact(appearances.len())
@@ -6934,6 +6977,7 @@ fn prepare_snapshot_raster(
         });
     }
 
+    // Resolve appearance bindings before preparing the keyed pipeline batch.
     let raster_gpu = context.raster_gpu()?;
     let mut appearance_resources = Vec::new();
     appearance_resources
@@ -6942,8 +6986,11 @@ fn prepare_snapshot_raster(
     for appearance in &appearances {
         appearance_resources.push(context.materialize_appearance_binding(appearance, &mut upload_budget)?);
     }
+
+    // Prepare pipeline variants after resolving their appearance bindings.
     let pipelines = raster_gpu.prepare_pipelines(context, &pipeline_requests, context.limits().policy.max_pipeline_variants)?;
 
+    // Materialize leased geometry under the same preparation upload budget.
     let mut geometries = Vec::new();
     geometries
         .try_reserve_exact(snapshot.committed_packets().len())
@@ -6952,6 +6999,7 @@ fn prepare_snapshot_raster(
         geometries.push(context.materialize_geometry_lease(packet.geometry(), &mut upload_budget)?);
     }
 
+    // Retain the exact indexed or unindexed form of each materialized geometry.
     let mut draws = Vec::new();
     draws
         .try_reserve_exact(geometries.len())
@@ -6966,12 +7014,15 @@ fn prepare_snapshot_raster(
         draws.push(draw);
     }
 
+    // Create bindings for the packed payload and retained appearance resources.
     let uniform_bindings = UniformBindings::new(&raster_gpu, &packed, &appearance_resources)?;
+
     #[cfg(test)]
     {
         super::audit::record_structural_preparation();
         super::audit::record_dynamic_write(packed.dynamic_storage_bytes()?);
     }
+
     Ok(PreparedRaster3D {
         _raster_gpu: raster_gpu,
         dynamic_storage: Some(dynamic_storage),
