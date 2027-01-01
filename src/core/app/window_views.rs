@@ -331,13 +331,14 @@ impl NativeTargetMetrics {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn native_renderer_basis_matches(renderer: &WgpuRenderer, surface: crate::compositor::SurfaceId,
-    metrics: NativeTargetMetrics, scale: f32) -> bool {
+pub(super) fn native_renderer_basis_matches(renderer: &WgpuRenderer, surface: crate::compositor::SurfaceId, metrics: NativeTargetMetrics, scale: f32) -> bool {
+    // Inactive extents compare target activity rather than its retained configuration.
     if metrics.size.width == 0 || metrics.size.height == 0 {
         return !renderer.target_has_active_extent(surface);
     }
-    let expected = CustomRenderTargetSnapshot::new(surface,
-        crate::renderer::pixel_coverage::PhysicalExtent::new(metrics.size.width, metrics.size.height), scale);
+
+    let expected =
+        CustomRenderTargetSnapshot::new(surface, crate::renderer::pixel_coverage::PhysicalExtent::new(metrics.size.width, metrics.size.height), scale);
     match (expected, renderer.custom_render_target_snapshot(surface)) {
         (Ok(expected), Ok(current)) => expected == current,
         _ => false,
@@ -348,8 +349,14 @@ pub(super) fn native_renderer_basis_matches(renderer: &WgpuRenderer, surface: cr
 /// configuration and acquisition remain with WgpuRenderer.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn admit_native_target_metrics(
-    app: &mut AppContext, renderer: &mut WgpuRenderer, compositor: &mut crate::compositor::Compositor,
-    surface: crate::compositor::SurfaceId, metrics: NativeTargetMetrics, effective: f32, primary: bool, extent_changed: bool,
+    app: &mut AppContext,
+    renderer: &mut WgpuRenderer,
+    compositor: &mut crate::compositor::Compositor,
+    surface: crate::compositor::SurfaceId,
+    metrics: NativeTargetMetrics,
+    effective: f32,
+    primary: bool,
+    extent_changed: bool,
 ) -> Result<RectF, String> {
     let size = metrics.size;
     let bounds = if size.width == 0 || size.height == 0 {
@@ -357,52 +364,95 @@ pub(super) fn admit_native_target_metrics(
     } else {
         crate::utils::coords::checked_logical_viewport(size.width, size.height, effective).map_err(|error| format!("{error:?}"))?
     };
+
+    // Keep this target's renderer scale on its effective factor.
     if renderer.scale_factor(surface) != effective {
         renderer.set_target_scale_factor(surface, effective, primary);
     }
+
+    // Resize only when the physical extent changed.
     if extent_changed {
-        renderer.resize_render_target(surface, (size.width, size.height)).map_err(|error| error.to_string())?;
+        renderer
+            .resize_render_target(surface, (size.width, size.height))
+            .map_err(|error| error.to_string())?;
     }
+
+    // The primary target also supplies the compositor viewport.
     if primary {
         compositor.set_viewport(bounds);
     }
+
+    // Publish target-local bounds and output facts through their existing owners.
     compositor.set_surface_bounds(surface, bounds);
-    app.ui_scale.set_target(surface, metrics.density, (size.width, size.height), effective,
-        if size.width == 0 || size.height == 0 { UiScaleTargetOutput::Inactive } else { UiScaleTargetOutput::Pending });
+    app.ui_scale.set_target(
+        surface,
+        metrics.density,
+        (size.width, size.height),
+        effective,
+        if size.width == 0 || size.height == 0 {
+            UiScaleTargetOutput::Inactive
+        } else {
+            UiScaleTargetOutput::Pending
+        },
+    );
+
     tracing::debug!(target: "halcyon::native_geometry", surface = surface.raw(), ?metrics, effective, ?bounds,
         host_tick = ?crate::platform::window::native_geometry_host_tick(), "native target metrics admitted");
+
     Ok(bounds)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn admit_retained_native_metrics(
-    root: &mut AppRoot, children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>, renderer: &mut WgpuRenderer,
+    root: &mut AppRoot,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    renderer: &mut WgpuRenderer,
     compositor: &mut crate::compositor::Compositor,
 ) {
     for child in children.values_mut() {
-        let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) else { continue };
-        let Some(metrics) = root.context.window_views.take_native_metrics(child.window_id) else { continue };
+        // Only retained views that are not closing consume queued metrics.
+        let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) else {
+            continue;
+        };
+
+        // Consume pending metrics for this exact window.
+        let Some(metrics) = root.context.window_views.take_native_metrics(child.window_id) else {
+            continue;
+        };
+
+        // Skip a sample matching the child's cached extent and density.
         if metrics.size == child.physical_size && metrics.density == child.platform_density {
             continue;
         }
+
+        // Resolve effective scale before handing this sample to target admission.
         let scale = crate::utils::coords::effective_scale_factor(metrics.density, root.context.ui_scale.admitted().get());
         let admitted = scale.map_err(|error| format!("{error:?}")).and_then(|scale| {
-            admit_native_target_metrics(&mut root.context, renderer, compositor, child.surface_id,
-                metrics, scale, false, metrics.size != child.physical_size).map(|_| scale)
+            admit_native_target_metrics(&mut root.context, renderer, compositor, child.surface_id, metrics, scale, false, metrics.size != child.physical_size)
+                .map(|_| scale)
         });
+
         match admitted {
             Ok(scale) => {
                 child.platform_density = metrics.density;
                 child.scale_factor = scale;
                 child.physical_size = metrics.size;
                 view.geometry_pending = true;
+
+                // Re-express a saved physical pointer using this admitted scale.
                 if let Some((x, y)) = child.physical_cursor_pos {
                     child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(x, y, scale.into());
                 }
             }
-            Err(message) => begin_window_retirement(&mut root.context, child.window_id, view, Some(WindowViewFailure {
-                kind: WindowViewFailureKind::RenderTargetCreation, message,
-            })),
+            Err(message) => begin_window_retirement(
+                &mut root.context,
+                child.window_id,
+                view,
+                Some(WindowViewFailure {
+                    kind: WindowViewFailureKind::RenderTargetCreation,
+                    message,
+                }),
+            ),
         }
     }
 }
