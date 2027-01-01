@@ -829,6 +829,7 @@ impl AppRoot {
         if !self.context.developer_shortcuts_enabled || !matches!(event, FusedInputEvent::KeyDown { key_code: KeyCode::F9, .. }) {
             return None;
         }
+
         if domains.should_route_event(event)
             && let Some(state) = domains.resolve_window_mut(event.window_id())
         {
@@ -842,6 +843,7 @@ impl AppRoot {
                 text_engine,
             );
         }
+
         eprintln!("[F9] Exporting BlueprintSnapshot...");
         Some(capture_tree_snapshot(tree))
     }
@@ -893,6 +895,7 @@ impl AppRoot {
             if *key_code == KeyCode::Escape && !self.overlay_root.is_empty() {
                 // S4.INV1: Check dismiss policy from OverlayRoot
                 let should_dismiss = self.overlay_root.top().map(|entry| entry.dismiss_policy.on_escape).unwrap_or(false);
+
                 if should_dismiss {
                     self.close_modal();
                     return true;
@@ -904,6 +907,7 @@ impl AppRoot {
         false
     }
 
+    // Consume dismissal-sequence continuations before querying the remaining overlay.
     pub(super) fn handle_overlay_pointer_shielding(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
         use crate::core::event::FusedInputEvent;
 
@@ -912,6 +916,7 @@ impl AppRoot {
                 if matches!(event, FusedInputEvent::TouchUp { .. } | FusedInputEvent::TouchCancel { .. }) {
                     self.modal_dismiss_touch_sequences.remove(&identity);
                 }
+
                 return true;
             }
         }
@@ -926,6 +931,7 @@ impl AppRoot {
                     if matches!(event, FusedInputEvent::PointerUp { .. } | FusedInputEvent::DragEnd { .. }) {
                         self.modal_dismiss_pointer_sequence_active = false;
                     }
+
                     return true;
                 }
                 _ => {}
@@ -961,8 +967,10 @@ impl AppRoot {
                 // S4.INV4: One dismissal decision per event.
                 if is_pointer_down {
                     let should_dismiss = self.overlay_root.top().map(|e| e.dismiss_policy.on_outside_click).unwrap_or(false);
+
                     if should_dismiss {
                         self.close_modal();
+
                         if let Some(identity) = touch_contact_identity(event) {
                             self.modal_dismiss_touch_sequences.insert(identity);
                         } else {
@@ -1004,8 +1012,10 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              Some(tree),
                 };
+
                 entry.screen.handle_input(event, &mut cx)
             };
+
             // Put it back
             self.modals.open_entry(entry);
 
@@ -1027,6 +1037,7 @@ impl AppRoot {
             if self.handle_fused_input_pre(event) {
                 return true;
             }
+
             return self.try_dispatch_action_key(event, tree);
         }
 
@@ -1042,8 +1053,10 @@ impl AppRoot {
                     modals:            &mut self.modals,
                     tree:              Some(tree),
                 };
+
                 entry.screen.handle_input(event, &mut cx)
             };
+
             // Put it back
             self.screens.push_entry(entry);
 
@@ -1081,6 +1094,7 @@ impl AppRoot {
         {
             return self.dispatch_bound_action(tree, id);
         }
+
         false
     }
 
