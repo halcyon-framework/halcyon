@@ -7076,6 +7076,7 @@ impl EventRouter {
                 repeat,
                 ..
             } => {
+                // Resolve observed reservations before ordinary keyboard routing.
                 if let Some(reservation) = reservation {
                     if reservation == crate::core::event::KeyboardKeyReservation::Clipboard
                         && Self::physical_keyboard_capture_owner(tree, domain_state).is_some()
@@ -7104,6 +7105,8 @@ impl EventRouter {
                         return;
                     }
                 }
+
+                // Escape interrupts physical Capture before entering the ordinary key pipeline.
                 if key_code == KeyCode::Escape
                     && self.interrupt_physical_keyboard_capture(
                         tree,
@@ -7125,6 +7128,7 @@ impl EventRouter {
                     domain_state.swallow_text_at = Some(time);
                     return;
                 }
+
                 // SPEC-HAL-079 Phase-2: Full pipeline enforcement for KeyDown
                 let pointer_id = PointerId::MOUSE; // Keyboard events use MOUSE as synthetic ID
                 let event_kind = "KeyDown";
@@ -7144,6 +7148,7 @@ impl EventRouter {
                         }
                     }
                 }
+
                 // Any non-modifier key aborts waiting state
                 if !matches!(key_code, KeyCode::Control | KeyCode::Shift | KeyCode::Alt | KeyCode::Meta) {
                     if matches!(self.ctrl_double_tap, CtrlDoubleTapState::WaitingSecondPress(_)) {
@@ -7162,6 +7167,7 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
+                // PointerDriven Navigation admits no widget/key fallback except structural Escape.
                 if domain_state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::PointerDriven
                     && domain_state.keyboard_mode == KeyboardAuthorityMode::Navigation
                     && key_code != KeyCode::Escape
@@ -7189,7 +7195,6 @@ impl EventRouter {
                 // SPEC-HAL-107: Build KeyEvent first, dispatch to focused widget before fallbacks
                 let key_event = KeyEvent {
                     key_code: translated_key,
-
                     physical_key,
                     is_down: true,
                     is_repeat: repeat,
@@ -7212,13 +7217,17 @@ impl EventRouter {
                                         crate::core::layout::Axis::Vertical => matches!(translated_key, KeyCode::Up | KeyCode::Down),
                                     }
                             });
+
+                    // Retain this occurrence for cue restoration across widget delivery.
                     let activation_mount = if tab_navigation || (!repeat && matches!(translated_key, KeyCode::Enter | KeyCode::Space)) {
                         tree.concrete_mount(focused_id)
                     } else {
                         None
                     };
+
                     let handled =
                         self.dispatch_to_widget(tree, focused_id, &Event::Key(key_event.clone()), EventPhase::Target, text_engine_ptr, domain_state, None);
+
                     if handled {
                         if tab_navigation {
                             // Roving already invalidates this owner for the
@@ -7228,9 +7237,12 @@ impl EventRouter {
                         } else {
                             self.note_keyboard_focus_cue(activation_mount, domain_state);
                         }
+
+                        // Report consumption to this invocation's qualified App fallback outcome.
                         if let Some((_, outcome)) = captured_app.as_mut() {
                             **outcome = CapturedAppKeyOutcome::WidgetHandled;
                         }
+
                         // SPEC-HAL-176: Widget consumed the Key — arm the
                         // paired-TextInput suppression so the residue Text
                         // event from this same physical press (matched by
@@ -7248,11 +7260,13 @@ impl EventRouter {
                     }
                 }
 
+                // Only an unhandled qualified captured key can return to this App invocation.
                 if let Some((_, outcome)) = captured_app.as_mut() {
                     **outcome = CapturedAppKeyOutcome::AppFallback;
                     self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
                     return;
                 }
+
                 // HAL328 §§2.3/20: no App recipient is not permission to
                 // reinterpret an unhandled modified key as focus navigation.
                 if domain_state.keyboard_mode == KeyboardAuthorityMode::Capture && (modifiers.ctrl || modifiers.alt || modifiers.meta) {
@@ -7280,6 +7294,8 @@ impl EventRouter {
                             let te = unsafe { &mut *text_engine_ptr.unwrap() };
                             self.notify_capture_leave(tree, domain_state, te);
                         }
+
+                        // PointerDriven releases Capture without starting focus traversal.
                         if domain_state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::PointerDriven {
                             self.continuous_frames_requested = true;
                             domain_state.swallow_text_at = Some(time);
@@ -7296,7 +7312,7 @@ impl EventRouter {
 
                 // Fallback logic: only reached if no focused widget or widget didn't handle key
 
-                // SPEC-HAL-038 Stage 5: Intercept ESC for focus reset (before Tab/Arrow)
+                // SPEC-HAL-038 Stage 5: Offer Escape to structural owners before navigation fallbacks.
                 if key_code == KeyCode::Escape {
                     if self.handle_escape(tree, domain_state) {
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
@@ -7356,8 +7372,9 @@ impl EventRouter {
                                     }
                                 }
                             }
-                            // SPEC-HAL-328 §15: framework guarantees a
-                            // continuous frame on mode transition.
+
+                            // SPEC-HAL-328 §15: request the next admitted repaint
+                            // for this mode transition.
                             self.continuous_frames_requested = true;
                         }
 
@@ -7409,6 +7426,8 @@ impl EventRouter {
                                 self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
                                 return;
                             }
+
+                            // An axis ancestor excludes geometric fallback even when its tree step finds no target.
                             if !has_axis_container {
                                 if let Some(root_id) = root {
                                     if self.navigate_directional(tree, root_id, direction, domain_state) {
@@ -7437,6 +7456,7 @@ impl EventRouter {
                                 return;
                             }
                         }
+
                         // Geometric fallback for Up/Down only
                         if let Some(root_id) = root {
                             if self.navigate_directional(tree, root_id, direction, domain_state) {
@@ -7467,6 +7487,7 @@ impl EventRouter {
                 modifiers,
                 ..
             } => {
+                // Qualify reservations and policy before updating availability for this release.
                 let reservation_refused = reservation.is_some()
                     && !(reservation == Some(crate::core::event::KeyboardKeyReservation::Clipboard)
                         && Self::physical_keyboard_capture_owner(tree, domain_state).is_some());
@@ -7476,6 +7497,7 @@ impl EventRouter {
                 if reservation_refused {
                     return;
                 }
+
                 // SPEC-HAL-079 Phase-2: Full pipeline enforcement for KeyUp
                 let pointer_id = PointerId::MOUSE; // Keyboard events use MOUSE as synthetic ID
                 let event_kind = "KeyUp";
@@ -7532,14 +7554,18 @@ impl EventRouter {
             }
 
             FusedInputEvent::TextInput { time, text, modifiers, .. } => {
+                // Consume paired-text suppression before policy checks or widget dispatch.
                 if domain_state.swallow_text_at.take() == Some(time) {
                     return;
                 }
+
+                // PointerDriven admits text only while this domain is in Capture.
                 if domain_state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::PointerDriven
                     && domain_state.keyboard_mode != KeyboardAuthorityMode::Capture
                 {
                     return;
                 }
+
                 // SPEC-HAL-176: TextInput is a one-shot Press event for
                 // composed/IME text. It is dispatched as a Text event
                 // to the focused widget — meaningful only in Capture
