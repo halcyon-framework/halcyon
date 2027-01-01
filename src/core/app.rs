@@ -4264,10 +4264,14 @@ fn finish_canonical_scene(
         SceneBuildContinuation::Paint(continuation) => {
             // Segment 1 returned owned data, so the text-engine borrow has ended.
             if let Some(prepare_resources) = pre_paint {
+                // Qualify current replacements before the renderer resource callback.
                 let current = retained_cache.current_sdf_frame_inputs(widget_tree);
                 let eligible = retained_cache.active_sdf_size_replacement_keys(&current);
                 retained_cache.cancel_obsolete_sdf_composition(widget_tree, &eligible);
+
                 prepare_resources(renderer, widget_tree, retained_cache);
+
+                // Preserve the continuation evidence while size replacements remain pending.
                 if let Some(staging) = retained_cache.sdf_material_staging.as_mut() {
                     staging.admit_active_size_replacements_before_paint(renderer, &current, &eligible);
                     if current.iter().any(|input| staging.active_size_replacement_pending(renderer, input, &eligible)) {
@@ -4282,11 +4286,14 @@ fn finish_canonical_scene(
                         };
                     }
                 }
+
+                // Commit prepared materials before exposing current SDF paint inputs.
                 retained_cache.commit_sdf_materials_before_paint(renderer, widget_tree);
                 if !continuation.plot_evidence.iter().any(|plot| plot.pending_surface().is_some()) {
                     retained_cache.prepare_sdf_paint_inputs(widget_tree);
                 }
             }
+
             resume_scene_paint(
                 continuation,
                 widget_tree,
@@ -4329,6 +4336,7 @@ fn prepare_scene_paint(
     mut gesture_source: Option<GestureSceneAccess<'_>>,
     flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
 ) -> SceneBuildContinuation {
+    // Keep pending availability outside this scene's Update, Layout and Paint work.
     if widget_tree.has_pending_widget_availability() {
         return SceneBuildContinuation::Deferred(SceneBuildOutcome {
             scene:            None,
@@ -4338,6 +4346,8 @@ fn prepare_scene_paint(
             plot_evidence:    Vec::new(),
         });
     }
+
+    // Observe the allocation, then reconcile geometry under the supplied window owner.
     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
     if let Some(access) = gesture_source.as_mut() {
         if let Some(state) = access.domains.resolve_window_mut(access.window) {
@@ -4346,6 +4356,8 @@ fn prepare_scene_paint(
     } else {
         assert!(widget_tree.geometry_protected_owners.is_empty(), "INV-ABSOLUTE-GEOMETRY-QUALIFIED-SCENE-HOST");
     }
+
+    // Recheck availability after geometry retirement before advancing phases.
     if widget_tree.has_pending_widget_availability() {
         return SceneBuildContinuation::Deferred(SceneBuildOutcome {
             scene:            None,
@@ -4355,6 +4367,8 @@ fn prepare_scene_paint(
             plot_evidence:    Vec::new(),
         });
     }
+
+    // Prefer live gesture-window appearance and retain the explicit-host fallback.
     let mut appearance = gesture_source
         .as_ref()
         .and_then(|access| FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree))
@@ -4378,11 +4392,14 @@ fn prepare_scene_paint(
     if presentation.is_none() && widget_tree.presentation_inbox.is_some() {
         presentation = Some(Box::new(PresentationRuntime::default()));
     }
+
+    // Timed widget and presentation updates share the existing Update authority.
     {
         let _update_authority = UpdateAuthorityGuard::enter();
         if let Err(error) = active_layout_transitions.retire_stale_mounted(widget_tree, root, transition_layer) {
             tracing::debug!(?error, "HAL078 mounted retirement refused unqualified evidence");
         }
+
         pre_layout_update_widgets_with_geometry(
             widget_tree,
             root,
@@ -4394,6 +4411,8 @@ fn prepare_scene_paint(
             Some(active_layout_transitions),
             scale_factor,
         );
+
+        // Reconcile Update geometry before recapturing appearance or entering Layout.
         if let Some(access) = gesture_source.as_mut() {
             if let Some(state) = access.domains.resolve_window_mut(access.window) {
                 geometry_effect_checkpoint(widget_tree, access.router, state, Some((&*active_layout_transitions, &*transition_layer)), pending_focus_reveal);
@@ -4401,11 +4420,14 @@ fn prepare_scene_paint(
                 access.fusion.reconcile_relative_ingress(gate.as_ref());
                 any_pointer_captured = state.pointer_capture_manager.is_any_captured();
             }
+
+            // Retain presentation state when availability defers this continuation.
             if widget_tree.has_pending_widget_availability() {
                 retained_cache.qualified_sdf_requests = None;
                 if let Some(runtime) = &mut presentation {
                     runtime.expire_frame();
                 }
+
                 retained_cache.presentation = presentation;
                 return SceneBuildContinuation::Deferred(SceneBuildOutcome {
                     scene:            None,
@@ -4415,6 +4437,8 @@ fn prepare_scene_paint(
                     plot_evidence:    Vec::new(),
                 });
             }
+
+            // Recapture current appearance after geometry capture changes.
             appearance = FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree);
             for owner in access.router.take_geometry_capture_changes(widget_tree) {
                 if let (Some(snapshot), Some(node_id)) = (appearance.as_ref(), widget_tree.find_node_by_widget_id(owner)) {
@@ -4426,8 +4450,11 @@ fn prepare_scene_paint(
                     widget_tree.mark_paint_dirty(node_id);
                 }
             }
+
             publish_framework_appearance(widget_tree, retained_cache, appearance.as_ref());
         }
+
+        // Presentation uses the same window activity and pointer/overlay eligibility.
         if let Some(runtime) = &mut presentation {
             let window_active = widget_tree.presentation_inbox.as_ref().is_some_and(|inbox| {
                 appearance.as_ref().is_some_and(|snapshot| {
@@ -4444,13 +4471,16 @@ fn prepare_scene_paint(
             );
         }
     }
+
+    // Snapshot live drag data before entering Layout.
     let active_drag = gesture_source
         .as_ref()
         .and_then(|access| access.domains.state(access.domains.domain_for_window(access.window)?)?.drag_drop.session())
         .or(active_drag)
         .map(RetainedDragState::capture);
+
     // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
-    // After this point, Timeline must not be mutated until paint completes.
+    // Timeline mutations remain forbidden until the layout end marker below.
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_started();
 
@@ -4458,7 +4488,7 @@ fn prepare_scene_paint(
     // All rect mutations must happen within this scope.
     let _layout_authority = LayoutAuthorityGuard::enter();
 
-    // 1. Layout (with profiling)
+    // Layout with profiling.
     let layout_start = web_time::Instant::now();
     #[cfg(debug_assertions)]
     let hal_pass_probe_enabled = hal_pass_probe::is_enabled();
@@ -4466,11 +4496,14 @@ fn prepare_scene_paint(
     if hal_pass_probe_enabled {
         hal_pass_probe::reset();
     }
+
     layout_tree(widget_tree, root, constraints, theme, text_engine, signals);
     widget_tree.complete_geometry_allocation();
+
     // SPEC-HAL-366: Publish first-tight retained X before input/paint projections.
     widget_tree.sync_linked_horizontal_scroll_projections();
     resize_profiler::add_layout_time_us(layout_start.elapsed().as_micros() as u64);
+
     #[cfg(debug_assertions)]
     if hal_pass_probe_enabled {
         let hal_layout_us = layout_start.elapsed().as_micros() as u64;
@@ -4478,6 +4511,7 @@ fn prepare_scene_paint(
             hal_pass_probe::dump(hal_layout_us);
         }
     }
+
     // HAL_DUMP_LAYOUT / HAL_ASSERT_CONTAINMENT: Post-layout analysis
     dump_layout_snapshot(widget_tree, root);
     assert_containment(widget_tree, root);
@@ -4491,6 +4525,7 @@ fn prepare_scene_paint(
     // Stages 14–15 and §L.4 leave paint to consume the resolved offset (SPEC-HAL-131A INV-ANCHOR-RESOLVE-2).
     post_layout_resolve_scroll_anchors(widget_tree);
 
+    // Carry the tab-strip reveal's existing input-root capability into the reveal pass.
     let strip = gesture_source.as_mut().and_then(|access| access.router.take_pending_tab_strip_reveal());
     let state = gesture_source
         .as_ref()
@@ -4508,6 +4543,8 @@ fn prepare_scene_paint(
 
     // Resample after anchors and reveal so changed offsets can feed the next realization cycle (SPEC-HAL-134 §21.4).
     let post_layout_scroll_sync = post_layout_sync_scroll_to_lists(widget_tree);
+
+    // Assert watched absolute geometry after anchors and reveal have settled.
     if let Some(access) = gesture_source.as_ref() {
         if let Some(state) = access
             .domains
@@ -4521,22 +4558,25 @@ fn prepare_scene_paint(
             }
         }
     }
+
     // SPEC-HAL-141: Exit layout authority scope before transition/paint.
     // Only layout phase may mutate rects via set_rect.
     drop(_layout_authority);
 
     // SPEC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
     // Timeline can now be mutated again — transition binding may start animations.
-    // Moved here from after paint: layout is done when LayoutAuthority drops.
+    // This marker ends the debug-only layout interval after LayoutAuthority drops.
     // Transition binding (below) legally starts animations post-layout.
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_ended();
 
+    // Deferred realization retains presentation and skips transition binding and Paint.
     if post_layout_scroll_sync.layout_deferred || widget_tree.has_pending_widget_availability() {
         retained_cache.qualified_sdf_requests = None;
         if let Some(runtime) = &mut presentation {
             runtime.expire_frame();
         }
+
         retained_cache.presentation = presentation;
         return SceneBuildContinuation::Deferred(SceneBuildOutcome {
             scene:            None,
@@ -4547,9 +4587,11 @@ fn prepare_scene_paint(
         });
     }
 
+    // Bind transitions only after Layout authority has ended.
     let interpolated_rects =
         prepare_layout_transition_projection(widget_tree, root, active_layout_transitions, transition_layer, any_pointer_captured, presentation.as_deref());
     retained_cache.presentation = presentation;
+
     finish_scene_preparation(
         widget_tree,
         root,
@@ -4711,17 +4753,22 @@ fn finish_scene_preparation(
     interpolated_rects: InterpolatedVisualRects,
     force_scene: bool,
 ) -> SceneBuildContinuation {
+    // Prepare resources and widget projections from completed layout.
     retained_cache.qualify_sdf_requests_after_layout(widget_tree, root, custom_render_target);
     widget_tree.prepare_menu_surface_projections(root, theme, text_engine, &interpolated_rects);
     widget_tree.prepare_passive_hints(root, theme, text_engine, scale_factor, &interpolated_rects);
     widget_tree.prepare_cell_edges(root, appearance.as_ref());
     widget_tree.prepare_shared_surfaces(root, theme, scale_factor, timeline, &interpolated_rects);
+
+    // Resolve custom-render participants against the supplied target before freezing frame data.
     let custom_render_outcome = custom_render_target
         .map_or_else(
             || Ok(Default::default()),
             |target| widget_tree.prepare_custom_render_participants_in_root(Some(root), target, custom_render_presentation_bindings),
         )
         .unwrap_or_else(|error| panic!("SPEC-HAL-266A: custom render preparation failed: {error}"));
+
+    // Freeze owned frame data and identities for the later Paint continuation.
     SceneBuildContinuation::Paint(ScenePaintContinuation {
         tree_lifetime: widget_tree.snapshot_tree_lifetime(),
         root,
@@ -4769,8 +4816,12 @@ fn resume_scene_paint(
         plot_evidence,
         force_scene,
     } = continuation;
+
+    // The continuation must still name this exact tree lifetime and root.
     assert_eq!(widget_tree.snapshot_tree_lifetime(), tree_lifetime, "scene continuation changed tree");
     assert_eq!(widget_tree.node(root).map(|node| node.id), root_owner, "scene continuation changed root");
+
+    // Pending plot surfaces leave the continuation's evidence with the App host.
     if plot_evidence.iter().any(|plot| plot.pending_surface().is_some()) {
         return SceneBuildOutcome {
             scene: None,
@@ -4780,8 +4831,10 @@ fn resume_scene_paint(
             plot_evidence,
         };
     }
+
     let mut presentation = retained_cache.presentation.take();
-    // 6. Build scene
+
+    // Build the paint scene.
     // SPEC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
     // SPEC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
     // INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority.
@@ -4815,6 +4868,7 @@ fn resume_scene_paint(
 
     // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
     widget_tree.publish_overlay_hit_entries_for_root(root, paint_outcome.overlay_hit_regions);
+
     let presentation_changed = presentation.as_ref().is_some_and(|runtime| runtime.changed);
     retained_cache.presentation = presentation;
 
