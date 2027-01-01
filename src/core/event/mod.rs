@@ -1745,12 +1745,14 @@ impl FocusManager {
     }
 
     pub(crate) fn commit_focus_domain(&mut self, domain: Option<FocusDomainId>, owner: Option<TreeWidgetId>) {
+        // Only a changed domain or owner retires occurrence cues.
         if self.active_focus_domain != domain || self.focused != owner {
             self.keyboard_focus_cue = None;
             self.dismissed_navigation_cue = None;
             #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             self.advance_browser_focus_epoch();
         }
+
         self.active_focus_domain = domain;
         self.focused = owner;
     }
@@ -1766,13 +1768,18 @@ impl FocusManager {
     /// Panics on `wasm32`, iOS and test builds if a focus change exhausts
     /// the focus generation counter.
     pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
+        // Platform focus epochs advance only on an actual focus change.
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if self.focused != new_focus {
             self.advance_browser_focus_epoch();
         }
+
+        // A present assignment releases the availability marker that keeps focus empty.
         if new_focus.is_some() {
             self.availability_cleared_focus = None;
         }
+
+        // Direct assignment resets occurrence cues even for the same owner.
         self.focused = new_focus;
         self.keyboard_focus_cue = None;
         self.dismissed_navigation_cue = None;
@@ -1796,17 +1803,22 @@ impl FocusManager {
     /// Panics on `wasm32`, iOS and test builds if a focus change exhausts
     /// the focus generation counter.
     pub fn request_focus(&mut self, id: TreeWidgetId) -> (Option<TreeWidgetId>, Option<TreeWidgetId>) {
+        // Every request releases the availability marker, including same-owner requests.
         self.availability_cleared_focus = None;
+
         if self.focused == Some(id) {
             (None, None)
         } else {
             let old = self.focused;
             #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             self.advance_browser_focus_epoch();
+
+            // Changing the owner retires both occurrence-specific cue records.
             self.focused = Some(id);
             self.keyboard_focus_cue = None;
             self.dismissed_navigation_cue = None;
             self.last_user_focused = Some(id);
+
             (old, Some(id))
         }
     }
@@ -1820,10 +1832,13 @@ impl FocusManager {
     /// Panics on `wasm32`, iOS and test builds if clearing focus exhausts
     /// the focus generation counter.
     pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
+        // Advance the platform epoch only while an owner is being removed.
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if self.focused.is_some() {
             self.advance_browser_focus_epoch();
         }
+
+        // Both cue records retire even if focus is already empty.
         self.keyboard_focus_cue = None;
         self.dismissed_navigation_cue = None;
         self.focused.take()
