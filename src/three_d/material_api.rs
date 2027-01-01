@@ -1928,31 +1928,66 @@ impl Context3D {
     }
 }
 
+/// Handedness of the producer's original source coordinate system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrOriginalHandedness3D {
+    /// The original source uses right-handed coordinates.
     Right,
+
+    /// The original source uses left-handed coordinates.
     Left,
 }
+
+/// Producer-declared source reflection axis for handedness correction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrSourceReflectionAxis3D {
+    /// Reflect the source X axis.
     X,
+
+    /// Reflect the source Y axis.
     Y,
+
+    /// Reflect the source Z axis.
     Z,
 }
+
+/// Producer attribution and original coordinate facts for an indirect-light derivation.
 #[derive(Debug, Clone)]
 pub struct PbrProducerEvidence3D {
-    pub original_identity:     u64,
-    pub original_revision:     u64,
-    pub producer_identity:     u64,
-    pub producer_revision:     u64,
-    pub evidence_identity:     u64,
-    pub world_identity:        u64,
-    pub original_handedness:   Option<PbrOriginalHandedness3D>,
+    /// Identity of the original source field.
+    pub original_identity: u64,
+
+    /// Revision of the original source field.
+    pub original_revision: u64,
+
+    /// Identity of the source derivation producer.
+    pub producer_identity: u64,
+
+    /// Revision of the source derivation producer.
+    pub producer_revision: u64,
+
+    /// Identity of the captured derivation evidence.
+    pub evidence_identity: u64,
+
+    /// World identity to which the derived inputs are attributed.
+    pub world_identity: u64,
+
+    /// Original source handedness, when supplied by the producer.
+    pub original_handedness: Option<PbrOriginalHandedness3D>,
+
+    /// Producer-declared source reflection axis, when supplied.
     pub handedness_correction: Option<PbrSourceReflectionAxis3D>,
-    pub original_to_world:     Option<Orientation3>,
-    pub integration_work:      u64,
-    pub absolute_error_bound:  f64,
+
+    /// Producer-declared original-to-world orientation, when supplied.
+    pub original_to_world: Option<Orientation3>,
+
+    /// Producer-declared integration work for this derivation.
+    pub integration_work: u64,
+
+    /// Producer-declared absolute error bound for this derivation.
+    pub absolute_error_bound: f64,
 }
+
 impl PbrProducerEvidence3D {
     fn private(self, derivation: i::SourceDerivation3D) -> Arc<i::ProducerEvidence3D> {
         Arc::new(i::ProducerEvidence3D {
@@ -1978,6 +2013,7 @@ impl PbrProducerEvidence3D {
         })
     }
 }
+
 /// Unverified producer capture. Qualification occurs only at asset/scene
 /// admission. All three derived buffers retain their actual common attribution.
 #[derive(Clone)]
@@ -1985,7 +2021,10 @@ pub struct PbrEnvironmentInput3D {
     evidence: Arc<i::ProducerEvidence3D>,
     bits:     [Arc<[u16]>; 3],
 }
+
 impl PbrEnvironmentInput3D {
+    /// Capture the original field, reference observations and three producer-derived buffers.
+    /// Capturing retains their common attribution; asset/scene admission performs qualification.
     pub fn capture(
         evidence: PbrProducerEvidence3D,
         method: Arc<str>,
@@ -2002,12 +2041,20 @@ impl PbrEnvironmentInput3D {
         Self { evidence, bits: derived }
     }
 }
+
+/// Role of one producer-derived environment asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrEnvironmentRole3D {
+    /// Producer-derived diffuse environment input.
     Diffuse,
+
+    /// Producer-derived specular environment input.
     Specular,
+
+    /// Producer-derived BRDF lookup input.
     BrdfLut,
 }
+
 impl From<PbrEnvironmentRole3D> for i::EnvironmentRole3D {
     fn from(v: PbrEnvironmentRole3D) -> Self {
         match v {
@@ -2017,16 +2064,24 @@ impl From<PbrEnvironmentRole3D> for i::EnvironmentRole3D {
         }
     }
 }
+
+/// Context-admitted environment asset with the existing resource identity.
 #[derive(Debug, Clone)]
 pub struct PbrEnvironmentAsset3D(i::EnvironmentHandle3D);
+
+/// Environment source assembled from captured asset handles and common producer attribution.
 #[derive(Clone)]
 pub struct PbrEnvironment3D(Arc<i::EnvironmentSource3D>);
+
 impl PbrEnvironment3D {
+    /// Return whether both handles refer to the same environment-source allocation.
     pub fn same_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
+
 impl Context3D {
+    /// Validate and register the selected producer-derived environment asset through this Context.
     pub fn admit_pbr_environment_asset(
         &self,
         input: &PbrEnvironmentInput3D,
@@ -2049,6 +2104,9 @@ impl Context3D {
             previous.map(|h| &h.0),
         )?))
     }
+
+    /// Assemble the three environment roles and sampler from their captured handles.
+    /// The original producer evidence is retained with the resulting environment source.
     pub fn admit_pbr_environment(
         &self,
         input: &PbrEnvironmentInput3D,
@@ -2057,15 +2115,21 @@ impl Context3D {
     ) -> PbrSourceResult3D<PbrEnvironment3D> {
         Ok(PbrEnvironment3D(Arc::new(i::EnvironmentSource3D::from_handles(self, input.evidence.clone(), assets.map(|v| v.map(|v| v.0)), sampler)?)))
     }
+
+    /// Retire the captured environment asset through its owning Context.
     pub fn retire_pbr_environment_asset(&self, h: &PbrEnvironmentAsset3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_environment_asset(&h.0)?)
     }
 }
+
 /// Original static transport field and exactly two producer-owned applications;
 /// the library never bakes, rotates, or relabels the WORLD lobes.
 #[derive(Clone)]
 pub struct PbrTransportInput3D(Arc<i::ProducerEvidence3D>);
+
 impl PbrTransportInput3D {
+    /// Capture the original static transport field and the producer's two applications.
+    /// This capture performs no transport integration or world-lobe transformation.
     pub fn capture(
         evidence: PbrProducerEvidence3D,
         method: Arc<str>,
@@ -2081,59 +2145,119 @@ impl PbrTransportInput3D {
         }))
     }
 }
+
+/// Exact retained scene dependencies used to qualify one GI source.
 #[derive(Clone)]
 pub struct PbrGiDependencies3D {
-    pub snapshot:            PbrSnapshot3D,
-    pub model:               PbrModelState3D,
-    pub direct:              Option<PbrDirectSource3D>,
-    pub environment:         Option<PbrEnvironment3D>,
+    /// Exact structural snapshot captured by this GI source.
+    pub snapshot: PbrSnapshot3D,
+
+    /// Exact model state captured by this GI source.
+    pub model: PbrModelState3D,
+
+    /// Optional direct source included in the captured dependencies.
+    pub direct: Option<PbrDirectSource3D>,
+
+    /// Optional environment source included in the captured dependencies.
+    pub environment: Option<PbrEnvironment3D>,
+
+    /// Visibility revision included in the captured dependencies.
     pub visibility_revision: u64,
 }
+
+/// Producer-identified GI source, two-step transport evidence and exact captured dependencies.
 #[derive(Clone)]
 pub struct PbrGiDescriptor3D {
-    pub identity:         u64,
-    pub revision:         u64,
-    pub packet:           u64,
-    pub patch:            u64,
-    pub evidence:         PbrTransportInput3D,
-    pub dependencies:     PbrGiDependencies3D,
+    /// Producer identity of the GI source.
+    pub identity: u64,
+
+    /// Revision of this GI source.
+    pub revision: u64,
+
+    /// Packet key covered by this GI source.
+    pub packet: u64,
+
+    /// Producer's surface-patch identity.
+    pub patch: u64,
+
+    /// Captured original static transport field and two producer-owned applications.
+    pub evidence: PbrTransportInput3D,
+
+    /// Exact scene dependencies captured with this GI source.
+    pub dependencies: PbrGiDependencies3D,
+
+    /// Identity of the original transport record.
     pub transport_source: u64,
-    pub first_transport:  u64,
+
+    /// Identity of the first transport-application record.
+    pub first_transport: u64,
+
+    /// Identity of the second transport-application record.
     pub second_transport: u64,
+
     /// WORLD +X,-X,+Y,-Y,+Z,-Z RGB, excluding L0.
-    pub lobes:            [[f32; 3]; 6],
+    pub lobes: [[f32; 3]; 6],
 }
+
+/// Context-admitted GI source with the existing resource-generation identity.
 #[derive(Debug, Clone)]
 pub struct PbrGi3D(i::GiHandle3D);
+
+/// Captured independent environment and GI sources for later complete scene admission.
 #[derive(Clone)]
 pub struct PbrIndirectSource3D(Arc<i::IndirectSource3D>);
+
+/// Producer-identified indirect input with independent environment and per-packet GI presence.
 #[derive(Clone)]
 pub struct PbrIndirectDescriptor3D {
-    pub identity:            u64,
-    pub revision:            u64,
-    pub world_identity:      u64,
-    pub environment:         Option<PbrEnvironment3D>,
-    pub gi:                  Option<Arc<[Option<PbrGi3D>]>>,
+    /// Producer identity of the complete indirect source.
+    pub identity: u64,
+
+    /// Revision of the captured indirect source.
+    pub revision: u64,
+
+    /// World identity shared by the supplied indirect inputs.
+    pub world_identity: u64,
+
+    /// Optional environment source, independent of GI presence.
+    pub environment: Option<PbrEnvironment3D>,
+
+    /// Optional per-packet GI array, retaining independent absence for each entry.
+    pub gi: Option<Arc<[Option<PbrGi3D>]>>,
+
+    /// Visibility revision captured by the complete indirect source.
     pub visibility_revision: u64,
 }
+
 impl PbrIndirectSource3D {
+    /// Return the captured indirect source's world identity.
     pub fn world_identity(&self) -> u64 {
         self.0.world_identity
     }
+
+    /// Return the captured visibility revision.
     pub fn visibility_revision(&self) -> u64 {
         self.0.visibility_revision
     }
+
+    /// Return the captured environment source when present.
     pub fn environment(&self) -> Option<PbrEnvironment3D> {
         self.0.environment.as_ref().map(|s| PbrEnvironment3D(s.clone()))
     }
+
+    /// Return the captured indirect-source identity and revision.
     pub fn identity(&self) -> (u64, u64) {
         (self.0.identity, self.0.revision)
     }
+
+    /// Return whether both handles refer to the same indirect-source allocation.
     pub fn same_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
+
 impl Context3D {
+    /// Validate and register the supplied GI source and two-step transport evidence through this Context.
     pub fn admit_pbr_gi(&self, input: PbrGiDescriptor3D, previous: Option<&PbrGi3D>) -> PbrSourceResult3D<PbrGi3D> {
         let deps = input.dependencies;
         let source = i::GiSource3D {
@@ -2156,6 +2280,7 @@ impl Context3D {
         };
         Ok(PbrGi3D(self.register_gi_source(source, previous.map(|h| &h.0))?))
     }
+
     /// Captures concrete leases; complete scene admission checks all independent
     /// geometry/material/model/light/E/visibility dependencies and the full bound.
     pub fn capture_pbr_indirect(&self, input: PbrIndirectDescriptor3D) -> PbrSourceResult3D<PbrIndirectSource3D> {
@@ -2188,6 +2313,8 @@ impl Context3D {
             visibility_revision: input.visibility_revision,
         })))
     }
+
+    /// Retire the captured GI source through its owning Context.
     pub fn retire_pbr_gi(&self, h: &PbrGi3D) -> PbrSourceResult3D<()> {
         Ok(self.retire_gi_source(&h.0)?)
     }
@@ -2196,33 +2323,51 @@ impl Context3D {
 /// Read-only truthful source-family projection of an actual retained target.
 #[derive(Clone, Copy)]
 pub struct PbrViewportTuple3D<'a>(pub(crate) &'a super::viewport::MaterialViewport3DTuple);
+
 impl PbrViewportTuple3D<'_> {
+    /// Return a scene handle for this tuple's exact captured source.
     pub fn source(&self) -> PbrScene3D {
         PbrScene3D(self.0.source().clone())
     }
+
+    /// Return the request serial retained in this tuple.
     pub fn request_serial(&self) -> super::Viewport3DRequestSerial {
         self.0.request_serial()
     }
+
+    /// Return the target compatibility key retained in this tuple.
     pub fn target_key(&self) -> super::Viewport3DTargetCompatibilityKey {
         self.0.target_key()
     }
+
+    /// Return the view revision retained in this tuple.
     pub fn view_revision(&self) -> super::Viewport3DViewRevision {
         self.0.view_revision()
     }
+
+    /// Return the captured view descriptor.
     pub fn view(&self) -> super::ViewDescriptor3 {
         self.0.view()
     }
+
+    /// Return the captured snapshot's structural revision.
     pub fn structural_revision(&self) -> StructuralRevision {
         self.0.structural_revision()
     }
+
+    /// Return the captured model-state revision.
     pub fn model_revision(&self) -> ModelRevision {
         self.0.model_revision()
     }
 }
+
 impl super::Viewport3DStatus {
+    /// Return the PBR-family projection of the requested material tuple, when present.
     pub fn pbr_requested(&self) -> Option<PbrViewportTuple3D<'_>> {
         self.requested_material().map(PbrViewportTuple3D)
     }
+
+    /// Return the PBR-family projection of the committed material tuple, when present.
     pub fn pbr_committed(&self) -> Option<PbrViewportTuple3D<'_>> {
         self.committed_material().map(PbrViewportTuple3D)
     }
