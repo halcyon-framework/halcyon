@@ -3357,6 +3357,7 @@ impl EventRouter {
         touch_press: Option<TouchPressIdentity>,
     ) {
         let tree_ptr = tree as *mut WidgetTree;
+
         if let Some(node_id) = tree.find_node_by_widget_id(owner) {
             if let Some(node) = tree.node_mut(node_id) {
                 let mut cx = crate::core::widget::EventContext::new(
@@ -3373,6 +3374,7 @@ impl EventRouter {
                 cx.set_touch_gesture_press(touch_press);
                 node.widget.on_pointer_capture_cancel(&mut cx, pointer, reason);
             }
+
             tree.mark_paint_dirty(node_id);
         }
     }
@@ -3525,9 +3527,13 @@ impl EventRouter {
     /// Prefer [`Self::cancel_pointer_session_with_tree`] when the matching tree
     /// is available. It can notify eligible live widgets.
     pub fn cancel_pointer_session(&mut self, pointer_id: PointerId, reason: CancellationReason, domain_state: &mut InteractionDomainState) {
-        if pointer_id == PointerId::MOUSE && let Some(owner) = domain_state.native_geometry.as_mut() {
+        if pointer_id == PointerId::MOUSE
+            && let Some(owner) = domain_state.native_geometry.as_mut()
+        {
             owner.cancel(domain_state.gesture_registry.session_id(pointer_id));
         }
+
+        // This entry point terminates a matching lease without tree callbacks or restoration facts.
         if domain_state
             .relative_pointer_authority
             .as_ref()
@@ -3542,15 +3548,18 @@ impl EventRouter {
             self.terminate_relative_pointer(None, domain_state, RelativePointerExit::Cancelled(relative_reason), None);
             return;
         }
+
         tracing::info!("SPEC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?} (no callbacks)", pointer_id.0, reason);
 
         let _ = domain_state.gesture_registry.take_commit_requests(pointer_id);
         domain_state.gesture_registry.clear_candidates(pointer_id);
+
         self.restore_hidden_cursor_for_capture(pointer_id, domain_state);
         domain_state.pointer_capture_manager.cancel_capture(pointer_id);
         if pointer_id == PointerId::MOUSE {
             domain_state.pointer_capture.release();
         }
+
         domain_state.end_touch_scroll(pointer_id);
     }
 
@@ -3572,14 +3581,18 @@ impl EventRouter {
         if let Some(owner) = domain_state.native_geometry.as_mut() {
             owner.cancel(None);
         }
+
         domain_state.interrupt_kinetic_scroll();
+
         // Collect each pointer once from sessions, captures, and the active relative lease.
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
         all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
+
         if let Some(activation) = domain_state.relative_pointer_authority.as_ref().and_then(|authority| authority.active()) {
             all_pointers.insert(activation.binding().pointer_id());
         }
+
         if all_pointers.is_empty() {
             return;
         }
@@ -3605,12 +3618,16 @@ impl EventRouter {
         if let Some(owner) = domain_state.native_geometry.as_mut() {
             owner.cancel(None);
         }
+
+        // Collect the original session, capture and relative-lease pointers once.
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
         all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
+
         if let Some(activation) = domain_state.relative_pointer_authority.as_ref().and_then(|authority| authority.active()) {
             all_pointers.insert(activation.binding().pointer_id());
         }
+
         if all_pointers.is_empty() {
             return;
         }
