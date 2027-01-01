@@ -15,8 +15,10 @@ The normal launch opens **04 Complex composition**. Five visible stock tabs in t
 40px header select **01 Widgets**, **02 Fields**, **03 Forms**, **04 Composition**
 and **05 Density**. Each tab's passive tooltip includes its full sheet title,
 description and actual Ctrl+Shift+1–5 shortcut. The compact chevron opens the
-supplementary all-sheets chooser. The quiet caption at the right changes Light/Dark through the
-ordinary application Theme. The footer reports the current control, row, radius
+supplementary all-sheets chooser. The sun/moon **Theme** menu at the right offers
+explicit **Light**, **Dark** and **System** actions through the ordinary application
+Theme, retaining the current sheet, density, splitters and drafts. Its checkmark follows
+the actual application theme or system-following mode. The footer reports the current control, row, radius
 and text measurements, alongside the actual screen updates/s. The reference native
 client is 1920×1080. Window resizing shares both axes among the functional panes
 while retaining the same controls, input and selection. Tables and inspector
@@ -39,6 +41,12 @@ The asset list, details, telemetry and inspector have independent pane boundarie
 workbench. The three form columns on 02 and 03 resize independently. On 05, the
 upper examples and lower density comparisons share height; Grouping and Depth
 also have an adjustable boundary. The three density samples keep equal widths.
+Compact, Standard and Relaxed are ordinary stock Buttons with visible resting
+chrome and their measured action widths. A passive Current label follows the
+actual application density independently of focus. Their peer rows keep a 30px
+minimum and grow naturally for taller controls, retaining the mounted samples
+and raw drafts. Section-band and disclosure captions share a baseline centered
+from their actual face metrics as the global density changes.
 
 The public `viewport_content` recipe supplies the working board's explicit
 1200×768 logical minimum while filling a larger viewport. Typography, icons and
@@ -57,10 +65,11 @@ hidden rows preserve their real editors and drafts in `RetainedSlot`. Raw and
 Scaled ranges use equal fields, and point units update the existing numeric editors.
 
 Workspace navigation uses one ordinary `TabBar` with opt-in entry-description hints,
-alongside the real chooser and theme Buttons with TooltipHosts. Its intrinsic strip
+alongside the real chooser Button and icon theme menu with TooltipHosts. Its intrinsic strip
 is vertically centered at 28px in Regular. The descriptor yields first at narrower
 widths, then the stock strip scrolls while the chooser and theme action remain available.
-Pane headings use ordinary `Flex` surfaces and mounted Labels. Optional explanatory text disappears as a complete run
+Peer pane headings share a 30px allocation with centered titles and controls and aligned bottom seams.
+They use ordinary `Flex` surfaces and mounted Labels. Optional explanatory text disappears as a complete run
 when it does not fit. The selected equipment heading keeps its status and commands
 in the same measured flow. Inline confirmations use `inline_frame` with the same
 chrome and body as the real modal; their independent dismissal preserves the
@@ -94,6 +103,13 @@ selection, clipboard text, raw drafts, focus and keyboard shortcuts contain only
 the value. The target-offset cm/mm selector updates the same retained fields.
 Providers can offer the same presentation through `DataSource::text_cell_affixes`
 without changing `TextCellEditorSpec` or adding a child editor.
+
+Numeric form, inspector and resident point-table fields explicitly admit decimal
+editing, including signs, fractions and scientific prefixes. Typing, paste and IME
+reject a mixed or nonnumeric insertion as a whole; the application still owns
+parsing, ranges and submission. Ordinary right-aligned entry places the caret at
+the end, while explicit select-all entry remains stable through the original press.
+Changing a constraint or projecting the same raw draft preserves the real editor.
 
 Each set of radio choices is one horizontal `RadioGroup`: Left/Right moves its
 keyboard target and explicit activation chooses that member. Section bands use
@@ -145,7 +161,9 @@ Cell captions and pending, status and priority marks use the stock immutable pre
 Both point tables use the stock numeric `ValuePresentation`: flow and temperature
 keep one decimal, ordinary pressure keeps two, and unavailable readings show a dash.
 Committed limit excursions have a solid warning face and an up/down triangle;
-acknowledgment keeps the condition visible. Mode popups use the same desktop menu
+the value retains the same Medium face, size and baseline. The independent marker
+uses its own text run so its font fallback cannot change the number.
+Acknowledgment keeps the condition visible. Mode popups use the same desktop menu
 as standalone selectors, with the accepted row independent of the hovered choice.
 
 **Ctrl+Shift+1–5** also choose a sheet. Bare digits always remain ordinary input.

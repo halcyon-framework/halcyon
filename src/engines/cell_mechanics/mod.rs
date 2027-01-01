@@ -1393,9 +1393,10 @@ impl CellMechanicsSubstrate {
                         let binding = Rc::new(RefCell::new(None));
                         let current = binding.clone();
                         text_binding = Some(binding);
-                        factory.create_text_editor_with_affixes(
+                        factory.create_text_editor_with_input_mode(
                             &spec.editor,
                             &spec.affixes,
+                            spec.input_mode,
                             (role.row_id, role.column_id),
                             Box::new(move |edit| {
                                 let mount = current.borrow().clone();

@@ -44,6 +44,48 @@ impl CellEditorFactory for Legacy {
 }
 
 #[test]
+fn resident_text_factory_modes_preserve_legacy_text_and_decline_numeric_before_mutation() {
+    let spec = TextCellEditorSpec {
+        text:                  "3.".into(),
+        alignment:             crate::core::paragraph::TextAlign::Right,
+        max_len_bytes:         Some(32),
+        select_all_on_capture: true,
+        validation:            crate::core::theme::ControlValidationState::Neutral,
+        pending:               true,
+        initial_focus:         false,
+    };
+    let key = (9007, ColumnId::new());
+    let labels = TextAffixes::default();
+    let legacy = Legacy { text_calls: Cell::new(0) };
+    assert!(
+        legacy
+            .create_text_editor_with_input_mode(&spec, &labels, TextInputMode::Decimal, key, Box::new(|_| panic!("no construction")))
+            .is_none()
+    );
+    assert_eq!(legacy.text_calls.get(), 0);
+    let mut widget = legacy
+        .create_text_editor_with_input_mode(&spec, &labels, TextInputMode::Text, key, Box::new(|_| panic!("no projection callback")))
+        .unwrap();
+    widget.as_any_mut().downcast_mut::<TextField>().unwrap().select_all();
+    let before = widget.as_any().downcast_ref::<TextField>().unwrap().selection().clone();
+
+    assert!(
+        legacy
+            .sync_text_editor_with_input_mode(widget.as_mut(), &spec, &labels, TextInputMode::Integer)
+            .is_none()
+    );
+    assert_eq!(legacy.text_calls.get(), 1);
+    assert_eq!(widget.as_any().downcast_ref::<TextField>().unwrap().text(), "3.");
+    assert_eq!(widget.as_any().downcast_ref::<TextField>().unwrap().selection(), &before);
+
+    let stock = DefaultCellEditorFactory;
+    assert_eq!(stock.sync_text_editor_with_input_mode(widget.as_mut(), &spec, &labels, TextInputMode::Decimal), Some(TextCellEditorSync::default()));
+    assert_eq!(widget.as_any().downcast_ref::<TextField>().unwrap().selection(), &before);
+    assert_eq!(legacy.sync_text_editor_with_input_mode(widget.as_mut(), &spec, &labels, TextInputMode::Text), Some(TextCellEditorSync::default()));
+    assert_eq!(legacy.text_calls.get(), 2);
+}
+
+#[test]
 fn text_affix_factory_declines_before_mutation_and_stock_clears_in_place() {
     let spec = TextCellEditorSpec {
         text:                  "3.".into(),

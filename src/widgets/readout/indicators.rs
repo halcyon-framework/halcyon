@@ -298,18 +298,24 @@ impl ReadoutRun {
 }
 
 pub(super) struct ValueReadoutRuns {
-    value: Option<ReadoutRun>,
+    value: Option<NumericReadoutRun>,
     unit:  Option<ReadoutRun>,
     key:   Option<ReadoutRun>,
+}
+
+struct NumericReadoutRun {
+    run:     super::numeric::PreparedNumeric,
+    metrics: TextMetrics,
 }
 
 impl ValueReadoutRuns {
     fn common_metrics(&self) -> (f32, f32) {
         self.value
             .iter()
-            .chain(self.unit.iter())
-            .chain(self.key.iter())
-            .fold((0.0_f32, 0.0_f32), |(ascent, descent), region| (ascent.max(region.metrics.ascent), descent.max(region.metrics.descent)))
+            .map(|region| &region.metrics)
+            .chain(self.unit.iter().map(|region| &region.metrics))
+            .chain(self.key.iter().map(|region| &region.metrics))
+            .fold((0.0_f32, 0.0_f32), |(ascent, descent), metrics| (ascent.max(metrics.ascent), descent.max(metrics.descent)))
     }
 
     fn gap(&self) -> f32 {
@@ -369,9 +375,8 @@ impl ValueReadout {
         Ok(true)
     }
 
-    /// Project explicit value emphasis. Large displays keep their metrics;
-    /// row displays use the shared numeric font role and refresh measurement
-    /// when their allocation is not fixed.
+    /// Project explicit value emphasis without changing measured value typography.
+    /// Every size and the row treatment retain their metrics; only material changes.
     pub fn set_emphasis(&mut self, emphasis: ValueEmphasis) -> bool {
         let tone = match emphasis {
             ValueEmphasis::Neutral => ValueTone::Neutral,
@@ -382,9 +387,6 @@ impl ValueReadout {
             return false;
         }
 
-        if self.row {
-            self.content_dirty = true;
-        }
         self.paint_dirty = true;
         true
     }
@@ -405,7 +407,12 @@ impl ValueReadout {
         let (value_font, unit_font) = self.fonts(theme);
 
         ValueReadoutRuns {
-            value: ReadoutRun::shape(self.presentation.display_text(), value_font, engine),
+            value: (!self.presentation.display_text().is_empty()).then(|| {
+                let run = self.presentation.prepare_with_font(engine, value_font);
+                let metrics = run.metrics;
+
+                NumericReadoutRun { run, metrics }
+            }),
             unit:  ReadoutRun::shape(&self.unit, unit_font, engine),
             key:   self
                 .row_caption
@@ -555,8 +562,7 @@ impl Widget for ValueReadout {
         };
         if let Some(value) = runs.value {
             cx.scene.begin_clip(value_rect, None);
-            cx.scene
-                .push_text_with_backgrounds(&value.run, value_rect.x, baseline - value.run.ascent, ink, vec![], content_layer, None);
+            value.run.paint(cx, value_rect.x, baseline, ink, None, content_layer);
             cx.scene.end_clip();
         }
 

@@ -1,7 +1,12 @@
 //! Shared inert numeric presentation for prepared cells and scalar readouts.
 
 use crate::{
-    core::{math::RectF, paint::Color, text_engine::compute_control_text_baseline_y, widget::PaintContext},
+    core::{
+        math::RectF,
+        paint::Color,
+        text_engine::{GlyphRun, TextEngine, TextMetrics, UiText, compute_control_text_baseline_y},
+        widget::PaintContext,
+    },
     platform::font_manager::DesktopFont,
 };
 use std::sync::Arc;
@@ -18,6 +23,87 @@ pub enum ValueDirection {
 
     /// A downward triangle before the reading.
     Below,
+}
+
+impl ValueDirection {
+    pub(super) fn prefix(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Above => "▲ ",
+            Self::Below => "▼ ",
+        }
+    }
+}
+
+// Every piece retains its own real font binding and ordered source-byte address.
+pub(crate) struct PreparedNumeric {
+    pub marker:      Option<GlyphRun>,
+    pub value:       GlyphRun,
+    pub value_start: usize,
+    pub source_len:  usize,
+    pub width:       f32,
+    pub metrics:     TextMetrics,
+}
+
+impl PreparedNumeric {
+    pub(super) fn shape(engine: &mut dyn TextEngine, text: &str, font: UiText, direction: ValueDirection, source_len: usize) -> Self {
+        let value_start = direction.prefix().len().min(source_len);
+        let marker = (value_start > 0).then(|| font.shape(engine, &text[..value_start]));
+        let value = font.shape(engine, &text[value_start..]);
+        let metrics = font.run_metrics(engine, &value, None).unwrap_or_else(|_| value.metrics());
+        let width = marker.as_ref().map_or(0.0, |run| run.width) + value.width;
+
+        Self {
+            marker,
+            value,
+            value_start,
+            source_len,
+            width,
+            metrics,
+        }
+    }
+
+    fn pieces(&self) -> impl Iterator<Item = (&GlyphRun, usize, f32, usize)> {
+        let marker_width = self.marker.as_ref().map_or(0.0, |run| run.width);
+
+        self.marker.iter().map(|run| (run, 0, 0.0, self.value_start)).chain(std::iter::once((
+            &self.value,
+            self.value_start,
+            marker_width,
+            self.source_len.saturating_sub(self.value_start),
+        )))
+    }
+
+    pub(super) fn hit(&self, x: f32) -> usize {
+        if let Some(marker) = &self.marker
+            && x < marker.width
+        {
+            return super::hit_test_run(marker, x).min(self.value_start);
+        }
+
+        let marker_width = self.marker.as_ref().map_or(0.0, |run| run.width);
+
+        self.value_start + super::hit_test_run(&self.value, (x - marker_width).max(0.0))
+    }
+
+    pub(super) fn paint(&self, cx: &mut PaintContext, x: f32, baseline: f32, ink: Color, selected: Option<(usize, usize)>, layer: u32) {
+        for (run, source_start, advance, source_bytes) in self.pieces() {
+            let spans = selected
+                .map(|(start, end)| {
+                    super::selection_spans(
+                        run,
+                        start.saturating_sub(source_start).min(source_bytes),
+                        end.saturating_sub(source_start).min(source_bytes),
+                        run.height,
+                        0.0,
+                        cx.theme.text_selection_color(),
+                    )
+                })
+                .unwrap_or_default();
+            cx.text_engine
+                .draw_with_backgrounds(run, x + advance, baseline - run.ascent, ink, spans, layer, cx.scene);
+        }
+    }
 }
 
 /// Stock value material, independent of selection and alarm policy.
@@ -140,7 +226,7 @@ impl ValuePresentation {
     }
 
     pub(crate) fn font_role(&self) -> DesktopFont {
-        if self.tone == ValueTone::Neutral { DesktopFont::Medium } else { DesktopFont::SemiBold }
+        DesktopFont::Medium
     }
 
     pub(crate) fn colors(&self, theme: &crate::core::theme::Theme, selected: bool) -> (Option<Color>, Color) {
@@ -165,11 +251,15 @@ impl ValuePresentation {
         theme: &crate::core::theme::Theme,
         engine: &mut dyn crate::core::text_engine::TextEngine,
         size: f32,
-    ) -> (crate::core::text_engine::GlyphRun, crate::core::text_engine::TextMetrics) {
+    ) -> (PreparedNumeric, TextMetrics) {
         let font = theme.ui_text(size, self.font_role());
-        let run = font.shape(engine, &self.caption);
-        let metrics = font.run_metrics(engine, &run, None).unwrap_or_else(|_| run.metrics());
+        let run = self.prepare_with_font(engine, font);
+        let metrics = run.metrics;
         (run, metrics)
+    }
+
+    pub(super) fn prepare_with_font(&self, engine: &mut dyn TextEngine, font: UiText) -> PreparedNumeric {
+        PreparedNumeric::shape(engine, &self.caption, font, self.direction, self.caption.len())
     }
 
     pub(crate) fn paint_prepared(
@@ -178,7 +268,7 @@ impl ValuePresentation {
         rect: RectF,
         selected: bool,
         padding: f32,
-        run: &crate::core::text_engine::GlyphRun,
+        run: &PreparedNumeric,
         baseline: f32,
         ordinary_ink: Option<Color>,
     ) {
@@ -192,15 +282,15 @@ impl ValuePresentation {
         if let Some(face) = face {
             cx.scene.push_rect(rect, face, 3, None);
         }
-        cx.scene
-            .push_text_with_backgrounds(run, x, baseline - run.ascent, ink, Vec::new(), if face.is_some() { 4 } else { 3 }, None);
+        run.paint(cx, x, baseline, ink, None, if face.is_some() { 4 } else { 3 });
         cx.scene.end_clip();
     }
 
     /// Draw within the allocated cell and its ancestor clip, using the active palette.
     ///
-    /// Invalid or empty geometry emits nothing. Normal text uses Medium, semantic
-    /// text SemiBold. All values align to the trailing padding in both palettes.
+    /// Invalid or empty geometry emits nothing. Every tone retains the Medium
+    /// value face; a directional marker has an independently bound run. Complete
+    /// measured readings align to the trailing padding in both palettes.
     pub fn paint(&self, cx: &mut PaintContext, rect: RectF, selected: bool, font_size: f32, padding: f32) {
         if rect.width <= 0.0
             || rect.height <= 0.0

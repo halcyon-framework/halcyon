@@ -104,8 +104,80 @@ fn resident_text_affixes_decline_both_revision_interleavings_without_extra_reads
         assert_eq!(source.order_revision(), OrderRevision(2));
         assert_eq!(source.text_offer_reads.get(), 1);
         assert_eq!(source.text_affix_reads.get(), usize::from(!editor_revises));
+        assert_eq!(source.text_input_mode_reads.get(), 0, "an obsolete offer cannot supply its input mode");
         assert_eq!((source.read_count.get(), source.policy_count.get(), source.locate_count.get()), (0, 0, 0));
     }
+}
+
+#[test]
+fn resident_text_explicit_numeric_mode_preserves_the_mount_and_unrestricted_default() {
+    use crate::core::text_edit_policy::TextInputMode;
+
+    let (mut f, column) = mounted();
+    let row = f.rows[0];
+    let (node, owner) = targets(&f, column)[&row];
+    capture(&mut f, owner);
+    input(&mut f, "free words");
+    f.frame();
+    assert_eq!(field(&f, node).text(), "free words", "a Float read does not infer a numeric constraint");
+    let before = (field(&f, node).selection().clone(), field(&f, node).cursor_pos());
+
+    f.change_provider(|source| {
+        source.text_input_mode = TextInputMode::Decimal;
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    vec![row],
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
+    });
+    f.settle();
+    assert_eq!(targets(&f, column)[&row], (node, owner));
+    assert_eq!(field(&f, node).text(), "free words", "a mode-only projection preserves an authoritative invalid raw draft");
+    assert_eq!((field(&f, node).selection(), field(&f, node).cursor_pos()), (&before.0, before.1));
+
+    let select_all = |f: &mut MountedList| {
+        f.route(FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time:      Instant::now(),
+            text:      "a".into(),
+            modifiers: Modifiers {
+                ctrl: !cfg!(target_os = "macos"),
+                meta: cfg!(target_os = "macos"),
+                ..Default::default()
+            },
+        });
+    };
+    select_all(&mut f);
+    let selection = field(&f, node).selection().clone();
+    let count = requests(&f).len();
+    input(&mut f, "12word");
+    f.frame();
+    assert_eq!(field(&f, node).text(), "free words");
+    assert_eq!(field(&f, node).selection(), &selection);
+    assert_eq!(requests(&f).len(), count);
+
+    input(&mut f, "-1.25e-");
+    f.frame();
+    assert_eq!(field(&f, node).text(), "-1.25e-");
+    assert_eq!(targets(&f, column)[&row], (node, owner));
+    let selection = field(&f, node).selection().clone();
+    f.frame();
+    assert_eq!(field(&f, node).selection(), &selection, "equal provider echo does not reset a live numeric draft");
+
+    f.change_provider(|source| {
+        source.text_policy = Some(CellCapabilities {
+            readable: false,
+            redacted: true,
+            ..Default::default()
+        });
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    vec![row],
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
+    });
+    let core = f.list().test_core_weak().upgrade().unwrap();
+    let reads = core.borrow().adapter.source().text_input_mode_reads.get();
+    f.settle();
+    assert_eq!(core.borrow().adapter.source().text_input_mode_reads.get(), reads, "denied cells never supply numeric declarations");
 }
 
 #[test]

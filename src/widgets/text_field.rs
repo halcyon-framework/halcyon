@@ -43,7 +43,7 @@ use crate::{
         paint::{Color, LAYER_CONTENT, RoundedCorners, TextBackgroundSpan},
         paragraph::TextAlign,
         text_edit_delegate as delegate,
-        text_edit_policy::{PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy},
+        text_edit_policy::{PolicyDecision, TextEditPolicy, TextEditingPolicy, TextInputMode, decide_text_edit_policy},
         text_engine::{GlyphRun, TextBinding, TextEngine, compute_control_text_baseline_y},
         theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
@@ -64,6 +64,9 @@ use affixes::{AffixGeometry, AffixRuns};
 
 #[cfg(test)]
 mod feedback_tests;
+
+#[cfg(test)]
+mod usability_tests;
 
 /// Cause of an existing single-line cancellation notification (HAL328).
 /// This observation grants no input or rollback authority.
@@ -326,6 +329,15 @@ impl Default for TextFieldDragMode {
     }
 }
 
+// Original press testimony survives the entry policy, never framework Capture.
+struct EntryPointerPress {
+    pointer:        crate::core::event::PointerId,
+    local:          (f32, f32),
+    hit:            usize,
+    explicit:       bool,
+    preserve_entry: bool,
+}
+
 // ============================================================================
 // TextFieldState
 // ============================================================================
@@ -528,8 +540,14 @@ pub struct TextField {
     /// One-shot Layout request for deferred focus initialization.
     start_captured: bool,
 
-    /// Predicate used by the admitting input paths and handoff validation, not all replacement routes.
+    /// Complete proposed-value constraint before user insertion and exact handoff validation.
     input_filter: Option<Box<dyn Fn(char) -> bool>>,
+
+    // Admission changes do not replace the authoritative document.
+    input_mode: TextInputMode,
+
+    pointer_press:          Option<EntryPointerPress>,
+    explicit_capture_entry: bool,
 
     /// Complete-text emission after a changed logical user edit.
     on_change: Option<Box<dyn FnMut(&str)>>,
@@ -947,6 +965,9 @@ impl TextField {
             pending:                  false,
             start_captured:           false,
             input_filter:             None,
+            input_mode:               TextInputMode::Text,
+            pointer_press:            None,
+            explicit_capture_entry:   false,
             on_change:                None,
             select_all_on_capture:    false,
             on_submit_redirect:       None,
@@ -984,7 +1005,7 @@ impl TextField {
     ///
     /// The target must still have its initial empty editor, no prior request, no
     /// password/composite role, and no automatic capture or selection setting.
-    /// Scalar byte positions, the complete byte limit, and the input filter are checked
+    /// Scalar byte positions, the complete byte limit, input filter and input mode are checked
     /// before copying the candidate. A refusal leaves this field and any prior request intact.
     ///
     /// Success means only [`TextFieldHandoffStatus::Pending`]. After mounting, the
@@ -1056,7 +1077,7 @@ impl TextField {
             return Err(Error::LimitExceeded);
         }
 
-        if self.input_filter.as_ref().is_some_and(|filter| handoff.text.chars().any(|ch| !filter(ch))) {
+        if self.input_filter.as_ref().is_some_and(|filter| handoff.text.chars().any(|ch| !filter(ch))) || !self.input_mode.accepts(&handoff.text) {
             return Err(Error::InputRejected);
         }
 
@@ -1167,6 +1188,7 @@ impl TextField {
         self.state.layout_cache.mark_stale();
         self.layout_dirty.set(true);
         self.edit_handoff_status = TextFieldHandoffStatus::Applied;
+        self.explicit_capture_entry = true;
 
         true
     }
@@ -1177,6 +1199,28 @@ impl TextField {
     pub fn with_text_align(mut self, align: TextAlign) -> Self {
         self.text_align = align;
         self
+    }
+
+    /// Constrains later user insertion with HAL108's explicit syntax policy.
+    ///
+    /// Defaults to [`TextInputMode::Text`]. Numeric modes accept intermediate editing
+    /// prefixes; domain parsing and commit validation remain with the caller.
+    /// Existing text, selection, history, composition and alignment are unchanged.
+    pub fn with_input_mode(mut self, mode: TextInputMode) -> Self {
+        self.input_mode = mode;
+        self
+    }
+
+    /// Replaces only the insertion constraint, returning whether it changed.
+    ///
+    /// An authoritative invalid draft remains exact and can still be repaired by
+    /// deletion. This does not reset selection, history or an active composition,
+    /// emit a change, commit, or alter the field's availability.
+    pub fn set_input_mode(&mut self, mode: TextInputMode) -> bool {
+        let changed = self.input_mode != mode;
+        self.input_mode = mode;
+
+        changed
     }
 
     /// Installs the callback for Enter delivered under this field's keyboard Capture.
@@ -1231,11 +1275,14 @@ impl TextField {
         self.start_captured = v;
     }
 
-    /// Installs a character predicate for admitted ordinary text payloads and handoff data.
+    /// Installs a character predicate for user insertion and exact handoff validation (HAL108).
     ///
-    /// An ordinary Text payload is rejected in full if any character fails. This is not
-    /// a universal validation hook for programmatic replacement or every clipboard/IME
-    /// entry route; apply application-level validation at its own boundary.
+    /// Typing, native and browser paste, IME commit and browser replacement test
+    /// the complete proposed value before changing the document, selection,
+    /// history or callbacks. A refused payload leaves the selected value intact.
+    /// Installing the predicate does not sanitize existing text. Programmatic
+    /// projection, deletion and history retain their owners; application-domain
+    /// validation remains separate.
     pub fn set_input_filter<F: Fn(char) -> bool + 'static>(&mut self, filter: F) {
         self.input_filter = Some(Box::new(filter));
     }
@@ -1250,10 +1297,12 @@ impl TextField {
         self.on_change = Some(Box::new(f));
     }
 
-    /// Controls whether actual Capture entry selects all current text.
+    /// Controls whether ordinary Capture entry selects all current text.
     ///
     /// This is separate from the legacy config focus switch. Enabling it excludes a
     /// fresh target from exact handoff staging because it would replace the saved selection.
+    /// Explicit selection intents and exact owner-applied handoff restoration retain
+    /// their adopted precedence over the ordinary entry policy.
     pub fn set_select_all_on_capture(&mut self, v: bool) {
         self.select_all_on_capture = v;
     }
@@ -3322,11 +3371,11 @@ impl TextField {
         if let Some(placeholder) = seed.placeholder {
             field.set_placeholder(placeholder);
         }
-        match seed.filter {
-            CompositeEditorFilter::Any => {}
-            CompositeEditorFilter::Integer => field.set_input_filter(|ch| ch.is_ascii_digit() || ch == '-'),
-            CompositeEditorFilter::Decimal => field.set_input_filter(|ch| ch.is_ascii_digit() || matches!(ch, '-' | '.')),
-        }
+        field.input_mode = match seed.filter {
+            CompositeEditorFilter::Any => TextInputMode::Text,
+            CompositeEditorFilter::Integer => TextInputMode::Integer,
+            CompositeEditorFilter::Decimal => TextInputMode::Decimal,
+        };
         field
     }
 
@@ -3359,8 +3408,15 @@ impl TextField {
         self.state.cursor.preferred_x = None;
         self.state.selection = Selection::at(hit);
         self.state.drag_mode = TextFieldDragMode::None;
+        self.pointer_press = None;
+        self.explicit_capture_entry = true;
         self.reset_caret_blink(cx);
         cx.invalidate_paint();
+    }
+
+    fn retire_pointer_press(&mut self) {
+        self.state.drag_mode = TextFieldDragMode::None;
+        self.pointer_press = None;
     }
 
     /// Applies only an engine-qualified operation to this concrete child/session.
@@ -3395,7 +3451,8 @@ impl TextField {
             Op::RetireDelegation => {
                 self.snap_smooth_caret();
                 self.composite_delegation = None;
-                self.state.drag_mode = TextFieldDragMode::None;
+                self.retire_pointer_press();
+                self.explicit_capture_entry = false;
                 self.state.clear_composition();
                 self.state.undo_history.resume();
                 self.blink_caret_visible.set(false);
@@ -3539,19 +3596,112 @@ impl TextField {
         self.layout_dirty.set(true);
     }
 
-    /// Measures selected UTF-8 bytes independent of anchor direction.
-    fn selected_len(&self) -> usize {
-        self.state.selection.anchor.abs_diff(self.state.selection.head)
+    // HAL108 admits the complete replacement before selection, history or document effects.
+    fn can_insert_text(&self, text: &str, replacement: Option<std::ops::Range<usize>>) -> bool {
+        let document = self.state.document.text();
+        let selection = &self.state.selection;
+        let range = replacement.unwrap_or_else(|| selection.anchor.min(selection.head)..selection.anchor.max(selection.head));
+
+        // The declared replacement must address the current UTF-8 document.
+        if range.start > range.end || range.end > document.len() || !document.is_char_boundary(range.start) || !document.is_char_boundary(range.end) {
+            return false;
+        }
+
+        // Reject overflow and the existing byte limit before constructing a candidate.
+        let Some(length) = document.len().checked_sub(range.len()).and_then(|retained| retained.checked_add(text.len())) else {
+            return false;
+        };
+
+        if length > isize::MAX as usize || self.config.max_len_bytes.is_some_and(|limit| length > limit) {
+            return false;
+        }
+
+        // One character predicate sees the proposed complete value, regardless of ingress.
+        if let Some(filter) = &self.input_filter {
+            if !document[..range.start]
+                .chars()
+                .chain(text.chars())
+                .chain(document[range.end..].chars())
+                .all(filter)
+            {
+                return false;
+            }
+        }
+
+        if self.input_mode == TextInputMode::Text {
+            return true;
+        }
+
+        let mut candidate = String::with_capacity(length);
+        candidate.push_str(&document[..range.start]);
+        candidate.push_str(text);
+        candidate.push_str(&document[range.end..]);
+
+        self.input_mode.accepts(&candidate)
     }
 
-    /// Checks replacement length arithmetic before admitting an insertion.
-    fn can_insert_text(&self, text: &str) -> bool {
-        self.state
-            .document
-            .len()
-            .checked_sub(self.selected_len())
-            .and_then(|retained| retained.checked_add(text.len()))
-            .is_some_and(|length| length <= isize::MAX as usize && self.config.max_len_bytes.is_none_or(|max| length <= max))
+    fn insert_user_text(
+        &mut self,
+        cx: &mut EventContext,
+        text: &str,
+        modifiers: crate::core::event::Modifiers,
+        replacement: Option<std::ops::Range<usize>>,
+    ) -> bool {
+        if !self.can_insert_text(text, replacement.clone()) {
+            return false;
+        }
+
+        if let Some(range) = replacement {
+            self.state.selection = Selection {
+                anchor: range.start,
+                head:   range.end,
+            };
+            self.state.cursor.pos = range.end;
+        }
+
+        let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
+        let before = self.capture_snapshot();
+        let timestamp = cx.frame_time_ms();
+
+        if self.layout_dirty.get() {
+            self.rebuild_layout_cache_now(cx.text_engine());
+        }
+
+        let boundary_origin = self.caret_boundary_origin();
+        let mask_origin = self.password_mask_origin();
+        let boundaries = self.state.layout_cache.boundaries();
+        delegate::perform_text_insert(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, boundaries, text);
+
+        if before.text != self.state.document.text() {
+            self.state.document.mark_modified();
+            self.reset_caret_blink(cx);
+            self.layout_dirty.set(true);
+            self.state.layout_cache.mark_stale();
+            self.rebuild_layout_cache_now(cx.text_engine());
+            if self.config.is_password {
+                self.record_password_mask_boundary(mask_origin, CaretBoundaryKind::Reveal, !modifiers.ctrl && !modifiers.alt && !modifiers.meta);
+            } else {
+                self.record_caret_boundary(
+                    &before,
+                    boundary_origin,
+                    CaretBoundaryKind::Reveal,
+                    !modifiers.ctrl && !modifiers.alt && !modifiers.meta,
+                    cx.text_engine(),
+                );
+            }
+
+            self.record_edit(before, edit_kind, timestamp);
+            self.fire_on_change();
+            cx.invalidate_layout();
+        } else {
+            if before.selection_anchor != self.state.selection.anchor || before.selection_head != self.state.selection.head {
+                self.snap_smooth_caret();
+            }
+
+            self.reset_caret_blink(cx);
+        }
+
+        true
     }
 
     /// Copies current editable browser state without granting browser input authority.
@@ -3606,14 +3756,7 @@ impl TextField {
                 self.apply_cut(cx, range);
                 true
             }
-            BrowserTextAction::Composition(ime) => {
-                if let ImeEvent::Commit { text } = &ime
-                    && self.input_filter.as_ref().is_some_and(|filter| !text.chars().all(filter))
-                {
-                    return self.handle_event(cx, &Event::Ime(ImeEvent::Cancel), EventPhase::Target);
-                }
-                self.handle_event(cx, &Event::Ime(ime), EventPhase::Target)
-            }
+            BrowserTextAction::Composition(ime) => self.handle_event(cx, &Event::Ime(ime), EventPhase::Target),
             BrowserTextAction::Select { anchor, head } => {
                 if self.state.is_composing() || !self.text().is_char_boundary(anchor) || !self.text().is_char_boundary(head) {
                     return false;
@@ -3627,31 +3770,11 @@ impl TextField {
                 true
             }
             BrowserTextAction::Replace { start, end, text } => {
-                if self.state.is_composing()
-                    || start > end
-                    || !self.text().is_char_boundary(start)
-                    || !self.text().is_char_boundary(end)
-                    || self.input_filter.as_ref().is_some_and(|filter| !text.chars().all(filter))
-                {
+                if self.state.is_composing() {
                     return false;
                 }
 
-                let previous = self.state.selection.clone();
-                self.state.selection = Selection { anchor: start, head: end };
-                if !self.can_insert_text(&text) {
-                    self.state.selection = previous;
-                    return false;
-                }
-
-                self.state.cursor.pos = end;
-                self.handle_event(
-                    cx,
-                    &Event::Text(crate::core::event::TextInputEvent {
-                        text,
-                        modifiers: Default::default(),
-                    }),
-                    EventPhase::Target,
-                )
+                self.insert_user_text(cx, &text, Default::default(), Some(start..end))
             }
         }
     }
@@ -3680,7 +3803,7 @@ impl TextField {
             return Err(BrowserPasteRefusal::InvalidState);
         }
 
-        let selected_bytes = self.selected_len();
+        let selected_bytes = self.state.selection.anchor.abs_diff(self.state.selection.head);
         let retained = document.len().checked_sub(selected_bytes).ok_or(BrowserPasteRefusal::InvalidState)?;
         let remaining_bytes = self
             .config
@@ -3752,10 +3875,15 @@ impl TextField {
         } else {
             clipboard_text
         };
-        if paste_text.is_empty() || !self.can_insert_text(&paste_text) {
+        if paste_text.is_empty() {
             self.snap_smooth_caret();
             return false;
         }
+
+        if !self.can_insert_text(&paste_text, None) {
+            return false;
+        }
+
         let before = self.capture_snapshot();
         let timestamp = cx.frame_time_ms();
 
@@ -4165,13 +4293,13 @@ mod config_enforcement_tests {
     fn max_len_rejects_whole_insert_that_would_exceed_limit() {
         let mut field = TextField::new().with_max_len(Some(5)).with_text("abcd");
 
-        assert!(field.can_insert_text("e"));
-        assert!(!field.can_insert_text("ef"));
+        assert!(field.can_insert_text("e", None));
+        assert!(!field.can_insert_text("ef", None));
 
         field.state.selection.anchor = 1;
         field.state.selection.head = 4;
-        assert!(field.can_insert_text("xyz"));
-        assert!(!field.can_insert_text("xyzabc"));
+        assert!(field.can_insert_text("xyz", None));
+        assert!(!field.can_insert_text("xyzabc", None));
     }
 
     #[test]
@@ -4672,6 +4800,14 @@ impl Widget for TextField {
                         let x_logical = self.pointer_value_x(cx.composite_local_position().unwrap_or(pe.local_pos).0) - align_offset + scroll_x;
                         let hit_pos = self.hit_test_text_x(boundaries, x_logical);
 
+                        self.pointer_press = Some(EntryPointerPress {
+                            pointer:        pe.id,
+                            local:          cx.composite_local_position().unwrap_or(pe.local_pos),
+                            hit:            hit_pos,
+                            explicit:       pe.modifiers.shift,
+                            preserve_entry: false,
+                        });
+
                         // SPEC-HAL-107 §6.7: Selection reset rules
                         self.state.cursor.pos = hit_pos;
                         self.state.cursor.preferred_x = None; // §6.7.3: click clears preferred_x
@@ -4693,6 +4829,14 @@ impl Widget for TextField {
                         true
                     }
                     PointerEventKind::Move => {
+                        if !self.composite_role && !cx.has_pointer_capture() {
+                            return false;
+                        }
+
+                        if self.pointer_press.as_ref().is_some_and(|press| press.pointer != pe.id) {
+                            return false;
+                        }
+
                         // Drag selection while button is held
                         if let TextFieldDragMode::Character { anchor } = self.state.drag_mode {
                             // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
@@ -4705,6 +4849,17 @@ impl Widget for TextField {
                             let align_offset = self.alignment_offset();
                             let x_logical = self.pointer_value_x(cx.composite_local_position().unwrap_or(pe.local_pos).0) - align_offset + scroll_x;
                             let hit_pos = self.hit_test_text_x(boundaries, x_logical);
+
+                            // INV-101-ENTRY-STABLE: entry is not another pointer intent.
+                            if self.pointer_press.as_ref().is_some_and(|press| {
+                                press.preserve_entry && (press.local == cx.composite_local_position().unwrap_or(pe.local_pos) || press.hit == hit_pos)
+                            }) {
+                                return true;
+                            }
+
+                            if let Some(press) = &mut self.pointer_press {
+                                press.preserve_entry = false;
+                            }
 
                             // Update selection: anchor stays, head follows mouse
                             self.state.selection.anchor = anchor;
@@ -4722,8 +4877,12 @@ impl Widget for TextField {
                             return false;
                         }
 
+                        if self.pointer_press.as_ref().is_some_and(|press| press.pointer != pe.id) {
+                            return false;
+                        }
+
                         // End drag mode and release capture
-                        self.state.drag_mode = TextFieldDragMode::None;
+                        self.retire_pointer_press();
                         cx.release_pointer();
                         true
                     }
@@ -4753,7 +4912,8 @@ impl Widget for TextField {
                         self.state.cursor.pos = word.end;
 
                         // Don't start drag on double-click
-                        self.state.drag_mode = TextFieldDragMode::None;
+                        self.retire_pointer_press();
+                        self.explicit_capture_entry = true;
 
                         self.reset_caret_blink(cx);
                         true
@@ -4768,7 +4928,8 @@ impl Widget for TextField {
                         self.state.selection.anchor = 0;
                         self.state.selection.head = text_len;
                         self.state.cursor.pos = text_len;
-                        self.state.drag_mode = TextFieldDragMode::None;
+                        self.retire_pointer_press();
+                        self.explicit_capture_entry = true;
                         self.reset_caret_blink(cx);
                         true
                     }
@@ -4933,7 +5094,7 @@ impl Widget for TextField {
                     }
                     // Space is treated as text input (prevents activation fallback)
                     KeyCode::Space => {
-                        if !self.can_insert_text(" ") {
+                        if !self.can_insert_text(" ", None) {
                             if *is_repeat {
                                 self.snap_smooth_caret();
                             }
@@ -5073,69 +5234,7 @@ impl Widget for TextField {
                     return false;
                 }
 
-                // Reject the whole ordinary Text payload when any character fails.
-                if let Some(ref filter) = self.input_filter {
-                    if !text_event.text.chars().all(|c| filter(c)) {
-                        return true; // Consume event but don't insert
-                    }
-                }
-
-                let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
-                if !self.can_insert_text(&text_event.text) {
-                    return true;
-                }
-
-                let before = self.capture_snapshot();
-                let timestamp = cx.frame_time_ms();
-
-                // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
-                if self.layout_dirty.get() {
-                    self.rebuild_layout_cache_now(cx.text_engine());
-                }
-
-                let boundary_origin = self.caret_boundary_origin();
-                let mask_origin = self.password_mask_origin();
-                let boundaries = self.state.layout_cache.boundaries();
-                delegate::perform_text_insert(
-                    self.state.document.content_mut(),
-                    &mut self.state.selection,
-                    &mut self.state.cursor,
-                    boundaries,
-                    &text_event.text,
-                );
-
-                if before.text != self.state.document.text() {
-                    self.state.document.mark_modified();
-                    self.reset_caret_blink(cx);
-                    self.layout_dirty.set(true);
-                    self.state.layout_cache.mark_stale();
-                    self.rebuild_layout_cache_now(cx.text_engine());
-                    if self.config.is_password {
-                        self.record_password_mask_boundary(
-                            mask_origin,
-                            CaretBoundaryKind::Reveal,
-                            !text_event.modifiers.ctrl && !text_event.modifiers.alt && !text_event.modifiers.meta,
-                        );
-                    } else {
-                        self.record_caret_boundary(
-                            &before,
-                            boundary_origin,
-                            CaretBoundaryKind::Reveal,
-                            !text_event.modifiers.ctrl && !text_event.modifiers.alt && !text_event.modifiers.meta,
-                            cx.text_engine(),
-                        );
-                    }
-
-                    self.record_edit(before, edit_kind, timestamp);
-                    self.fire_on_change();
-                    cx.invalidate_layout();
-                } else {
-                    if before.selection_anchor != self.state.selection.anchor || before.selection_head != self.state.selection.head {
-                        self.snap_smooth_caret();
-                    }
-                    self.reset_caret_blink(cx);
-                }
-
+                self.insert_user_text(cx, &text_event.text, text_event.modifiers, None);
                 true
             }
             // SPEC-HAL-055 Stage 1.1: IME composition events
@@ -5154,17 +5253,17 @@ impl Widget for TextField {
                         true
                     }
                     ImeEvent::Commit { text } => {
+                        if !self.can_insert_text(text, None) {
+                            delegate::handle_ime_cancel(&mut self.state.ime_pre_composition_snapshot, &mut self.state.undo_history);
+                            return true;
+                        }
+
                         self.state.undo_history.resume();
                         let before = self
                             .state
                             .ime_pre_composition_snapshot
                             .take()
                             .unwrap_or_else(|| delegate::capture_snapshot(self.state.document.text(), &self.state.cursor, &self.state.selection));
-
-                        if !self.can_insert_text(text) {
-                            self.reset_caret_blink(cx);
-                            return true;
-                        }
 
                         // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                         if self.layout_dirty.get() {
@@ -5282,7 +5381,8 @@ impl Widget for TextField {
         self.focused = false;
         self.blink_caret_visible.set(false);
         // Clear drag mode on blur
-        self.state.drag_mode = TextFieldDragMode::None;
+        self.retire_pointer_press();
+        self.explicit_capture_entry = false;
 
         // SPEC-HAL-055 Stage 1.1: Clear IME composition on blur
         self.state.clear_composition();
@@ -5299,6 +5399,18 @@ impl Widget for TextField {
     /// Clears the local hover observation.
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         self.hover = false;
+    }
+
+    fn on_pointer_capture_cancel(&mut self, _cx: &mut EventContext, pointer: crate::core::event::PointerId, _reason: crate::core::event::CancellationReason) {
+        if self.pointer_press.as_ref().is_some_and(|press| press.pointer == pointer) {
+            self.retire_pointer_press();
+            self.explicit_capture_entry = false;
+        }
+    }
+
+    fn on_unmount(&mut self) {
+        self.retire_pointer_press();
+        self.explicit_capture_entry = false;
     }
 
     /// Offers the editor touch role only when this field is independently capture-eligible.
@@ -5320,21 +5432,38 @@ impl Widget for TextField {
     /// Snaps old motion, applies capture-entry selection, and resets the active caret.
     ///
     /// An active standalone password field requests Layout to qualify mask font geometry.
-    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+    fn on_capture_enter(&mut self, cx: &mut EventContext) {
         self.snap_smooth_caret();
 
         if self.config.is_password && !self.embedded && self.smooth_caret_enabled {
             // Resolve the constant mask's font through the existing Layout
             // owner before admitting presentation. Capture alone is paint-only.
-            _cx.invalidate_layout();
+            cx.invalidate_layout();
         }
 
-        if self.select_all_on_capture {
-            self.select_all();
+        let explicit = std::mem::take(&mut self.explicit_capture_entry) || self.pointer_press.as_ref().is_some_and(|press| press.explicit);
+        if !explicit {
+            if self.select_all_on_capture {
+                self.select_all();
+            } else if self.text_align == TextAlign::Right {
+                if self.layout_dirty.get() {
+                    self.rebuild_layout_cache_now(cx.text_engine());
+                }
+
+                delegate::handle_end_key(&mut self.state.cursor, &mut self.state.selection, self.state.layout_cache.boundaries(), false);
+            }
+
+            if self.select_all_on_capture || self.text_align == TextAlign::Right {
+                if let Some(press) = &mut self.pointer_press {
+                    press.preserve_entry = true;
+                }
+
+                cx.invalidate_layout();
+            }
         }
 
         self.focused = true;
-        self.reset_caret_blink_on_activity(_cx);
+        self.reset_caret_blink_on_activity(cx);
     }
 
     /// Notifies cancellation for an uncommitted Capture leave and clears the commit latch.
@@ -5343,12 +5472,18 @@ impl Widget for TextField {
     /// availability transition; actual Capture release is already framework-owned.
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.snap_smooth_caret();
+        self.retire_pointer_press();
+        self.explicit_capture_entry = false;
 
         // HAL328 owns Capture release. This notification only distinguishes
         // the committed Enter path from an uncommitted editing-session exit.
         if !self.commit_pending {
             if let Some(cb) = &mut self.on_cancel {
-                cb(if cx.is_structural_capture_escape() { TextFieldCancelCause::Escape } else { TextFieldCancelCause::CaptureLeave });
+                cb(if cx.is_structural_capture_escape() {
+                    TextFieldCancelCause::Escape
+                } else {
+                    TextFieldCancelCause::CaptureLeave
+                });
             }
         }
 
@@ -8713,14 +8848,14 @@ mod smooth_caret_tests {
         let request = f.browser_paste_request("a\r\nb");
         f.browser_paste(request).unwrap();
         assert_eq!(f.field().text(), "a b", "CRLF is one normalized byte, not two");
-        assert!(!f.field().can_insert_text("x"));
+        assert!(!f.field().can_insert_text("x", None));
     }
 
     #[test]
     fn browser_paste_invalid_private_selection_refuses_without_arithmetic_overflow() {
         let mut f = Fixture::new(false);
         f.field_mut().state.selection.head = usize::MAX;
-        assert!(!f.field().can_insert_text("x"));
+        assert!(!f.field().can_insert_text("x", None));
         assert_eq!(f.field().browser_paste_state(), Err(BrowserPasteRefusal::InvalidState));
         let mut f = Fixture::with_field(TextField::new().with_text("é"));
         f.field_mut().state.selection.head = 1;

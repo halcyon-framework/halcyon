@@ -21,6 +21,7 @@ mod screen_rate;
 mod sheets;
 mod specimens;
 mod tables;
+mod theme_menu;
 mod ui;
 
 #[cfg(target_arch = "wasm32")]
@@ -67,17 +68,18 @@ use halcyon::{
 };
 
 struct Workspace {
-    model:           Shared,
-    ui:              ui::Ui,
-    sheet_menu:      navigation::SheetMenu,
-    sheet_tabs:      halcyon::model::tab_bar::TabBarSink,
-    palette_caption: WidgetHandle<Label>,
-    footer:          WidgetHandle<Label>,
-    rate_label:      WidgetHandle<Label>,
-    clock:           Option<clock::Clock>,
-    revision:        u64,
-    navigation:      bool,
-    snapshot:        Option<Rc<Model>>,
+    model:         Shared,
+    ui:            ui::Ui,
+    sheet_menu:    navigation::SheetMenu,
+    sheet_tabs:    halcyon::model::tab_bar::TabBarSink,
+    theme_menu:    theme_menu::ThemeMenu,
+    theme_trigger: WidgetHandle<halcyon::widgets::dropdown_menu::DropdownMenu>,
+    footer:        WidgetHandle<Label>,
+    rate_label:    WidgetHandle<Label>,
+    clock:         Option<clock::Clock>,
+    revision:      u64,
+    navigation:    bool,
+    snapshot:      Option<Rc<Model>>,
 }
 
 impl Workspace {
@@ -94,7 +96,17 @@ impl Workspace {
         let heading = heading::mount_workspace(cx.tree, parent, page, actions);
         let sheet_menu = navigation::SheetMenu::new(heading.trigger);
         let sheet_tabs = heading.selection;
-        let palette_caption = heading.palette;
+        let mut theme_menu = heading.theme_menu;
+        let theme_trigger = heading.theme;
+        if let Some(items) = theme_menu.prepare(theme_menu::ThemeChoice::selected(cx.app)) {
+            cx.tree
+                .update_widget(&theme_trigger, |menu, effects| {
+                    menu.set_actions(items);
+                    effects.invalidate_paint();
+                })
+                .expect("initial theme offer");
+        }
+
         let content = mount(
             cx.tree,
             parent,
@@ -154,7 +166,8 @@ impl Workspace {
             ui,
             sheet_menu,
             sheet_tabs,
-            palette_caption,
+            theme_menu,
+            theme_trigger,
             footer,
             rate_label,
             clock,
@@ -165,6 +178,12 @@ impl Workspace {
     }
 
     fn dispatch(&mut self, command: Command, cx: &mut ScreenContext<'_>) {
+        // Resolve an absolute menu choice against the actual theme at settlement.
+        let command = match command {
+            Command::Theme(choice) if choice.needs_palette_toggle(cx.app) => Command::Palette,
+            command => command,
+        };
+
         match command {
             Command::ChooseSheet => {
                 let page = self.model.lock().expect("sheet invocation context").page;
@@ -179,6 +198,11 @@ impl Workspace {
 
             Command::Palette => {
                 cx.toggle_theme();
+                return;
+            }
+
+            Command::Theme(choice) => {
+                choice.apply(cx.app);
                 return;
             }
 
@@ -497,9 +521,14 @@ impl Workspace {
         }
 
         self.ui.project_theme(tree, &cx.app.theme, &snapshot);
-        let dark = cx.app.theme.is_dark();
-        tree.set_label_text(&self.palette_caption, heading::palette_text(dark))
-            .expect("retained palette caption");
+        if let Some(items) = self.theme_menu.prepare(theme_menu::ThemeChoice::selected(cx.app)) {
+            tree.update_widget(&self.theme_trigger, |menu, effects| {
+                menu.set_actions(items);
+                effects.invalidate_paint();
+            })
+            .expect("current closed theme offer");
+        }
+
         let theme = &cx.app.theme;
         let text = snapshot.error.clone().unwrap_or_else(|| {
             format!(
@@ -632,6 +661,10 @@ impl Screen for ControlRoom {
 
         if let Some(page) = workspace.sheet_menu.take_page(workspace.model.lock().expect("current sheet context").page) {
             actions(Command::Page(page));
+        }
+
+        if let Some(choice) = workspace.theme_menu.take_choice() {
+            actions(Command::Theme(choice));
         }
 
         for command in workspace.ui.take_menu_commands().into_iter().chain(workspace.ui.take_tab_commands()) {

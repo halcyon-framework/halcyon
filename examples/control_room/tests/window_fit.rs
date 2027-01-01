@@ -92,7 +92,6 @@ fn control_room_window_fit_uses_the_real_viewport_and_retains_each_live_sheet() 
         let board_node = tree.resolve_widget(&board).unwrap();
 
         for theme in [Theme::dark(), Theme::light()] {
-            tree.set_label_text(&header.palette, heading::palette_text(theme.is_dark())).unwrap();
             // An independent ordinary Button measurement supplies its actual
             // caption/padding minimum; it is not another mounted-sheet layout.
             let mut measurement = WidgetTree::new();

@@ -259,7 +259,7 @@ Channel colors identify series, not chrome or implicit status. The following pai
 - T-1. Use the configured stock sans and mono roles. HAL-012 defines the nominal desktop family and weights. [Theme text bindings](../src/core/theme.rs) select the actual role face. Respect authored fonts, available faces, script coverage and fallback without claiming that a fallback is the nominal family.
 - T-2. Describe the actual face and fallback relevant to a source or rendered observation. Do not infer embedding, identical cross-platform metrics or a system-font option from this design reference. Equivalent stock roles share bindings across the two palettes, while overrides keep their precedence.
 - T-3. All sizes are logical px at scale 1.0. Body text is 13/18 at Regular density, with tabular figures everywhere, including labels that contain numbers.
-- T-4. Use 400 for body text and 500 for numeric values, ordinary buttons, table headers and large readouts. Use 600 for pane titles, primary actions, section captions and out-of-limit values, and 700 for priority numerals. Destructive and Danger button captions use 500 unless explicitly styled.
+- T-4. Use 400 for body text and 500 for numeric values, ordinary buttons, table headers and large readouts. Use 600 for pane titles, primary actions and section captions, and 700 for priority numerals. Numeric values retain their value face across abnormal state under [HAL-350's stable numeric typography correction](specs/SPEC-HAL-350-Readout-Typography.md#stable-numeric-typography-across-semantic-state--binding-correction-2027-01-01). Destructive and Danger button captions use 500 unless explicitly styled.
 
 | Role | Size / line | Weight | Ink |
 |---|---|---|---|

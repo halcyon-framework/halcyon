@@ -4,11 +4,12 @@ use super::{
     commands::{self, Actions, Command},
     model::Page,
     navigation,
+    theme_menu::ThemeMenu,
 };
 use halcyon::{
     core::{
-        appearance::{FocusCueModality, ToolbarButtonTone},
-        composition::{Children, button, flex, mount, widget},
+        appearance::ToolbarButtonTone,
+        composition::{Children, flex, mount, widget},
         icon::{IconId, IconSize},
         layout::{Alignment, EdgeInsets, FlexParams, Padding},
         widget_tree::{NodeId, WidgetHandle, WidgetTree},
@@ -16,6 +17,7 @@ use halcyon::{
     model::tab_bar::{TabBarSink, tab_bar_sink},
     widgets::{
         button::{Button, ButtonPresentation},
+        dropdown_menu::DropdownMenu,
         flex::{Flex, SurfaceEdge, SurfaceRole, SurfaceTreatment},
         label::{Label, LabelColorRole},
         tab_bar::TabBar,
@@ -26,15 +28,14 @@ use halcyon::{
 pub(super) const DESCRIPTOR_GAP: f32 = 14.0;
 
 pub(super) struct WorkspaceHeading {
-    pub trigger:         WidgetHandle<Button>,
-    pub selection:       TabBarSink,
+    pub trigger:    WidgetHandle<Button>,
+    pub selection:  TabBarSink,
     #[cfg(test)]
-    pub tabs:            WidgetHandle<TabBar>,
+    pub tabs:       WidgetHandle<TabBar>,
     #[cfg(test)]
-    pub descriptor:      WidgetHandle<Label>,
-    pub palette:         WidgetHandle<Label>,
-    #[cfg(test)]
-    pub palette_content: WidgetHandle<Flex>,
+    pub descriptor: WidgetHandle<Label>,
+    pub theme:      WidgetHandle<DropdownMenu>,
+    pub theme_menu: ThemeMenu,
 }
 
 pub(super) fn workspace_column() -> Flex {
@@ -52,14 +53,6 @@ pub(super) fn workspace_row() -> Flex {
         })
         .with_align_items(Alignment::Center)
         .with_surface(SurfaceTreatment::new(SurfaceRole::OuterChrome).with_seam(SurfaceEdge::Bottom))
-}
-
-pub(super) fn palette_text(dark: bool) -> &'static str {
-    if dark {
-        "Halcyon · critical-systems concept"
-    } else {
-        "Halcyon · critical-systems concept · Light"
-    }
 }
 
 pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page, actions: &Actions) -> WorkspaceHeading {
@@ -96,9 +89,7 @@ pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page,
                     ),
                 )
                 .with_flex(FlexParams::new(1.0, 1.0, 1.0)),
-                widget(TooltipHost::new("Switch Light / Dark · keep the current sheet and drafts"))
-                    .with_flex(FlexParams::new(0.0, 0.0, 0.0))
-                    .capture(),
+                widget(TooltipHost::new("Theme")).with_flex(FlexParams::new(0.0, 0.0, 0.0)).capture(),
             ),
         )
         .with_flex(FlexParams::fixed(40.0)),
@@ -122,30 +113,9 @@ pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page,
     quiet_button(tree, &trigger);
 
     let palette_parent = tree.resolve_widget(&palette_tip).expect("palette tooltip");
-    let (palette_content, (palette,)) = mount(
-        tree,
-        palette_parent,
-        button(
-            flex(
-                Flex::row().without_self_hit().with_align_items(Alignment::Center).with_padding(EdgeInsets {
-                    left:   5.0,
-                    right:  7.0,
-                    top:    0.0,
-                    bottom: 0.0,
-                }),
-                (widget(Label::new(palette_text(true)).with_size(12.0).with_color_role(LabelColorRole::Secondary)).capture(),),
-            )
-            .capture(),
-        )
-        .with_focus_cue_modality(FocusCueModality::KeyboardOnly)
-        .on_click(commands::click(actions, Command::Palette)),
-    )
-    .expect("ordinary palette action");
-    let content = tree.resolve_widget(&palette_content).expect("palette content");
-    let palette_button = tree
-        .widget_handle::<Button>(tree.parent(content).expect("palette Button"))
-        .expect("palette action");
-    quiet_button(tree, &palette_button);
+    let theme_menu = ThemeMenu::new();
+    let theme = mount(tree, palette_parent, widget(theme_menu.trigger()).capture()).expect("ordinary theme menu");
+
     WorkspaceHeading {
         trigger,
         selection,
@@ -153,9 +123,8 @@ pub(super) fn mount_workspace(tree: &mut WidgetTree, parent: NodeId, page: Page,
         tabs: _tabs,
         #[cfg(test)]
         descriptor: _descriptor.0,
-        palette,
-        #[cfg(test)]
-        palette_content,
+        theme,
+        theme_menu,
     }
 }
 
@@ -185,6 +154,11 @@ fn title(text: &str) -> Label {
     Label::new(text).with_panel_heading()
 }
 
+fn pane_allocation() -> FlexParams {
+    // Stock controls are at most 30 logical units across the offered densities.
+    FlexParams::fixed(30.0)
+}
+
 pub(super) fn pane_header(tree: &mut WidgetTree, parent: NodeId, text: &str, subtitle: &str) -> WidgetHandle<Label> {
     mount_pane(tree, parent, text, subtitle)
 }
@@ -207,7 +181,7 @@ pub(super) fn mount_pane(tree: &mut WidgetTree, parent: NodeId, text: &str, subt
                 .capture(),
             ),
         )
-        .with_flex(FlexParams::fixed(30.0)),
+        .with_flex(pane_allocation()),
     )
     .expect("ordinary pane heading");
     descriptor
@@ -237,7 +211,8 @@ pub(super) fn pane_header_with_controls<C: Children>(
                 .capture(),
                 flex(Flex::row().with_spacing(5.0).with_align_items(Alignment::Center), controls).with_flex(FlexParams::new(0.0, 0.0, 0.0)),
             ),
-        ),
+        )
+        .with_flex(pane_allocation()),
     )
     .expect("ordinary pane heading commands");
     (descriptor, controls)
@@ -259,7 +234,7 @@ mod tests {
     };
 
     #[test]
-    fn control_room_concluding_heading_measures_title_and_preserves_complete_palette_caption() {
+    fn control_room_concluding_heading_measures_title_and_preserves_named_theme_trigger() {
         let mut ticker = EngineTicker::new(web_time::Instant::now());
         let mut text = FontManagerTextEngine::new();
         for page in [Page::Anatomy, Page::Rows, Page::Forms, Page::Console, Page::Density] {
@@ -270,14 +245,34 @@ mod tests {
                 trigger,
                 tabs,
                 descriptor,
-                palette,
-                palette_content,
+                theme: theme_trigger,
+                mut theme_menu,
                 ..
             } = mount_workspace(&mut tree, root, page, &actions);
 
             let mut previous = None;
             for theme in [Theme::dark(), Theme::light(), Theme::dark()] {
-                tree.set_label_text(&palette, palette_text(theme.is_dark())).unwrap();
+                let app = halcyon::core::app::AppContext::new(theme.clone());
+                let selected = super::super::theme_menu::ThemeChoice::selected(&app);
+                let items = theme_menu.prepare(selected).unwrap();
+                let marked: Vec<_> = items
+                    .iter()
+                    .filter_map(|row| match row {
+                        halcyon::model::menu_item::MenuItem::ActionRow {
+                            label,
+                            icon: Some(IconId::CHECK),
+                            ..
+                        } => Some(label.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(marked, [if theme.is_dark() { "Dark" } else { "Light" }]);
+
+                tree.update_widget(&theme_trigger, |menu, effects| {
+                    menu.set_actions(items);
+                    effects.invalidate_paint();
+                })
+                .unwrap();
                 ticker.begin_frame();
                 {
                     let _layout = LayoutAuthorityGuard::enter();
@@ -317,16 +312,28 @@ mod tests {
 
                 previous = Some(metrics);
 
-                let palette_node = tree.resolve_widget(&palette_content).unwrap();
-                let palette_xy = tree.get_absolute_xy(palette_node).unwrap();
-                let palette_rect = tree.get_rect(palette_node).unwrap();
-                tree.read_widget(&palette, |caption| {
-                    assert_eq!(caption.text.ends_with(" · Light"), !theme.is_dark());
-                    let measured = tree.get_rect(tree.resolve_widget(&palette).unwrap()).unwrap();
-                    assert!(measured.width > 0.0 && measured.width + 7.0 <= palette_rect.width);
-                    assert_eq!(palette_xy.x + palette_rect.width - 7.0, 1904.0);
-                })
-                .unwrap();
+                let theme_node = tree.resolve_widget(&theme_trigger).unwrap();
+                let theme_rect = tree.get_absolute_paint_rect(theme_node).unwrap();
+                assert_eq!((theme_rect.width, theme_rect.height), (26.0, 26.0));
+                assert_eq!((theme_rect.right(), theme_rect.center().y), (1911.0, 20.0));
+
+                // The same named control paints a registry icon or its real text fallback.
+                for icons in [halcyon::core::icons::builtin_registry(), halcyon::core::icon::IconRegistry::new(&[])] {
+                    let mut frames = halcyon::core::app::RetainedSceneTestHarness::new();
+                    frames.frame(&mut tree, root, Constraints::tight(Size::new(1920.0, 40.0)), &theme, &mut text, &icons);
+                    let fragment = frames.local_fragment(tree.widget_id_for_node(theme_node).unwrap()).unwrap();
+                    fn has_name(nodes: &[halcyon::core::scene::SceneNode]) -> bool {
+                        use halcyon::core::scene::SceneNode;
+                        nodes.iter().any(|node| match node {
+                            SceneNode::Text(text) => text.text == "Theme",
+                            SceneNode::Clip(clip) => has_name(&clip.children),
+                            SceneNode::Layer(layer) => has_name(&layer.children),
+                            _ => false,
+                        })
+                    }
+                    assert_eq!(has_name(&fragment), icons.get(if theme.is_dark() { IconId::MOON } else { IconId::SUN }).is_none());
+                    assert!(!fragment.is_empty());
+                }
             }
         }
     }
@@ -393,7 +400,6 @@ mod tests {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(workspace_column()), None, 0);
             let heading = mount_workspace(&mut tree, root, Page::Anatomy, &actions);
-            tree.set_label_text(&heading.palette, palette_text(theme.is_dark())).unwrap();
             let node = tree.resolve_widget(&heading.tabs).unwrap();
             let owner = tree.widget_id_for_node(node).unwrap();
             let identity = tree.node(node).unwrap().widget().id();
@@ -409,12 +415,7 @@ mod tests {
                 let tab_tips = tips.iter().filter(|tip| tip.widget_id == owner).collect::<Vec<_>>();
                 assert_eq!(tree.node(node).unwrap().widget().id(), identity);
                 assert!(!tab_tips.is_empty());
-                if width == 1920.0 {
-                    assert_eq!(tab_tips.len(), 5);
-                } else {
-                    assert!(tab_tips.len() < 5);
-                    assert!(tree.get_rect(tree.resolve_widget(&heading.descriptor).unwrap()).unwrap().width < 1.0);
-                }
+                assert_eq!(tab_tips.len(), 5, "the compact theme trigger leaves all five tabs visible at both offers");
                 let strip = tree.get_absolute_paint_rect(node).unwrap();
                 for tip in &tab_tips {
                     assert_eq!(tip.trigger_rect.intersection(&strip), Some(tip.trigger_rect));
@@ -527,8 +528,54 @@ mod tests {
                     }
                 }
                 assert!(matches!(requests.borrow_mut().pop(), Some(Command::ChooseSheet)));
-                let caption = tree.get_absolute_paint_rect(tree.resolve_widget(&heading.palette).unwrap()).unwrap();
-                assert!(caption.width > 0.0 && caption.right() <= width);
+
+                let theme_node = tree.resolve_widget(&heading.theme).unwrap();
+                let rect = tree.get_absolute_paint_rect(theme_node).unwrap();
+                let theme_owner = tree.widget_id_for_node(theme_node).unwrap();
+                let theme_tip_node = tree.parent(theme_node).unwrap();
+                assert!(tree.node(theme_tip_node).unwrap().widget().as_any().is::<TooltipHost>());
+                let theme_tip_owner = tree.widget_id_for_node(theme_tip_node).unwrap();
+                let theme_tip_rect = tree.get_absolute_paint_rect(theme_tip_node).unwrap();
+
+                assert!(rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite());
+                assert!(rect.width > 0.0 && rect.width == rect.height && rect.x >= strip.right() && rect.right() <= width);
+                assert!(rect.y >= 0.0 && rect.bottom() <= 40.0);
+                assert_eq!(tree.hit_test(rect.center().x, rect.center().y).map(|hit| hit.widget_id), Some(theme_owner));
+
+                let theme_tip = tips
+                    .iter()
+                    .find(|tip| tip.widget_id == theme_tip_owner && matches!(&tip.content, TooltipPayload::Text(name) if name == "Theme"))
+                    .expect("the actual Theme TooltipHost publishes its own identity");
+                assert_eq!(theme_tip.trigger_rect, theme_tip_rect);
+                assert_eq!(theme_tip.trigger_rect.intersection(&rect), Some(rect), "the wrapper's actual trigger contains its DropdownMenu");
+
+                let pos = rect.center();
+                for event in [
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: web_time::Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    },
+                    FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: web_time::Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    },
+                ] {
+                    router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+                }
+
+                assert!(requests.borrow().is_empty(), "opening a theme menu chooses no palette");
+                for event in [key(KeyCode::Escape, PhysicalKeyCode::Escape), release(KeyCode::Escape, PhysicalKeyCode::Escape)] {
+                    router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+                }
+
+                assert!(requests.borrow().is_empty(), "dismissal chooses no palette");
                 assert_eq!(navigation::take_tab_page(&heading.selection), None);
                 tree.update_widget(&heading.tabs, |bar, effects| {
                     bar.set_active_tab(Some(navigation::tab_id(Page::Anatomy)));

@@ -90,6 +90,8 @@ struct Provider {
     text_initial_row:        Option<RowId>,
     text_affixes:            Option<crate::engines::cell_source::TextAffixes>,
     text_affix_reads:        std::cell::Cell<usize>,
+    text_input_mode:         crate::core::text_edit_policy::TextInputMode,
+    text_input_mode_reads:   std::cell::Cell<usize>,
     text_editor_revises:     bool,
     text_affix_revises:      bool,
     observation_revision:    std::cell::Cell<Option<OrderRevision>>,
@@ -123,18 +125,20 @@ impl Provider {
             locator_reply:           None,
             writes:                  Vec::new(),
             events:                  Vec::new(),
-            text_column: None,
-            text_raw: HashMap::new(),
-            text_invalid: Default::default(),
-            text_requests: Vec::new(),
-            text_value: ValueState::Ready(CellValue::Float(18.25)),
-            text_policy: None,
-            text_offer_reads: std::cell::Cell::new(0),
-            refuse_text: false,
-            text_initial: false,
-            text_initial_row: None,
-            text_affixes: None,
-            text_affix_reads: std::cell::Cell::new(0),
+            text_column:             None,
+            text_raw:                HashMap::new(),
+            text_invalid:            Default::default(),
+            text_requests:           Vec::new(),
+            text_value:              ValueState::Ready(CellValue::Float(18.25)),
+            text_policy:             None,
+            text_offer_reads:        std::cell::Cell::new(0),
+            refuse_text:             false,
+            text_initial:            false,
+            text_initial_row:        None,
+            text_affixes:            None,
+            text_affix_reads:        std::cell::Cell::new(0),
+            text_input_mode:         crate::core::text_edit_policy::TextInputMode::Text,
+            text_input_mode_reads:   std::cell::Cell::new(0),
             text_editor_revises:     false,
             text_affix_revises:      false,
             observation_revision:    std::cell::Cell::new(None),
@@ -286,6 +290,13 @@ impl DataSource for Provider {
         }
 
         self.text_affixes.clone()
+    }
+
+    fn text_cell_input_mode(&self, _row: RowId, column: ColumnId) -> crate::core::text_edit_policy::TextInputMode {
+        assert_eq!(self.text_column, Some(column), "input mode follows an actual text offer");
+        self.text_input_mode_reads.set(self.text_input_mode_reads.get() + 1);
+
+        self.text_input_mode
     }
 
     fn text_cell_editor(&self, row: RowId, column: ColumnId) -> Option<crate::engines::cell_source::TextCellEditorSpec> {

@@ -11,7 +11,7 @@ use std::rc::Rc;
 mod text_affix_tests;
 
 use crate::{
-    core::{paint::Color, widget::Widget},
+    core::{paint::Color, text_edit_policy::TextInputMode, widget::Widget},
     model::{
         default_selection_resolver::DefaultSelectionResolver,
         selection_resolver::{CommittedValue, OptionId, ResolverHandle},
@@ -138,6 +138,33 @@ impl CellEditorFactory for DefaultCellEditorFactory {
         Some(changed)
     }
 
+    fn create_text_editor_with_input_mode(
+        &self,
+        spec: &crate::engines::cell_source::TextCellEditorSpec,
+        affixes: &crate::core::text_affixes::TextAffixes,
+        input_mode: TextInputMode,
+        cell_key: (u64, ColumnId),
+        on_edit: Box<dyn Fn(crate::engines::cell_source::TextCellEdit)>,
+    ) -> Option<Box<dyn Widget>> {
+        let mut widget = self.create_text_editor_with_affixes(spec, affixes, cell_key, on_edit)?;
+        widget.as_any_mut().downcast_mut::<TextField>()?.set_input_mode(input_mode);
+
+        Some(widget)
+    }
+
+    fn sync_text_editor_with_input_mode(
+        &self,
+        widget: &mut dyn Widget,
+        spec: &crate::engines::cell_source::TextCellEditorSpec,
+        affixes: &crate::core::text_affixes::TextAffixes,
+        input_mode: TextInputMode,
+    ) -> Option<crate::engines::cell_source::TextCellEditorSync> {
+        let changed = self.sync_text_editor_with_affixes(widget, spec, affixes)?;
+        widget.as_any_mut().downcast_mut::<TextField>()?.set_input_mode(input_mode);
+
+        Some(changed)
+    }
+
     // Constructor rejection becomes None; successful construction wires typed commit and presentation.
     fn create_date_time_editor(
         &self,
@@ -256,12 +283,11 @@ fn make_text_field(initial: &str, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn
     tf
 }
 
-// Filter ASCII digits/signs; submit parses trimmed i64.
+// Explicit Integer admission; submit still parses trimmed i64.
 // Parse failure and the cancellation callback report Cancel without a value.
 fn make_integer_field(initial: i64, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> TextField {
-    let mut tf = TextField::new().with_text(format!("{}", initial));
+    let mut tf = TextField::new().with_text(format!("{}", initial)).with_input_mode(TextInputMode::Integer);
     tf.set_select_all_on_capture(true);
-    tf.set_input_filter(|c: char| c.is_ascii_digit() || c == '-' || c == '+');
 
     let on_exit_submit = on_exit.clone();
     tf.set_on_submit(move |text: &str| match text.trim().parse::<i64>() {
@@ -276,13 +302,14 @@ fn make_integer_field(initial: i64, _cell_key: (u64, ColumnId), on_exit: Rc<dyn 
     tf
 }
 
-// Seed the existing display_text, filter the current numeric character set and
+// Seed the existing display_text, declare Decimal insertion syntax and
 // parse trimmed f64 on submit. Parse failure reports Cancel;
 // successful values are forwarded without an additional finite-value check.
 fn make_float_field(initial: f64, _cell_key: (u64, ColumnId), on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>) -> TextField {
-    let mut tf = TextField::new().with_text(PropertyValue::Float(initial).display_text());
+    let mut tf = TextField::new()
+        .with_text(PropertyValue::Float(initial).display_text())
+        .with_input_mode(TextInputMode::Decimal);
     tf.set_select_all_on_capture(true);
-    tf.set_input_filter(|c: char| c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E');
 
     let on_exit_submit = on_exit.clone();
     tf.set_on_submit(move |text: &str| match text.trim().parse::<f64>() {

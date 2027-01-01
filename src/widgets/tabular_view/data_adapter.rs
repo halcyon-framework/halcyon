@@ -762,6 +762,13 @@ pub trait DataSource {
         None
     }
 
+    /// Declares insertion syntax for a qualified direct text offer (HAL188/HAL391).
+    /// The adapter reads this once beside the ready text/affix sidecar, never for
+    /// a denied or nonparticipating role. Alignment and value kind imply no mode.
+    fn text_cell_input_mode(&self, _row: RowId, _column: ColumnId) -> crate::core::text_edit_policy::TextInputMode {
+        crate::core::text_edit_policy::TextInputMode::Text
+    }
+
     /// Accepts one qualified raw change, explicit submission or Escape cancellation.
     /// This does not imply a typed write, normalization or publication.
     fn edit_text_cell(&mut self, _row: RowId, _column: ColumnId, _edit: TextCellEdit) -> bool {
@@ -1055,10 +1062,19 @@ impl<S: DataSource> DataAdapter<S> {
         }
 
         let affixes = self.source.text_cell_affixes(row, column).unwrap_or_default();
+        if self.source.order_revision() != revision {
+            return None;
+        }
+
+        let input_mode = self.source.text_cell_input_mode(row, column);
 
         // Keep the declared role for qualified factory refusal and recovery.
         // No requested label reaches a widget before that factory validates it.
-        (self.source.order_revision() == revision).then_some(PreparedTextCell { editor: spec, affixes })
+        (self.source.order_revision() == revision).then_some(PreparedTextCell {
+            editor: spec,
+            affixes,
+            input_mode,
+        })
     }
 
     pub(crate) fn edit_text_cell(&mut self, row: RowId, column: ColumnId, edit: TextCellEdit) -> bool {

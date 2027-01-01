@@ -6559,8 +6559,6 @@ struct CompiledAppAttempt {
     compile_started:      Instant,
     draw_plan_us:         u128,
     #[cfg(not(target_arch = "wasm32"))]
-    native_redraw_origin: Option<WindowId>,
-    #[cfg(not(target_arch = "wasm32"))]
     native_bases:         Vec<window_views::NativeFrameBasis>,
 }
 
@@ -6784,22 +6782,6 @@ fn finish_compiled_app_attempt(
         }
         if let Some(recorder) = &mut attempt.recorder {
             recorder.submitted_and_presented(surface_id);
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(origin) = attempt.native_redraw_origin {
-            use std::io::Write;
-
-            if let Err(error) = writeln!(
-                std::io::stderr().lock(),
-                "HAL411 redraw_output origin={} attempt={} surface={} target={:?} submitted_and_presented=true",
-                origin.0,
-                attempt.id.sequence(),
-                surface_id.raw(),
-                renderer.custom_render_target_snapshot(surface_id)
-            ) {
-                tracing::warn!(?error, "native redraw output observation unavailable");
-            }
         }
     }
     let submit_us = submit_start.elapsed().as_micros();

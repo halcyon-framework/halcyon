@@ -21,8 +21,9 @@ pub use crate::core::text_affixes::{TextAffixError, TextAffixes};
 /// One qualified text preparation; passive labels never become document text.
 #[derive(Clone)]
 pub(crate) struct PreparedTextCell {
-    pub editor:  TextCellEditorSpec,
-    pub affixes: TextAffixes,
+    pub editor:     TextCellEditorSpec,
+    pub affixes:    TextAffixes,
+    pub input_mode: crate::core::text_edit_policy::TextInputMode,
 }
 
 // Semantic display roles carried by values and prepared presentation.
@@ -439,6 +440,41 @@ pub trait CellEditorFactory {
         }
 
         self.sync_text_editor(widget, spec)
+    }
+
+    /// Constructs the declared direct text role with its full affixes and syntax mode.
+    /// The default preserves existing Text behavior and declines a requested numeric
+    /// constraint before construction; it never returns an unconstrained substitute.
+    fn create_text_editor_with_input_mode(
+        &self,
+        spec: &TextCellEditorSpec,
+        affixes: &TextAffixes,
+        input_mode: crate::core::text_edit_policy::TextInputMode,
+        cell_key: (u64, ColumnId),
+        on_edit: Box<dyn Fn(TextCellEdit)>,
+    ) -> Option<Box<dyn Widget>> {
+        if input_mode != crate::core::text_edit_policy::TextInputMode::Text {
+            return None;
+        }
+
+        self.create_text_editor_with_affixes(spec, affixes, cell_key, on_edit)
+    }
+
+    /// Synchronizes the same qualified mount with its complete text-role declaration.
+    /// Text delegates to the existing affix-aware operation. Unsupported numeric modes
+    /// are declined before mutation. A constraint-only update preserves editing state.
+    fn sync_text_editor_with_input_mode(
+        &self,
+        widget: &mut dyn Widget,
+        spec: &TextCellEditorSpec,
+        affixes: &TextAffixes,
+        input_mode: crate::core::text_edit_policy::TextInputMode,
+    ) -> Option<TextCellEditorSync> {
+        if input_mode != crate::core::text_edit_policy::TextInputMode::Text {
+            return None;
+        }
+
+        self.sync_text_editor_with_affixes(widget, spec, affixes)
     }
 
     /// Optionally constructs a typed date/time editor and wires its typed commit callback.

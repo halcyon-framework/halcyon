@@ -51,9 +51,6 @@ const DISCLOSURE_HEIGHT: f32 = 24.0;
 // Horizontal inset used by band text and the disclosure-control slot.
 const H_PADDING: f32 = 8.0;
 
-// Text-run origin inset below the top edge, not a measured baseline offset.
-const TEXT_TOP: f32 = 5.0;
-
 // Additional natural-width reserve for a present metadata string.
 const META_GAP: f32 = 8.0;
 
@@ -611,19 +608,9 @@ fn paint_hairline(cx: &mut PaintContext, rect: RectF) {
     cx.scene.push_rect(RectF::new(rect.x, y, rect.width, rule), bottom_ink, LAYER_CONTENT + 1, None);
 }
 
-/// Shapes the display label at its settled size and existing fixed text origin.
-fn paint_label(cx: &mut PaintContext, rect: RectF, label: &str, typography: SectionSurfaceTypography) {
-    let run = typography.label.shape(cx.text_engine, &label_text(label));
-    cx.scene
-        .push_text_with_backgrounds(&run, rect.x + H_PADDING, rect.y + TEXT_TOP, cx.theme.desktop_section_ink(), vec![], LAYER_CONTENT + 2, None);
-}
-
-/// Right-aligns verbatim metadata subject to the left inset, without overlap checks.
-fn paint_meta(cx: &mut PaintContext, rect: RectF, meta: &str, typography: SectionSurfaceTypography) {
-    let run = typography.meta.shape(cx.text_engine, meta);
-    let x = (rect.x + rect.width - H_PADDING - run.width).max(rect.x + H_PADDING);
-    cx.scene
-        .push_text_with_backgrounds(&run, x, rect.y + TEXT_TOP, cx.theme.colors.typography.secondary, vec![], LAYER_CONTENT + 2, None);
+// HAL-351: actual face extents share one centered baseline in the allocation.
+fn text_baseline(rect: RectF, ascent: f32, descent: f32) -> f32 {
+    rect.y + (rect.height - ascent - descent) * 0.5 + ascent
 }
 
 /// Paints the passive band layers, with metadata only when explicitly supplied.
@@ -639,10 +626,20 @@ fn paint_band(
     cx.scene.push_rect(rect, band_background(cx, level), LAYER_CONTENT, None);
     paint_hairline(cx, rect);
     paint_marker(cx, rect, marker);
-    paint_label(cx, rect, label, typography);
+
+    let label = typography.label.shape(cx.text_engine, &label_text(label));
+    let meta = meta.map(|text| typography.meta.shape(cx.text_engine, text));
+    let ascent = meta.as_ref().map_or(label.ascent, |run| label.ascent.max(run.ascent));
+    let descent = meta.as_ref().map_or(label.descent, |run| label.descent.max(run.descent));
+    let baseline = text_baseline(rect, ascent, descent);
+
+    cx.scene
+        .push_text_with_backgrounds(&label, rect.x + H_PADDING, baseline - label.ascent, cx.theme.desktop_section_ink(), vec![], LAYER_CONTENT + 2, None);
 
     if let Some(meta) = meta {
-        paint_meta(cx, rect, meta, typography);
+        let x = (rect.right() - H_PADDING - meta.width).max(rect.x + H_PADDING);
+        cx.scene
+            .push_text_with_backgrounds(&meta, x, baseline - meta.ascent, cx.theme.colors.typography.secondary, vec![], LAYER_CONTENT + 2, None);
     }
 }
 
@@ -975,8 +972,10 @@ impl Widget for DisclosureSectionHeader {
 /// Paints the disclosure label at its allocated origin, with no second left inset.
 fn paint_label_at(cx: &mut PaintContext, rect: RectF, label: &str, typography: SectionSurfaceTypography) {
     let run = typography.label.shape(cx.text_engine, &label_text(label));
+    let baseline = text_baseline(rect, run.ascent, run.descent);
+
     cx.scene
-        .push_text_with_backgrounds(&run, rect.x, rect.y + TEXT_TOP, cx.theme.colors.typography.primary, vec![], LAYER_CONTENT + 2, None);
+        .push_text_with_backgrounds(&run, rect.x, baseline - run.ascent, cx.theme.colors.typography.primary, vec![], LAYER_CONTENT + 2, None);
 }
 
 #[cfg(test)]

@@ -29,6 +29,7 @@ pub(super) enum Command {
     ChooseSheet,
     ToggleColumn(halcyon::widgets::tabular_view::column::ColumnId),
     Palette,
+    Theme(super::theme_menu::ThemeChoice),
     #[cfg(target_arch = "wasm32")]
     BrowserPalette {
         dark: bool,

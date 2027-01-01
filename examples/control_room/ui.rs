@@ -303,6 +303,7 @@ impl Fields<'_> {
         let mut field = TextField::new()
             .with_text(value)
             .with_text_align(TextAlign::Right)
+            .with_input_mode(halcyon::core::text_edit_policy::TextInputMode::Decimal)
             .with_max_len(Some(16384))
             .with_affixes(halcyon::widgets::text_field::TextAffixes::new(prefix, unit).expect("authored single-line numeric labels"))
             .expect("valid numeric affixes");
@@ -436,7 +437,9 @@ impl Fields<'_> {
         let actions = self.actions.clone();
         let mut input = TextField::new().with_text(text).with_max_len(Some(16384));
         if numeric {
-            input = input.with_text_align(TextAlign::Right);
+            input = input
+                .with_text_align(TextAlign::Right)
+                .with_input_mode(halcyon::core::text_edit_policy::TextInputMode::Decimal);
         }
 
         if let Some(icon) = icon {

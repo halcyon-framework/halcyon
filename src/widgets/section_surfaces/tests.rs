@@ -13,6 +13,116 @@ use crate::{
 };
 use std::{cell::Cell, rc::Rc};
 
+fn text_nodes(nodes: &[crate::core::scene::SceneNode]) -> Vec<crate::core::scene::TextNode> {
+    use crate::core::scene::SceneNode;
+
+    nodes
+        .iter()
+        .flat_map(|node| match node {
+            SceneNode::Text(text) => vec![text.clone()],
+            SceneNode::Clip(clip) => text_nodes(&clip.children),
+            SceneNode::Layer(layer) => text_nodes(&layer.children),
+            SceneNode::RetainedFragment(fragment) => text_nodes(&fragment.children),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn section_surfaces_center_actual_metrics_and_refresh_retained_typography() {
+    use crate::core::{
+        layout::{EdgeInsets, FlexParams},
+        text_engine::TextEngine,
+        theme::DensityMode,
+    };
+
+    for dark in [true, false] {
+        for height in [24.0, 17.5] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::column().with_padding(EdgeInsets {
+                    left:   13.25,
+                    top:    7.75,
+                    right:  2.5,
+                    bottom: 1.0,
+                })),
+                None,
+                0,
+            );
+            let headers = [
+                tree.add_child(root, Box::new(SectionBandHeader::new("Control")), None, 0),
+                tree.add_child(root, Box::new(SectionMetaHeader::new("Limits", "12 ready")), None, 0),
+                tree.add_child(root, Box::new(DisclosureSectionHeader::new("Details", false)), None, 0),
+                tree.add_child(root, Box::new(DisclosureSectionHeader::new("Inline", true).with_inline_presentation()), None, 0),
+            ];
+            for id in headers {
+                tree.set_flex(id, FlexParams::fixed(height));
+            }
+
+            let identities = headers.map(|id| tree.widget_id_for_node(id).unwrap());
+            let mut frames = RetainedSceneTestHarness::new();
+            let mut engine = FontManagerTextEngine::new();
+            let mut previous = None;
+            let mut first = None;
+            for density in [
+                DensityMode::Compact,
+                DensityMode::Regular,
+                DensityMode::Comfortable,
+                DensityMode::Intermediate30,
+                DensityMode::Compact,
+            ] {
+                let theme = if dark { Theme::dark_with_density(density) } else { Theme::light_with_density(density) };
+                if let Some(previous) = &previous {
+                    tree.invalidate_theme(root, previous, &theme);
+                }
+
+                frames.frame(&mut tree, root, Constraints::tight(Size::new(260.5, 160.75)), &theme, &mut engine, &crate::core::icons::builtin_registry());
+                let typography = SectionSurfaceTypography::for_theme(&theme);
+                let mut geometry = Vec::new();
+                for (index, id) in headers.into_iter().enumerate() {
+                    assert_eq!(tree.widget_id_for_node(id), Some(identities[index]));
+                    let rect = tree.get_absolute_paint_rect(id).unwrap();
+                    assert_eq!(rect.height, height);
+                    assert!((rect.x - 13.25).abs() < 0.001 && rect.y >= 7.75);
+                    let texts = text_nodes(&frames.local_fragment(identities[index]).unwrap());
+                    assert_eq!(texts.len(), if index == 1 { 2 } else { 1 });
+                    let runs: Vec<_> = texts
+                        .iter()
+                        .map(|text| engine.shape_bound_text(&text.text, text.font_size, text.binding.as_ref().unwrap()).unwrap())
+                        .collect();
+                    let ascent = runs.iter().map(|run| run.ascent).fold(0.0, f32::max);
+                    let descent = runs.iter().map(|run| run.descent).fold(0.0, f32::max);
+                    // Retained local fragments store the owner's absolute paint geometry.
+                    let baseline = rect.y + (height - ascent - descent) * 0.5 + ascent;
+                    for (text, run) in texts.iter().zip(&runs) {
+                        assert_eq!(text.font_size, typography.label.size);
+                        assert!(
+                            (text.position.y + run.ascent - baseline).abs() < 0.001,
+                            "{density:?} {}: origin {:?}, ascent {}, expected baseline {baseline}",
+                            text.text,
+                            text.position,
+                            run.ascent
+                        );
+                        geometry.push((text.font_size, text.position, run.ascent, run.descent, text.binding.as_ref().map(|binding| binding.face().font_id())));
+                    }
+                    if index == 1 {
+                        assert!((texts[1].position.x + runs[1].width - (rect.right() - H_PADDING)).abs() < 0.001);
+                    }
+                }
+
+                if density == DensityMode::Compact {
+                    if let Some(first) = &first {
+                        assert_eq!(&geometry, first, "retained return matches the cold Compact frame");
+                    } else {
+                        first = Some(geometry);
+                    }
+                }
+                previous = Some(theme);
+            }
+        }
+    }
+}
+
 struct Fixture {
     tree:     WidgetTree,
     root:     NodeId,

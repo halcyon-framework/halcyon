@@ -5,6 +5,61 @@
 
 use crate::core::event::{Event, KeyCode, KeyEvent};
 
+/// Explicit syntax admission for new single-line user insertion (HAL108).
+///
+/// This constraint accepts editing prefixes, not committed domain values. It
+/// does not parse, round, enforce ranges, or alter authoritative text projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextInputMode {
+    /// Unrestricted text, subject to the field's existing availability and limits.
+    #[default]
+    Text,
+
+    /// ASCII digits with an optional leading sign, including an empty/sign prefix.
+    Integer,
+
+    /// A signed decimal mantissa and optional scientific exponent, including prefixes.
+    Decimal,
+}
+
+impl TextInputMode {
+    pub(crate) fn accepts(self, text: &str) -> bool {
+        if self == Self::Text {
+            return true;
+        }
+
+        let bytes = text.trim().as_bytes();
+        let mut next = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+        let first_digit = next;
+        while bytes.get(next).is_some_and(u8::is_ascii_digit) {
+            next += 1;
+        }
+        let mut mantissa_digits = next - first_digit;
+
+        if self == Self::Decimal && bytes.get(next) == Some(&b'.') {
+            next += 1;
+            let fraction = next;
+            while bytes.get(next).is_some_and(u8::is_ascii_digit) {
+                next += 1;
+            }
+            mantissa_digits += next - fraction;
+        }
+
+        if self == Self::Decimal && mantissa_digits > 0 && matches!(bytes.get(next), Some(b'e' | b'E')) {
+            next += 1;
+            if matches!(bytes.get(next), Some(b'+' | b'-')) {
+                next += 1;
+            }
+
+            while bytes.get(next).is_some_and(u8::is_ascii_digit) {
+                next += 1;
+            }
+        }
+
+        next == bytes.len()
+    }
+}
+
 // ============================================================================
 // SPEC-HAL-109 Stage F: Single-line vs Multi-line Editing Policy
 // ============================================================================
@@ -170,6 +225,27 @@ fn is_mutation_event(event: &Event) -> bool {
 mod tests {
     use super::{is_primary_shortcut, is_redo_shortcut, primary_shortcut_for_target, redo_shortcut_for_target};
     use crate::core::event::Modifiers;
+
+    #[test]
+    fn numeric_input_modes_admit_complete_replacements_and_editing_prefixes() {
+        use super::TextInputMode;
+
+        for text in ["", "+", "-", "0", "-42", "+123", "  -17  "] {
+            assert!(TextInputMode::Integer.accepts(text), "integer {text:?}");
+            assert!(TextInputMode::Decimal.accepts(text), "decimal {text:?}");
+        }
+
+        for text in [".", "-.", "+.", "1.", ".5", "-.5", "1e", "1e-", "+1.25E+", "-2.5e-12", "  6.02e23\t"] {
+            assert!(TextInputMode::Decimal.accepts(text), "decimal {text:?}");
+            assert!(!TextInputMode::Integer.accepts(text), "integer {text:?}");
+        }
+
+        for text in ["word", "12word", "NaN", "inf", "1 2", "--1", "1.2.3", "e1", ".e", "1e2e3", "1e-+2", "１２"] {
+            assert!(!TextInputMode::Integer.accepts(text), "integer {text:?}");
+            assert!(!TextInputMode::Decimal.accepts(text), "decimal {text:?}");
+            assert!(TextInputMode::Text.accepts(text), "free text {text:?}");
+        }
+    }
 
     #[test]
     fn safari_shortcut_primary_preserves_native_platform_policy() {

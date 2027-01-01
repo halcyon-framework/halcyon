@@ -1,12 +1,368 @@
 use super::*;
 use halcyon::core::widget_tree::WidgetTree;
 
+mod density_usability;
 mod feedback;
 mod form_columns;
 mod groups;
+mod numeric_input;
 mod slider_rows;
 mod variants;
 mod window_fit;
+
+#[test]
+fn control_room_theme_menu_routes_explicit_choices_and_retains_the_mounted_workspace() {
+    use halcyon::{
+        core::{
+            app::{AppContext, AppRoot, EngineTicker, FrameReason, FrameTime, RetainedSceneTestHarness},
+            event::{FusedInputEvent, InteractionDomains, KeyCode, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice, WindowId},
+            event_router::EventRouter,
+            icons::builtin_registry,
+            input_fusion::InputFusion,
+            math::Point,
+            scene::SceneNode,
+            theme::{DensityMode, Theme},
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::{dropdown_menu::DropdownMenu, screen_host::ScreenHost, split_pane::SplitPane, text_field::TextField},
+    };
+
+    struct Fixture {
+        app:         AppRoot,
+        tree:        WidgetTree,
+        root:        NodeId,
+        frames:      RetainedSceneTestHarness,
+        text:        FontManagerTextEngine,
+        router:      EventRouter,
+        domains:     InteractionDomains,
+        previous:    Theme,
+        ticker:      EngineTicker,
+        fusion:      InputFusion,
+        frame_index: u64,
+    }
+
+    impl Fixture {
+        fn flush(&mut self) {
+            self.app.flush_pending_actions_all(&mut self.tree);
+        }
+
+        fn frame(&mut self) {
+            self.app.rebuild_active_view(&mut self.tree);
+            self.flush();
+
+            let theme = self.app.context.theme.clone();
+            if theme != self.previous {
+                self.tree.invalidate_theme(self.root, &self.previous, &theme);
+                self.previous = theme.clone();
+            }
+
+            self.ticker.begin_frame();
+            let settlement = halcyon::core::app::settle_test_widget_availability(
+                &mut self.tree,
+                &mut self.router,
+                &mut self.fusion,
+                self.domains.primary_state_mut(),
+                &mut self.app.context.registry.binding_registry,
+                &mut self.text,
+            );
+            assert!(settlement.rejected.is_empty());
+            self.tree
+                .process_composite_choice_work(&mut self.router, self.domains.primary_state_mut(), &mut self.text, self.frame_index * 16);
+
+            self.frame_index += 1;
+            let time = FrameTime {
+                now:         web_time::Instant::now(),
+                dt:          std::time::Duration::from_millis(16),
+                frame_index: self.frame_index,
+                reason:      FrameReason::Input,
+            };
+            self.frames.frame_with_gesture_sessions(
+                &mut self.tree,
+                self.root,
+                Constraints::tight(Size::new(1920.0, 1080.0)),
+                &theme,
+                &mut self.text,
+                &builtin_registry(),
+                &time,
+                None,
+                &mut self.domains,
+                WindowId::PRIMARY,
+                &mut self.router,
+                &mut self.fusion,
+            );
+            self.tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, 1920.0, 1080.0));
+            halcyon::core::app::post_layout_populate_input_projections(&mut self.tree);
+        }
+
+        fn route(&mut self, event: FusedInputEvent) {
+            let root = self.app.active_input_root_node();
+            self.router.route_input_event(
+                &mut self.tree,
+                event,
+                Some(root),
+                &mut self.text,
+                None,
+                self.domains.primary_state_mut(),
+                &mut self.app.context.registry.binding_registry,
+            );
+        }
+
+        fn click(&mut self, pos: Point) {
+            self.route(FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            });
+            self.route(FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            });
+        }
+    }
+
+    fn menu_text(nodes: &[SceneNode], caption: &str) -> Option<Point> {
+        nodes.iter().find_map(|node| match node {
+            // The menu painter clips each caption to its actual row compartment.
+            SceneNode::Clip(clip) if clip.children.iter().any(|child| matches!(child, SceneNode::Text(text) if text.text == caption)) => {
+                Some(clip.rect.center())
+            }
+            SceneNode::Clip(clip) => menu_text(&clip.children, caption),
+            SceneNode::Layer(layer) => menu_text(&layer.children, caption),
+            _ => None,
+        })
+    }
+
+    for theme in [
+        Theme::dark_with_density(DensityMode::Comfortable),
+        Theme::light_with_density(DensityMode::Comfortable),
+    ] {
+        let room = ControlRoom::new(Page::Rows);
+        let shared = room.model.clone();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+        app.push_screen(Box::new(room));
+        let mut f = Fixture {
+            app,
+            tree,
+            root,
+            frames: RetainedSceneTestHarness::new(),
+            text: FontManagerTextEngine::new(),
+            router: EventRouter::new(),
+            domains: InteractionDomains::new(),
+            previous: theme,
+            ticker: EngineTicker::new(web_time::Instant::now()),
+            fusion: InputFusion::new(),
+            frame_index: 0,
+        };
+        f.frame();
+        shared.lock().unwrap().edit_text(model::FieldKey("validation.high"), "84.5".into()).unwrap();
+        f.frame();
+
+        let editor_node = f
+            .tree
+            .iter_nodes()
+            .find_map(|(id, node)| {
+                node.widget()
+                    .as_any()
+                    .downcast_ref::<TextField>()
+                    .is_some_and(|field| field.text() == "84.5")
+                    .then_some(id)
+            })
+            .unwrap();
+        let editor = f.tree.widget_handle::<TextField>(editor_node).unwrap();
+        let editor_identity = f.tree.widget_id_for_node(editor_node).unwrap();
+        let revision = shared.lock().unwrap().revision;
+        let panes = || {
+            f.tree
+                .iter_nodes()
+                .filter_map(|(id, node)| node.widget().as_any().downcast_ref::<SplitPane>().map(|pane| (id, pane.preferred_ratios())))
+                .collect::<Vec<_>>()
+        };
+        let original_panes = panes();
+        let trigger_node = f
+            .tree
+            .iter_nodes()
+            .find_map(|(id, node)| {
+                (node.widget().as_any().is::<DropdownMenu>() && f.tree.get_absolute_paint_rect(id).is_some_and(|rect| rect.y < 40.0)).then_some(id)
+            })
+            .unwrap();
+        let trigger = f.tree.widget_handle::<DropdownMenu>(trigger_node).unwrap();
+        let owner = f.tree.widget_id_for_node(trigger_node).unwrap();
+        let center = f.tree.get_absolute_paint_rect(trigger_node).unwrap().center();
+        assert_eq!(f.tree.hit_test(center.x, center.y).map(|hit| hit.widget_id), Some(owner));
+
+        // Opening and ordinary Escape dismissal choose nothing and retain the offer.
+        f.click(center);
+        f.frame();
+        assert!(f.tree.read_widget(&trigger, |menu| menu.window_menu_open()).unwrap());
+        let session = f.tree.read_widget(&trigger, |menu| menu.action_session()).unwrap();
+        f.flush();
+        assert_eq!(f.tree.read_widget(&trigger, |menu| menu.action_session()).unwrap(), session);
+
+        f.route(FusedInputEvent::KeyDown {
+            window_id:    WindowId::PRIMARY,
+            time:         web_time::Instant::now(),
+            key_code:     KeyCode::Escape,
+            physical_key: PhysicalKeyCode::Escape,
+            reservation:  None,
+            modifiers:    Modifiers::default(),
+            repeat:       false,
+        });
+        f.route(FusedInputEvent::KeyUp {
+            window_id:    WindowId::PRIMARY,
+            time:         web_time::Instant::now(),
+            key_code:     KeyCode::Escape,
+            physical_key: PhysicalKeyCode::Escape,
+            reservation:  None,
+            modifiers:    Modifiers::default(),
+        });
+        f.frame();
+        assert!(!f.tree.read_widget(&trigger, |menu| menu.window_menu_open()).unwrap());
+
+        for choice in [
+            theme_menu::ThemeChoice::Light,
+            theme_menu::ThemeChoice::Light,
+            theme_menu::ThemeChoice::Dark,
+            theme_menu::ThemeChoice::System,
+            theme_menu::ThemeChoice::Dark,
+        ] {
+            f.click(center);
+            f.frame();
+            let fragment = f.frames.overlay_fragment(owner).expect("ordinary prepared theme popup");
+            let caption = match choice {
+                theme_menu::ThemeChoice::Light => "Light",
+                theme_menu::ThemeChoice::Dark => "Dark",
+                theme_menu::ThemeChoice::System => "System",
+            };
+            let point = menu_text(&fragment, caption).expect("complete theme leaf in the actual popup");
+
+            let previous_choice = theme_menu::ThemeChoice::selected(&f.app.context);
+            f.click(point);
+            assert!(!f.tree.read_widget(&trigger, |menu| menu.window_menu_open()).unwrap(), "a genuine leaf closes immediately");
+
+            // The sink is drained after the frozen LocalCommands cutoff. Its
+            // command settles at the next ordinary checkpoint, once.
+            f.frame();
+            assert_eq!(theme_menu::ThemeChoice::selected(&f.app.context), previous_choice);
+            f.frame();
+            assert_eq!(theme_menu::ThemeChoice::selected(&f.app.context), choice);
+
+            let settled = f.app.context.theme.clone();
+            f.frame();
+            assert_eq!(f.app.context.theme, settled, "the drained choice has no second execution");
+            assert_eq!(f.app.context.theme.density, DensityMode::Comfortable);
+            assert_eq!(f.tree.resolve_widget(&editor).unwrap(), editor_node);
+            assert_eq!(f.tree.widget_id_for_node(editor_node), Some(editor_identity));
+            assert_eq!(f.tree.read_widget(&editor, |field| field.text().to_owned()).unwrap(), "84.5");
+            let current_panes = f
+                .tree
+                .iter_nodes()
+                .filter_map(|(id, node)| node.widget().as_any().downcast_ref::<SplitPane>().map(|pane| (id, pane.preferred_ratios())))
+                .collect::<Vec<_>>();
+            assert_eq!(current_panes, original_panes);
+
+            let state = shared.lock().unwrap();
+            assert_eq!(state.page, Page::Rows);
+            assert_eq!(state.revision, revision);
+            assert_eq!(state.fields[&model::FieldKey("validation.high")].raw, "84.5");
+        }
+
+        let mut offer = theme_menu::ThemeMenu::new();
+        f.app.context.follow_system_theme(Theme::light(), Theme::dark());
+        let selected = theme_menu::ThemeChoice::selected(&f.app.context);
+        let items = offer.prepare(selected).unwrap();
+        assert!(matches!(
+            &items[2],
+            halcyon::model::menu_item::MenuItem::ActionRow {
+                icon: Some(halcyon::core::icon::IconId::CHECK),
+                ..
+            }
+        ));
+        assert!(offer.prepare(selected).is_none(), "unchanged closed facts are a no-op");
+    }
+}
+
+#[test]
+fn control_room_peer_headers_share_their_bottom_seam_in_both_palettes() {
+    use halcyon::{
+        core::{
+            app::{EngineTicker, RetainedSceneTestHarness, compute_absolute_paint_rects, compute_absolute_positions, layout_tree},
+            icons::builtin_registry,
+            math::Point,
+            rect_authority::LayoutAuthorityGuard,
+            theme::{DensityMode, Theme},
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
+    let shared = Model::shared(Page::Console);
+    let actions: Actions = Rc::new(|_| {});
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut ui = sheets::mount(&mut tree, root, &shared, &actions);
+    let snapshot = shared.lock().unwrap().clone();
+    ui.project(&mut tree, &snapshot);
+    let mut frames = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let mut ticker = EngineTicker::new(web_time::Instant::now());
+
+    for density in [
+        DensityMode::Compact,
+        DensityMode::Regular,
+        DensityMode::Comfortable,
+        DensityMode::Intermediate30,
+    ] {
+        for theme in [Theme::dark_with_density(density), Theme::light_with_density(density)] {
+            tree.mark_subtree_dirty(root);
+            ui.project_theme(&mut tree, &theme, &snapshot);
+            ticker.begin_frame();
+            {
+                let _layout = LayoutAuthorityGuard::enter();
+                layout_tree(&mut tree, root, Constraints::tight(Size::new(1920.0, 1016.0)), &theme, &mut text, None);
+                compute_absolute_positions(&mut tree, root, Point::zero());
+                compute_absolute_paint_rects(&mut tree, root, Point::zero());
+                tree.compute_viewports(root);
+            }
+
+            frames.frame(&mut tree, root, Constraints::tight(Size::new(1920.0, 1016.0)), &theme, &mut text, &builtin_registry());
+            let mut seam = None;
+            for title in ["Master–detail", "Live telemetry", "Inspector"] {
+                let label = tree
+                    .iter_nodes()
+                    .find_map(|(id, node)| {
+                        node.widget()
+                            .as_any()
+                            .downcast_ref::<Label>()
+                            .is_some_and(|label| label.text == title)
+                            .then_some(id)
+                    })
+                    .unwrap();
+                let header = tree.parent(label).unwrap();
+                let rect = tree.get_absolute_paint_rect(header).unwrap();
+                assert_eq!(rect.height, 30.0, "{title} / {density:?}");
+                if let Some(bottom) = seam {
+                    assert_eq!(rect.bottom(), bottom, "peer bottom seams / {density:?}");
+                }
+
+                seam = Some(rect.bottom());
+                for child in tree.children(header) {
+                    let child_rect = tree.get_absolute_paint_rect(child).unwrap();
+                    assert!(
+                        child_rect.y >= rect.y && child_rect.bottom() <= rect.bottom(),
+                        "uncut header content: {title} / {density:?}: {child_rect:?} / {rect:?}"
+                    );
+                    assert_eq!(child_rect.center().y, rect.center().y);
+                }
+            }
+        }
+    }
+}
 
 #[allow(unused_imports)]
 pub(crate) use variants::assert_variant_aggregate_requests;

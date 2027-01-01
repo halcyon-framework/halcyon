@@ -768,10 +768,6 @@ impl App {
         let mut pending_render: bool = true;
         #[cfg(not(target_arch = "wasm32"))]
         let mut native_redraw_admission = NativeRedrawAdmission::default();
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut primary_redraw_observations = 0_u8;
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut retained_redraw_observations = 0_u8;
         let mut suspended_app_compile: Option<SuspendedAppCompile> = None;
         let mut primary_startup_complete = false;
         #[cfg(target_os = "ios")]
@@ -1326,8 +1322,6 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             let mut redraw_origin = None;
             #[cfg(not(target_arch = "wasm32"))]
-            let mut redraw_metrics_pending = false;
-            #[cfg(not(target_arch = "wasm32"))]
             let redraw_frame =
                 if let WinitEvent::WindowEvent {
                     window_id,
@@ -1349,16 +1343,12 @@ impl App {
                         }
 
                         redraw_origin = Some(WindowId::PRIMARY);
-                        redraw_metrics_pending = pending_resize.is_some() || pending_platform_density.is_some();
                     } else if let Some(child) = runtime_child_windows.get_mut(window_id)
                         && child.retained.as_ref().is_some_and(|view| {
                             super::window_views::retained_redraw_is_live(&app_root, &widget_tree, &interaction_domains, child.window_id, view)
                         })
                     {
-                        redraw_metrics_pending = child.retained.as_ref().is_some_and(|view| view.geometry_pending);
-
                         if super::window_views::refresh_retained_native_metrics(child, &mut app_root, &mut renderer, &mut compositor) {
-                            redraw_metrics_pending = true;
                             native_redraw_admission.request_work();
                             ticker.notify_reason(FrameReason::Forced);
                         }
@@ -2491,42 +2481,6 @@ impl App {
                     };
                     required_text_faults.retain_live_surfaces(|surface| compositor.surface_visibility(surface).is_some());
                     let attempt_id = frame_attempts.next();
-                    // Bound primary and retained observations separately; primary resize cannot exhaust the secondary budget.
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let observed_redraw_origin = redraw_origin.filter(|origin| {
-                        if !redraw_metrics_pending {
-                            return false;
-                        }
-
-                        let observations = if *origin == WindowId::PRIMARY {
-                            &mut primary_redraw_observations
-                        } else {
-                            &mut retained_redraw_observations
-                        };
-
-                        if *observations >= 128 {
-                            return false;
-                        }
-
-                        *observations += 1;
-
-                        true
-                    });
-
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if let Some(origin) = observed_redraw_origin {
-                        use std::io::Write;
-
-                        if let Err(error) = writeln!(
-                            std::io::stderr().lock(),
-                            "HAL411 redraw_attempt origin={} attempt={} index={}",
-                            origin.0,
-                            attempt_id.sequence(),
-                            frame_time.frame_index
-                        ) {
-                            tracing::warn!(?error, "native redraw admission observation unavailable");
-                        }
-                    }
 
                     let mut frame_recorder = app_root
                         .context
@@ -3141,8 +3095,6 @@ impl App {
                             build_scene_started: build_scene_start,
                             compile_started: compile_start,
                             draw_plan_us,
-                            #[cfg(not(target_arch = "wasm32"))]
-                            native_redraw_origin: observed_redraw_origin,
                             #[cfg(not(target_arch = "wasm32"))]
                             native_bases,
                         };

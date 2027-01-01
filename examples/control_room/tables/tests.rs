@@ -3,6 +3,105 @@ use super::{
     *,
 };
 
+#[test]
+fn control_room_clinical_readings_keep_the_same_value_font_in_warning() {
+    use halcyon::{
+        core::{
+            event::KeyboardAuthorityMode,
+            icons::builtin_registry,
+            math::RectF,
+            scene::{SceneBuilder, SceneNode, TextNode},
+            text_engine::TextEngine,
+            theme::Theme,
+            widget::PaintContext,
+            widget_tree::WidgetTree,
+        },
+        platform::{font_manager::DesktopFont, font_manager_text_engine::FontManagerTextEngine},
+        widgets::list_view::cell_painter::CellPainter,
+    };
+
+    fn texts(nodes: &[SceneNode]) -> Vec<TextNode> {
+        nodes
+            .iter()
+            .flat_map(|node| match node {
+                SceneNode::Text(text) => vec![text.clone()],
+                SceneNode::Clip(clip) => texts(&clip.children),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    let (model, _, rows, column) = provider();
+    let current = FieldKey("table.quantity.a");
+    let limit = FieldKey("table.quantity.b");
+    let entry = Entry::GoalReading {
+        current,
+        limit,
+        at_least: true,
+    };
+    let entries = std::rc::Rc::new([(rows[0], vec![entry.clone()])].into());
+    let facts = std::rc::Rc::new(std::cell::RefCell::new(paint::Facts::new(entries, vec![column])));
+    let painter = paint::Painter::new(facts.clone());
+    let mut engine = FontManagerTextEngine::new();
+    for theme in [Theme::dark(), Theme::light()] {
+        let mut reference = None;
+        for goal in [19.4, 20.0, 19.4] {
+            let value = {
+                let mut state = model.lock().unwrap();
+                state.set_value(current, Value::Number(19.4)).unwrap();
+                state.set_value(limit, Value::Number(goal)).unwrap();
+                facts.borrow_mut().project(&state);
+                entry.value(&state).unwrap()
+            };
+            let tree = WidgetTree::new();
+            let mut scene = SceneBuilder::new();
+            let icons = builtin_registry();
+            let timeline = Default::default();
+            let animations = Default::default();
+            let mut overlays = Vec::new();
+            let mut tooltips = Vec::new();
+            let mut cx = PaintContext::new(
+                &tree,
+                &mut scene,
+                &theme,
+                &mut engine,
+                &icons,
+                0,
+                &timeline,
+                &animations,
+                &mut overlays,
+                &mut tooltips,
+                2.0,
+                None,
+                KeyboardAuthorityMode::Navigation,
+            );
+            let rect = RectF::new(31.5, 47.25, 140.0, 24.0);
+            painter.paint_cell(&mut cx, rect, rows[0], column, ValueState::Ready(value), None, false, 13.0, 6.0);
+            let output = texts(&scene.build().root);
+            let number = output.iter().find(|text| text.text == "19.4 Gy").unwrap();
+            let run = engine
+                .shape_bound_text(&number.text, number.font_size, number.binding.as_ref().unwrap())
+                .unwrap();
+            let medium = theme.ui_text(13.0, DesktopFont::Medium).binding(&engine.font_face_catalog().unwrap()).unwrap();
+            assert_eq!(number.binding.as_ref(), Some(&medium));
+            assert!((number.position.x + run.width - rect.right() + 6.0).abs() < 0.01);
+            let actual = (number.binding.clone(), number.font_size, number.position.y + run.ascent);
+            assert_eq!(reference.get_or_insert_with(|| actual.clone()), &actual);
+
+            let marker = output.iter().find(|text| text.text == "▼ ");
+            assert_eq!(marker.is_some(), goal > 19.4);
+            if let Some(marker) = marker {
+                assert_ne!(marker.binding, number.binding);
+                let run = engine
+                    .shape_bound_text(&marker.text, marker.font_size, marker.binding.as_ref().unwrap())
+                    .unwrap();
+                assert!((marker.position.x + run.width - number.position.x).abs() < 0.01);
+                assert_eq!(format!("{}{}", marker.text, number.text), "▼ 19.4 Gy");
+            }
+        }
+    }
+}
+
 fn provider() -> (Shared, FieldSource, [RowId; 2], ColumnId) {
     let model = Model::shared(Page::Forms);
     {
@@ -181,7 +280,11 @@ fn control_room_sheet_tables_goal_comparison_keeps_direction_equality_and_absenc
                 );
             }
             let output = captions(&scene.build().root);
-            assert!(output.iter().any(|text| text == caption));
+            let expected = caption.trim_start_matches("▲ ").trim_start_matches("▼ ");
+            assert!(output.iter().any(|text| text == expected));
+            if caption.starts_with("▲ ") || caption.starts_with("▼ ") {
+                assert!(output.iter().any(|text| text == &caption[..4]));
+            }
             assert!(output.iter().any(|text| text == result));
         }
 

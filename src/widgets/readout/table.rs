@@ -51,6 +51,7 @@ struct TableTextRegion<'a> {
     text:      &'a str,
     font:      UiText,
     alignment: TextAlign,
+    numeric:   Option<ValueDirection>,
 }
 
 impl TableGeometry {
@@ -141,6 +142,7 @@ impl ReadoutTable {
             text,
             font,
             alignment: if self.columns[column].numeric { TextAlign::Right } else { TextAlign::Left },
+            numeric: row.and_then(|row| self.rows[row][column].reading.as_ref().map(ValuePresentation::direction)),
         }
     }
 
@@ -157,6 +159,7 @@ impl ReadoutTable {
                         let source = self.region(&geometry, column, row);
                         let mut region = ReadoutTextRegion::new(source.key, source.rect, source.text, source.font, self.overflow);
                         region.alignment = source.alignment;
+                        region.numeric = source.numeric;
                         return Some(region);
                     }
                 }
@@ -230,6 +233,31 @@ fn draw_region(
     selection: Option<&ReadOnlyTextSelection>,
     stock: bool,
 ) {
+    if let Some(direction) = region.numeric {
+        let fitted = fit_readout_text_measured(region.text, region.rect.width, overflow, |candidate, source_len| {
+            numeric::PreparedNumeric::shape(cx.text_engine, candidate, region.font, direction, source_len).width
+        });
+        let run = numeric::PreparedNumeric::shape(cx.text_engine, &fitted.display, region.font, direction, fitted.source_len);
+        let baseline = if stock {
+            region.rect.y
+                + crate::core::text_engine::compute_control_text_baseline_y(
+                    region.rect.height,
+                    run.metrics.ascent,
+                    run.metrics.descent,
+                    cx.theme.typography.baseline_offset,
+                )
+        } else {
+            region.rect.y + ((region.rect.height - run.value.height) * 0.5).max(0.0) + run.value.ascent
+        };
+        let x = text_origin(region.rect, run.width, region.alignment);
+        let selected = selection.filter(|selection| selection.has_selection()).map(ReadOnlyTextSelection::range);
+        cx.scene.begin_clip(region.rect, None);
+        run.paint(cx, x, baseline, ink, selected, crate::core::paint::LAYER_CONTENT + 1);
+        cx.scene.end_clip();
+
+        return;
+    }
+
     let fitted = fit_readout_text(cx.text_engine, region.text, region.font, region.rect.width, overflow);
     let run = region.font.shape(cx.text_engine, &fitted.display);
     let spans = selection

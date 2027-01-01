@@ -13,6 +13,16 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.332.0-beta] - 2027-01-01
+
+- Remove per-redraw HAL411 terminal observations while preserving native redraw admission, frame realization observers and submission.
+- Give Control Room the stock sun/moon Theme menu with explicit Light, Dark and System actions, retaining the current sheet, density, splitters and drafts.
+- Align Control Room peer pane headings through one shared allocation for titles and controls.
+- Make Control Room density actions visible at rest, project the actual Current mode and center structural-band text from measured font metrics through retained density changes.
+- Keep ordinary right-aligned TextField entry at the text end and preserve capture-entry selection through the original stationary press, while retiring stale drags on exit.
+- Add explicit Text, Integer and Decimal insertion modes shared by typing, paste and IME, including defaulted provider/factory propagation to the same resident text editor and Control Room numeric fields.
+- Keep numeric value fonts and baselines stable across warning/error states by shaping directional markers independently, with matching fitting, read-only selection and copied source text.
+
 ## [0.331.2-beta] - 2026-12-31
 
 - Accept recognized Navigator double-clicks through ordinary routed input with the existing row/source witness, preserving ordinary-Down activation and bounded source gating.

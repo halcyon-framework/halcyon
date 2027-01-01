@@ -146,7 +146,7 @@ fn control_room_live_value_high_low_clear_and_denied_use_admitted_stock_cell_con
                 .collect();
             let value = texts
                 .iter()
-                .find(|text| text.text == caption)
+                .find(|text| text.text == caption.trim_start_matches("▲ ").trim_start_matches("▼ "))
                 .unwrap_or_else(|| panic!("missing {caption}: {:?}", texts.iter().map(|text| &text.text).collect::<Vec<_>>()));
             assert!(texts.iter().any(|text| text.text == "408.0"));
             assert!(texts.iter().any(|text| text.text == "12.40"));
@@ -154,6 +154,9 @@ fn control_room_live_value_high_low_clear_and_denied_use_admitted_stock_cell_con
             assert!(texts.iter().any(|text| text.text == quality));
             assert!(!texts.iter().any(|text| text.text == "408.00"));
             assert_eq!(value.font_size, theme.typography.font_size);
+            if alarm {
+                assert!(texts.iter().any(|text| text.text == &caption[..4]));
+            }
             if alarm {
                 assert_eq!(value.color, Color::BLACK.into());
                 assert!(

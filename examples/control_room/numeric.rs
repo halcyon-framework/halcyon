@@ -71,6 +71,7 @@ pub(super) fn mount_with<T>(
     let mut field = TextField::new()
         .with_text(initial)
         .with_text_align(TextAlign::Right)
+        .with_input_mode(halcyon::core::text_edit_policy::TextInputMode::Decimal)
         .with_max_len(Some(128))
         .with_affixes(affixes)
         .expect("property affixes");

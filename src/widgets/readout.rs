@@ -139,6 +139,7 @@ pub struct ReadoutTextRegion {
     /// Fitting policy used for both paint and text-position hit testing.
     overflow:  ReadoutTextOverflow,
     alignment: crate::core::paragraph::TextAlign,
+    numeric:   Option<ValueDirection>,
 }
 
 impl ReadoutTextRegion {
@@ -150,6 +151,7 @@ impl ReadoutTextRegion {
             font,
             overflow,
             alignment: crate::core::paragraph::TextAlign::Left,
+            numeric: None,
         }
     }
 }
@@ -252,6 +254,10 @@ fn readout_text_region(
 
 // Keep visible source-byte coverage separate from the synthetic suffix.
 fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, font: UiText, width: f32, overflow: ReadoutTextOverflow) -> FittedText {
+    fit_readout_text_measured(text, width, overflow, |candidate, _| font.shape(text_engine, candidate).width)
+}
+
+fn fit_readout_text_measured(text: &str, width: f32, overflow: ReadoutTextOverflow, mut measure: impl FnMut(&str, usize) -> f32) -> FittedText {
     // No source text is visible without positive width and nonempty content.
     if width <= 0.0 || text.is_empty() {
         return FittedText {
@@ -268,10 +274,8 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, font: UiText, 
         };
     }
 
-    let full = font.shape(text_engine, text);
-
     // A fitting full run needs no synthetic suffix.
-    if full.width <= width {
+    if measure(text, text.len()) <= width {
         return FittedText {
             display:    text.to_string(),
             source_len: text.len(),
@@ -281,7 +285,7 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, font: UiText, 
     let suffix = "...";
 
     // Do not emit a suffix that already exceeds the available region.
-    if font.shape(text_engine, suffix).width > width {
+    if measure(suffix, 0) > width {
         return FittedText {
             display:    String::new(),
             source_len: 0,
@@ -299,7 +303,7 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, font: UiText, 
         let source_len = boundaries[mid];
         let candidate = format!("{}{}", &text[..source_len], suffix);
 
-        if font.shape(text_engine, &candidate).width <= width {
+        if measure(&candidate, source_len) <= width {
             lo = mid;
         } else {
             hi = mid - 1;
@@ -315,6 +319,17 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, font: UiText, 
 }
 
 fn text_offset_for_region(cx: &mut EventContext<'_>, region: &ReadoutTextRegion, x: f32) -> usize {
+    if let Some(direction) = region.numeric {
+        let fitted = fit_readout_text_measured(&region.text, region.rect.width, region.overflow, |candidate, source_len| {
+            numeric::PreparedNumeric::shape(cx.text_engine(), candidate, region.font, direction, source_len).width
+        });
+        let run = numeric::PreparedNumeric::shape(cx.text_engine(), &fitted.display, region.font, direction, fitted.source_len);
+        let local_x = (x - table::text_origin(region.rect, run.width, region.alignment)).max(0.0);
+        let offset = run.hit(local_x);
+
+        return if offset >= fitted.source_len { region.text.len() } else { offset };
+    }
+
     let fitted = fit_readout_text(cx.text_engine(), &region.text, region.font, region.rect.width, region.overflow);
     let run = region.font.shape(cx.text_engine(), &fitted.display);
     let local_x = (x - table::text_origin(region.rect, run.width, region.alignment)).max(0.0);

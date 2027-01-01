@@ -283,6 +283,13 @@ impl DataSource for PointSource {
         })
     }
 
+    fn text_cell_input_mode(&self, _row: RowId, column: ColumnId) -> halcyon::core::text_edit_policy::TextInputMode {
+        match self.columns.get(&column) {
+            Some(PointColumn::Low | PointColumn::High | PointColumn::Setpoint) => halcyon::core::text_edit_policy::TextInputMode::Decimal,
+            _ => halcyon::core::text_edit_policy::TextInputMode::Text,
+        }
+    }
+
     fn edit_text_cell(&mut self, row: RowId, column: ColumnId, edit: TextCellEdit) -> bool {
         if !self.capabilities(row, column).committable {
             return false;

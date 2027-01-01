@@ -381,16 +381,20 @@ fn densities(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
                 .with_spacing(8.0)
                 .with_align_items(Alignment::Center)
                 .with_padding(compose::inset(12.0, 0.0)),
-            FlexParams::fixed(30.0),
+            FlexParams::new(0.0, 0.0, 0.0),
         );
         compose::put(
             tree,
             heading,
-            Button::with_text(caption)
-                .with_inline_chrome()
-                .on_click(super::super::commands::click(actions, Command::Density(density))),
+            Button::with_text(caption).on_click(super::super::commands::click(actions, Command::Density(density))),
             FlexParams::new(0.0, 0.0, 0.0),
         );
+        let current = compose::put(tree, heading, Label::new("").with_size(12.0).with_color_role(LabelColorRole::Secondary), FlexParams::new(0.0, 0.0, 0.0));
+        ui.theme.push(Box::new(move |tree, theme, _| {
+            tree.set_label_text(&current, if theme.density == density { "Current" } else { "" })
+                .expect("actual density indication");
+        }));
+
         compose::put(tree, heading, FlexSpacer::new(), FlexParams::new(1.0, 1.0, 1.0));
         ui::muted(
             tree,
@@ -400,6 +404,9 @@ fn densities(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
                 theme.list_geom.row_height, theme.spacing.s, theme.padding.m
             ),
         );
+        // A zero-width minimum keeps the row natural when stock controls grow.
+        compose::put(tree, heading, Container::empty().with_width(0.0).with_height(30.0), FlexParams::new(0.0, 0.0, 0.0));
+
         let frame =
             install(tree, sample, group_box("", widget(Flex::column().with_spacing(12.0).with_align_items(Alignment::Stretch)).capture()).with_padding(12.0))
                 .expect("ordinary density frame");

@@ -376,14 +376,11 @@ impl CompositeEditorOwnerContext<'_> {
                 return CompositeEditReply::failure_for(id, error);
             }
 
-            let input_changed = match crate::widgets::composite_edit_host::finish_combo_sync(
-                self.tree.node_mut(host).unwrap().widget.as_mut(),
-                &spec.current_value,
-                &reply,
-            ) {
-                Ok(changed) => changed,
-                Err(error) => return CompositeEditReply::failure_for(id, error),
-            };
+            let input_changed =
+                match crate::widgets::composite_edit_host::finish_combo_sync(self.tree.node_mut(host).unwrap().widget.as_mut(), &spec.current_value, &reply) {
+                    Ok(changed) => changed,
+                    Err(error) => return CompositeEditReply::failure_for(id, error),
+                };
 
             if options_changed || input_changed || reply.outcome == CompositeEditOutcome::Applied {
                 self.tree.mark_layout_dirty(host);
@@ -1277,8 +1274,15 @@ impl WidgetTree {
                         }
                         continue;
                     }
-                    Work::Mount { role, key, mut widget, family, text_binding } => {
-                        if family == ResidentCellFamily::Text && domain.focus_manager.focused().is_some()
+                    Work::Mount {
+                        role,
+                        key,
+                        mut widget,
+                        family,
+                        text_binding,
+                    } => {
+                        if family == ResidentCellFamily::Text
+                            && domain.focus_manager.focused().is_some()
                             && let Some(field) = widget.as_any_mut().downcast_mut::<crate::widgets::text_field::TextField>()
                         {
                             field.set_start_captured(false);
@@ -1302,7 +1306,10 @@ impl WidgetTree {
                             }
                             ResidentCellFamily::DateTime => Err(CompositeEditOutcome::Unavailable),
                             ResidentCellFamily::Text
-                                if qualification.is_ok() && self.node(node).is_some_and(|node| node.widget.as_any().is::<crate::widgets::text_field::TextField>()) =>
+                                if qualification.is_ok()
+                                    && self
+                                        .node(node)
+                                        .is_some_and(|node| node.widget.as_any().is::<crate::widgets::text_field::TextField>()) =>
                             {
                                 self.concrete_mount(host).map(ResidentCellTarget::Text).ok_or(CompositeEditOutcome::Stale)
                             }
@@ -1412,7 +1419,12 @@ impl WidgetTree {
                                     let qualified = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id).is_ok();
                                     let reply = qualified
                                         .then(|| {
-                                            factory.sync_text_editor_with_affixes(self.node_mut(node).unwrap().widget.as_mut(), &spec.editor, &spec.affixes)
+                                            factory.sync_text_editor_with_input_mode(
+                                                self.node_mut(node).unwrap().widget.as_mut(),
+                                                &spec.editor,
+                                                &spec.affixes,
+                                                spec.input_mode,
+                                            )
                                         })
                                         .flatten();
                                     if let Some(changed) = reply {
@@ -1425,10 +1437,20 @@ impl WidgetTree {
                                             self.mark_paint_dirty(node);
                                         }
 
-                                        Settlement::Synced { role, outcome: if changed.layout || changed.paint { CompositeEditOutcome::Applied } else { CompositeEditOutcome::Unchanged } }
+                                        Settlement::Synced {
+                                            role,
+                                            outcome: if changed.layout || changed.paint {
+                                                CompositeEditOutcome::Applied
+                                            } else {
+                                                CompositeEditOutcome::Unchanged
+                                            },
+                                        }
                                     } else {
                                         self.set_resident_direct_ready(&target, false, router, domain, text_engine);
-                                        Settlement::NonReady { role, reason: crate::engines::cell_mechanics::CompositeChoiceReadiness::Unavailable }
+                                        Settlement::NonReady {
+                                            role,
+                                            reason: crate::engines::cell_mechanics::CompositeChoiceReadiness::Unavailable,
+                                        }
                                     }
                                 }
                                 _ => Settlement::Rejected {
@@ -1461,7 +1483,9 @@ impl WidgetTree {
                                 ResidentCellTarget::Choice(id) => {
                                     let _ = self.set_composite_editor_ready(id, false);
                                 }
-                                ResidentCellTarget::DateTime(_) | ResidentCellTarget::Text(_) => self.set_resident_direct_ready(&target, false, router, domain, text_engine),
+                                ResidentCellTarget::DateTime(_) | ResidentCellTarget::Text(_) => {
+                                    self.set_resident_direct_ready(&target, false, router, domain, text_engine)
+                                }
                             }
                         }
 

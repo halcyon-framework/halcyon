@@ -1,5 +1,46 @@
 use super::*;
 
+#[test]
+fn numeric_value_font_and_baseline_are_continuous_across_tones_and_markers() {
+    let mut text = FontManagerTextEngine::new();
+    for theme in [Theme::dark(), Theme::light()] {
+        for size in [ValueReadoutSize::Summary, ValueReadoutSize::Intermediate, ValueReadoutSize::Large] {
+            for row in [false, true] {
+                let mut reference = None;
+                for emphasis in [ValueEmphasis::Neutral, ValueEmphasis::Warning, ValueEmphasis::Critical] {
+                    for direction in [ValueDirection::None, ValueDirection::Above, ValueDirection::Below] {
+                        let mut reading = ValueReadout::new("19.40", "kPa").unwrap().with_size(size);
+                        if row {
+                            reading = reading.with_row();
+                        }
+                        reading.set_emphasis(emphasis);
+                        reading.set_direction(direction);
+                        let nodes = text_nodes(&paint_at(&reading, &theme, &mut text, RectF::new(13.25, 7.5, 320.5, 44.0), None));
+                        let value = nodes.iter().find(|run| run.text == "19.40").unwrap();
+                        let shaped = text.shape_bound_text(&value.text, value.font_size, value.binding.as_ref().unwrap()).unwrap();
+                        let preferred = theme
+                            .ui_text(value.font_size, DesktopFont::Medium)
+                            .binding(&text.font_face_catalog().unwrap())
+                            .unwrap();
+                        assert_eq!(value.binding.as_ref(), Some(&preferred));
+                        let facts = (value.binding.clone(), value.font_size, value.position.y + shaped.ascent);
+                        assert_eq!(reference.get_or_insert_with(|| facts.clone()), &facts, "the authored number retains its actual font, size and baseline");
+
+                        let marker = nodes.iter().find(|run| matches!(run.text.as_str(), "▲ " | "▼ "));
+                        assert_eq!(marker.is_some(), direction != ValueDirection::None);
+                        if let Some(marker) = marker {
+                            let shaped_marker = text.shape_bound_text(&marker.text, marker.font_size, marker.binding.as_ref().unwrap()).unwrap();
+                            assert_ne!(marker.binding, value.binding);
+                            assert!((marker.position.x + shaped_marker.width - value.position.x).abs() < 0.01);
+                            assert!((marker.position.y + shaped_marker.ascent - value.position.y - shaped.ascent).abs() < 0.01);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn clips(nodes: &[SceneNode]) -> Vec<RectF> {
     nodes
         .iter()
@@ -63,7 +104,9 @@ fn value_readout_row_shared_numeric_direction_unit_slot_and_key_clipping() {
                             .all(|clip| clip.x >= rect.x && clip.right() <= rect.right() + 0.001 && clip.y >= rect.y && clip.bottom() <= rect.bottom() + 0.001)
                     );
                     if width > 200.0 {
-                        let value = emitted.iter().find(|run| run.text == caption).unwrap();
+                        let value = emitted.iter().find(|run| run.text == "18.20").unwrap();
+                        let marker = emitted.iter().find(|run| matches!(run.text.as_str(), "▲ " | "▼ "));
+                        assert_eq!(format!("{}{}", marker.map_or("", |run| run.text.as_str()), value.text), caption);
                         let vr = text.shape_bound_text(&value.text, value.font_size, value.binding.as_ref().unwrap()).unwrap();
                         let ur = text.shape_bound_text(&unit.text, unit.font_size, unit.binding.as_ref().unwrap()).unwrap();
                         assert!(((value.position.y + vr.ascent) - (unit.position.y + ur.ascent)).abs() < 0.001);
@@ -122,7 +165,8 @@ fn value_readout_row_single_numeric_owner_retains_text_for_unit_tone_and_refusal
     for theme in [Theme::dark(), Theme::light()] {
         let nodes = paint_at(&reading, &theme, &mut FontManagerTextEngine::new(), RectF::new(7.5, 9.0, 240.0, 26.0), None);
         let emitted = text_nodes(&nodes);
-        assert!(emitted.iter().any(|run| run.text == "▼ 18.20"));
+        assert!(emitted.iter().any(|run| run.text == "▼ "));
+        assert!(emitted.iter().any(|run| run.text == "18.20"));
         assert!(emitted.iter().any(|run| run.text == "Pa"));
     }
 }
@@ -159,7 +203,8 @@ fn value_presentation_selected_cell_semantic_fill_and_glyph_order() {
             ValuePresentation::new("42.75", ValueDirection::Above, tone).paint(&mut cx, rect, true, 13.0, 6.0);
             let nodes = scene.build().root;
             let emitted = text_nodes(&nodes);
-            let run = emitted.iter().find(|run| run.text == "▲ 42.75").unwrap();
+            let run = emitted.iter().find(|run| run.text == "42.75").unwrap();
+            assert!(emitted.iter().any(|run| run.text == "▲ "));
             let shaped = text.shape_bound_text(&run.text, run.font_size, run.binding.as_ref().unwrap()).unwrap();
             assert!(!shaped.glyphs.is_empty());
             let material = match tone {
