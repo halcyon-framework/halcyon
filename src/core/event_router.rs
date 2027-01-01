@@ -412,9 +412,12 @@ impl EventRouter {
         let Some(activation) = domain_state.relative_pointer_authority.as_ref().and_then(|authority| authority.active()) else {
             return false;
         };
+
         let binding = activation.binding();
         let pointer_id = binding.pointer_id();
         let kind = activation.gesture_kind();
+
+        // Restoration requires a permitted exit and the original focused window/anchor basis.
         let may_restore =
             matches!(exit, RelativePointerExit::Completed | RelativePointerExit::Cancelled(RelativePointerCancellationReason::ExplicitSemanticCancel));
         let safe_to_restore = may_restore
@@ -431,6 +434,8 @@ impl EventRouter {
                 .relative_pointer_authority
                 .as_ref()
                 .is_some_and(|authority| authority.restoration_supported(binding));
+
+        // Terminate the original lease before notifying the widget or releasing capture.
         let Some((_, cleanup)) = domain_state
             .relative_pointer_authority
             .as_mut()
@@ -438,9 +443,11 @@ impl EventRouter {
         else {
             return false;
         };
+
         if !cleanup.is_clean() || cleanup.restore() == CursorRestoreOutcome::FailedPlatformOperation {
             tracing::error!(?cleanup, "relative pointer lease cleanup failed");
         }
+
         let outcome = match exit {
             RelativePointerExit::Completed => RelativePointerTerminalOutcome::Completed { restore: cleanup.restore() },
             RelativePointerExit::Cancelled(reason) => RelativePointerTerminalOutcome::Cancelled {
@@ -448,10 +455,13 @@ impl EventRouter {
                 restore: cleanup.restore(),
             },
         };
+
+        // The widget observes the outcome before its capture/session bookkeeping is cleared.
         if let Some(tree) = tree.as_deref_mut() {
             if let Some(node_id) = tree.find_node_by_widget_id(binding.capture_owner()) {
                 let tree_ptr = tree as *mut WidgetTree;
                 let clipboard_ptr = self.clipboard_ptr();
+
                 if let Some(node) = tree.node_mut(node_id) {
                     let mut cx = crate::core::widget::EventContext::new(
                         binding.capture_owner(),
@@ -464,14 +474,18 @@ impl EventRouter {
                         false,
                         domain_state.keyboard_mode,
                     );
+
                     node.widget.on_relative_pointer_terminal(&mut cx, kind, outcome);
                 }
             }
         }
+
+        // Retire cursor, capture and gesture bookkeeping after any terminal notification.
         self.restore_hidden_cursor_for_widget(binding.capture_owner());
         domain_state.pointer_capture_manager.cancel_capture(pointer_id);
         domain_state.pointer_capture.release();
         domain_state.gesture_registry.clear_candidates(pointer_id);
+
         true
     }
 
@@ -484,9 +498,11 @@ impl EventRouter {
         error: RelativePointerAdmissionError,
         domain_state: &mut InteractionDomainState,
     ) {
+        // Offer admission denial to the winner before the session's terminal cleanup.
         if let Some(node_id) = tree.find_node_by_widget_id(winner_widget) {
             let tree_ptr = tree as *mut WidgetTree;
             let clipboard_ptr = self.clipboard_ptr();
+
             if let Some(node) = tree.node_mut(node_id) {
                 let mut cx = crate::core::widget::EventContext::new(
                     winner_widget,
@@ -499,10 +515,12 @@ impl EventRouter {
                     false,
                     domain_state.keyboard_mode,
                 );
+
                 node.widget
                     .on_relative_pointer_terminal(&mut cx, winner_kind, RelativePointerTerminalOutcome::AdmissionDenied(error));
             }
         }
+
         domain_state.gesture_registry.clear_candidates(pointer_id);
         self.cancel_pointer_session_with_tree(tree, pointer_id, CancellationReason::SystemCancel, domain_state);
     }
@@ -516,8 +534,11 @@ impl EventRouter {
     ) {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
+
+        // Retire protection before resolving each surviving loser for cancellation.
         for (loser_widget, loser_kind) in losers {
             tree.geometry_protected_owners.remove(loser_widget);
+
             if let Some(node_id) = tree.find_node_by_widget_id(*loser_widget) {
                 if let Some(node) = tree.node_mut(node_id) {
                     let mut cx = crate::core::widget::EventContext::new(
@@ -557,6 +578,8 @@ impl EventRouter {
         facts: Option<RelativePointerWindowFacts>,
     ) -> bool {
         let mut cancelled = false;
+
+        // Match queued owner/pointer pairs against the currently active binding.
         for (owner, pointer_id) in tree.drain_relative_pointer_semantic_cancels() {
             let matches_active_binding = domain_state
                 .relative_pointer_authority
@@ -566,10 +589,12 @@ impl EventRouter {
                     let binding = activation.binding();
                     binding.capture_owner() == owner && binding.pointer_id() == pointer_id
                 });
+
             if matches_active_binding && tree.find_node_by_widget_id(owner).is_some() {
                 cancelled |= self.cancel_active_relative_with_tree(tree, domain_state, RelativePointerCancellationReason::ExplicitSemanticCancel, facts);
             }
         }
+
         cancelled
     }
 
