@@ -2202,8 +2202,9 @@ impl Default for FocusManager {
 pub struct PointerCapture {
     /// Widget ID recorded for mouse capture, if present.
     pub captured_widget: Option<TreeWidgetId>,
+
     /// Button recorded for mouse capture, if present.
-    pub button:          Option<PointerButton>,
+    pub button: Option<PointerButton>,
 }
 
 impl PointerCapture {
@@ -2288,8 +2289,9 @@ pub struct PointerCaptureManager {
 
 #[derive(Debug)]
 struct CaptureEntry {
-    widget_id:   TreeWidgetId,
-    mode:        CaptureMode,
+    widget_id: TreeWidgetId,
+    mode:      CaptureMode,
+
     // Binds a qualified touch capture to the original press and mount.
     touch_press: Option<(TouchPressIdentity, WidgetMountToken)>,
 }
@@ -2343,6 +2345,7 @@ impl PointerCaptureManager {
             },
         );
         tracing::debug!("SPEC-HAL-128: Widget {:?} captured pointer {:?} (mode={:?})", widget_id.0, pointer_id.0, mode);
+
         Ok(())
     }
 
@@ -2649,14 +2652,18 @@ struct GestureSession {
     touch_drag:          Option<(GestureCandidateId, WidgetMountToken, GestureAxis)>,
     id:                  GestureSessionId,
     down_facts:          Option<(PointerButton, Point)>,
+
     // Candidate legality uses the pointer type recorded at session start.
-    pointer_type:        PointerType,
-    next_local:          u32,
-    candidates:          Vec<GestureCandidate>,
+    pointer_type: PointerType,
+
+    next_local: u32,
+    candidates: Vec<GestureCandidate>,
+
     // Records the winner before the router settles capture and notifications.
-    committed:           Option<GestureCandidateId>,
+    committed: Option<GestureCandidateId>,
+
     // Dispatch collects requests here for the router to resolve together.
-    pending_commits:     Vec<GestureCandidateId>,
+    pending_commits: Vec<GestureCandidateId>,
 }
 
 /// Stores gesture sessions, candidates and commit requests for an interaction domain.
@@ -2739,6 +2746,7 @@ impl GestureRegistry {
     }
 
     pub(crate) fn install_physical_press(&mut self, press: Rc<PhysicalGesturePress>) -> bool {
+        // Qualify the registry, reservation and session order before installation.
         if !self.can_install_press(&press) {
             return false;
         }
@@ -2764,6 +2772,7 @@ impl GestureRegistry {
                 touch_drag:          None,
             },
         );
+
         true
     }
 
@@ -2809,6 +2818,7 @@ impl GestureRegistry {
         let session = self.sessions.get_mut(&pointer).expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
         let press = session.press.as_ref().expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
         assert!(press.eligible.get() && press.button == PointerButton::Primary, "INV-ABSOLUTE-GEOMETRY-ADMISSION: primary physical press required");
+
         press.protected.set(true);
         session.geometry_watches.insert(watch.owner, watch);
     }
@@ -3009,6 +3019,7 @@ impl GestureRegistry {
         );
 
         session.candidates.push(candidate);
+
         true
     }
 
@@ -3037,6 +3048,7 @@ impl GestureRegistry {
             if session.committed == Some(candidate) {
                 return;
             }
+
             session.candidates.retain(|entry| entry.candidate_id != candidate);
             session.pending_commits.retain(|id| *id != candidate);
         }
@@ -3085,12 +3097,16 @@ impl GestureRegistry {
     pub fn retain_only_winner(&mut self, pointer_id: PointerId, winner: GestureCandidateId) {
         if let Some(session) = self.sessions.get_mut(&pointer_id) {
             debug_assert!(session.candidates.iter().any(|c| c.candidate_id == winner), "retain_only_winner: winner not found in candidates");
+
+            // Prune candidate-associated touch state before retaining its geometry owner.
             session.candidates.retain(|c| c.candidate_id == winner);
             session.touch_scroll_mounts.retain(|(id, _)| *id == winner);
             session.touch_tap = None;
+
             if session.touch_drag.as_ref().is_some_and(|(id, _, _)| *id != winner) {
                 session.touch_drag = None;
             }
+
             let owner = session.candidates[0].widget_id;
             session.geometry_watches.retain(|id, _| *id == owner);
         }
@@ -3111,10 +3127,13 @@ impl Default for GestureRegistry {
 pub enum CancellationReason {
     /// Escape handling requested cancellation.
     Escape,
+
     /// An overlay took over the affected input.
     OverlayTakeover,
+
     /// The affected widget was removed or can no longer be resolved.
     WidgetDestroyed,
+
     /// The input system ended the interaction, for example on window focus loss.
     SystemCancel,
 }
@@ -3127,8 +3146,10 @@ pub enum GestureCommitError {
         /// The candidate ID recorded as the session's winner.
         winner: GestureCandidateId,
     },
+
     /// The supplied candidate ID is absent from the pointer's session.
     CandidateNotFound,
+
     /// The pointer has no active session.
     NoActiveSession,
 }
@@ -3139,12 +3160,14 @@ pub enum GestureCommitError {
 #[derive(Debug, Clone)]
 pub struct GestureCommitResult {
     /// The candidate ID recorded as the winner.
-    pub winner:        GestureCandidateId,
+    pub winner: GestureCandidateId,
+
     /// The widget ID stored on that candidate.
     pub winner_widget: TreeWidgetId,
+
     /// Other registered candidate IDs in registration order, including
     /// candidates that did not request a commit.
-    pub cancelled:     Vec<GestureCandidateId>,
+    pub cancelled: Vec<GestureCandidateId>,
 }
 
 /// Stateless helper for ranking candidates and recording a registry winner.
@@ -3315,6 +3338,7 @@ impl GestureRegistry {
                     .then_some(pointer)
             })
             .collect();
+
         for pointer in retired {
             self.clear_candidates(pointer);
         }
@@ -3329,10 +3353,13 @@ impl GestureRegistry {
     pub fn remove_candidates_for_widget(&mut self, widget_id: TreeWidgetId) -> bool {
         let mut any_removed = false;
         for session in self.sessions.values_mut() {
+            // Retire pending touch state before pruning candidate records.
+            // Only tap removal contributes to the accumulated result here.
             if session.touch_tap.as_ref().is_some_and(|tap| tap.mount.owner() == widget_id) {
                 session.touch_tap = None;
                 any_removed = true;
             }
+
             if session.touch_drag.as_ref().is_some_and(|(_, mount, _)| mount.owner() == widget_id) {
                 session.touch_drag = None;
             }
@@ -3364,11 +3391,13 @@ impl GestureRegistry {
                 );
             }
 
+            // Finally remove this widget's candidate and mounted scroll records.
             let before = session.candidates.len();
             session.candidates.retain(|c| c.widget_id != widget_id);
             session.touch_scroll_mounts.retain(|(_, mount)| mount.owner() != widget_id);
             tracing::debug!("SPEC-HAL-128 Stage 5: Removed {} candidates for destroyed widget {:?}", before - session.candidates.len(), widget_id.0);
         }
+
         any_removed
     }
 
