@@ -31,12 +31,16 @@ const MAX_QUEUED_INTENTS: usize = 32;
 /// Failure to declare a finite set of distinct public routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum WebRouteError {
+    /// A path exceeds 256 bytes or does not use the supported public path grammar.
     #[error("invalid public path")]
     InvalidPath,
+    /// A route identity or public path appears more than once in the declaration.
     #[error("duplicate route or public path")]
     Duplicate,
+    /// Another entry was supplied after the 64-route capacity was reached.
     #[error("public route capacity exceeded")]
     Capacity,
+    /// The completed declaration has no mapping for the supplied root identity.
     #[error("the root route has no public path")]
     MissingRoot,
 }
@@ -44,6 +48,7 @@ pub enum WebRouteError {
 /// A context-menu override must name an already declared public route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum WebContextMenuPolicyError {
+    /// The policy names a route that is absent from this public map.
     #[error("the context-menu policy route has no public path")]
     UnmappedRoute,
 }
@@ -61,23 +66,42 @@ pub struct WebNavigation {
 }
 
 impl WebNavigation {
+    /// Declares a finite, one-to-one public route map containing `root`.
+    ///
+    /// Accepts at most 64 entries. A path is `/`, or `/` followed by nonempty
+    /// slash-separated ASCII alphanumeric, `-` or `_` segments; its total length
+    /// cannot exceed 256 bytes. The iterator is consumed in order.
+    ///
+    /// # Errors
+    ///
+    /// Checks each entry for [`WebRouteError::Capacity`], then
+    /// [`WebRouteError::InvalidPath`] and [`WebRouteError::Duplicate`]. After the
+    /// entries, [`WebRouteError::MissingRoot`] rejects an unmapped root.
     pub fn new(root: NavigationNodeId, routes: impl IntoIterator<Item = (NavigationNodeId, &'static str)>) -> Result<Self, WebRouteError> {
         let mut map = BTreeMap::new();
+
+        // Each declaration must fit the finite cap, public path grammar
+        // and one-to-one node/path map before insertion.
         for (node, path) in routes {
             if map.len() == MAX_ROUTES {
                 return Err(WebRouteError::Capacity);
             }
+
             if !valid_public_path(path) {
                 return Err(WebRouteError::InvalidPath);
             }
+
             if map.contains_key(&node) || map.values().any(|existing| *existing == path) {
                 return Err(WebRouteError::Duplicate);
             }
+
             map.insert(node, path);
         }
+
         if !map.contains_key(&root) {
             return Err(WebRouteError::MissingRoot);
         }
+
         Ok(Self {
             root,
             routes: map,
@@ -97,10 +121,14 @@ impl WebNavigation {
     /// Later selections replace earlier ones for the same route. Unselected routes
     /// use `AppConfig::with_web_context_menu_enabled`'s startup value. Only the
     /// committed navigation projection changes the canvas policy.
+    ///
+    /// Returns [`WebContextMenuPolicyError::UnmappedRoute`] if `route` was not
+    /// declared in this map.
     pub fn with_context_menu_enabled_for(mut self, route: NavigationNodeId, enabled: bool) -> Result<Self, WebContextMenuPolicyError> {
         if !self.routes.contains_key(&route) {
             return Err(WebContextMenuPolicyError::UnmappedRoute);
         }
+
         self.context_menu_enabled.insert(route, enabled);
         Ok(self)
     }
@@ -126,10 +154,13 @@ fn valid_public_path(path: &str) -> bool {
 /// An application intent could not be queued for this binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum WebNavigationRequestError {
+    /// The original binding is gone, closed or retired, or its UI wake failed.
     #[error("the browser navigation binding is unavailable")]
     Unavailable,
+    /// A destination is unmapped, private, or part of an empty/overlong route path.
     #[error("the intent contains a destination outside the public route map")]
     Unmapped,
+    /// This original binding already holds 32 pending intents.
     #[error("the navigation intent queue is full")]
     Busy,
 }
@@ -169,25 +200,40 @@ pub struct WebNavigationIntentSink(Weak<IntentMailbox>);
 impl WebNavigationIntentSink {
     /// Queue an intent through the ordinary App loop. Success reports queueing,
     /// with the committed result exposed through the App's read-only projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebNavigationRequestError::Unavailable`] for a missing/retired
+    /// binding or failed UI wake. [`WebNavigationRequestError::Unmapped`] rejects
+    /// undeclared destinations, entries with parameters/restoration keys, or an
+    /// empty route path or one longer than the declared route count.
+    /// [`WebNavigationRequestError::Busy`] preserves the existing 32-intent queue.
     pub fn request(&self, intent: NavigationIntent) -> Result<(), WebNavigationRequestError> {
         use WebNavigationRequestError::{Busy, Unavailable, Unmapped};
 
         let mailbox = self.0.upgrade().ok_or(Unavailable)?;
+
         if !mailbox.open.get() || !mailbox.mount.is_live() {
             return Err(Unavailable);
         }
+
         if !mailbox.admits(&intent) {
             return Err(Unmapped);
         }
+
         let mut intents = mailbox.intents.borrow_mut();
+
         if intents.len() >= MAX_QUEUED_INTENTS {
             return Err(Busy);
         }
+
         intents.push_back(intent);
+
         if mailbox.wake.wake().is_err() {
             intents.pop_back();
             return Err(Unavailable);
         }
+
         Ok(())
     }
 }
@@ -199,16 +245,25 @@ pub(super) struct WebNavigationBinding {
 
 impl AppContext {
     /// The committed route and history availability for this App's Web root.
+    ///
+    /// Returns `None` before a binding is installed. The stored projection is
+    /// descriptive; it does not authorize or queue navigation.
     pub fn web_navigation_projection(&self) -> Option<&NavigationControlProjection> {
         Some(&self.web_navigation.as_ref()?.projection)
     }
 
     /// Look up the declared public path of an exact application route entry.
+    ///
+    /// Returns `None` without a binding or mapped node, or when the entry carries
+    /// parameters or a restoration key.
     pub fn web_navigation_path(&self, entry: &NavigationEntry) -> Option<&'static str> {
         self.web_navigation.as_ref()?.mailbox.public_path(entry)
     }
 
     /// Capture this in application callbacks instead of mutating a host.
+    ///
+    /// Returns `None` before binding. Clones retain this original mount binding;
+    /// they do not retarget a later root.
     pub fn web_navigation_intents(&self) -> Option<WebNavigationIntentSink> {
         Some(WebNavigationIntentSink(Rc::downgrade(&self.web_navigation.as_ref()?.mailbox)))
     }
