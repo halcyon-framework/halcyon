@@ -11,32 +11,58 @@ use crate::core::{
 use std::{cell::RefCell, fmt};
 use crate::runtime::actions::ActionLifetime;
 
+/// Recorded reason for closing one anchored popover occurrence.
+///
+/// A reason describes occurrence closure, not whether application draft values
+/// were applied or discarded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopoverCloseReason {
+    /// The matching handle requested closure from its permitted Screen update scope.
     Requested,
+    /// A primary pointer or touch press outside the body requested closure.
     OutsidePress,
+    /// Escape reached the occurrence's dismissal boundary.
     Escape,
+    /// The original anchor was removed, hidden, disabled or otherwise became ineligible.
     AnchorUnavailable,
+    /// Placement became unusable, or initial focus admission failed.
     PlacementUnavailable,
+    /// Focus moved outside the open body.
     FocusLeft,
+    /// Required attachment or owning Screen state became unavailable.
     HostUnavailable,
 }
 
+/// Lifecycle state recorded for one anchored popover occurrence.
+///
+/// This records admission and closure. Current geometry still determines input
+/// eligibility; the value does not certify that a frame was presented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopoverStatus {
+    /// The mounted candidate awaits completed placement and initial focus admission.
     Pending,
+    /// Initial placement and focus were admitted for this occurrence.
     Open,
+    /// Terminal closure with its recorded [`PopoverCloseReason`], retained after removal.
     Closed(PopoverCloseReason),
 }
 
+/// Why an anchored popover could not open in its current owner scope.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PopoverOpenError {
+    /// No attached native base Screen update owner was active.
     WrongOwnerScope,
+    /// The original host or base Screen mount could not be resolved.
     HostUnavailable,
+    /// The current update owner has an active or queued modal.
     ModalActive,
+    /// The anchor was outside the current base, ineligible or invalidated during construction.
     AnchorUnavailable,
+    /// An occurrence already exists, including a pending or closed one awaiting removal.
     AlreadyOpen,
+    /// Checked anchor resolution failed; retains the original access error.
     Access(WidgetAccessError),
+    /// Body construction or phase admission failed; retains the original mount error.
     Mount(MountError),
 }
 
@@ -49,6 +75,7 @@ impl fmt::Display for PopoverOpenError {
         }
     }
 }
+
 impl std::error::Error for PopoverOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -61,11 +88,19 @@ impl std::error::Error for PopoverOpenError {
 
 /// A capability for one occurrence, not ownership of application draft state.
 /// Its terminal status survives tree retirement. Dropping it does not close.
+///
+/// Clones observe the same occurrence. Application state and draft values remain
+/// with their original owners.
 #[derive(Clone, Debug)]
 pub struct PopoverHandle {
     status: Rc<Cell<PopoverStatus>>,
 }
+
 impl PopoverHandle {
+    /// Returns this exact occurrence's recorded [`PopoverStatus`].
+    ///
+    /// All clones share the value, which survives body retirement. Reading it does
+    /// not perform placement, focus or presentation work.
     pub fn status(&self) -> PopoverStatus {
         self.status.get()
     }
@@ -126,19 +161,27 @@ impl PopoverHandle {
 
     /// Request close only during this native base Screen's ordinary update.
     /// A foreign, closed, replaced or out-of-scope capability has no effect.
+    ///
+    /// Returns `true` when this occurrence receives a new close request. Its recorded
+    /// reason becomes [`PopoverCloseReason::Requested`]; deferred cleanup retains
+    /// the existing interaction and tree owners.
     pub fn close(&self, tree: &mut WidgetTree) -> bool {
         if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
             return false;
         }
+
         let Some(scope) = tree.anchored_popover.update.borrow().clone() else {
             return false;
         };
+
         let Some(current) = tree.anchored_popover.current.as_ref() else {
             return false;
         };
+
         if !Rc::ptr_eq(&self.status, &current.status) || current.host != scope.host || current.base != scope.base || !current.live(tree) {
             return false;
         }
+
         request_close(tree, PopoverCloseReason::Requested)
     }
 }
