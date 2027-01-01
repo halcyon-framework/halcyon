@@ -6055,19 +6055,25 @@ fn subtree_has_window_popup(tree: &WidgetTree, node_id: NodeId) -> bool {
 
 fn append_window_popups(builder: &mut SceneBuilder, tree: &WidgetTree, popups: &[WindowPopup]) {
     for popup in popups {
+        // Resolve current owner and visibility before selecting the standalone-combo
+        // or ordinary window-contribution path.
         let Some(id) = tree.find_by_id(popup.owner) else {
             continue;
         };
+
         let Some(node) = tree.node(id).filter(|node| window_popup_visible(node)) else {
             continue;
         };
+
         if standalone_combo_window_popup_visible(node) {
             if !tree.participates_in_frame(id) || !anchored_popover::branch_visible(tree, id) || !tree.composite_presentation_visible(id) {
                 continue;
             }
+
             let Some(viewport) = tree.allocated_host(id).or(tree.root).and_then(|host| tree.get_rect(host)) else {
                 continue;
             };
+
             // ComboBox paints in the pre-scroll basis used by its retained
             // scrollbar layout. Its popup hit region uses this same offset.
             let mut window = SceneBuilder::with_scale_factor(builder.scale_factor());
@@ -6087,6 +6093,7 @@ fn order_window_popup_hits(tree: &WidgetTree, popups: &[WindowPopup], hits: &mut
     if !hits.iter().any(|entry| popups.iter().any(|popup| popup.owner == entry.region.widget_id)) {
         return;
     }
+
     // Match the existing per-window paint contribution order within each
     // modal band. Hit and outside-dismiss both consume this publication in reverse.
     hits.sort_by_key(|entry| {
@@ -7735,12 +7742,15 @@ fn paint_tree_reusing(
 ) -> RetainedPaintOutcome {
     tree.assert_control_subtree_orders_current();
     tree.assert_modal_composition_current();
+
+    // Retire cached entries and image indices when this root's concrete mount changes.
     let paint_root = tree.node(root).and_then(|node| tree.concrete_mount(node.id));
     if retained_cache.paint_root != paint_root {
         retained_cache.entries.clear();
         retained_cache.image_dependencies = None;
         retained_cache.paint_root = paint_root;
     }
+
     let structure_generation = tree.structure_generation();
     if retained_cache.structure_generation != structure_generation {
         // A common tree revision validates this cache's own concrete host; a
@@ -7753,14 +7763,19 @@ fn paint_tree_reusing(
             }
             live
         });
+
         for owner in removed {
             retained_cache.replace_image_dependencies(owner, Vec::new());
         }
         retained_cache.structure_generation = structure_generation;
     }
+
+    // Consume dependency invalidations before considering clean-root reuse.
     if let Some(dependencies) = &retained_cache.image_dependencies {
         dependencies.invalidate(tree);
     }
+
+    // Compare context and invalidate affected owners before reusing local paint.
     let context_key = RetainedPaintContextKey {
         scale_factor_bits: scale_factor.to_bits(),
         focused_widget,
@@ -7775,27 +7790,35 @@ fn paint_tree_reusing(
             }
         }
     }
+
     if retained_cache.context_key.map(|key| key.scale_factor_bits) != Some(context_key.scale_factor_bits)
         || cfg!(debug_assertions) && std::env::var("HALCYON_DEBUG_CLIPS").is_ok()
     {
         tree.mark_subtree_paint_dirty(root);
     }
+
     retained_cache.context_key = Some(context_key);
+
+    // Reconcile both old and current interpolated owners: removed transitions
+    // must invalidate their former paint just as changed projections do.
     for (owner, rect) in &retained_cache.interpolated_rects {
         if interpolated_rects.get(owner) != Some(rect) {
             tree.mark_paint_dirty_by_widget_id(*owner);
         }
     }
+
     for (owner, rect) in interpolated_rects {
         if retained_cache.interpolated_rects.get(owner) != Some(rect) {
             tree.mark_paint_dirty_by_widget_id(*owner);
         }
     }
+
     retained_cache.interpolated_rects.clone_from(interpolated_rects);
     tree.invalidate_changed_popup_hits_in_root(Some(root), scale_factor, interpolated_rects);
 
     let drag_state = active_drag.cloned();
 
+    // Reuse a clean root only when its resolved transient output is unchanged.
     let root_widget_id = tree.node(root).map(|node| node.id);
     let root_is_clean = tree.node(root).is_some_and(|node| !node.dirty_composition);
     if !force_scene && root_is_clean {
@@ -7818,6 +7841,7 @@ fn paint_tree_reusing(
                     .flatten();
                 retained_cache.inspector_panel.as_deref() == panel.as_ref()
             };
+
             if transients_unchanged {
                 tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
                 return RetainedPaintOutcome {
@@ -7829,6 +7853,8 @@ fn paint_tree_reusing(
         }
     }
 
+    // Build through the existing retained environment and return owned results
+    // before mutating this tree's dirty flags.
     let (root_scene, cleaned_nodes, recomposed_fragments) = {
         let mut environment = RetainedPaintEnvironment {
             tree,
@@ -7846,11 +7872,13 @@ fn paint_tree_reusing(
             cleaned_nodes: Vec::new(),
             recomposed_fragments: 0,
         };
+
         let root_scene = environment.build_fragment(root).unwrap_or_default();
         assert!(root_scene.main_affordances.is_empty(), "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root");
         (root_scene, environment.cleaned_nodes, environment.recomposed_fragments)
     };
 
+    // Clear only nodes recorded as cleaned during the actual recomposition.
     for node_id in cleaned_nodes {
         if let Some(node) = tree.node_mut(node_id) {
             node.dirty_paint = false;
@@ -7859,26 +7887,33 @@ fn paint_tree_reusing(
         }
     }
 
+    // Compose presentation before resolving current tooltip and transient output.
     let root_scene = match presentation.as_deref_mut() {
         Some(runtime) => {
             runtime.compose(tree, retained_cache, root, &root_scene, text_engine, scale_factor, presentation_target, interpolated_rects, appearance)
         }
         None => root_scene,
     };
+
     tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
     let tooltip_owner = tooltip_render.owner();
     let tooltip_render = tooltip_render
         .resolve(tooltip_triggers, theme, text_engine)
         .filter(|_| !tree.has_modal_composition_for(root) || tooltip_owner.is_some());
+
     let transient_state = RetainedTransientState {
         drag: drag_state,
         tooltip: tooltip_render.clone(),
         tooltip_owner,
     };
+
     let transient_changed = retained_cache.transient_state.as_ref() != Some(&transient_state);
     retained_cache.transient_state = Some(transient_state);
+
+    // Match popup hit order to window contributions before appending root transients.
     let mut overlay_hit_regions = root_scene.overlay_hit_regions;
     order_window_popup_hits(tree, &root_scene.window_popups, &mut overlay_hit_regions);
+
     let mut scene_builder = recycled_scene
         .take()
         .map_or_else(|| SceneBuilder::with_scale_factor(scale_factor), |storage| SceneBuilder::with_recycled_storage(scale_factor, storage));
@@ -7888,6 +7923,7 @@ fn paint_tree_reusing(
     #[cfg(debug_assertions)]
     scene_builder.extend_retained_key_widget_map(&root_scene.key_widget_map);
 
+    // Drag and tooltip fragments retain their existing owner and modal-band checks.
     for transient in active_drag
         .map(RootTransient::Drag)
         .into_iter()
@@ -7912,6 +7948,7 @@ fn paint_tree_reusing(
         );
     }
 
+    // Inspector output joins the same transient-change decision after fresh local paint.
     #[cfg(feature = "inspector")]
     let transient_changed = {
         // Fresh local paint can complete the visible facts after the clean-frame check.
@@ -7921,9 +7958,11 @@ fn paint_tree_reusing(
             .then(|| crate::core::inspector::snapshot_panel(tree, root, scale_factor, interpolated_rects))
             .flatten();
         let changed = retained_cache.inspector_panel.as_deref() != panel.as_ref();
+
         if changed {
             retained_cache.inspector_panel = panel.map(Box::new);
         }
+
         if let Some(panel) = retained_cache.inspector_panel.as_deref() {
             crate::core::inspector::paint_panel(&mut scene_builder, text_engine, theme, panel);
         }
