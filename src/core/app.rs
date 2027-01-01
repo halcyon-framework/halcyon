@@ -3351,16 +3351,18 @@ fn local_command_admit_input(
     independent_chrome: bool,
 ) -> local_commands::InputFence {
     use local_commands::InputFence;
+
     let fence = root.local_command_input_fence();
     let cancellation = |event: &FusedInputEvent| matches!(event, FusedInputEvent::FocusChanged { .. } | FusedInputEvent::TouchCancel { .. });
 
+    // Cancellation and independent chrome keep their existing route across the command fence.
     if fence == InputFence::Ready || cancellation(input.event()) || independent_chrome {
         return InputFence::Ready;
     }
 
+    // Preserve budget-deferred input without admitting ordinary delivery past the fence.
     if fence == InputFence::BudgetPending {
         cancel_fenced_relative_input(tree, router, domain, fusion, input, relative_facts);
-
         deferred.push(input.clone());
     } else {
         // INV-425F-CAUSAL: cancel dependent delivery through its session owner.
@@ -3375,6 +3377,7 @@ fn local_command_admit_input(
         crate::core::widget_availability::observe_keyboard_boundary(tree, domain, input.event(), true);
         input.finish_delivery(true);
 
+        // Interrupt only Capture still contained in the affected active input root.
         let input_root = root.active_input_root_node();
         if EventRouter::physical_keyboard_capture_owner(tree, domain)
             .and_then(|owner| tree.find_node_by_widget_id(owner))
@@ -3403,6 +3406,7 @@ fn cancel_fenced_relative_input(
     input: &SessionQualifiedInput,
     facts: Option<RelativePointerWindowFacts>,
 ) {
+    // Only qualified Escape can cancel relative state across the blocked command fence.
     if !matches!(
         input.event(),
         FusedInputEvent::KeyDown {
@@ -3413,6 +3417,7 @@ fn cancel_fenced_relative_input(
         return;
     }
 
+    // Match the envelope's window, focus, domain and active relative owner.
     let Some(facts) = facts.filter(|facts| {
         facts.window_id == input.event().window_id()
             && facts.focused_window_id == Some(facts.window_id)
@@ -3442,6 +3447,7 @@ fn prepare_session_input_for_app(
     if !router.prepare_session_input(tree, input, state) {
         return false;
     }
+
     let pending_focus = router.geometry_pending_focus_reveal();
     geometry_effect_checkpoint(tree, router, state, None, pending_focus);
     router.prepare_session_input(tree, input, state)
@@ -3468,12 +3474,17 @@ struct SessionAppInputDispatch {
 impl SessionAppInputDispatch {
     fn blocks_browser_paste(&self, input: &crate::core::event::SessionQualifiedInput, state: &crate::core::event::InteractionDomainState) -> bool {
         use crate::core::event_router::CapturedAppKeyOutcome;
+
+        // A registered global shortcut owns this paste before ordinary widget routing.
         if input.registered_global_shortcut().is_some() {
             return true;
         }
+
+        // Unhandled input leaves the pending paste with its existing editor.
         if !self.handled {
             return false;
         }
+
         match self.captured_key {
             CapturedAppKeyOutcome::WidgetHandled => false,
             // `handled` also seals both-decline against replay. Only the existing
@@ -3531,21 +3542,28 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
     animation: Option<crate::core::animation::AnimationContext<'_>>,
     relative_facts: Option<crate::core::event_router::RelativePointerWindowFacts>,
 ) -> SessionAppInputDispatch {
+    // Preserve popover sequence custody and session qualification before App interception.
     app.reconcile_anchored_popover(tree, router, state, text_engine);
     if anchored_popover::consume_sequence_tail(tree, router, state, input) {
         return true.into();
     }
+
     if !prepare_session_input_for_app(tree, router, state, input) {
         return true.into();
     }
+
+    // A cancelled touch finishes through the ordinary router before App handling.
     if matches!(input.event(), FusedInputEvent::TouchCancel { .. }) {
         if let Some(identity) = touch_contact_identity(input.event()) {
             app.modal_dismiss_touch_sequences.remove(&identity);
         }
+
         let input_root = app.active_input_root_node();
         router.route_session_input_event(tree, input.clone(), Some(input_root), text_engine, None, state, &mut app.context.registry.binding_registry);
         return true.into();
     }
+
+    // A claimed touch-scroll sequence stays with its qualified capture owner.
     if matches!(input.event(), FusedInputEvent::TouchMove { .. } | FusedInputEvent::TouchUp { .. })
         && state
             .touch_scroll_source()
@@ -3555,14 +3573,20 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         // capture. The ordinary router still checks the current input root.
         return false.into();
     }
+
+    // Consume the Text half only when it matches the previously recorded key timestamp.
     if let FusedInputEvent::TextInput { time, .. } = input.event() {
         if state.swallow_text_at.take() == Some(*time) {
             input.finish_delivery(true);
             return true.into();
         }
     }
+
     use crate::core::event::{KeyboardCaptureInterruption, KeyboardCaptureInterruptionReason, KeyboardKeyReservation};
+
     let physical_owner = EventRouter::physical_keyboard_capture_owner(tree, state);
+
+    // Resolve platform reservations before physical Capture or ordinary App keys.
     if let Some(key) = input.event().key_event() {
         let reservation = match input.event() {
             FusedInputEvent::KeyDown { reservation, .. } | FusedInputEvent::KeyUp { reservation, .. } => *reservation,
@@ -3575,6 +3599,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 }
                 return false.into();
             }
+
             // Reserved keys do not reach engine dispatch or ordinary routing.
             crate::core::widget_availability::observe_keyboard_boundary(tree, state, input.event(), true);
             if key.is_down {
@@ -3587,18 +3612,23 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                     },
                     text_engine,
                 );
+
                 if reservation == KeyboardKeyReservation::Fullscreen {
                     if let FusedInputEvent::KeyDown { time, .. } = input.event() {
                         state.swallow_text_at = Some(*time);
                     }
                 }
+
                 if let Some(action) = reserved_action {
                     action(reservation);
                 }
             }
+
             input.finish_delivery(true);
             return true.into();
         }
+
+        // Physical Capture keeps unreserved keys and Text with the original widget owner.
         if physical_owner.is_some() {
             if key.is_down && key.key_code == crate::core::event::KeyCode::Escape {
                 router.interrupt_physical_keyboard_capture(
@@ -3613,14 +3643,18 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 input.finish_delivery(true);
                 return true.into();
             }
+
             if !key.is_down {
                 return false.into();
             }
+
             let app_reserved = app.reserves_key(tree, &key);
             let registered_global = input.registered_global_shortcut().is_some();
             if !app_reserved && !registered_global {
                 return false.into();
             }
+
+            // App or global reservations interrupt Capture before App consumption.
             router.interrupt_physical_keyboard_capture(
                 tree,
                 state,
@@ -3630,6 +3664,8 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 },
                 text_engine,
             );
+
+            // A global-only reservation ends here; an App reservation continues below.
             if registered_global {
                 if let FusedInputEvent::KeyDown { time, .. } = input.event() {
                     state.swallow_text_at = Some(*time);
@@ -3643,6 +3679,8 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
     } else if physical_owner.is_some() && matches!(input.event(), FusedInputEvent::TextInput { .. }) {
         return false.into();
     }
+
+    // Resolve Escape structurally before popover, focused residual or Screen/App fallback.
     if matches!(
         input.event(),
         FusedInputEvent::KeyDown {
@@ -3654,6 +3692,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             && app
                 .active_modal_input_root_node()
                 .is_none_or(|modal_root| state.focus_manager.focused().is_some_and(|owner| tree.is_descendant_of_node(owner, modal_root)));
+
         let action = if active_capture {
             Some(crate::runtime::actions::ActionId::RELEASE_CAPTURE)
         } else if app.overlay_root.is_empty() {
@@ -3661,6 +3700,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         } else {
             None
         };
+
         let structural = action.is_some_and(|action| {
             if action == crate::runtime::actions::ActionId::RELEASE_CAPTURE {
                 router.handle_structural_capture_escape(tree, Some(app.active_input_root_node()), state, text_engine, None)
@@ -3668,15 +3708,18 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 router.handle_engine_action(tree, action, Some(app.active_input_root_node()), state, text_engine, None)
             }
         });
+
         let popover_dismissed = !structural && anchored_popover::escape(tree, router, state, input, text_engine);
         let focused_dismissed = !structural
             && !popover_dismissed
             && app.modals.is_empty()
             && app.overlay_root.is_empty()
             && router.settle_focused_residual_escape(tree, input, app.active_input_root_node(), state, text_engine, animation, relative_facts);
+
         if !structural && !popover_dismissed && !focused_dismissed {
             app.handle_fused_input_modal_first(input.event(), tree);
         }
+
         // Escape has completed its structural and Screen/App path. Do not
         // consult the widget again or deliver a second synthesized key.
         if let FusedInputEvent::KeyDown { time, .. } = input.event() {
@@ -3686,6 +3729,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         input.finish_delivery(true);
         return true.into();
     }
+
     // HAL328 §20: Capture-modified engine dispatch otherwise returns false;
     // the existing router still settles availability and every input phase.
     // Reservations, physical capture and modal/overlay routes above retain
@@ -3696,6 +3740,8 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         }
         return consumed.into();
     }
+
+    // Route a qualified normal captured key once before its checked App fallback.
     if app.modals.is_empty() && app.overlay_root.is_empty() {
         let root = app.active_input_root_node();
         if let Some(target) = crate::core::event_router::CapturedAppKeyTarget::qualify(tree, state, input, root) {
@@ -3718,6 +3764,8 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             };
         }
     }
+
+    // Inspector tail handling follows captured-key and overlay ownership.
     #[cfg(feature = "inspector")]
     if physical_owner.is_none()
         && crate::core::inspector::InspectorInput::consumes_tail(tree, input.event(), || {
@@ -3728,16 +3776,21 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         return true.into();
     }
 
+    // Snapshot key focus before Screen/App handling, then revalidate the session.
     let key_focus = matches!(input.event(), FusedInputEvent::KeyDown { .. } | FusedInputEvent::KeyUp { .. })
         .then(|| state.focus_manager.focused_mount(tree))
         .flatten();
     let consumed = app.handle_fused_input_modal_first(input.event(), tree);
+
     if consumed && key_focus.is_some() && state.focus_manager.focused_mount(tree) == key_focus {
         // A Screen/App-consumed raw key cannot deliver a later ordinary
         // terminal to the original focused participant or to its successor.
         crate::core::widget_availability::observe_keyboard_boundary(tree, state, input.event(), true);
     }
+
     let current = prepare_session_input_for_app(tree, router, state, input);
+
+    // Inspector commands follow Screen/App consumption and current-session checks.
     #[cfg(feature = "inspector")]
     if !consumed
         && current
@@ -3754,6 +3807,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
     if consumed || !current {
         input.finish_delivery(true);
     }
+
     (consumed || !current).into()
 }
 
@@ -3812,6 +3866,7 @@ fn finish_captured_app_key(
     outcome: crate::core::event_router::CapturedAppKeyOutcome,
 ) {
     use crate::core::event_router::CapturedAppKeyOutcome;
+
     if outcome != CapturedAppKeyOutcome::AppFallback
         || !app.modals.is_empty()
         || !app.overlay_root.is_empty()
@@ -3819,6 +3874,7 @@ fn finish_captured_app_key(
     {
         return;
     }
+
     // The original widget dispatch and all tree/widget borrows have ended.
     let consumed = app.handle_fused_input_modal_first(input.event(), tree);
     if consumed {
@@ -3826,6 +3882,7 @@ fn finish_captured_app_key(
             state.swallow_text_at = Some(*time);
         }
     }
+
     let current = prepare_session_input_for_app(tree, router, state, input);
     input.finish_delivery(consumed || !current);
 }
