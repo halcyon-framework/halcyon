@@ -25,14 +25,25 @@ use super::{
     mip_sampling as m, pbr as p, snapshot as s,
 };
 
+/// Role of an original material texture in checked PBR source admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PbrTextureRole3D {
+    /// Straight sRGB base color with independent linear numeric alpha.
     Base,
+
+    /// Numeric tangent-space normal in the original OpenGL +Y convention.
     Normal,
+
+    /// Numeric channels: G carries roughness and B carries metallic.
     MetallicRoughness,
+
+    /// Numeric occlusion read from the R channel.
     Occlusion,
+
+    /// sRGB emissive color; alpha has no downstream material role.
     Emissive,
 }
+
 impl From<p::PbrRole3D> for PbrTextureRole3D {
     fn from(v: p::PbrRole3D) -> Self {
         match v {
@@ -45,24 +56,63 @@ impl From<p::PbrRole3D> for PbrTextureRole3D {
     }
 }
 
+/// Attributable failure from checked PBR source operations and scene setup.
+///
+/// Each variant retains the cause reported by its source, Context, checked-math,
+/// output or controlled GPU owner. Numeric diagnostics are validation records,
+/// not observations of hidden GPU arithmetic.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PbrSourceError3D {
+    /// The Context owner rejected the resource operation or lifetime.
     #[error(transparent)]
     Context(#[from] Context3DError),
+
+    /// Checked 3D math rejected a source or derived value.
     #[error(transparent)]
     Math(#[from] Math3DError),
+
+    /// The viewport owner rejected the requested target or scene operation.
     #[error(transparent)]
     Viewport(#[from] super::Viewport3DError),
+
+    /// HDR output reported the supplied cause.
     #[error("HDR output: {0}")]
     Output(&'static str),
+
+    /// A material-required texture role was not supplied.
     #[error("required {0:?} source role is absent")]
     RequiredRole(PbrTextureRole3D),
+
+    /// One material role failed its source validation.
     #[error("{role:?}: {cause}")]
-    Role { role: PbrTextureRole3D, cause: &'static str },
+    Role {
+        /// Material role whose source was rejected.
+        role: PbrTextureRole3D,
+
+        /// Cause supplied by the role validator.
+        cause: &'static str,
+    },
+
+    /// An original source field failed checked admission.
     #[error("source {field}: {cause}")]
-    Source { field: &'static str, cause: &'static str },
+    Source {
+        /// Source field named by the validator.
+        field: &'static str,
+
+        /// Cause supplied for that source field.
+        cause: &'static str,
+    },
+
+    /// Texture-chain or sampler admission reported a sampling failure.
     #[error("R028 {field}: {cause}")]
-    Sampling { field: &'static str, cause: &'static str },
+    Sampling {
+        /// Texture-chain or sampler field named by the validator.
+        field: &'static str,
+
+        /// Cause supplied for that sampling field.
+        cause: &'static str,
+    },
+
     /// Attributable R028 numeric refusal. None for `shadow_face` denotes the main
     /// scene; Some identifies the actual R025 face. Triangle is original when a
     /// certified source exists, otherwise the original legacy-input element
@@ -70,59 +120,159 @@ pub enum PbrSourceError3D {
     /// All *_bits endpoints are exact IEEE binary64; packed inputs are binary32.
     #[error("R028 UV/gradient packet {packet} ordinal {ordinal} original {original:?} triangle {triangle:?} render {render_triangle:?} shadow_face {shadow_face:?}: {operation}; bounds={} determinant={} helper_q_min={}", p::uv_bound_text(.bounds_bits), p::uv_bound_text(.determinant_bits), p::uv_bound_text(.helper_q_min_bits))]
     UvGradient {
-        packet:            usize,
-        ordinal:           u64,
-        original:          Option<PbrOriginalIdentity3D>,
-        triangle:          Option<usize>,
-        render_triangle:   Option<usize>,
-        shadow_face:       Option<u32>,
-        operation:         &'static str,
-        corner:            Option<u8>,
-        axis:              Option<u8>,
-        bounds_bits:       Option<[u64; 2]>,
-        determinant_bits:  Option<[u64; 2]>,
+        /// Packet index recorded for the failed validation.
+        packet: usize,
+
+        /// Occurrence ordinal captured for this failure.
+        ordinal: u64,
+
+        /// Original source identity, when established by the validator.
+        original: Option<PbrOriginalIdentity3D>,
+
+        /// Original source triangle, or the legacy input triangle when no certified source exists.
+        triangle: Option<usize>,
+
+        /// Render-triangle index, when established.
+        render_triangle: Option<usize>,
+
+        /// Reported R025 shadow face; absence identifies the main scene.
+        shadow_face: Option<u32>,
+
+        /// Validation operation that reported the failure.
+        operation: &'static str,
+
+        /// Reported corner index, when established.
+        corner: Option<u8>,
+
+        /// Reported coordinate axis, when established.
+        axis: Option<u8>,
+
+        /// Reported interval endpoints as exact binary64 bits, when available.
+        bounds_bits: Option<[u64; 2]>,
+
+        /// Reported determinant interval endpoints as exact binary64 bits.
+        determinant_bits: Option<[u64; 2]>,
+
+        /// Reported helper reciprocal-w interval endpoints as exact binary64 bits.
         helper_q_min_bits: Option<[u64; 2]>,
-        extent:            [u32; 2],
-        role_extent:       [u32; 2],
-        object_bits:       [[u32; 4]; 4],
-        projection_bits:   [[u32; 4]; 4],
-        position_bits:     [Option<[u32; 3]>; 3],
-        uv_bits:           [Option<[u32; 2]>; 3],
-        clip_bits:         [Option<[[u64; 2]; 4]>; 3],
-        q_plane_bits:      Option<[[u64; 2]; 3]>,
-        uv_plane_bits:     Option<[[u64; 2]; 3]>,
+
+        /// Target extent captured by the validation record.
+        extent: [u32; 2],
+
+        /// Material-role texture extent captured by the validation record.
+        role_extent: [u32; 2],
+
+        /// Captured object-matrix entries as binary32 bits.
+        object_bits: [[u32; 4]; 4],
+
+        /// Captured projection-matrix entries as binary32 bits.
+        projection_bits: [[u32; 4]; 4],
+
+        /// Per-corner packed positions as binary32 bits, where captured.
+        position_bits: [Option<[u32; 3]>; 3],
+
+        /// Per-corner packed texture coordinates as binary32 bits, where captured.
+        uv_bits: [Option<[u32; 2]>; 3],
+
+        /// Per-corner clip-coordinate interval endpoints, when established.
+        clip_bits: [Option<[[u64; 2]; 4]>; 3],
+
+        /// Reported reciprocal-w plane coefficient intervals.
+        q_plane_bits: Option<[[u64; 2]; 3]>,
+
+        /// Reported texture-coordinate plane coefficient intervals.
+        uv_plane_bits: Option<[[u64; 2]; 3]>,
     },
+
+    /// Direct-light or shadow-source validation reported a failure.
     #[error("R025 {field}: {cause}")]
-    Direct { field: &'static str, cause: &'static str },
+    Direct {
+        /// Direct-light or shadow-source field named by the validator.
+        field: &'static str,
+
+        /// Cause supplied for that direct-source field.
+        cause: &'static str,
+    },
+
+    /// Environment or baked indirect-source validation reported a failure.
     #[error("R026 {field}: {cause}")]
-    Indirect { field: &'static str, cause: &'static str },
+    Indirect {
+        /// Environment or baked indirect-source field named by the validator.
+        field: &'static str,
+
+        /// Cause supplied for that indirect-source field.
+        cause: &'static str,
+    },
+
+    /// Geometry validation rejected the reported triangle.
     #[error("triangle {triangle}: {cause}")]
-    Geometry { triangle: usize, cause: &'static str },
+    Geometry {
+        /// Triangle index reported by the geometry validator.
+        triangle: usize,
+
+        /// Cause supplied for that triangle.
+        cause: &'static str,
+    },
+
+    /// Normal/tangent frame validation rejected the reported triangle or corner.
     #[error("triangle {triangle} N{normal_corner:?}/T{tangent_corner:?}: {cause}")]
     Frame {
-        triangle:       usize,
-        normal_corner:  Option<u8>,
+        /// Triangle index reported by the frame validator.
+        triangle: usize,
+
+        /// Reported source-normal corner, when established.
+        normal_corner: Option<u8>,
+
+        /// Reported tangent corner, when established.
         tangent_corner: Option<u8>,
-        cause:          &'static str,
+
+        /// Cause supplied by the frame validator.
+        cause: &'static str,
     },
+
+    /// A normal certificate failed its recorded domain-cell check.
     #[error("normal domain {levels:?} cell{cell:?} MAG{mag}: {cause}")]
     NormalDomain {
+        /// Lower and upper mip levels of the reported branch.
         levels: [u32; 2],
-        cell:   [u32; 4],
-        mag:    bool,
-        cause:  &'static str,
+
+        /// Joint U/V cell indices followed by their address-choice indices.
+        cell: [u32; 4],
+
+        /// Whether the reported branch uses the authored magnification filter.
+        mag: bool,
+
+        /// Cause supplied by the normal-domain verifier.
+        cause: &'static str,
     },
+
+    /// A source operation or captured association could not be completed.
     #[error("source association: {0}")]
     Association(&'static str),
+
+    /// The resource slot and generation do not identify a live source.
     #[error("resource slot {slot} generation {generation} is stale")]
-    Stale { slot: u32, generation: u64 },
+    Stale {
+        /// Resource slot reported as stale.
+        slot: u32,
+
+        /// Generation requested from that slot.
+        generation: u64,
+    },
+
+    /// The resource kind or retained payload did not match the typed source.
     #[error("resource kind/payload does not match the typed source")]
     ResourceKind,
+
+    /// Controlled shader or GPU preparation reported the supplied diagnostic.
     #[error("controlled GPU: {0}")]
     Gpu(String),
+
+    /// An owner lock could not be acquired.
     #[error("owner lock: {0}")]
     Lock(&'static str),
 }
+
 impl From<p::PbrError3D> for PbrSourceError3D {
     fn from(v: p::PbrError3D) -> Self {
         match v {
@@ -188,6 +338,8 @@ impl From<p::PbrError3D> for PbrSourceError3D {
         }
     }
 }
+
+/// Result of a checked PBR source operation.
 pub type PbrSourceResult3D<T> = Result<T, PbrSourceError3D>;
 
 fn conversion_bytes(parts: &[(usize, usize)]) -> PbrSourceResult3D<u64> {
