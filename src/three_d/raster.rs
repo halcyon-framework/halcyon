@@ -219,9 +219,11 @@ impl PipelineReservation {
 
     fn wait(&self) -> Result<(), Context3DError> {
         let mut completed = self.completed.lock().map_err(|_| Context3DError::PipelineCacheUnavailable)?;
+
         while !*completed {
             completed = self.completion.wait(completed).map_err(|_| Context3DError::PipelineCacheUnavailable)?;
         }
+
         Ok(())
     }
 
@@ -230,6 +232,7 @@ impl PipelineReservation {
             Ok(completed) => completed,
             Err(poisoned) => poisoned.into_inner(),
         };
+
         *completed = true;
         self.completion.notify_all();
     }
@@ -275,25 +278,33 @@ impl<'appearance> PipelineReservationBatch<'_, 'appearance> {
     }
 
     fn publish(mut self, pipelines: Vec<Arc<wgpu::RenderPipeline>>) -> Result<(), Context3DError> {
+        // A batch publishes exactly one pipeline for each reservation it owns.
         if pipelines.len() != self.owned.len() {
             return Err(Context3DError::PipelineCacheUnavailable);
         }
 
         let mut cache = self.cache.lock().map_err(|_| Context3DError::PipelineCacheUnavailable)?;
+
+        // Validate every reservation identity before changing any cache entry.
         for owned in &self.owned {
             match cache.entries.get(&owned.key) {
                 Some(PipelineCacheEntry::Reserved(reservation)) if Arc::ptr_eq(reservation, &owned.reservation) => {}
                 _ => return Err(Context3DError::PipelineCacheUnavailable),
             }
         }
+
+        // Replace the complete validated batch while holding the cache lock.
         for (owned, pipeline) in self.owned.iter().zip(pipelines) {
             cache.entries.insert(owned.key, PipelineCacheEntry::Ready(pipeline));
         }
         self.active = false;
         drop(cache);
+
+        // Notify reservation waiters only after releasing the cache lock.
         for owned in &self.owned {
             owned.reservation.complete();
         }
+
         Ok(())
     }
 }
@@ -308,6 +319,8 @@ impl Drop for PipelineReservationBatch<'_, '_> {
             Ok(cache) => cache,
             Err(poisoned) => poisoned.into_inner(),
         };
+
+        // Remove only entries still owned by this abandoned reservation batch.
         for owned in &self.owned {
             let owns_entry = matches!(
                 cache.entries.get(&owned.key),
@@ -318,7 +331,10 @@ impl Drop for PipelineReservationBatch<'_, '_> {
                 cache.entries.remove(&owned.key);
             }
         }
+
         drop(cache);
+
+        // Release waiters after the abandoned entries leave the cache.
         for owned in &self.owned {
             owned.reservation.complete();
         }
@@ -371,11 +387,15 @@ impl Drop for ControlledPipelineResidency {
 impl GpuState3D {
     pub(super) fn reserve_controlled_pipeline(self: &Arc<Self>, maximum: u32) -> Result<ControlledPipelineResidency, Context3DError> {
         let mut cache = self.pipelines.lock().map_err(|_| Context3DError::PipelineCacheUnavailable)?;
+
         let requested = cache.entries.len() as u64 + u64::from(cache.controlled_reserved) + u64::from(cache.controlled_ready) + 1;
         validate_budget(PolicyBudget3D::PipelineVariants, requested, u64::from(maximum))?;
+
+        // Only admitted capacity advances the reserved controlled count.
         cache.controlled_reserved = cache.controlled_reserved.checked_add(1).ok_or(Context3DError::ArithmeticOverflow {
             operation: "reserving controlled pipeline",
         })?;
+
         Ok(ControlledPipelineResidency {
             cache: self.pipelines.clone(),
             ready: false,
@@ -383,9 +403,11 @@ impl GpuState3D {
     }
 
     pub(super) fn new(gpu: &GpuResources, abi: AbiLayout3D, policy: PolicyLimits3D) -> Result<Self, Context3DError> {
+        // Check the fallback texel against per-texture and resident byte limits.
         validate_budget(PolicyBudget3D::TextureBytes, FALLBACK_TEXTURE_BYTES, policy.max_texture_bytes)?;
         validate_budget(PolicyBudget3D::ResidentTextureBytes, FALLBACK_TEXTURE_BYTES, policy.max_resident_texture_bytes)?;
 
+        // Create the canonical dynamic uniform layouts and appearance bindings.
         let view = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Halcyon 3D View Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -399,6 +421,7 @@ impl GpuState3D {
                 count:      None,
             }],
         });
+
         let object = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Halcyon 3D Object Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -412,6 +435,7 @@ impl GpuState3D {
                 count:      None,
             }],
         });
+
         let appearance = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Halcyon 3D Appearance Bind Group Layout"),
             entries: &[
@@ -443,12 +467,14 @@ impl GpuState3D {
                 },
             ],
         });
+
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label:              Some("Halcyon 3D Canonical Pipeline Layout"),
             bind_group_layouts: &[Some(&view), Some(&object), Some(&appearance)],
             immediate_size:     0,
         });
 
+        // Initialize the fixed opaque-white fallback for unbound appearances.
         let fallback_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label:                          Some("Halcyon 3D Opaque White Fallback Texture"),
             size:                           wgpu::Extent3d {
@@ -483,6 +509,8 @@ impl GpuState3D {
                 depth_or_array_layers: 1,
             },
         );
+
+        // Keep its view and fixed sampler with this resource-family GPU state.
         let fallback_view = fallback_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let fallback_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Halcyon 3D Fixed Filtering Sampler"),
@@ -536,22 +564,28 @@ impl GpuState3D {
         result.try_reserve_exact(requests.len()).map_err(|_| Context3DError::PipelineCacheUnavailable)?;
 
         loop {
+            // Build only cache misses owned by this batch, outside the cache lock.
             let reservations = self.reserve_pipeline_misses(requests, maximum)?;
             if !reservations.is_empty() {
                 let mut pipelines = Vec::new();
                 pipelines
                     .try_reserve_exact(reservations.owned().len())
                     .map_err(|_| Context3DError::PipelineCacheUnavailable)?;
+
+                // Create the reserved variants before publishing the batch.
                 for owned in reservations.owned() {
                     pipelines.push(self.create_pipeline(context, owned.key, owned.appearance)?);
                 }
+
                 reservations.publish(pipelines)?;
             }
 
+            // Collect ready pipelines in request order and observe any existing reservation.
             let waiting = {
                 let cache = self.pipelines.lock().map_err(|_| Context3DError::PipelineCacheUnavailable)?;
                 result.clear();
                 let mut waiting = None;
+
                 for request in requests {
                     match cache.entries.get(&request.key) {
                         Some(PipelineCacheEntry::Ready(pipeline)) => {
@@ -564,12 +598,15 @@ impl GpuState3D {
                         None => break,
                     }
                 }
+
+                // Return only a complete ordered vector of ready pipelines.
                 if result.len() == requests.len() {
                     return Ok(result);
                 }
                 waiting
             };
 
+            // Wait for another owner only after releasing the cache lock.
             if let Some(reservation) = waiting {
                 reservation.wait()?;
             }
@@ -587,12 +624,15 @@ impl GpuState3D {
             .map_err(|_| Context3DError::PipelineCacheUnavailable)?;
 
         let mut cache = self.pipelines.lock().map_err(|_| Context3DError::PipelineCacheUnavailable)?;
+
+        // Deduplicate cache misses under the same cache lock.
         for request in requests {
             if !cache.entries.contains_key(&request.key) && !missing.iter().any(|(key, _): &(PipelineKey, &AppearanceGpuLease)| *key == request.key) {
                 missing.push((request.key, request.appearance));
             }
         }
 
+        // Check existing entries, controlled variants and unique misses against one bound.
         let requested = cache
             .entries
             .len()
@@ -611,14 +651,20 @@ impl GpuState3D {
             })?,
             u64::from(maximum),
         )?;
+
+        // Reserve both containers before installing any new reservation.
         cache.entries.try_reserve(missing.len()).map_err(|_| Context3DError::PipelineCacheUnavailable)?;
         let mut owned = Vec::new();
         owned.try_reserve_exact(missing.len()).map_err(|_| Context3DError::PipelineCacheUnavailable)?;
+
+        // Install only missing keys into this batch's reserved custody.
         for (key, appearance) in missing {
             let reservation = Arc::new(PipelineReservation::new());
             cache.entries.insert(key, PipelineCacheEntry::Reserved(reservation.clone()));
             owned.push(OwnedPipelineReservation { key, appearance, reservation });
         }
+
+        // Release the cache before returning the reservation batch.
         drop(cache);
 
         Ok(PipelineReservationBatch {
@@ -629,10 +675,12 @@ impl GpuState3D {
     }
 
     fn create_pipeline(&self, context: &Context3D, key: PipelineKey, appearance: &AppearanceGpuLease) -> Result<Arc<wgpu::RenderPipeline>, Context3DError> {
+        // Materialize modules for the request's existing color-target layout.
         let (vertex_module, fragment_module) = match key.color_target {
             ColorTargetLayout3D::Single(_) => appearance.materialize_shader_modules(&self.device)?,
             ColorTargetLayout3D::HdrMrt4 => appearance.materialize_scene_shader_modules(context, &self.device)?,
         };
+
         let targets = match key.color_target {
             ColorTargetLayout3D::Single(format) => vec![Some(wgpu::ColorTargetState {
                 format,
@@ -641,6 +689,8 @@ impl GpuState3D {
             })],
             ColorTargetLayout3D::HdrMrt4 => super::hdr::scene_color_targets().to_vec(),
         };
+
+        // Build the pipeline using the canonical vertex and requested target configuration.
         let pipeline = Arc::new(self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label:          Some("Halcyon 3D Canonical Render Pipeline"),
             layout:         Some(&self.pipeline_layout),
@@ -677,8 +727,10 @@ impl GpuState3D {
             multiview_mask: None,
             cache:          None,
         }));
+
         #[cfg(test)]
         super::audit::record_pipeline();
+
         Ok(pipeline)
     }
 }
