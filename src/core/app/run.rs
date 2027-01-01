@@ -2867,6 +2867,7 @@ impl App {
                     let mut primary_target_current = primary_target_basis_compatible;
                     #[cfg(target_arch = "wasm32")]
                     let primary_target_current = true;
+
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         if scale_geometry_pending {
@@ -2875,12 +2876,15 @@ impl App {
                                 host: widget_tree.concrete_mount(widget_tree.widget_id_for_node(screen_host).expect("current primary host")).expect("current primary mount"),
                                 root: screen_host, constraints, scale: scale_factor, target: custom_render_target,
                             };
+
                             primary_geometry_ready &= super::window_views::attachment_geometry_ready(&widget_tree, &allocation);
                         }
+
                         // The scene and renderer snapshots above consume one
                         // immutable admitted extent/scale. An observation after
                         // that cutoff cannot qualify a fresh output from them.
                         let observed = super::window_views::NativeTargetMetrics::observe(window.as_ref());
+
                         if observed.size != physical_size || observed.density != platform_density {
                             app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, observed.size, observed.density);
                             pending_resize = Some(observed.size);
@@ -2889,9 +2893,12 @@ impl App {
                             primary_target_current = false;
                             scale_geometry_pending = true;
                         }
+
                         for child in runtime_child_windows.values_mut() {
                             let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) else { continue };
+
                             let observed = super::window_views::NativeTargetMetrics::observe(&child.window);
+
                             if observed.size != child.physical_size || observed.density != child.platform_density {
                                 app_root.context.window_views.observe_native_metrics(child.window_id, observed.size, observed.density);
                                 view.geometry_pending = true;
@@ -2908,34 +2915,44 @@ impl App {
                             }
                         }
                     }
+
                     let plot_pending = scene_outcome.plot_evidence.iter().any(|plot| plot.pending_surface() == Some(base_surface_id));
                     let primary_output_ready = primary_geometry_ready && primary_target_current && !scene_outcome.material_pending && !plot_pending;
+
                     if plot_pending {
                         app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Pending);
                     }
+
                     if !primary_geometry_ready {
                         pending_render = true;
                         #[cfg(not(target_arch = "wasm32"))]
                         native_redraw_admission.request_work();
+
                         if !primary_startup_complete || primary_inactive {
                             if let Some(wake) = retained_scene_cache.image_wake.as_ref() {
                                 let _ = wake.send_event(());
                             }
                         }
+
                         ticker.notify_reason(FrameReason::Animation);
                         animation_needed = true;
+
                         if renderer.target_has_active_extent(base_surface_id) {
                             app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Pending);
                         }
+
                         if runtime_child_windows.is_empty() {
                             drop(_frame_critical_section);
+
                             if let Some(mut recorder) = frame_recorder {
                                 recorder.unavailable(AppFrameCompileOutcome::LayoutDeferred);
                                 app_root.context.frame_realization_observer().unwrap().publish(recorder.finish());
                             }
+
                             return;
                         }
                     }
+
                     if scene_outcome.material_pending {
                         pending_render = true;
                         #[cfg(not(target_arch = "wasm32"))]
@@ -2952,6 +2969,7 @@ impl App {
                         {
                             browser.geometry_pending = false;
                         }
+
                         app_root.context.ui_scale.set_target(
                             base_surface_id,
                             platform_density,
@@ -2959,6 +2977,7 @@ impl App {
                             scale_factor,
                             app_root.context.ui_scale.status(Some(base_surface_id)).target.unwrap().output,
                         );
+
                         apply_deferred_focus_requests_in_root(
                             &mut widget_tree,
                             &mut event_router,
@@ -2967,21 +2986,25 @@ impl App {
                             screen_host,
                         );
                     }
+
                     #[cfg(target_arch = "wasm32")]
                     if let Some(choice) = browser_text.as_ref().and_then(|text| text.choice()) {
                         let root = app_root.active_input_root_node();
                         let live = event_router.current_host_choice(&widget_tree, root, interaction_domains.primary_state(), WindowId::PRIMARY);
                         choice.retain(live);
+
                         if primary_geometry_ready {
                             choice.synchronize(&widget_tree, root, compositor.viewport());
                         } else {
                             choice.clear(&widget_tree);
                         }
                     }
+
                     #[cfg(target_os = "ios")]
                     {
                         let live = interaction_domains.active_window().and_then(|owner| {
                             let state = interaction_domains.state(interaction_domains.domain_for_window(owner)?)?;
+
                             if owner == WindowId::PRIMARY {
                                 event_router.current_host_choice(&widget_tree, app_root.active_input_root_node(), state, owner)
                             } else {
@@ -2991,6 +3014,7 @@ impl App {
                                     .retained
                                     .as_mut()
                                     .filter(|view| view.closing.is_none())?;
+
                                 app_root
                                     .with_window_composition(owner, &mut widget_tree, move |root, tree| {
                                         view.router.current_host_choice(tree, root.active_input_root_node(), state, owner)
@@ -2998,8 +3022,10 @@ impl App {
                                     .flatten()
                             }
                         });
+
                         ios_choice.retain(live);
                     }
+
                     for child in runtime_child_windows.values() {
                         let size = child.physical_size;
                         let output = if size.width == 0 || size.height == 0 {
@@ -3012,6 +3038,7 @@ impl App {
                                 .target
                                 .map_or(UiScaleTargetOutput::Pending, |target| target.output)
                         };
+
                         app_root
                             .context
                             .ui_scale
@@ -3020,6 +3047,7 @@ impl App {
 
                     if primary_output_ready {
                         let tooltip_hover_pending = publish_tooltip_triggers(&mut tooltip_manager, tooltip_triggers, last_pointer_pos);
+
                         if !tooltip_suppressed && (tooltip_hover_pending || tooltip_manager.needs_tick()) {
                             ticker.notify_reason(FrameReason::Timer);
                             animation_needed = true;
@@ -3044,6 +3072,7 @@ impl App {
                                     event = "adapter", attempt_sequence = attempt_id.sequence(),
                                     backend = ?adapter.backend, name = %adapter.name);
                         }
+
                         trace_native_layout_transition_members(
                             "postbuild",
                             attempt_id.sequence(),
@@ -3097,6 +3126,7 @@ impl App {
                                 native_redraw_admission.request_work();
                                 window.request_redraw();
                             }
+
                             if view.tooltip.needs_tick()
                                 || view.router.continuous_frames_requested()
                                 || view.cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation())
@@ -3106,6 +3136,7 @@ impl App {
                             }
                         }
                     }
+
                     if retained_window_scenes
                         .values()
                         .any(|outcome| outcome.material_pending || outcome.needs_next_frame)
