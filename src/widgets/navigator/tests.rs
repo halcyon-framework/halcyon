@@ -616,6 +616,148 @@ fn navigator_up_alt_only_declines_without_state_effects_and_plain_shift_keep_red
     }
 }
 
+fn fused_pointer_click_pair(point: Point) -> [FusedInputEvent; 4] {
+    use crate::core::{
+        event::{RawButtonState, RawInputEvent},
+        input_fusion::InputFusion,
+    };
+    use std::time::Duration;
+
+    let mut fusion = InputFusion::new();
+    let start = web_time::Instant::now();
+    let mut events = Vec::new();
+
+    for (millis, state) in [
+        (0, RawButtonState::Pressed),
+        (20, RawButtonState::Released),
+        (80, RawButtonState::Pressed),
+        (100, RawButtonState::Released),
+    ] {
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
+                time: start + Duration::from_millis(millis),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state,
+                position: point,
+            },
+            &mut events,
+        );
+    }
+
+    let counts = events
+        .iter()
+        .filter_map(|event| match event {
+            FusedInputEvent::PointerDown { click_count, .. } => Some(*click_count),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(counts, [1, 2]);
+
+    events.try_into().expect("two raw press/release pairs")
+}
+
+#[test]
+fn navigator_recognized_double_click_uses_fusion_and_router_once() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let source = Provider::new(100, 50);
+        let handle: NavigatorDataSourceHandle = Rc::new(RefCell::new(source.clone()));
+        let mut fixture = Fixture::new(source, theme);
+        let host = NavigationHost::new(entry(1));
+        let projection = host.control_projection();
+        let sink = navigator_navigation_sink();
+        fixture.bind(&host, handle.clone(), sink.clone());
+        fixture.frame();
+
+        let origin = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
+        let point = Point::new(origin.x + 20.0, origin.y + 20.0);
+        let [first_down, first_up, second_down, second_up] = fused_pointer_click_pair(point);
+        fixture.route(first_down);
+
+        let (selection, offsets, revision) = {
+            let mut state = fixture.state.borrow_mut();
+            let (row, revision, instant) = state.last_click.expect("the first press retains its row/source witness");
+            assert_eq!(row, RowId::from_raw(100));
+            assert_eq!(revision, state.source.revision);
+
+            // Delivery delay cannot overrule the fusion owner's recognized kind.
+            state.last_click = Some((row, revision, instant - std::time::Duration::from_millis(500)));
+
+            (format!("{:?}", state.selection), (state.scroll_y, state.scroll_target, state.pending_scroll_to), revision)
+        };
+
+        fixture.route(first_up);
+        assert!(sink.borrow().is_empty());
+        let first = fixture.tree.read_widget(&fixture.nav, |nav| nav.take_events()).unwrap();
+        assert_eq!(first.iter().filter(|event| matches!(event, NavigatorEvent::ItemClicked(_))).count(), 1);
+        assert!(!first.iter().any(|event| matches!(event, NavigatorEvent::ItemDoubleClicked(_))));
+
+        fixture.route(second_down);
+
+        assert_eq!(sink.borrow().iter().cloned().collect::<Vec<_>>(), [NavigationIntent::NavigateTo(entry(2))]);
+        let observed = fixture.tree.read_widget(&fixture.nav, |nav| nav.take_events()).unwrap();
+        assert_eq!(observed.len(), 1);
+        assert!(matches!(observed[0], NavigatorEvent::ItemDoubleClicked(row) if row == RowId::from_raw(100)));
+        {
+            let state = fixture.state.borrow();
+            assert_eq!(format!("{:?}", state.selection), selection);
+            assert_eq!((state.scroll_y, state.scroll_target, state.pending_scroll_to), offsets);
+            assert_eq!(state.source.revision, revision);
+            assert!(Rc::ptr_eq(&state.source.source, &handle));
+            assert!(state.source.current());
+            assert!(state.last_click.is_none());
+        }
+        assert_eq!(host.control_projection(), projection, "the widget emits an intent without executing the host");
+
+        fixture.route(second_up);
+
+        assert_eq!(sink.borrow().iter().cloned().collect::<Vec<_>>(), [NavigationIntent::NavigateTo(entry(2))]);
+        assert!(fixture.tree.read_widget(&fixture.nav, |nav| nav.take_events()).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn navigator_recognized_double_click_pending_projection_is_atomic() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let source = Provider::new(100, 50);
+        let handle: NavigatorDataSourceHandle = Rc::new(RefCell::new(source.clone()));
+        let mut fixture = Fixture::new(source, theme);
+        let host = NavigationHost::new(entry(1));
+        let sink = navigator_navigation_sink();
+        fixture.bind(&host, handle.clone(), sink.clone());
+        fixture.frame();
+
+        let origin = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
+        let point = Point::new(origin.x + 20.0, origin.y + 20.0);
+        let [first_down, first_up, second_down, second_up] = fused_pointer_click_pair(point);
+        fixture.route(first_down);
+        fixture.route(first_up);
+        assert!(fixture.state.borrow().selection.is_selected(RowId::from_raw(100)));
+        fixture.tree.read_widget(&fixture.nav, |nav| nav.take_events()).unwrap();
+
+        host.execute(NavigationIntent::NavigateTo(entry(2)), None, None).unwrap();
+        let pending: NavigatorDataSourceHandle = Rc::new(RefCell::new(Provider::new(200, 50)));
+        fixture
+            .tree
+            .read_widget(&fixture.nav, |nav| nav.set_navigation_projection(NavigatorLocationProjection::new(host.control_projection(), pending)))
+            .unwrap();
+        assert!(!fixture.state.borrow().source.current());
+        let before = fixture.snapshot();
+        let focus = fixture.domains.primary_state().focus_manager.focused();
+
+        fixture.route(second_down);
+        fixture.route(second_up);
+
+        assert_eq!(fixture.snapshot(), before);
+        assert_eq!(fixture.domains.primary_state().focus_manager.focused(), focus);
+        assert!(sink.borrow().is_empty());
+        assert!(fixture.tree.read_widget(&fixture.nav, |nav| nav.take_events()).unwrap().is_empty());
+        assert!(Rc::ptr_eq(&fixture.state.borrow().source.source, &handle));
+        assert!(!fixture.state.borrow().source.current());
+    }
+}
+
 #[test]
 fn navigator_routed_double_click_emits_one_complete_intent() {
     let source = Provider::new(100, 50);

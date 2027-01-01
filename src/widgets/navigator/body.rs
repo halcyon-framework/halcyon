@@ -209,12 +209,13 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             return false;
         }
 
-        if pointer.kind != PointerEventKind::Down
+        if !matches!(pointer.kind, PointerEventKind::Down | PointerEventKind::DoubleClick)
             || pointer.button != Some(PointerButton::Primary)
             || state.policy.selection_mode == crate::core::ordered_selection::SelectionMode::None
         {
             return false;
         }
+
         let Some(row) = hit else {
             state.paint_changed |= state.hovered.take().is_some();
             state.paint_changed |= state.selection.focus_key.take().is_some();
@@ -224,9 +225,13 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         };
 
         let now = web_time::Instant::now();
-        let double = state
-            .last_click
-            .is_some_and(|(previous, revision, instant)| previous == row && revision == state.source.revision && now.duration_since(instant).as_millis() < 400);
+        // The recognized kind owns timing; both routes retain the row/source witness.
+        let double = state.last_click.is_some_and(|(previous, revision, instant)| {
+            previous == row
+                && revision == state.source.revision
+                && (pointer.kind == PointerEventKind::DoubleClick || now.duration_since(instant).as_millis() < 400)
+        });
+
         if double {
             if !state.activate(row, NavigatorEvent::ItemDoubleClicked(row)) {
                 return false;

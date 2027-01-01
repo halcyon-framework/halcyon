@@ -13,6 +13,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.331.2-beta] - 2026-12-31
+
+- Accept recognized Navigator double-clicks through ordinary routed input with the existing row/source witness, preserving ordinary-Down activation and bounded source gating.
+
 ## [0.331.1-beta] - 2026-12-31
 
 - Leave exact Alt-only Up unclaimed in Navigator so the existing application action route can handle structural Up without moving rows.
