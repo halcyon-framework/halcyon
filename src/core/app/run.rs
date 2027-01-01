@@ -831,6 +831,7 @@ impl App {
                 }
                 input => input,
             };
+
             #[cfg(target_arch = "wasm32")]
             let (event, browser_text) = match input {
                 AppLoopEvent::Native(event) => (event, None),
@@ -844,6 +845,7 @@ impl App {
                         ticker.notify_reason(FrameReason::Input);
                         window.request_redraw();
                     }
+
                     return;
                 }
                 AppLoopEvent::BrowserChoiceGeometry(origin) => {
@@ -853,17 +855,21 @@ impl App {
                         ticker.notify_reason(FrameReason::Input);
                         window.request_redraw();
                     }
+
                     return;
                 }
                 AppLoopEvent::BrowserText { text, event } => {
                     if app_root.context.exit_requested() || browser.session.is_none() {
                         return;
                     }
+
                     // A genuinely sourced browser callback can mutate the
                     // picture, just like other native ingress.
                     cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
+
                     let geometry_pending = scale_geometry_pending || pending_resize.is_some() || pending_platform_density.is_some();
                     let mut default_cursor_event = false;
+
                     AppInputDelivery {
                         app_root:                  &mut app_root,
                         widget_tree:               &mut widget_tree,
@@ -887,12 +893,14 @@ impl App {
                         geometry_pending,
                         &mut default_cursor_event,
                     );
+
                     apply_window_cursor(
                         window.as_ref(),
                         &mut event_router,
                         default_cursor_event,
                         EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
                     );
+
                     pending_render = true;
                     ticker.notify_reason(FrameReason::Input);
                     window.request_redraw();
@@ -905,12 +913,15 @@ impl App {
                     event,
                 } => {
                     use crate::core::event_router::browser_text::BrowserTextTarget;
+
                     if origin != window.id() || app_root.context.exit_requested() {
                         return;
                     }
+
                     let Some(data) = event.clipboard_data() else {
                         return;
                     };
+
                     let proxy_source = if from_proxy {
                         let Some(session) = &browser.session else {
                             return;
@@ -919,6 +930,7 @@ impl App {
                     } else {
                         None
                     };
+
                     // The trusted event's data expires on return. Settle any
                     // earlier keys (including selection) through the ordinary
                     // input drain before sampling the canonical editor.
@@ -941,8 +953,10 @@ impl App {
                         browser:                   &mut browser,
                         browser_text:              Some(&text),
                     };
+
                     let drained = delivery.drain_browser_input(&mut fused_events, &mut deferred_scale_input, geometry_pending, &mut default_cursor_event);
                     let proxy_session = delivery.browser.session.as_ref().filter(|_| from_proxy);
+
                     if drained == AppInputDrain::Drained
                         && proxy_source
                             .as_ref()
@@ -957,9 +971,11 @@ impl App {
                             {
                                 return false;
                             }
+
                             event.prevent_default();
                             event.default_prevented()
                         };
+
                         if event.type_() == "cut" {
                             if delivery.event_router.route_browser_cut(
                                 delivery.widget_tree,
@@ -978,12 +994,14 @@ impl App {
                             write_selection(selection);
                         }
                     }
+
                     apply_window_cursor(
                         window.as_ref(),
                         &mut event_router,
                         default_cursor_event,
                         EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
                     );
+
                     pending_render = true;
                     ticker.notify_reason(FrameReason::Input);
                     window.request_redraw();
@@ -991,33 +1009,44 @@ impl App {
                 }
                 AppLoopEvent::Paste { window: origin, event } => {
                     use crate::core::event_router::browser_paste::{BrowserPasteTarget, PasteRefusal};
+
                     let intake = (|| {
                         if origin != window.id() {
                             return Err(PasteRefusal::UntrustedSource);
                         }
+
                         if browser.pending_paste.is_some() || AppBrowserEditor::proxy_paste_pending(&deferred_scale_input) {
                             return Err(PasteRefusal::Busy);
                         }
+
                         let root = app_root.browser_paste_root().ok_or(PasteRefusal::StaleOwner)?;
                         let target = BrowserPasteTarget::qualify(&widget_tree, &interaction_domains, WindowId::PRIMARY, root)?;
+
                         // Still inside the genuine trusted ClipboardEvent; no widget borrow survives.
                         let text = crate::platform::web::read_paste_text(&event, target.text_policy())?;
                         let request = target.with_text(text)?;
+
                         if !request.is_current(&widget_tree, &interaction_domains, root) {
                             return Err(PasteRefusal::StaleOwner);
                         }
+
                         browser.pending_paste = Some(request);
+
                         if browser_paste_wake.send_event(()).is_err() {
                             browser.pending_paste = None;
                             return Err(PasteRefusal::Unavailable);
                         }
+
                         browser.record_proxy_paste(&mut deferred_scale_input);
                         event.prevent_default();
+
                         Ok(())
                     })();
+
                     if let Err(reason) = intake {
                         tracing::warn!(target: "halcyon::core::app", ?reason, "Browser Paste refused");
                     }
+
                     return;
                 }
             };
