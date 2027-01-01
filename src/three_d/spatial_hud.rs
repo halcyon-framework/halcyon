@@ -183,14 +183,19 @@ impl HudTypography {
             font_size: FONT_SIZE,
             ..TextStyle::default()
         };
+
+        // Resolve the ordinary theme binding and line metrics before storing scalar typography.
         let resolved = engine.resolve_text_style(&style).map_err(|_| refused("ordinary typography unavailable"))?;
         let line_height = engine
             .metrics_styled(Some(&style), FONT_SIZE)
             .map_err(|_| refused("ordinary line metrics unavailable"))?
             .line_height;
+
+        // The selected line-height envelope is independent of successful style resolution.
         if !line_height.is_finite() || line_height <= 0.0 || line_height > 28.0 {
             return Err(refused("label line height outside the HAL375 envelope"));
         }
+
         Ok(Self {
             binding: resolved.binding,
             line_height,
@@ -218,18 +223,25 @@ pub(super) fn project(
     let packed = super::raster::pack_material_view(scene, view, origin, extent.0, extent.1)?;
     let transform = glam::Mat4::from_cols_array_2d(&packed.view_projection());
     let rect = metrics.final_logical_rect;
+
+    // Intersect final viewport and surface bounds without changing camera projection.
     let Some(crop) = rect
         .intersection(&metrics.final_logical_viewport)
         .and_then(|r| r.intersection(&RectF::new(0.0, 0.0, metrics.target_logical_extent.width, metrics.target_logical_extent.height)))
     else {
         return Ok([None; MAX_LABELS]);
     };
+
+    // Retain caller batch order while omitting unprojectable anchors.
     let mut result = [None; MAX_LABELS];
     for (slot, anchor) in source.anchors().iter().enumerate() {
+        // Direct lighting uses its admitted metric scale before finite f32 lowering.
         let p = if let Some(direct) = &scene.direct {
             let k = direct.meters_per_scene_unit;
             let metric = [anchor.world.x() - origin.x(), anchor.world.y() - origin.y(), anchor.world.z() - origin.z()].map(|v| v * k);
             let lowered = metric.map(|v| v as f32);
+
+            // Reject overflow and nonzero-to-zero lowering before projection.
             if metric
                 .into_iter()
                 .zip(lowered)
@@ -244,39 +256,51 @@ pub(super) fn project(
             };
             [p.x(), p.y(), p.z()]
         };
+
         let q = transform * glam::Vec4::new(p[0], p[1], p[2], 1.0);
+
+        // Reject points outside the current clip volume instead of clamping them to an edge.
         if !q.is_finite() || q.w <= 0.0 || q.z < 0.0 || q.z > q.w || q.x.abs() > q.w || q.y.abs() > q.w {
             continue;
         }
+
+        // Map the same top-left UV into physical target pixels and the full logical rect.
         let u = 0.5 + 0.5 * (q.x / q.w);
         let v = 0.5 - 0.5 * (q.y / q.w);
         let physical = [u * extent.0 as f32, v * extent.1 as f32];
         let logical = Point::new(rect.x + u * rect.width, rect.y + v * rect.height);
+
+        // Require both the half-open physical target and the actual usable crop.
         if physical[0] >= extent.0 as f32 || physical[1] >= extent.1 as f32 || !crop.contains(logical) {
             continue;
         }
+
         result[slot] = Some(HudPoint {
             logical,
             pixel: [physical[0] as u32, physical[1] as u32],
             depth: q.z / q.w,
         });
     }
+
     Ok(result)
 }
 
 /// Resolve one actual measured label in source order against earlier reservations.
 pub(crate) fn place(point: Point, width: f32, height: f32, crop: RectF, reserved: &[RectF], inside_clip: impl Fn(RectF) -> bool) -> Option<(RectF, Point)> {
+    // Retain the fixed Above, Right, Below, Left candidate priority.
     let candidates = [
         Point::new(point.x - width / 2.0, point.y - 6.0 - height),
         Point::new(point.x + 6.0, point.y - height / 2.0),
         Point::new(point.x - width / 2.0, point.y + 6.0),
         Point::new(point.x - 6.0 - width, point.y - height / 2.0),
     ];
+
     candidates.into_iter().find_map(|position| {
         let rect = RectF::new(position.x, position.y, width, height);
         if rect.intersection(&crop) != Some(rect) || reserved.iter().any(|other| rect.intersection(other).is_some()) || !inside_clip(rect) {
             return None;
         }
+
         let end = Point::new(point.x.clamp(rect.x, rect.x + rect.width), point.y.clamp(rect.y, rect.y + rect.height));
         ((point.x - end.x).hypot(point.y - end.y) <= 160.0).then_some((rect, end))
     })
@@ -295,9 +319,12 @@ pub(crate) struct HudDepth3D {
 fn qualify_depth_device(gpu: &crate::renderer::wgpu_renderer::GpuResources, samples: u32) -> PbrSourceResult3D<()> {
     let features = wgpu::TextureFormat::Depth32Float.guaranteed_format_features(gpu.device.features());
     let usages = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+
+    // Canonical depth must support both attachment writes and the admitted sample loads.
     if !matches!(samples, 1 | 4) || !features.allowed_usages.contains(usages) || !features.flags.sample_count_supported(samples) {
         return Err(refused("Device lacks canonical depth sampling"));
     }
+
     Ok(())
 }
 
@@ -307,8 +334,10 @@ impl HudDepth3D {
         qualify_depth_device(&gpu, samples)?;
         let format = wgpu::TextureFormat::Depth32Float;
         let usages = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+
         let p = u64::from(extent.0) * u64::from(extent.1);
         let depth_bytes = p.checked_mul(4 * u64::from(samples)).ok_or_else(|| refused("depth byte overflow"))?;
+
         // During usage replacement the prior ordinary attachment remains
         // charged. Only the installed canonical attachment is subsequently used.
         let combined = p
@@ -317,6 +346,8 @@ impl HudDepth3D {
             .and_then(|n| n.checked_add(if direct { super::direct_shadow::POOL_BYTES } else { 0 }))
             .ok_or_else(|| refused("combined target byte overflow"))?;
         let limit = context.limits().policy.max_single_target_attachment_bytes;
+
+        // Account replacement overlap and any original Direct pool under the same view cap.
         if combined > limit {
             return Err(Context3DError::PolicyBudgetExceeded {
                 budget:    super::PolicyBudget3D::SingleTargetAttachmentBytes,
@@ -325,6 +356,8 @@ impl HudDepth3D {
             }
             .into());
         }
+
+        // Reserve the new physical depth payload before Device allocation.
         let charge = context.reserve_target_budget(0, depth_bytes)?;
         let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -344,11 +377,15 @@ impl HudDepth3D {
             texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
+
         let validation = pollster::block_on(validation_scope.pop());
         let memory = pollster::block_on(allocation_scope.pop());
+
+        // Refuse either GPU error scope before returning the new depth generation.
         if let Some(error) = validation.or(memory) {
             return Err(PbrSourceError3D::Gpu(error.to_string()));
         }
+
         Ok(Arc::new(Self {
             _texture: texture,
             view,
@@ -504,6 +541,8 @@ impl HudProgram3D {
     pub(super) fn new(context: &Context3D, samples: u32) -> PbrSourceResult3D<Self> {
         let gpu = context.gpu_resources()?;
         qualify_depth_device(&gpu, samples)?;
+
+        // Use compute and indirect support from the existing selected adapter.
         if !gpu
             .adapter
             .get_downlevel_capabilities()
@@ -512,17 +551,23 @@ impl HudProgram3D {
         {
             return Err(refused("Device lacks gated indirect HUD draws"));
         }
+
+        // Reserve pipeline and shader custody before preparing the depth visibility program.
         let raster = context.raster_gpu()?;
         let mut pipeline_charge = raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
         let module_charge = context.reserve_controlled_shader_module()?;
+
+        // Select the literal depth load type and index for the admitted sample count.
         let source = VISIBILITY_SHADER
             .replace("DEPTH_TYPE", if samples == 4 { "texture_depth_multisampled_2d" } else { "texture_depth_2d" })
             .replace("SAMPLE_COUNT", if samples == 4 { "4" } else { "1" })
             .replace("LOAD_INDEX", if samples == 4 { "sample" } else { "0" });
+
         let ir = naga::front::wgsl::parse_str(&source).map_err(|e| PbrSourceError3D::Gpu(e.emit_to_string(&source)))?;
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
             .validate(&ir)
             .map_err(|e| PbrSourceError3D::Gpu(e.emit_to_string(&source)))?;
+
         let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -537,13 +582,18 @@ impl HudProgram3D {
             compilation_options: Default::default(),
             cache:               None,
         });
+
         let validation = pollster::block_on(validation_scope.pop());
         let memory = pollster::block_on(allocation_scope.pop());
+
+        // Do not commit a program whose Device allocation or validation failed.
         if let Some(error) = validation.or(memory) {
             return Err(PbrSourceError3D::Gpu(error.to_string()));
         }
+
         let layout = pipeline.get_bind_group_layout(0);
         pipeline_charge.commit();
+
         Ok(Self {
             samples,
             pipeline,
@@ -567,6 +617,8 @@ impl PreparedHud3D {
 
     pub(crate) fn reserve_compile(&self, gpu_bytes: u64, upload_bytes: u64, cpu_bytes: u64) -> PbrSourceResult3D<HudCompileCharge> {
         let policy = self.context.limits().policy;
+
+        // Compare existing and newly requested bytes under each configured budget.
         for (budget, requested, maximum) in [
             (super::PolicyBudget3D::DynamicStorageBytesPerTarget, self.storage.saturating_add(gpu_bytes), policy.max_dynamic_storage_bytes_per_target),
             (
@@ -580,6 +632,7 @@ impl PreparedHud3D {
                 return Err(Context3DError::PolicyBudgetExceeded { budget, requested, maximum }.into());
             }
         }
+
         Ok(HudCompileCharge {
             _storage: self.context.reserve_dynamic_storage(gpu_bytes, 0, 1, cpu_bytes)?,
         })

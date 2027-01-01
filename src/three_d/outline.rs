@@ -204,6 +204,8 @@ impl Programs {
         let gpu = context.gpu_resources()?;
         let device = &gpu.device;
         let limits = device.limits();
+
+        // Check the private layout and sample contract before any program allocation.
         if !matches!(samples, 1 | 4)
             || limits.max_bind_groups < 3
             || limits.max_vertex_attributes < 4
@@ -215,6 +217,8 @@ impl Programs {
         {
             return Err(refused("private layout/sample capability"));
         }
+
+        // Each private attachment format must support its real usage and sample count.
         for (format, usage, count) in [
             (wgpu::TextureFormat::R32Float, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, samples),
             (wgpu::TextureFormat::Depth32Float, wgpu::TextureUsages::RENDER_ATTACHMENT, samples),
@@ -226,12 +230,16 @@ impl Programs {
                 return Err(refused("private format/sample capability"));
             }
         }
+
+        // Reserve three modules and all four pipeline variants before creating them.
         let modules = context.reserve_controlled_shader_modules(3)?;
         let raster = context.raster_gpu()?;
         let mut pipelines = Vec::new();
         for _ in 0..4 {
             pipelines.push(raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?);
         }
+
+        // Validate complete generated shaders before handing them to the Device.
         let sources = [replay_shader(), edge_shader(samples), compose_shader(samples)];
         for source in &sources {
             let ir = naga::front::wgsl::parse_str(source).map_err(|e| PbrSourceError3D::Gpu(e.emit_to_string(source)))?;
@@ -239,6 +247,7 @@ impl Programs {
                 .validate(&ir)
                 .map_err(|e| PbrSourceError3D::Gpu(e.to_string()))?;
         }
+
         let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shaders: Vec<_> = sources
             .iter()
@@ -249,6 +258,8 @@ impl Programs {
                 })
             })
             .collect();
+
+        // Keep view, object, tag, edge and compose bindings in their own private layouts.
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("HAL374 private layout"),
@@ -260,6 +271,7 @@ impl Programs {
         let tag = layout(&[uniform(0, 16, true)]);
         let edge_input = layout(&[texture(0, samples), storage(1, true), uniform(2, 16, false), storage(3, false)]);
         let compose_input = layout(&[texture(0, samples), texture(1, 1), storage(2, true)]);
+
         let replay_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label:              Some("HAL374 winner layout"),
             bind_group_layouts: &[Some(&view), Some(&object), Some(&tag)],
@@ -275,6 +287,8 @@ impl Programs {
             bind_group_layouts: &[Some(&compose_input)],
             immediate_size:     0,
         });
+
+        // Replay both original cull modes into the private depth-winning tag target.
         let replay = std::array::from_fn(|cull| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label:          Some("HAL374 opaque winner replay"),
@@ -322,6 +336,8 @@ impl Programs {
                 cache:          None,
             })
         });
+
+        // Outer-stroke overlap uses MAX coverage, never additive opacity.
         let maximum = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
             dst_factor: wgpu::BlendFactor::One,
@@ -368,6 +384,8 @@ impl Programs {
             multiview_mask: None,
             cache:          None,
         });
+
+        // Compose the qualified stroke over the unchanged canonical full front.
         let compose = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label:          Some("HAL374 display-space OVER original F"),
             layout:         Some(&compose_layout),
@@ -393,9 +411,13 @@ impl Programs {
             multiview_mask: None,
             cache:          None,
         });
+
+        // Reject a Device validation error before committing program custody.
         if let Some(e) = pollster::block_on(validation_scope.pop()) {
             return Err(PbrSourceError3D::Gpu(e.to_string()));
         }
+
+        // Commit all reserved pipelines only after Device construction succeeds.
         let pipelines = pipelines
             .into_iter()
             .map(|mut p| {
@@ -403,6 +425,7 @@ impl Programs {
                 p
             })
             .collect();
+
         Ok(Arc::new(Self {
             context: context.context_identity(),
             view,
