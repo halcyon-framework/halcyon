@@ -427,18 +427,28 @@ impl DirectSource3D {
             let (validations, scans) = count.get();
             count.set((validations + 1, scans));
         });
+
+        // Require an identified source generation and positive finite authored calibration.
         if self.identity == 0 || self.revision == 0 || !self.meters_per_scene_unit.is_finite() || self.meters_per_scene_unit <= 0.0 {
             return Err(source("source/calibration", "missing identity/revision or positive finite authored k"));
         }
+
+        // The scene must capture this exact direct-source instance.
         if !scene.direct.as_ref().is_some_and(|captured| std::ptr::eq(self, captured.as_ref())) {
             return Err(source("source provenance", "direct instance is not the exact captured source"));
         }
+
+        // A present D profile must fit its directional, point and spot slots.
         if self.points.len() > 4 || self.spots.len() > 4 || (self.directional.is_none() && self.points.is_empty() && self.spots.is_empty()) {
             return Err(source("counts", "D present requires1..9 sources within1/4/4 slots"));
         }
+
+        // Use the complete scene's exact caster and receiver generations.
         if !Arc::ptr_eq(&self.snapshot, &scene.snapshot) || !Arc::ptr_eq(&self.model, &scene.model) {
             return Err(source("casters", "complete caster/receiver snapshot/model generation mismatch"));
         }
+
+        // Apply the same authored scalar bounds to every light kind.
         let rgb = |v: [f32; 3]| -> Result<(), PbrError3D> {
             if v.iter().all(|c| c.is_finite() && (0.0..=4096.0).contains(c)) {
                 Ok(())
@@ -446,6 +456,7 @@ impl DirectSource3D {
                 Err(source("light RGB", "outside finite [0,4096]"))
             }
         };
+
         let direction = |v: [f64; 3]| -> Result<(), PbrError3D> {
             let n = DVec3::from_array(v);
             // Same explicit producer-unit qualification used by the material
@@ -457,31 +468,48 @@ impl DirectSource3D {
             }
             Ok(())
         };
+
         let point = |p: &PointLight3D| -> Result<(), PbrError3D> {
             rgb(p.intensity)?;
+
+            // Check the physical radius/range before f32 packing.
             if !p.radius_m.is_finite() || !(0.01..=0.5).contains(&p.radius_m) || !p.range_m.is_finite() || p.range_m <= p.radius_m || p.range_m > 50.0 {
                 return Err(source("point/spot radius/range", "requires .01<=r<=.5 and r<R<=50 metres"));
             }
+
+            // Recheck strict support after conversion to the packed scalars.
             let radius = checked(p.radius_m, "radius")?;
             let range = checked(p.range_m, "range")?;
+
             if range <= radius {
                 return Err(source("point/spot radius/range", "strict support interval collapsed after f32 packing"));
             }
+
             Ok(())
         };
+
+        // Validate the authored directional source before building its shadow frame.
         if let Some(d) = &self.directional {
             rgb(d.irradiance)?;
             direction(d.surface_to_source)?;
+
+            // Directional shadow reach must remain positive and bounded.
             if !d.shadow_far_m.is_finite() || d.shadow_far_m <= 0.0 || d.shadow_far_m > 50.0 {
                 return Err(source("directional far", "outside positive finite <=50 metres"));
             }
         }
+
+        // Point sources share the checked radius/range path.
         for p in self.points.iter() {
             point(p)?;
         }
+
+        // Spot sources also require a qualified direction and a strict cone interval.
         for s in self.spots.iter() {
             point(&s.point)?;
             direction(s.emitter_to_scene)?;
+
+            // Check authored cone ordering before converting its cosine edges.
             if !s.inner_radians.is_finite()
                 || !s.outer_radians.is_finite()
                 || s.inner_radians < 0.0
@@ -490,12 +518,16 @@ impl DirectSource3D {
             {
                 return Err(source("spot cone", "requires0<=inner<outer<pi/2"));
             }
+
+            // The packed cosine edges must remain strictly ordered.
             let ci = checked(s.inner_radians.cos(), "spot inner cosine")?;
             let co = checked(s.outer_radians.cos(), "spot outer cosine")?;
+
             if co <= 0.0 || ci <= co {
                 return Err(source("spot cone", "cosines not strictly ordered after f32 conversion"));
             }
         }
+
         // A complete conservative envelope, not a per-pixel estimate. For each
         // material, c,F<=1 and diffuse*cos<=1. With a2=r_eff^4 and nh in[0,1],
         // d=(1-nh^2)+a2*nh^2>=a2, hence D<=1/(pi*r_eff^4). Cancelled Smith
@@ -511,15 +543,20 @@ impl DirectSource3D {
                 incident[c] += f64::from(d.irradiance[c]);
             }
         }
+
         for p in self.points.iter().chain(self.spots.iter().map(|s| &s.point)) {
             for c in 0..3 {
                 incident[c] += f64::from(p.intensity[c]) / (p.radius_m * p.radius_m);
             }
         }
+
+        // Apply the conservative radiance check to each original packet.
         for (packet_index, packet) in scene.snapshot.packets.iter().enumerate() {
             let CommittedMaterialPacket3D::PbrMaterial { geometry, material, .. } = packet else {
                 return Err(source("D material family", "mixed legacy positional shading is unsupported"));
             };
+
+            // Bound response using the material's minimum stored roughness channel.
             let m = &material.data.source;
             let min_g = if m.roles[2].is_some() {
                 #[cfg(test)]
@@ -536,8 +573,10 @@ impl DirectSource3D {
             } else {
                 1.0
             };
+
             let re = (f64::from(m.roughness) * min_g).max(0.045);
             let response = 1.0 + 1.0 / (6.0 * re.powi(6));
+
             if (0..3).all(|c| {
                 let bound = response * incident[c] + f64::from(m.emissive_rgb[c]);
                 bound.is_finite() && bound <= f64::from(scene.hdr.maximum_rgb[c])
@@ -545,10 +584,14 @@ impl DirectSource3D {
                 // Preserve every old positive, with no receiver geometry work.
                 continue;
             }
+
+            // Only a failed global envelope needs the receiver-specific upper bound.
             let refined = self.model.placements.get(packet_index).and_then(|placement| {
                 let bounds = receiver_box(&geometry.data.source)?;
                 self.receiver_incident_upper(bounds, *placement)
             });
+
+            // Refuse when the refined envelope cannot certify every channel.
             if !refined.is_some_and(|incident| {
                 (0..3).all(|c| {
                     nonnegative_upper(response * incident[c])
@@ -559,6 +602,7 @@ impl DirectSource3D {
                 return Err(source("radiance certificate", "complete BRDF*cos*all-source+emission envelope exceeds producer certificate"));
             }
         }
+
         Ok(())
     }
 

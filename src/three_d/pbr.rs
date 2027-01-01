@@ -115,23 +115,35 @@ impl MaterialSceneSource3D {
     pub(crate) fn validate(&self, context: &Context3D) -> Result<(), PbrError3D> {
         #[cfg(test)]
         FULL_SCENE_VALIDATIONS.with(|count| count.set(count.get() + 1));
+
+        // Keep the model tied to the exact snapshot and context.
         if !context.same_resource_family(&self.snapshot.context) || !Arc::ptr_eq(&self.model.snapshot, &self.snapshot) {
             return Err(PbrError3D::Association("material scene context/model/snapshot mismatch"));
         }
+
+        // Only the supported sample counts can qualify a scene.
         if !matches!(self.samples, 1 | 4) {
             return Err(PbrError3D::Association("source samples must be1 or4"));
         }
+
+        // Check the declared HDR source before its optional lighting sources.
         self.hdr
             .exposure()
             .map_err(|_| PbrError3D::Association("missing/invalid producer radiance certificate or exposure"))?;
+
+        // Validate a present direct source independently.
         if let Some(direct) = &self.direct {
             direct.validate(self)?;
         }
+
+        // Validate a present indirect source independently.
         if let Some(indirect) = &self.indirect {
             #[cfg(test)]
             FULL_INDIRECT_VALIDATIONS.with(|count| count.set(count.get() + 1));
             indirect.validate(self, context)?;
         }
+
+        // Check emission and legacy-wrapper output against the producer's declared RGB maximum.
         let mut bound = [0.0f32; 3];
         for packet in self.snapshot.packets.iter() {
             match packet {
@@ -143,9 +155,11 @@ impl MaterialSceneSource3D {
                 super::snapshot::CommittedMaterialPacket3D::LegacyAppearance { .. } => bound = [1.0; 3],
             }
         }
+
         if (0..3).any(|c| self.hdr.maximum_rgb[c] < bound[c]) {
             return Err(PbrError3D::Association("producer certificate does not bound all emission/legacy wrapper output"));
         }
+
         Ok(())
     }
 
@@ -160,20 +174,28 @@ impl MaterialSceneSource3D {
     }
 
     pub(crate) fn validate_successor(current: &Self, next: &Self) -> Result<(), PbrError3D> {
+        // Snapshot succession is checked before independent model and lighting generations.
         MaterialSnapshot3D::validate_successor(&current.snapshot, &next.snapshot)?;
+
+        // Reject stale models; an equal revision must retain the same immutable Arc.
         if next.model.revision < current.model.revision || (next.model.revision == current.model.revision && !Arc::ptr_eq(&next.model, &current.model)) {
             return Err(PbrError3D::Association("stale/reused complete immutable model identity"));
         }
+
+        // Replacing the same direct source identity requires a strictly newer revision.
         if let (Some(old), Some(new)) = (&current.direct, &next.direct) {
             if !Arc::ptr_eq(old, new) && old.identity == new.identity && new.revision <= old.revision {
                 return Err(PbrError3D::Association("stale/reused independent direct source generation"));
             }
         }
+
+        // Replacing the same indirect source identity requires a strictly newer revision.
         if let (Some(old), Some(new)) = (&current.indirect, &next.indirect) {
             if !Arc::ptr_eq(old, new) && old.identity == new.identity && new.revision <= old.revision {
                 return Err(PbrError3D::Association("stale/reused independent indirect source generation"));
             }
         }
+
         Ok(())
     }
 }
