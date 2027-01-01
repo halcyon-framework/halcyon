@@ -178,6 +178,7 @@ impl IntentMailbox {
         if entry.restoration_key().is_some() || !entry.parameters().is_empty() {
             return None;
         }
+
         self.routes.get(&entry.node_id()).copied()
     }
 
@@ -294,6 +295,7 @@ impl AppWebNavigation {
         compositor: &mut Compositor,
     ) -> Self {
         let wake = context.ui_waker().expect("ordinary App has a UI wake handle");
+
         let mailbox = Rc::new(IntentMailbox {
             mount,
             routes: config.routes,
@@ -301,6 +303,7 @@ impl AppWebNavigation {
             open: Cell::new(false),
             intents: RefCell::new(VecDeque::new()),
         });
+
         let mut this = Self {
             mailbox,
             context_menu_enabled: config.context_menu_enabled,
@@ -308,18 +311,25 @@ impl AppWebNavigation {
             history: BrowserHistory::install(window, wake),
             pending: None,
         };
+
+        // Initialization either binds this browser slot or retires the mailbox.
         if !this.initialize(coordinator, orchestrator, compositor) {
             this.retire();
             tracing::warn!("public browser navigation could not bind this entry");
         }
+
         let projection = orchestrator.nav_host().control_projection();
+
         if this.mailbox.open.get() {
             this.apply_context_menu_policy(window, &projection);
         }
+
+        // Stored host readback is separate from mailbox availability.
         context.web_navigation = Some(WebNavigationBinding {
             projection,
             mailbox: Rc::clone(&this.mailbox),
         });
+
         this
     }
 
@@ -332,20 +342,27 @@ impl AppWebNavigation {
         let Some(history) = self.history.as_mut() else {
             return false;
         };
+
         let Some(path) = history.path() else {
             return false;
         };
+
         let Some(node) = self.mailbox.routes.iter().find_map(|(node, public)| (*public == path).then_some(*node)) else {
             return false;
         };
+
         if !history.can_bind_initial() {
             return false;
         }
+
         let Some(snapshot) = snapshot(coordinator, orchestrator) else {
             return false;
         };
+
         let initial = orchestrator.nav_host().authorize_initial_route(snapshot.host_snapshot(), node.into());
         let mut projected = false;
+
+        // Prepare the App participants before initializing the browser slot.
         if let NavigationAuthorizationResult::Authorized(authorized) = initial {
             if let Some(path) = self.mailbox.public_path(authorized.candidate().to().current())
                 && authorized.candidate().to().path().iter().all(|entry| self.mailbox.public_path(entry).is_some())
@@ -354,24 +371,29 @@ impl AppWebNavigation {
                 if !history.initialize(path) {
                     return false;
                 }
+
                 prepared.commit();
                 projected = true;
             }
         }
+
         if !projected {
             // A refused deep link starts at the application's existing root
             // within this initial browser slot.
             let Some(path) = self.mailbox.public_path(&orchestrator.nav_host().current_entry()) else {
                 return false;
             };
+
             if !history.initialize(path) {
                 return false;
             }
         }
+
         self.mailbox.open.set(true);
         true
     }
 
+    // Settle browser history first, then refresh stored committed readback.
     pub(super) fn process(
         &mut self,
         window: &winit::window::Window,
@@ -384,17 +406,21 @@ impl AppWebNavigation {
             self.retire();
             return false;
         }
+
         let committed = self.settle(coordinator, orchestrator, compositor);
+
         if committed {
             let binding = context.web_navigation.as_mut().expect("bound Web navigation projection");
             binding.projection = orchestrator.nav_host().control_projection();
             self.apply_context_menu_policy(window, &binding.projection);
         }
+
         if self.pending.is_none() && !self.mailbox.intents.borrow().is_empty() {
             if self.mailbox.wake.wake().is_err() {
                 self.retire();
             }
         }
+
         committed
     }
 
@@ -416,11 +442,14 @@ impl AppWebNavigation {
         let Some(history) = self.history.as_mut() else {
             return false;
         };
+
         let Some(snapshot) = snapshot(coordinator, orchestrator) else {
             return false;
         };
+
         let host = snapshot.host_snapshot();
         let current = host.history_cursor();
+
         match history.take_traversal() {
             BrowserTraversal::Foreign => self.retire(),
             BrowserTraversal::Owned(target) => {
@@ -432,23 +461,29 @@ impl AppWebNavigation {
                     self.retire();
                     return false;
                 }
+
                 let pending = self.pending.take();
+
                 if let Some(PendingTraversal::Correction { target: expected }) = pending {
                     if expected != target || target != current {
                         // One exact repair attempt at most.
                         self.retire();
                     }
+
                     return false;
                 }
+
                 if current == target {
                     return false;
                 }
+
                 let authorized = match pending {
                     Some(PendingTraversal::Application { target: expected, intent }) if target == expected => {
                         coordinator.authorize_standalone_navigation(orchestrator, &snapshot, intent, None, None)
                     }
                     _ => orchestrator.nav_host().authorize_history_cursor(host, target),
                 };
+
                 if let NavigationAuthorizationResult::Authorized(authorized) = authorized
                     && matches!(authorized.candidate().evaluated_intent(), NavigationIntent::HistoryBack | NavigationIntent::HistoryForward)
                     && authorized.candidate().prospective_cursor() == target
@@ -458,6 +493,8 @@ impl AppWebNavigation {
                     prepared.commit();
                     return true;
                 }
+
+                // A refused traversal gets one correction to the committed cursor.
                 if history.traverse(target, current) {
                     self.pending = Some(PendingTraversal::Correction { target: current });
                 } else {
@@ -466,25 +503,32 @@ impl AppWebNavigation {
             }
             BrowserTraversal::None if self.pending.is_none() => {
                 let intent = self.mailbox.intents.borrow_mut().pop_front();
+
                 let Some(intent) = intent else {
                     return false;
                 };
+
                 if history.current_slot() != Some(current) || history.path().as_deref() != history_path(&self.mailbox, host, current) {
                     self.retire();
                     return false;
                 }
+
                 let NavigationAuthorizationResult::Authorized(authorized) =
                     coordinator.authorize_standalone_navigation(orchestrator, &snapshot, intent.clone(), None, None)
                 else {
                     return false;
                 };
+
                 let candidate = authorized.candidate();
                 let Some(path) = self.mailbox.public_path(candidate.to().current()) else {
                     return false;
                 };
+
                 if !candidate.to().path().iter().all(|entry| self.mailbox.public_path(entry).is_some()) {
                     return false;
                 }
+
+                // History intents await the browser traversal before committing.
                 if matches!(candidate.evaluated_intent(), NavigationIntent::HistoryBack | NavigationIntent::HistoryForward) {
                     let target = candidate.prospective_cursor();
                     if history.traverse(current, target) {
@@ -492,8 +536,10 @@ impl AppWebNavigation {
                     } else {
                         self.retire();
                     }
+
                     return false;
                 }
+
                 if let Ok(prepared) = coordinator.prepare_standalone_navigation(orchestrator, compositor, &snapshot, authorized, None) {
                     // Every fallible App participant is already reserved. The
                     // host only publishes after the browser accepts the entry.
@@ -501,12 +547,14 @@ impl AppWebNavigation {
                         prepared.commit();
                         return true;
                     }
+
                     drop(prepared);
                     self.retire();
                 }
             }
             BrowserTraversal::None => {}
         }
+
         false
     }
 
