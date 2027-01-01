@@ -2909,26 +2909,37 @@ pub(super) fn drain_native_window_input(
     loop {
         let mut pending = std::mem::take(fused).into_iter().peekable();
         let mut blocked = HashSet::new();
+
+        // Route contiguous prefixes without regrouping later inputs by window.
         while let Some(first) = pending.next() {
             let window = first.event().window_id();
             let mut group = vec![first];
             while pending.peek().is_some_and(|input| input.event().window_id() == window) {
                 group.push(pending.next().expect("peeked input"));
             }
+
             let window_pending = if window == WindowId::PRIMARY {
                 geometry_pending || root.context.window_views.has_native_metrics(window)
             } else {
-                children.values().find(|child| child.window_id == window).and_then(|child| child.retained.as_ref())
-                    .is_some_and(|view| view.geometry_pending) || root.context.window_views.has_native_metrics(window)
+                children
+                    .values()
+                    .find(|child| child.window_id == window)
+                    .and_then(|child| child.retained.as_ref())
+                    .is_some_and(|view| view.geometry_pending)
+                    || root.context.window_views.has_native_metrics(window)
             };
+
             if window_pending || blocked.contains(&window) {
                 let state = domains.domain_for_window(window).and_then(|domain| domains.state(domain));
                 group = take_native_geometry_ready_input(group, fused, state);
             }
+
             if group.is_empty() {
                 fused.append(&mut group);
                 continue;
             }
+
+            // Borrow this destination's composition and input owners for delivery.
             let status = with_native_window_input(
                 root,
                 tree,
@@ -2959,17 +2970,23 @@ pub(super) fn drain_native_window_input(
                 }
                 AppInputDrain::Drained
             });
+
+            // Preserve a blocked suffix; a pending global scale change ends this drain.
             if status != AppInputDrain::Drained {
                 fused.append(&mut group);
+
                 if root.context.ui_scale.pending().is_some() {
                     fused.extend(pending);
                     break;
                 }
+
                 blocked.insert(window);
             }
         }
+
         #[cfg(not(any(target_os = "ios", test)))]
         break;
+
         #[cfg(any(target_os = "ios", test))]
         {
             // The global deferred queue is FIFO. Every qualified raw prefix
@@ -2977,15 +2994,19 @@ pub(super) fn drain_native_window_input(
             if geometry_pending || root.context.ui_scale.pending().is_some() || !fused.is_empty() {
                 break;
             }
+
             if matches!(deferred.front(), Some(DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_))) {
                 fuse_deferred_raw_prefix(deferred, fused, fusion, tree, domains, primary_scale);
                 fusion.flush_with_gesture_sessions(fused);
                 continue;
             }
+
+            // The typed reply retains its lease's window after the raw prefix settles.
             let target = match deferred.front() {
                 Some(DeferredAppInput::HostChoice(reply)) => reply.lease.press.window,
                 _ => break,
             };
+
             let consumed = with_native_window_input(
                 root,
                 tree,
@@ -3010,6 +3031,7 @@ pub(super) fn drain_native_window_input(
                 #[cfg(all(target_os = "macos", debug_assertions))]
                 recorder,
             );
+
             match consumed {
                 Some(true) => {}
                 Some(false) => break,
@@ -3021,13 +3043,16 @@ pub(super) fn drain_native_window_input(
             }
         }
     }
+
     renderer.text_engine_mut().set_scale(primary_scale);
 }
 
 /// Keep ordinary input in its original deferred order while delivering the
 /// exact active direct owner and forced focus terminal through the same router.
 pub(super) fn take_native_geometry_ready_input(
-    group: Vec<SessionQualifiedInput>, deferred: &mut Vec<SessionQualifiedInput>, state: Option<&crate::core::event::InteractionDomainState>,
+    group: Vec<SessionQualifiedInput>,
+    deferred: &mut Vec<SessionQualifiedInput>,
+    state: Option<&crate::core::event::InteractionDomainState>,
 ) -> Vec<SessionQualifiedInput> {
     let mut ready = Vec::new();
     for input in group {
@@ -3037,6 +3062,7 @@ pub(super) fn take_native_geometry_ready_input(
             deferred.push(input);
         }
     }
+
     ready
 }
 
@@ -3066,6 +3092,7 @@ fn with_native_window_input<R>(
 ) -> Option<R> {
     #[cfg(test)]
     let mut browser = AppBrowserEditor::default();
+
     if target == WindowId::PRIMARY {
         renderer.text_engine_mut().set_scale(primary_scale);
         let mut delivery = AppInputDelivery {
@@ -3088,14 +3115,18 @@ fn with_native_window_input<R>(
             #[cfg(all(target_os = "macos", debug_assertions))]
             engine_conformance: recorder,
         };
+
         Some(body(&mut delivery, default_cursor, geometry_pending))
     } else {
         let child = children.values_mut().find(|child| child.window_id == target)?;
         let view = child.retained.as_mut().filter(|view| view.closing.is_none())?;
+
         renderer.text_engine_mut().set_scale(child.scale_factor);
         let viewport = RectF::new(0.0, 0.0, child.physical_size.width as f32 / child.scale_factor, child.physical_size.height as f32 / child.scale_factor);
         let mut cursor = false;
         let pending = geometry_pending || view.geometry_pending;
+
+        // The secondary keeps its own router, pointer, viewport and text scale.
         root.with_window_composition(target, tree, |root, tree| {
             let mut delivery = AppInputDelivery {
                 app_root: root,
@@ -3117,6 +3148,7 @@ fn with_native_window_input<R>(
                 #[cfg(all(target_os = "macos", debug_assertions))]
                 engine_conformance: None,
             };
+
             body(&mut delivery, &mut cursor, pending)
         })
     }
@@ -3174,18 +3206,26 @@ pub(super) fn receive_retained_window_event(
     fused: &mut Vec<SessionQualifiedInput>,
 ) {
     use winit::event::WindowEvent;
+
     let Some(view) = child.retained.as_mut() else {
         return;
     };
+
+    // Closing retains cleanup owners but admits no new event delivery.
     if view.closing.is_some() {
         return;
     }
+
+    // A native close queues application policy; it does not destroy the subtree.
     if matches!(event, WindowEvent::CloseRequested) {
         if root.context.window_views.closes.insert(child.window_id) {
             root.context.wake_window_work();
         }
+
         return;
     }
+
+    // Unexpected native destruction enters the same staged owner retirement.
     if matches!(event, WindowEvent::Destroyed) {
         begin_window_retirement(
             &mut root.context,
@@ -3196,39 +3236,56 @@ pub(super) fn receive_retained_window_event(
                 message: "native window destroyed before retained retirement".into(),
             }),
         );
+
         return;
     }
+
+    // Reconcile this window's modifier, physical-key and focus observations
+    // before native events are converted into qualified input.
     if let WindowEvent::ModifiersChanged(mods) = event {
         view.modifiers = crate::platform::window::convert_modifiers(&mods.state());
         view.modifier_keys.observe_snapshot(view.modifiers);
     }
+
     if let WindowEvent::KeyboardInput { event, .. } = event {
         view.modifiers = view
             .modifier_keys
             .update_key(crate::platform::window::convert_physical_key(event.physical_key), event.state == winit::event::ElementState::Pressed);
     }
+
     if matches!(event, WindowEvent::Focused(false)) {
         view.modifier_keys.clear();
         view.modifiers = Modifiers::default();
     }
+
     if let WindowEvent::Focused(focused) = event {
         view.os_focused = *focused;
     }
+
+    // Preserve the preceding physical sample for deferred native-geometry provenance.
     let previous_physical_cursor = child.physical_cursor_pos;
     if let WindowEvent::CursorMoved { position, .. } = event {
         child.physical_cursor_pos = Some((position.x, position.y));
     }
+
+    // Native metrics keep their existing deferred admission owner.
     if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
         let observed = NativeTargetMetrics::observe(&child.window);
-        root.context.window_views.observe_native_metrics(child.window_id, observed.size, observed.density);
+        root.context
+            .window_views
+            .observe_native_metrics(child.window_id, observed.size, observed.density);
         view.geometry_pending |= observed.size != child.physical_size || observed.density != child.platform_density;
         tracing::debug!(target: "halcyon::native_geometry", window = child.window_id.0, notification = ?event, ?observed, "native target notification");
     }
+
+    // The domain router also observes move notifications in its native basis.
     if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Moved(_)) {
         if let Some(state) = domains.resolve_window_mut(child.window_id) {
             view.router.observe_native_geometry_basis(tree, state, &child.window);
         }
     }
+
+    // Keep native lifecycle and geometry events available while content startup is pending.
     if !view.startup_complete
         && !matches!(
             event,
@@ -3243,6 +3300,8 @@ pub(super) fn receive_retained_window_event(
     {
         return;
     }
+
+    // Convert under this window's admitted scale and input domain.
     let domain_id = view.acquired_domain.expect("mounted native domain");
     for converted in crate::platform::window::convert_window_event_at(
         event,
@@ -3253,6 +3312,7 @@ pub(super) fn receive_retained_window_event(
         Instant::now(),
     ) {
         if let crate::platform::window::HalcyonEvent::RawInput(mut raw) = converted {
+            // Preserve the observed key reservation before geometry deferral.
             if let RawInputEvent::Key {
                 key_code,
                 modifiers,
@@ -3268,19 +3328,25 @@ pub(super) fn receive_retained_window_event(
                     *reservation = Some(observed);
                 }
             }
+
+            // Preserve FIFO deferral while the existing direct-owner bypass stays available.
             if (view.geometry_pending || !view.deferred_input.is_empty())
                 && !matches!(&raw, RawInputEvent::FocusChanged { .. } | RawInputEvent::Resize { .. } | RawInputEvent::ScaleFactorChanged { .. })
                 && !domains.state(domain_id).is_some_and(|state| native_raw_bypasses_geometry(&raw, state))
             {
-                view.deferred_input.push_back(DeferredAppInput::native(raw, native_source.clone(), event, previous_physical_cursor, view.modifiers));
+                view.deferred_input
+                    .push_back(DeferredAppInput::native(raw, native_source.clone(), event, previous_physical_cursor, view.modifiers));
                 continue;
             }
+
+            // Fuse through this attachment's domain with the original native sample.
             if let Some(state) = domains.state_mut(domain_id) {
                 let gate = EventRouter::relative_ingress_gate(state);
                 fusion.process_raw_with_native_geometry(raw, domain_id, &mut state.gesture_registry, tree, gate.as_ref(), native_source.clone(), fused);
             }
         }
     }
+
     if let Some((x, y)) = child.physical_cursor_pos {
         child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(x, y, child.scale_factor.into());
     }
