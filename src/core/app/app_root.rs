@@ -433,24 +433,21 @@ impl AppRoot {
         }
     }
 
-    /// SPEC-HAL-018 Stage 4/10/12: Rebuild the subtree under `root_node` to reflect
-    /// the current base screen + modals.
+    /// Reconciles the active base and stacked modal subtrees before layout and paint.
     ///
-    /// Model A1: stateless host, screens own their internal widget state.
-    /// This is called once per frame BEFORE layout/paint.
+    /// SPEC-HAL-410 extends the existing SPEC-HAL-018 Stage 4/10/12 construction path.
+    /// Each considered entry consumes [`Screen::take_rebuild_flag`] once; either
+    /// that request or its entry flag remounts the subtree through [`Screen::mount`].
+    /// A mount installs exactly one new direct root beneath the supplied parent.
+    /// Replaced root handles retire; this is not transactional replacement.
     ///
-    /// # Important
-    /// - ScreenFrameContext borrows AppContext + tree, NOT screens/modals
-    /// - Navigation must NOT happen inside Screen::build()
-    /// - Screen::build() should use cx.mount_child() to add widgets to tree
+    /// [`Screen::update`] then projects retained data for the active base and
+    /// every stacked modal, base first and modals bottom to top, even without
+    /// remounting. Updating a covered modal does not grant input or command eligibility.
     ///
-    /// # Stage 12 behavior (incremental rebuild)
-    /// - Only rebuilds screens/modals that have needs_rebuild = true
-    /// - Retires the tracked base mount when the base stack is empty
-    /// - Modal widgets tracked per-entry in ScreenEntry::mounted_node
-    /// - When rebuilding, removes only that screen's subtree (not all children)
-    /// - Skips build entirely for screens that don't need rebuild
-    /// - Order: base screen first, then modals in stack order (bottom-to-top)
+    /// Queued widget teardowns are applied before entry construction. An empty
+    /// base stack retires its previous tracked base mount. This entry does not
+    /// dispatch Layout or Paint itself.
     pub fn rebuild_active_view(&mut self, tree: &mut WidgetTree) {
         self.sync_local_command_entries();
         self.context.local_commands.attach_lifecycle(&self.context.window_views.lifecycle);
@@ -475,6 +472,7 @@ impl AppRoot {
         if self.screens.stack.last().is_some_and(|entry| entry.needs_rebuild) || self.modals.top_entry().is_some_and(|entry| entry.needs_rebuild) {
             self.index_screen_actions();
         }
+
         if let Some(mut entry) = self.screens.pop_entry() {
             let requested_by_screen = entry.screen.take_rebuild_flag();
             if entry.needs_rebuild || requested_by_screen {
@@ -524,6 +522,7 @@ impl AppRoot {
                 #[cfg(debug_assertions)]
                 tracing::debug!(target: "halcyon::core::app", "rebuild_active_view: base screen SKIPPED (no rebuild needed)");
             }
+
             // Per-frame data update (runs even when tree is not rebuilt)
             if let Some(base) = self.base_screen_node {
                 super::anchored_popover::update_base(self, tree, base, |tree| entry.screen.update(tree));
@@ -538,6 +537,7 @@ impl AppRoot {
         // Stage 12: Build modals conditionally (bottom-to-top order).
         // Pop all entries, conditionally build each one, push them all back.
         let modal_count = self.modals.len();
+
         if modal_count > 0 {
             // Collect all modal entries (pop_entry returns top first)
             let mut temp_entries: Vec<ScreenEntry> = Vec::with_capacity(modal_count);
@@ -609,6 +609,7 @@ impl AppRoot {
                         idx
                     );
                 }
+
                 entry.screen.update(tree);
             }
 
@@ -811,17 +812,7 @@ impl AppRoot {
         Some(capture_tree_snapshot(tree))
     }
 
-    /// SPEC-HAL-018 Stage 2+5: High-level input routing (shortcuts + ESC).
-    ///
-    /// Returns true if the event was fully handled at the app layer and
-    /// should NOT be routed further into the widget tree.
-    ///
-    /// Routing order:
-    /// 1. Global shortcuts (Stage 2)
-    /// 2. ESC closes top modal if any exist (Stage 5)
-    /// 3. Otherwise, event falls through
-    ///
-    /// Note: Stage 7 introduces handle_fused_input_modal_first which wraps this.
+    // Reserve admitted shortcut keys without routing the event.
     pub(super) fn reserves_key(&self, tree: &WidgetTree, key: &crate::core::event::KeyEvent) -> bool {
         self.shortcuts.contains_key(key)
             || self
@@ -832,6 +823,7 @@ impl AppRoot {
                 .is_some_and(|id| !id.is_engine_action() && self.action_shortcut_claims(tree, id) && self.action_shortcut_is_admitted(id, key.modifiers))
     }
 
+    // SPEC-HAL-018 Stage 2+5: existing global shortcuts and policy-qualified Escape handling.
     pub(super) fn handle_fused_input_pre(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
         use crate::core::event::{FusedInputEvent, KeyCode};
 
@@ -953,20 +945,17 @@ impl AppRoot {
         false
     }
 
-    /// SPEC-HAL-018 Stage 7+8: Modal-priority input routing with pointer shielding.
+    /// SPEC-HAL-018 Stage 7+8: modal-priority input routing with pointer shielding.
     ///
-    /// Returns true if the event was fully handled and should NOT be routed
-    /// to the widget tree.
+    /// A handled Screen event stops routing. Otherwise outside-modal pointer and
+    /// scroll shielding runs before AppRoot shortcut/action handling. With an
+    /// overlay still active, the base Screen is not offered the event.
+    /// Without an overlay, the active base runs before global shortcuts and
+    /// qualified action keys.
     ///
-    /// Routing order:
-    /// 1. Top modal (if any) via Screen::handle_input
-    /// 2. If an overlay is active: AppRoot Escape/global handling
-    /// 3. If an overlay is active: overlay pointer/scroll shielding
-    /// 4. Base screen only when no overlay is active
-    /// 5. AppRoot/action shortcut handling
-    /// 6. Otherwise falls through to widget tree
-    ///
-    /// Stage 44: tree is now passed to ScreenContext for directive polling.
+    /// Returns whether this layer consumed the event. A false result leaves
+    /// ordinary widget-tree routing to the caller; this method does not run it.
+    /// The current [`ScreenContext`] borrows the supplied tree.
     pub fn handle_fused_input_modal_first(&mut self, event: &crate::core::event::FusedInputEvent, tree: &mut WidgetTree) -> bool {
         // 1. Top modal gets first crack (if any)
         //    Use pop-modify-push pattern to avoid borrow conflicts
@@ -1061,13 +1050,14 @@ impl AppRoot {
         false
     }
 
-    /// Flush pending actions from all screens after event routing.
+    /// Settles application actions at an existing post-route command checkpoint.
     ///
-    /// Called once per frame after all events have been routed through the widget tree
-    /// but before build_scene. This allows screens to poll pending actions from widgets
-    /// and apply them to models, ensuring same-frame application.
+    /// The top modal reducer runs before the active base reducer, followed by
+    /// the existing component, action, menu and toast owners. This tree-only
+    /// entry supplies no composite-editor resources.
     ///
-    /// Order: modal (if any), then base screen.
+    /// Under HAL-425F a checkpoint may occur within an input batch. It does not
+    /// invoke [`Screen::update`] or create another frame phase.
     pub fn flush_pending_actions_all(&mut self, tree: &mut WidgetTree) {
         self.flush_pending_actions_inner(tree, None);
     }
@@ -1119,6 +1109,7 @@ impl AppRoot {
         if let Some(resources) = resources.as_ref() {
             self.observe_action_route(tree, resources.domain);
         }
+
         self.flush_screen_action_reducers(tree, resources.as_mut().map(|r| r.reborrow()));
         self.drain_component_action_requests(tree, resources.as_mut().map(|r| r.reborrow()));
         self.publish_action_exposures(tree);
@@ -1132,6 +1123,7 @@ impl AppRoot {
     pub(super) fn flush_screen_action_reducers(&mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>) {
         self.sync_local_command_entries();
         let _checkpoint = self.context.local_commands.checkpoint(self.composition_window);
+
         // 1. Modal flush (if any)
         self.begin_action_settlement(true);
         if let Some(mut entry) = self.modals.pop_entry() {
@@ -1157,6 +1149,7 @@ impl AppRoot {
                 self.screens.mark_top_rebuild();
             }
         }
+
         self.end_action_settlement();
 
         // 2. Base screen flush (if any)
@@ -1167,7 +1160,8 @@ impl AppRoot {
                     .context
                     .local_commands
                     .settlement(&entry.local_commands, self.composition_window, entry.mounted_node);
-                let _bar_membership = self.base_screen_node
+                let _bar_membership = self
+                    .base_screen_node
                     .filter(|base| entry.mounted_node == Some(*base))
                     .and_then(|base| super::anchored_popover::bar_reducer_scope(self, tree, base, &entry.action_lifetime));
                 let mut cx = ScreenContext {
@@ -1187,6 +1181,7 @@ impl AppRoot {
                 self.screens.mark_top_rebuild();
             }
         }
+
         self.end_action_settlement();
     }
 
@@ -1328,18 +1323,15 @@ impl AppRoot {
         None
     }
 
-    /// SPEC-HAL-018 Stage 9: Process navigation commands queued by screens/modals.
+    /// SPEC-HAL-018 Stage 9: processes navigation through existing lifecycle owners.
     ///
-    /// Executes commands using existing lifecycle-aware methods:
-    /// push_screen/pop_screen/replace_screen/clear_screens,
-    /// open_modal/close_modal/close_all_modals.
+    /// The primary composition takes the legacy [`AppContext`] navigation queue;
+    /// each composition also settles its own qualified local commands with their
+    /// entry/window lifetime checks. A bound Web route owner refuses plain
+    /// base-stack commands through its existing path.
     ///
-    /// Called once per frame in run_ui_loop, after input handling but before
-    /// rebuild_active_view. This ensures navigation requests from screen input
-    /// handlers take effect before the next frame is built.
-    ///
-    /// The queue is always empty initially (no screens use nav_* helpers yet),
-    /// so this is a no-op until screens start using the new API.
+    /// This consumes current requests without mounting Screen widgets or running
+    /// [`Screen::update`]. The ordinary retained traversal reconciles the result.
     pub fn process_nav_queue(&mut self) {
         self.process_nav_queue_inner(None);
     }
@@ -1373,9 +1365,11 @@ impl AppRoot {
         } else {
             Vec::new()
         };
+
         for cmd in cmds {
             self.process_navigation_command(cmd, tree);
         }
+
         for command in self.take_local_commands() {
             if let Some(cmd) = self.settle_local_command(command) {
                 self.process_navigation_command(cmd, tree);
@@ -1391,6 +1385,7 @@ impl AppRoot {
             tracing::warn!("a Web route Screen must submit typed navigation intents");
             return;
         }
+
         match cmd {
             NavCommand::PushScreen(screen) => {
                 self.push_screen(screen);
