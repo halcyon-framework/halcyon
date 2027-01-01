@@ -1097,6 +1097,8 @@ impl Drop for TargetBudgetLease3D {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
+
+        // Return both charges to this lease's original accounting owner.
         state.active_target_pixels = state
             .active_target_pixels
             .checked_sub(self.active_target_pixels)
@@ -1173,10 +1175,14 @@ impl Drop for DynamicStorageLease3D {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
+
+        // Return this lease's aggregate counts to their original accounting owner.
         state.dynamic_storage_bytes = state.dynamic_storage_bytes.saturating_sub(self.dynamic_storage_bytes);
         state.dynamic_object_capacity = state.dynamic_object_capacity.saturating_sub(self.dynamic_object_capacity);
         state.dynamic_storage_slots = state.dynamic_storage_slots.saturating_sub(self.dynamic_storage_slots);
         state.retained_cpu_bytes = state.retained_cpu_bytes.saturating_sub(self.retained_cpu_bytes);
+
+        // Attempt the checked release-revision advance after returning the charges.
         let _ = self
             .accounting
             .storage_release_revision
@@ -2323,6 +2329,8 @@ impl Context3D {
             .state
             .lock()
             .map_err(|_| Context3DError::ViewportAccountingUnavailable)?;
+
+        // Check the next live-view count while holding the accounting lock.
         let requested = state.live_views.checked_add(1).ok_or(Context3DError::ArithmeticOverflow {
             operation: "counting live 3D viewports",
         })?;
@@ -2334,8 +2342,11 @@ impl Context3D {
                 maximum:   u64::from(maximum),
             });
         }
+
+        // Publish the admitted count before returning its release lease.
         state.live_views = requested;
         drop(state);
+
         Ok(ViewLease3D {
             accounting: self.core.viewport_accounting.clone(),
         })
@@ -2348,6 +2359,8 @@ impl Context3D {
             .state
             .lock()
             .map_err(|_| Context3DError::ViewportAccountingUnavailable)?;
+
+        // Validate the aggregate active-pixel charge under the same accounting lock.
         let requested_pixels = state
             .active_target_pixels
             .checked_add(active_target_pixels)
@@ -2362,6 +2375,8 @@ impl Context3D {
                 maximum:   maximum_pixels,
             });
         }
+
+        // Attachment bytes have a separate aggregate bound.
         let requested_bytes = state.attachment_bytes.checked_add(attachment_bytes).ok_or(Context3DError::ArithmeticOverflow {
             operation: "counting resident 3D target attachment bytes",
         })?;
@@ -2373,9 +2388,12 @@ impl Context3D {
                 maximum:   maximum_bytes,
             });
         }
+
+        // Publish both charges only after both budget checks have passed.
         state.active_target_pixels = requested_pixels;
         state.attachment_bytes = requested_bytes;
         drop(state);
+
         Ok(TargetBudgetLease3D {
             accounting: self.core.viewport_accounting.clone(),
             active_target_pixels,
@@ -2391,12 +2409,16 @@ impl Context3D {
         retained_cpu_bytes: u64,
     ) -> Result<DynamicStorageLease3D, Context3DError> {
         self.collect_normal_cpu_charges();
+
+        // Lock dynamic accounting after collecting retired CPU charges.
         let mut state = self
             .core
             .dynamic_state_accounting
             .state
             .lock()
             .map_err(|_| Context3DError::DynamicStateAccountingUnavailable)?;
+
+        // Compute every requested aggregate without changing the accounted totals.
         let requested_storage_bytes = state
             .dynamic_storage_bytes
             .checked_add(dynamic_storage_bytes)
@@ -2422,6 +2444,7 @@ impl Context3D {
                 operation: "counting retained 3D dynamic CPU staging bytes",
             })?;
 
+        // Check storage, object, slot and retained-CPU budgets before publication.
         validate_policy_budget(PolicyBudget3D::TotalDynamicStorageBytes, requested_storage_bytes, self.core.limits.policy.max_total_dynamic_storage_bytes)?;
         validate_policy_budget(
             PolicyBudget3D::TotalDynamicObjectCapacity,
@@ -2431,6 +2454,7 @@ impl Context3D {
         validate_policy_budget(PolicyBudget3D::DynamicStorageSlots, u64::from(requested_slots), u64::from(self.core.limits.policy.max_dynamic_storage_slots))?;
         validate_policy_budget(PolicyBudget3D::RetainedDynamicCpuBytes, requested_cpu_bytes, self.core.limits.policy.max_retained_dynamic_cpu_bytes)?;
 
+        // Publish admitted totals together and retain each high-water mark.
         state.dynamic_storage_bytes = requested_storage_bytes;
         state.dynamic_storage_bytes_high_water = state.dynamic_storage_bytes_high_water.max(requested_storage_bytes);
         state.dynamic_object_capacity = requested_object_capacity;
