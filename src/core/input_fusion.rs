@@ -77,20 +77,26 @@ const SCROLL_FLUSH_THRESHOLD_MS: u128 = 6;
 /// SPEC-HAL-036: Pending pointer move for coalescing high-frequency events
 #[derive(Debug, Clone)]
 struct PendingPointer {
-    press:     Option<Rc<PhysicalGesturePress>>,
-    native:    Option<NativePointerBatch>,
+    press:  Option<Rc<PhysicalGesturePress>>,
+    native: Option<NativePointerBatch>,
+
     /// SPEC-HAL-151: Origin window
     window_id: WindowId,
+
     /// Latest position (replaces old)
-    pos:       Point,
+    pos: Point,
+
     /// Accumulated delta (summed)
-    delta:     (f32, f32),
+    delta: (f32, f32),
+
     /// Most recent timestamp
-    time:      Instant,
+    time: Instant,
+
     /// Device type
-    device:    PointerDevice,
+    device: PointerDevice,
+
     /// Current button states
-    buttons:   PointerButtonsState,
+    buttons: PointerButtonsState,
 }
 
 /// Canonical relative motion waiting for the next ordering boundary.
@@ -110,33 +116,43 @@ struct PendingRelativePointerMotion {
 struct PendingScroll {
     /// SPEC-HAL-151: Origin window
     window_id: WindowId,
+
     /// Accumulated delta in pixels
-    delta:     (f32, f32),
+    delta: (f32, f32),
+
     /// Most recent timestamp
-    time:      Instant,
+    time: Instant,
+
     /// Pointer position
-    pos:       Point,
+    pos: Point,
+
     /// Scroll source (Wheel/Touchpad)
-    source:    ScrollSource,
+    source: ScrollSource,
 }
 
 /// SPEC-HAL-036 Phase 3: Pending drag update for coalescing high-frequency drag events
 #[derive(Debug, Clone)]
 struct PendingDragUpdate {
-    press:     Option<Rc<PhysicalGesturePress>>,
-    native:    Option<NativePointerBatch>,
+    press:  Option<Rc<PhysicalGesturePress>>,
+    native: Option<NativePointerBatch>,
+
     /// SPEC-HAL-151: Origin window
     window_id: WindowId,
+
     /// Drag origin (unchanged throughout drag)
-    origin:    Point,
+    origin: Point,
+
     /// Latest position in coalesced batch
-    pos:       Point,
+    pos: Point,
+
     /// Accumulated delta since last emitted DragUpdate
-    delta:     (f32, f32),
+    delta: (f32, f32),
+
     /// Drag button
-    button:    PointerButton,
+    button: PointerButton,
+
     /// Most recent timestamp
-    time:      Instant,
+    time: Instant,
 }
 
 #[derive(Debug, Clone)]
