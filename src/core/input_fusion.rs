@@ -323,8 +323,9 @@ pub struct KeyboardFusionState {
     /// Currently pressed keys
     pressed_keys:          HashSet<KeyCode>,
     pressed_physical_keys: HashSet<crate::core::event::PhysicalKeyCode>,
+
     /// Current modifier state
-    modifiers:             Modifiers,
+    modifiers: Modifiers,
 }
 
 impl Default for KeyboardFusionState {
@@ -356,8 +357,9 @@ impl KeyboardFusionState {
 #[derive(Debug)]
 pub struct ScrollFusionState {
     // Reserved for future accumulation of sub-pixel deltas
-    _residual_x:  f32,
-    _residual_y:  f32,
+    _residual_x: f32,
+    _residual_y: f32,
+
     /// SPEC-HAL-033 Phase 2: Device scale factor for proper DPI-aware scroll normalization
     scale_factor: f32,
 }
@@ -498,10 +500,12 @@ impl ShortcutFusionState {
                 // All other keys compare exactly
                 (binding, _) => binding.matches(key, physical),
             };
+
             if keys_match && entry.chord.modifiers == modifiers {
                 return Some((entry.id, entry.scope));
             }
         }
+
         None
     }
 }
@@ -583,6 +587,7 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
             | FusedInputEvent::TouchCancel { time, .. } => *time,
             _ => unreachable!("only native touch samples use this envelope"),
         };
+
         let motion = contact.press.as_ref().map(|press| QualifiedTouchMotion {
             press: press.touch_identity(),
             native_contact: contact.native_contact,
@@ -594,6 +599,7 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
             previous_time: contact.time,
             time,
         });
+
         self.push(SessionQualifiedInput::emitted_touch(event, contact.press.clone(), motion));
     }
 
@@ -634,25 +640,31 @@ pub struct InputFusion {
     incoming_native:       Option<NativePointerSample>,
     touch_contacts:        HashMap<(WindowId, u64), TouchContactState>,
     next_touch_pointer_id: u64,
+
     /// Unique ID for this fusion instance (for persistence debugging)
-    fusion_id:             u64,
-    pointer_state:         PointerFusionState,
-    keyboard_state:        KeyboardFusionState,
-    scroll_state:          ScrollFusionState,
-    shortcut_state:        ShortcutFusionState,
-    last_time:             Instant,
+    fusion_id: u64,
+
+    pointer_state:  PointerFusionState,
+    keyboard_state: KeyboardFusionState,
+    scroll_state:   ScrollFusionState,
+    shortcut_state: ShortcutFusionState,
+    last_time:      Instant,
+
     /// SPEC-HAL-151: Current window being processed (set at start of process_raw)
-    current_window_id:     WindowId,
+    current_window_id: WindowId,
 
     // SPEC-HAL-036: Coalescing state
     /// Pending pointer move to coalesce
-    pending_pointer:          Option<PendingPointer>,
+    pending_pointer: Option<PendingPointer>,
+
     /// Pending relative pointer motion to coalesce
     pending_relative_pointer: Option<PendingRelativePointerMotion>,
+
     /// Pending scroll to coalesce
-    pending_scroll:           Option<PendingScroll>,
+    pending_scroll: Option<PendingScroll>,
+
     /// SPEC-HAL-036 Phase 3: Pending drag update to coalesce
-    pending_drag_update:      Option<PendingDragUpdate>,
+    pending_drag_update: Option<PendingDragUpdate>,
 }
 
 impl Default for InputFusion {
