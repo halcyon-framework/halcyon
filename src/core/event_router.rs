@@ -4304,14 +4304,19 @@ impl EventRouter {
     }
 
     pub(crate) fn physical_keyboard_capture_owner(tree: &WidgetTree, state: &InteractionDomainState) -> Option<TreeWidgetId> {
+        // Physical ownership belongs only to the current focused Capture widget.
         if state.keyboard_mode != crate::core::event::KeyboardAuthorityMode::Capture {
             return None;
         }
+
         let owner = state.focus_manager.focused()?;
         let node_id = tree.find_node_by_widget_id(owner)?;
+
+        // The focused node must still participate in the visible frame.
         if !tree.participates_in_frame(node_id) || !tree.focus_branch_visible(node_id) {
             return None;
         }
+
         let node = tree.node(node_id)?;
         (node.widget.capture_eligible() && node.widget.physical_keyboard_capture()).then_some(owner)
     }
@@ -4326,6 +4331,8 @@ impl EventRouter {
         let Some(owner) = Self::physical_keyboard_capture_owner(tree, state) else {
             return false;
         };
+
+        // Deliver settlement to the current owner before releasing Capture.
         let node_id = tree.find_node_by_widget_id(owner).expect("live capture owner");
         let tree_ptr = tree as *mut WidgetTree;
         let mut cx = crate::core::widget::EventContext::new(
@@ -4339,12 +4346,18 @@ impl EventRouter {
             false,
             state.keyboard_mode,
         );
+
         tree.node_mut(node_id)
             .expect("live capture owner")
             .widget
             .on_keyboard_capture_interrupted(&interruption, &mut cx);
+
+        // Settlement must not request a new Capture or transfer focus.
         assert!(!cx.is_keyboard_capture_requested() && !cx.is_focus_requested(), "PHYSICAL-KEY-INTERRUPTION: settlement cannot recapture or change focus");
+
+        // Release through the existing engine action after the callback has settled.
         self.handle_engine_action(tree, crate::runtime::actions::ActionId::RELEASE_CAPTURE, None, state, text_engine, None);
+
         true
     }
 
