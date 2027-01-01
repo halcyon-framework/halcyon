@@ -1,3 +1,11 @@
+//! Focus-domain, target, and restoration transitions under SPEC-HAL-235.
+//!
+//! The interaction-domain coordinator issues capabilities; this module validates
+//! manager/domain consistency and prepares candidate focus state. Commit requires
+//! the original issued capability binding. Dropping a prepared candidate publishes
+//! no manager change. Overlay, router, surface, and application lifetimes remain
+//! with their respective owners; focus projections and graph testimony are observations.
+
 use std::{
     collections::{HashMap, HashSet},
     sync::atomic::{AtomicU64, Ordering},
@@ -9,30 +17,53 @@ use crate::{
     utils::id::TreeWidgetId,
 };
 
+/// Caller-supplied identity of a focus domain.
+///
+/// Wrapping a number does not register it. The owning focus manager's graph determines
+/// membership and ancestry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FocusDomainId(pub u64);
 
+/// One focus-domain addition in a parent-before-child graph batch.
+///
+/// Construction stores the supplied identity and parent; graph preparation validates them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusDomainAddition {
+    /// Identity to register in the manager's focus-domain graph.
     pub domain_id: FocusDomainId,
-    pub parent:    Option<FocusDomainId>,
+
+    /// Existing or earlier-added parent; None creates a root.
+    pub parent: Option<FocusDomainId>,
 }
 
 impl FocusDomainAddition {
+    /// Store one graph addition without registering or validating the domain.
     pub const fn new(domain_id: FocusDomainId, parent: Option<FocusDomainId>) -> Self {
         Self { domain_id, parent }
     }
 }
 
+/// A target registration for the owning interaction domain's focus graph.
+///
+/// Target IDs must be unique across that manager's domains. Surface association is
+/// optional and does not register or prove availability of a compositor surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusTargetRegistration {
+    /// Focus domain that will own this target.
     pub domain_id: FocusDomainId,
-    pub target:    TreeWidgetId,
-    pub surface:   Option<SurfaceId>,
-    pub eligible:  bool,
+
+    /// Widget identity to register as a focus target.
+    pub target: TreeWidgetId,
+
+    /// Optional surface reported when this eligible target is focused.
+    pub surface: Option<SurfaceId>,
+
+    /// Whether the resolver may select this target.
+    pub eligible: bool,
 }
 
 impl FocusTargetRegistration {
+    /// Store a target descriptor; target and domain admission occur during preparation.
     pub const fn new(domain_id: FocusDomainId, target: TreeWidgetId, surface: Option<SurfaceId>, eligible: bool) -> Self {
         Self {
             domain_id,
@@ -43,32 +74,75 @@ impl FocusTargetRegistration {
     }
 }
 
+/// Surface observation derived from the manager's currently focused eligible target.
+///
+/// This does not grant focus or surface-lifecycle authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusProjection {
+    /// The focused target's surface, or None when no focused target supplies one.
     pub focused_surface: Option<SurfaceId>,
 }
 
+/// Typed rejection of focus capability, graph, target, or restoration preparation.
+///
+/// Commit-time capability mismatches are programming invariants and panic instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FocusAuthorityError {
+    /// The capability or requested interaction domain does not match the manager.
     CapabilityMismatch,
+
+    /// The requested focus domain is not registered in the candidate graph.
     UnknownFocusDomain(FocusDomainId),
+
+    /// A focus-domain ID is duplicated or appears in both additions and removals.
     DuplicateFocusDomain(FocusDomainId),
+
+    /// An addition's parent is absent or has not yet been added.
     ParentUnavailable(FocusDomainId),
+
+    /// An addition names a parent included in this graph's removals.
     ParentRemoved(FocusDomainId),
+
+    /// The removal set leaves a descendant of a removed focus domain behind.
     IncompleteSubtreeRemoval(FocusDomainId),
+
+    /// The requested final active domain belongs to the removed subtree.
     ReplacementInsideRemovedSubtree(FocusDomainId),
+
+    /// A replacement was supplied although the current active domain survives.
     UnexpectedReplacement(FocusDomainId),
+
+    /// A target ID is duplicated within additions or the retained candidate graph.
     DuplicateFocusTarget(TreeWidgetId),
+
+    /// A target removal is duplicated or names an unregistered target.
     UnknownFocusTarget(TreeWidgetId),
+
+    /// The requested target is not eligible within the active focus domain.
     FocusTargetOutsideActiveDomain(TreeWidgetId),
+
+    /// Restoration tokens do not match the requested top-first stack suffix.
     RestorationTokenMismatch,
+
+    /// The transition conflicts with retained restoration-frame ordering or lifetime.
     RestorationFrameBlocked,
+
+    /// A surviving restoration frame still depends on a focus domain being removed.
     PeerRestorationDependency {
-        activated_domain:  FocusDomainId,
+        /// Activated domain of the surviving restoration frame.
+        activated_domain: FocusDomainId,
+
+        /// Removed domain that the frame would later need to restore.
         superseded_domain: FocusDomainId,
     },
+
+    /// Overlay activation ancestry or the explicit exit destination has invalid ordering.
     InvalidOverlayDomainOrder(FocusDomainId),
+
+    /// The manager's domain, target, or restoration state is inconsistent.
     InconsistentFocusState,
+
+    /// A checked capability, preparation identity, or restoration generation is exhausted.
     Exhausted,
 }
 
@@ -93,6 +167,11 @@ pub(crate) struct FocusRestorationFrame {
     superseded_target: Option<TreeWidgetId>,
 }
 
+/// Non-cloneable token identifying one committed overlay focus-restoration frame.
+///
+/// Activation returns tokens in bottom-first order; restoration submission requires
+/// the corresponding top-first stack suffix. Dropping a token does not restore
+/// focus or remove its frame; restoration is an explicit prepared transition.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FocusRestorationToken {
     interaction_domain_id: InteractionDomainId,
@@ -109,6 +188,10 @@ struct InteractionDomainTransitionBinding {
 }
 
 /// Non-cloneable call-scoped proof issued by the interaction-domain coordinator.
+///
+/// Issuance and live guard ownership belong to the interaction-domain coordinator.
+/// Resolver preparation checks the owning domain and manager consistency; commit
+/// checks the exact issued binding. Public readers expose observations only.
 #[derive(Debug)]
 pub struct InteractionDomainTransitionCapability {
     binding: InteractionDomainTransitionBinding,
@@ -121,6 +204,7 @@ impl InteractionDomainTransitionCapability {
         let capability_identity = NEXT_INTERACTION_DOMAIN_CAPABILITY_IDENTITY
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| current.checked_add(1))
             .map_err(|_| FocusAuthorityError::Exhausted)?;
+
         Ok(Self {
             binding: InteractionDomainTransitionBinding {
                 interaction_domain_id,
@@ -130,10 +214,12 @@ impl InteractionDomainTransitionCapability {
         })
     }
 
+    /// Return the interaction domain recorded in this issued capability.
     pub fn interaction_domain_id(&self) -> InteractionDomainId {
         self.binding.interaction_domain_id
     }
 
+    /// Return the issuing guard's generation as observation data, not a new capability.
     pub fn guard_generation(&self) -> u64 {
         self.binding.guard_generation
     }
@@ -153,6 +239,8 @@ struct PreparedFocusState<'a> {
 impl PreparedFocusState<'_> {
     fn commit(self, capability: &InteractionDomainTransitionCapability) {
         assert_eq!(self.capability_binding, capability.binding, "focus commit capability changed after preparation");
+
+        // Publish the complete candidate only after its original capability binding matches.
         self.manager.focus_domains = self.focus_domains;
         self.manager.commit_focus_domain(self.active_focus_domain, self.focused);
         self.manager.restoration_stack = self.restoration_stack;
@@ -160,37 +248,66 @@ impl PreparedFocusState<'_> {
     }
 }
 
+/// Prepared focus-domain activation borrowing the manager until commit or abandonment.
+///
+/// Commit requires the original capability binding. Dropping this value leaves the
+/// manager unchanged; activation creates no overlay restoration frame.
 #[derive(Debug)]
 pub struct PreparedFocusDomainActivation<'a> {
     state: PreparedFocusState<'a>,
 }
 
+/// Prepared bottom-first overlay activation with its unpublished restoration tokens.
+///
+/// Commit publishes the candidate manager state and returns tokens bottom-first.
+/// Dropping the preparation leaves current focus and restoration frames unchanged.
 #[derive(Debug)]
 pub struct PreparedOverlayFocusActivation<'a> {
     state:  PreparedFocusState<'a>,
     tokens: Vec<FocusRestorationToken>,
 }
 
+/// Prepared overlay exit to an explicit surviving focus domain.
+///
+/// Commit publishes focus and the truncated restoration stack under the same capability.
+/// Dropping this candidate leaves the manager unchanged.
 #[derive(Debug)]
 pub struct PreparedOverlayFocusExit<'a> {
     state: PreparedFocusState<'a>,
 }
 
+/// Prepared restoration of a validated top-first suffix of overlay frames.
+///
+/// Commit publishes the saved domain/target resolution and remaining stack. Dropping
+/// this candidate does not restore focus or undo consumption of caller-owned tokens.
 #[derive(Debug)]
 pub struct PreparedFocusRestoration<'a> {
     state: PreparedFocusState<'a>,
 }
 
+/// Prepared target removals/additions and the resulting eligible focus selection.
+///
+/// The manager is borrowed until this candidate commits or is abandoned; no target
+/// registration is published during preparation.
 #[derive(Debug)]
 pub struct PreparedFocusTargetMutation<'a> {
     state: PreparedFocusState<'a>,
 }
 
+/// Prepared selection of an eligible target in the manager's active focus domain.
+///
+/// Commit requires the original capability binding; abandoning the candidate leaves
+/// current focus unchanged.
 #[derive(Debug)]
 pub struct PreparedFocusTargetSelection<'a> {
     state: PreparedFocusState<'a>,
 }
 
+/// Prepared focus graph, target resolution, and restoration-stack transition.
+///
+/// The candidate borrows the manager and captures before/after graph membership for
+/// dependent preparation. Commit requires the original capability; Drop publishes
+/// none of the candidate state. A reserved graph preparation identity is not reused.
 #[derive(Debug)]
 pub struct PreparedFocusDomainGraphMutation<'a> {
     preparation_identity:       u64,
@@ -204,6 +321,9 @@ pub struct PreparedFocusDomainGraphMutation<'a> {
 }
 
 impl PreparedFocusDomainGraphMutation<'_> {
+    /// Borrow the candidate's before/after graph membership for dependent preparation.
+    ///
+    /// The testimony cannot outlive this prepared graph and does not publish its state.
     pub fn testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
         FocusDomainGraphMutationTestimony {
             preparation_identity:       self.preparation_identity,
@@ -218,6 +338,10 @@ impl PreparedFocusDomainGraphMutation<'_> {
     }
 }
 
+/// Prepared removal of complete focus subtrees and the coupled active-focus transition.
+///
+/// This wraps a prepared graph mutation and exposes its borrowed testimony. Dropping
+/// the preparation leaves the manager unchanged.
 #[derive(Debug)]
 pub struct PreparedFocusDomainRetirement<'a> {
     graph: PreparedFocusDomainGraphMutation<'a>,
@@ -258,12 +382,17 @@ enum FocusGraphActiveTransition {
 }
 
 impl PreparedFocusDomainRetirement<'_> {
+    /// Borrow the wrapped graph preparation's testimony without committing retirement.
     pub fn testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
         self.graph.testimony()
     }
 }
 
 /// Borrowed ancestry/membership testimony sealed to one prepared graph mutation.
+///
+/// Before/after ancestry and requested membership changes remain tied to this
+/// candidate and capability. Borrowing testimony neither publishes the graph nor
+/// transfers focus authority; it cannot outlive the preparation it describes.
 #[derive(Debug)]
 pub struct FocusDomainGraphMutationTestimony<'a> {
     preparation_identity:       u64,
@@ -281,22 +410,31 @@ impl FocusDomainGraphMutationTestimony<'_> {
         self.preparation_identity
     }
 
+    /// Return the interaction domain bound to this prepared graph.
     pub fn interaction_domain_id(&self) -> InteractionDomainId {
         self.capability_binding.interaction_domain_id
     }
 
+    /// Read pre-transition ancestry: None for absent, Some(None) for a root.
+    ///
+    /// Some(Some(parent)) identifies the registered parent in the before snapshot.
     pub fn parent_before(&self, domain_id: FocusDomainId) -> Option<Option<FocusDomainId>> {
         self.before_parents.get(&domain_id).copied()
     }
 
+    /// Read candidate ancestry: None for absent, Some(None) for a root.
+    ///
+    /// Some(Some(parent)) identifies the registered parent in the after snapshot.
     pub fn parent_after(&self, domain_id: FocusDomainId) -> Option<Option<FocusDomainId>> {
         self.after_parents.get(&domain_id).copied()
     }
 
+    /// Borrow the requested addition IDs in their original parent-before-child order.
     pub fn additions(&self) -> &[FocusDomainId] {
         self.additions
     }
 
+    /// Borrow the requested complete removal IDs in their original input order.
     pub fn removals(&self) -> &[FocusDomainId] {
         self.removals
     }
@@ -314,14 +452,29 @@ impl FocusDomainGraphMutationTestimony<'_> {
     }
 }
 
+/// Stateless preparation and publication of one interaction domain's focus state.
+///
+/// Under SPEC-HAL-235, the manager owns graph membership, target eligibility, active
+/// focus, and restoration frames. Capabilities are issued and their live guard lifetime
+/// is controlled by the interaction-domain coordinator. This resolver checks the
+/// capability's domain and manager consistency; commit requires the same issued binding.
+///
+/// Selection retains a supplied eligible preferred target when possible, otherwise
+/// chooses the eligible target with the lowest raw widget ID. Surface observation,
+/// overlay lifecycle, routing, and application publication remain separate concerns.
 #[derive(Debug, Default)]
 pub struct FocusResolver;
 
 impl FocusResolver {
+    /// Create a stateless resolver; focus state remains in the supplied manager.
     pub const fn new() -> Self {
         Self
     }
 
+    /// Observe the currently focused eligible target's optional surface.
+    ///
+    /// Validates the capability, manager consistency, and requested interaction domain.
+    /// Returns a projection without moving focus or changing surface ownership.
     pub fn focus_projection_guarded(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -329,9 +482,11 @@ impl FocusResolver {
         interaction_domain_id: InteractionDomainId,
     ) -> Result<FocusProjection, FocusAuthorityError> {
         Self::validate_capability(capability, manager)?;
+
         if interaction_domain_id != manager.interaction_domain_id {
             return Err(FocusAuthorityError::CapabilityMismatch);
         }
+
         let focused_surface = manager.active_focus_domain.zip(manager.focused).and_then(|(domain_id, target)| {
             manager
                 .focus_domains
@@ -340,9 +495,15 @@ impl FocusResolver {
                 .filter(|record| record.eligible)
                 .and_then(|record| record.surface_id)
         });
+
         Ok(FocusProjection { focused_surface })
     }
 
+    /// Prepare activation of a registered focus domain without adding a restoration frame.
+    ///
+    /// Retains the current eligible target when this domain is already active; otherwise
+    /// resolves its eligible target by the resolver's deterministic selection rule.
+    /// The manager remains unchanged until commit.
     pub fn prepare_focus_domain_activation<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -350,20 +511,32 @@ impl FocusResolver {
         focus_domain_id: FocusDomainId,
     ) -> Result<PreparedFocusDomainActivation<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
+
         if !manager.focus_domains.contains_key(&focus_domain_id) {
             return Err(FocusAuthorityError::UnknownFocusDomain(focus_domain_id));
         }
+
         let preferred = (manager.active_focus_domain == Some(focus_domain_id)).then_some(manager.focused).flatten();
         let focused = Self::resolve_target(&manager.focus_domains, focus_domain_id, preferred)?;
+
         Ok(PreparedFocusDomainActivation {
             state: Self::prepared_state(manager, binding, None, Some(focus_domain_id), focused, None, None),
         })
     }
 
+    /// Publish the prepared focus-domain activation.
+    ///
+    /// # Panics
+    /// Panics if the capability differs from the original prepared binding.
     pub fn commit_focus_domain_activation(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusDomainActivation<'_>) {
         prepared.state.commit(capability);
     }
 
+    /// Prepare activation of strictly nested focus domains in bottom-first order.
+    ///
+    /// Every supplied domain must exist; each domain after the first must be a strict
+    /// descendant of its predecessor. Captures superseded domain/target state per frame
+    /// and checks restoration-generation capacity before preparing the candidate.
     pub fn prepare_overlay_focus_activation<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -372,6 +545,7 @@ impl FocusResolver {
     ) -> Result<PreparedOverlayFocusActivation<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
         Self::validate_overlay_activation_order(manager, focus_domains_bottom_first)?;
+
         let frame_count = u64::try_from(focus_domains_bottom_first.len()).map_err(|_| FocusAuthorityError::Exhausted)?;
         let next_generation = manager
             .next_restoration_generation
@@ -382,6 +556,8 @@ impl FocusResolver {
         let mut active_domain = manager.active_focus_domain;
         let mut focused = manager.focused;
         let mut tokens = Vec::with_capacity(focus_domains_bottom_first.len());
+
+        // Each nested activation saves the focus it supersedes; commit returns their tokens bottom-first.
         for (offset, activated_domain) in focus_domains_bottom_first.iter().copied().enumerate() {
             let generation = manager.next_restoration_generation + u64::try_from(offset).map_err(|_| FocusAuthorityError::Exhausted)?;
             let frame = FocusRestorationFrame {
@@ -390,12 +566,14 @@ impl FocusResolver {
                 superseded_domain: active_domain,
                 superseded_target: focused,
             };
+
             tokens.push(FocusRestorationToken {
                 interaction_domain_id: manager.interaction_domain_id,
                 generation,
                 activated_domain,
                 superseded_domain: active_domain,
             });
+
             restoration_stack.push(frame);
             active_domain = Some(activated_domain);
             focused = Self::resolve_target(&manager.focus_domains, activated_domain, None)?;
@@ -407,6 +585,13 @@ impl FocusResolver {
         })
     }
 
+    /// Publish overlay focus activation and return tokens in bottom-first activation order.
+    ///
+    /// Tokens identify the newly committed frames. Restoration submits them top-first;
+    /// dropping them does not restore focus.
+    ///
+    /// # Panics
+    /// Panics if the capability differs from the original prepared binding.
     pub fn commit_overlay_focus_activation(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -417,6 +602,11 @@ impl FocusResolver {
         tokens
     }
 
+    /// Prepare consuming the top-first restoration suffix and focusing an explicit domain.
+    ///
+    /// The destination must exist outside every exiting frame's domain subtree.
+    /// The supplied token vector is consumed even when preparation returns an error;
+    /// its Drop does not restore focus. The manager changes only on commit.
     pub fn prepare_overlay_focus_exit_to_domain<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -435,27 +625,40 @@ impl FocusResolver {
         next_focus_domain: FocusDomainId,
     ) -> Result<PreparedOverlayFocusExit<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
+
         if !manager.focus_domains.contains_key(&next_focus_domain) {
             return Err(FocusAuthorityError::UnknownFocusDomain(next_focus_domain));
         }
+
         let matched = Self::validate_top_tokens(manager, top_first_restoration_tokens)?;
         for frame in &matched.frames_top_first {
             if next_focus_domain == frame.activated_domain || Self::is_descendant(&manager.focus_domains, next_focus_domain, frame.activated_domain) {
                 return Err(FocusAuthorityError::InvalidOverlayDomainOrder(next_focus_domain));
             }
         }
+
         let mut restoration_stack = manager.restoration_stack.clone();
         restoration_stack.truncate(matched.remaining_len);
         let focused = Self::resolve_target(&manager.focus_domains, next_focus_domain, None)?;
+
         Ok(PreparedOverlayFocusExit {
             state: Self::prepared_state(manager, binding, None, Some(next_focus_domain), focused, Some(restoration_stack), None),
         })
     }
 
+    /// Publish the prepared explicit-domain overlay focus exit.
+    ///
+    /// # Panics
+    /// Panics if the capability differs from the original prepared binding.
     pub fn commit_overlay_focus_exit_to_domain(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedOverlayFocusExit<'_>) {
         prepared.state.commit(capability);
     }
 
+    /// Prepare restoration from an exact top-first suffix of committed overlay frames.
+    ///
+    /// Resolves the last removed frame's saved domain and preferred eligible target.
+    /// An empty token list preserves current focus. The supplied vector is consumed on
+    /// success or failure; abandoning preparation leaves manager state unchanged.
     pub fn prepare_restoration_tokens<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -473,14 +676,18 @@ impl FocusResolver {
     ) -> Result<PreparedFocusRestoration<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
         let matched = Self::validate_top_tokens(manager, top_first_tokens)?;
+
+        // Restoration resolves the oldest consumed frame after validating the exact top-first suffix.
         let mut restoration_stack = manager.restoration_stack.clone();
         restoration_stack.truncate(matched.remaining_len);
+
         let (active_domain, focused) = match matched.frames_top_first.last() {
             Some(frame) => match frame.superseded_domain {
                 Some(domain_id) => {
                     if !manager.focus_domains.contains_key(&domain_id) {
                         return Err(FocusAuthorityError::UnknownFocusDomain(domain_id));
                     }
+
                     let focused = Self::resolve_target(&manager.focus_domains, domain_id, frame.superseded_target)?;
                     (Some(domain_id), focused)
                 }
@@ -488,15 +695,26 @@ impl FocusResolver {
             },
             None => (manager.active_focus_domain, manager.focused),
         };
+
         Ok(PreparedFocusRestoration {
             state: Self::prepared_state(manager, binding, None, active_domain, focused, Some(restoration_stack), None),
         })
     }
 
+    /// Publish the prepared focus restoration and truncated restoration stack.
+    ///
+    /// # Panics
+    /// Panics if the capability differs from the original prepared binding.
     pub fn submit_restoration_tokens_guarded(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusRestoration<'_>) {
         prepared.state.commit(capability);
     }
 
+    /// Prepare target removals, additions, and eligible focus resolution as one candidate.
+    ///
+    /// Removals run first, so the same target ID may be removed and reinserted. Rejects
+    /// missing or repeated removals, duplicate target IDs, and unknown destination domains.
+    /// The current target is retained when still eligible; otherwise selection is resolved
+    /// within the active domain. No registry change is published during preparation.
     pub fn prepare_focus_target_mutation<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -505,15 +723,20 @@ impl FocusResolver {
         removals: &[TreeWidgetId],
     ) -> Result<PreparedFocusTargetMutation<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
+
+        // Mutate a private graph copy so a rejected removal or addition publishes nothing.
         let mut focus_domains = manager.focus_domains.clone();
         let mut removed_targets = HashSet::new();
+
         for target in removals.iter().copied() {
             if !removed_targets.insert(target) {
                 return Err(FocusAuthorityError::UnknownFocusTarget(target));
             }
+
             let Some((_, domain)) = focus_domains.iter_mut().find(|(_, domain)| domain.targets.contains_key(&target)) else {
                 return Err(FocusAuthorityError::UnknownFocusTarget(target));
             };
+
             domain.targets.remove(&target);
         }
 
@@ -522,9 +745,11 @@ impl FocusResolver {
             if !added_targets.insert(addition.target) || focus_domains.values().any(|domain| domain.targets.contains_key(&addition.target)) {
                 return Err(FocusAuthorityError::DuplicateFocusTarget(addition.target));
             }
+
             let domain = focus_domains
                 .get_mut(&addition.domain_id)
                 .ok_or(FocusAuthorityError::UnknownFocusDomain(addition.domain_id))?;
+
             domain.targets.insert(
                 addition.target,
                 FocusTargetRecord {
@@ -539,15 +764,24 @@ impl FocusResolver {
             Some(domain_id) => Self::resolve_target(&focus_domains, domain_id, manager.focused)?,
             None => None,
         };
+
         Ok(PreparedFocusTargetMutation {
             state: Self::prepared_state(manager, binding, Some(focus_domains), active_focus_domain, focused, None, None),
         })
     }
 
+    /// Publish the prepared target registry and resolved focused target.
+    ///
+    /// # Panics
+    /// Panics if the capability differs from the original prepared binding.
     pub fn commit_focus_target_mutation(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusTargetMutation<'_>) {
         prepared.state.commit(capability);
     }
 
+    /// Prepare selecting an eligible target registered in the active focus domain.
+    ///
+    /// Rejects an absent active domain, a target registered elsewhere, or an ineligible
+    /// target. It neither activates another domain nor admits a new target.
     pub fn prepare_focus_target_selection<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -555,24 +789,37 @@ impl FocusResolver {
         target: TreeWidgetId,
     ) -> Result<PreparedFocusTargetSelection<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
+
         let active_focus_domain = manager.active_focus_domain.ok_or(FocusAuthorityError::FocusTargetOutsideActiveDomain(target))?;
         let target_is_eligible = manager
             .focus_domains
             .get(&active_focus_domain)
             .and_then(|domain| domain.targets.get(&target))
             .is_some_and(|record| record.eligible);
+
         if !target_is_eligible {
             return Err(FocusAuthorityError::FocusTargetOutsideActiveDomain(target));
         }
+
         Ok(PreparedFocusTargetSelection {
             state: Self::prepared_state(manager, binding, None, Some(active_focus_domain), Some(target), None, None),
         })
     }
 
+    /// Publish the prepared target selection.
+    ///
+    /// # Panics
+    /// Panics if the capability differs from the original prepared binding.
     pub fn commit_focus_target_selection(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusTargetSelection<'_>) {
         prepared.state.commit(capability);
     }
 
+    /// Prepare a graph batch that preserves an active domain when it survives removal.
+    ///
+    /// Additions are parent-before-child and removals contain complete subtrees. Retiring
+    /// overlay frames require their exact top-first affected suffix. A replacement is
+    /// accepted when the active domain is removed or absent; supplying one while the
+    /// active domain survives is rejected. The supplied token vector is consumed on error.
     pub fn prepare_focus_domain_graph_mutation<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -602,6 +849,7 @@ impl FocusResolver {
         optional_replacement_active_domain: Option<FocusDomainId>,
     ) -> Result<PreparedFocusDomainGraphMutation<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
+
         Self::prepare_graph_mutation(
             manager,
             binding,
@@ -622,6 +870,7 @@ impl FocusResolver {
         exact_final_active_domain: Option<FocusDomainId>,
     ) -> Result<PreparedFocusDomainGraphMutation<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
+
         Self::prepare_graph_mutation(
             manager,
             binding,
@@ -632,6 +881,12 @@ impl FocusResolver {
         )
     }
 
+    /// Prepare a graph batch with an exact final active domain, including explicit None.
+    ///
+    /// Validates parent-before-child additions, complete subtree removals and the supplied
+    /// top-first restoration suffix. Remaining restoration frames must survive the graph
+    /// and their top activated domain must agree with the requested final active domain.
+    /// The supplied token vector is consumed on success or error.
     pub fn prepare_focus_domain_graph_transition<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -651,10 +906,19 @@ impl FocusResolver {
         )
     }
 
+    /// Publish the prepared graph, active target, and restoration-stack state.
+    ///
+    /// # Panics
+    /// Panics if the capability differs from the original prepared binding.
     pub fn commit_focus_domain_graph_mutation(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusDomainGraphMutation<'_>) {
         prepared.state.commit(capability);
     }
 
+    /// Prepare complete subtree retirement while preserving a surviving active domain.
+    ///
+    /// Uses the graph mutation's preserve-or-replace policy without additions. The optional
+    /// replacement applies only when current active focus is removed or absent. Tokens
+    /// must exactly match the affected top-first suffix and their vector is consumed on error.
     pub fn prepare_focus_domain_retirement<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -681,6 +945,7 @@ impl FocusResolver {
         optional_replacement_focus_domain: Option<FocusDomainId>,
     ) -> Result<PreparedFocusDomainRetirement<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
+
         let graph = Self::prepare_graph_mutation(
             manager,
             binding,
@@ -689,6 +954,7 @@ impl FocusResolver {
             top_first_overlay_restoration_tokens,
             FocusGraphActiveTransition::PreserveOrReplaceIfRemoved(optional_replacement_focus_domain),
         )?;
+
         Ok(PreparedFocusDomainRetirement { graph })
     }
 
@@ -701,6 +967,7 @@ impl FocusResolver {
         exact_final_active_domain: Option<FocusDomainId>,
     ) -> Result<PreparedFocusDomainRetirement<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
+
         let graph = Self::prepare_graph_mutation(
             manager,
             binding,
@@ -709,9 +976,14 @@ impl FocusResolver {
             top_first_overlay_restoration_tokens,
             FocusGraphActiveTransition::Exact(exact_final_active_domain),
         )?;
+
         Ok(PreparedFocusDomainRetirement { graph })
     }
 
+    /// Prepare subtree retirement with an exact final active domain or explicit None.
+    ///
+    /// Uses the graph transition policy without additions and validates remaining
+    /// restoration dependencies. The supplied token vector is consumed on success or error.
     pub fn prepare_focus_domain_retirement_transition<'a>(
         &self,
         capability: &InteractionDomainTransitionCapability,
@@ -729,6 +1001,10 @@ impl FocusResolver {
         )
     }
 
+    /// Publish the graph and focus state prepared for subtree retirement.
+    ///
+    /// # Panics
+    /// Panics if the capability differs from the original prepared binding.
     pub fn commit_focus_domain_retirement(&self, capability: &InteractionDomainTransitionCapability, prepared: PreparedFocusDomainRetirement<'_>) {
         prepared.graph.state.commit(capability);
     }
