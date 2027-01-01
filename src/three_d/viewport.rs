@@ -4026,6 +4026,7 @@ impl Viewport3D {
         intent: PbrSceneRequestIntent3D,
     ) -> super::gpu_preparation::HdrGpuResult3D<()> {
         use super::pbr::PbrError3D;
+
         #[cfg(not(target_arch = "wasm32"))]
         let context = &self.context;
         #[cfg(target_arch = "wasm32")]
@@ -4038,6 +4039,8 @@ impl Viewport3D {
                 .map(|pending| pending.work.clone());
             context
         };
+
+        // Resolve source-bound optional presentation before borrowing the target owner.
         let wants_spatial_hud = self.spatial_hud_typography.is_some()
             && self.presence_mounted
             && self.presence.is_none()
@@ -4049,25 +4052,37 @@ impl Viewport3D {
             .filter(|r| self.presence_mounted && self.presence.is_none() && r.selection.matches_source(source.source()))
             .cloned();
         let outline_key = outline_request.as_ref().map(|_| self.key_for(surface, extent));
+
+        // Direct capacity reuse belongs to the ordinary unlinked target.
         let slot_target = (source.direct.is_some() && !self.linked_writer_active()).then(|| self.key_for(surface, extent));
+
         #[cfg(any(test, feature = "test-harness"))]
         let mut timing = self.pbr_timing.as_mut();
         #[cfg(any(test, feature = "test-harness"))]
         let mut coarse = self.pbr_coarse_timing.as_mut();
         #[cfg(any(test, feature = "test-harness"))]
         debug_assert!(timing.is_none() || coarse.is_none());
+
+        // Withdraw prepared companions while keeping reusable Outline GPU resources.
         let target = self.targets.get_mut(&surface).expect("requested material target");
         target.spatial_hud = None;
         let mut previous_outline = target.outline.take();
+
         if let Some(previous) = previous_outline.as_mut() {
             previous.pin = None;
         }
+
+        // A retained front reader can prevent writing the target's back buffer.
         if target.hdr.as_ref().is_some_and(|hdr| !hdr.back_writable()) {
             return Err((HdrError3D::PinnedFront).into());
         }
+
+        // Account preview overlap before canonical material preparation.
         let mut presence_refusal = None;
         let result = (|| -> super::gpu_preparation::PbrGpuResult3D<()> {
             let mut presence_active = None;
+
+            // Include canonical, preview and Direct attachments in the single-target limit.
             if let Some(private) = target.presence.as_ref().and_then(|p| p.gpu.as_ref()) {
                 let p = u64::from(extent.width) * u64::from(extent.height);
                 let bytes = p
@@ -4077,6 +4092,7 @@ impl Viewport3D {
                     .ok_or(PbrError3D::Association("combined HAL381 complete target byte overflow"))?;
                 let maximum = context.limits().policy.max_single_target_attachment_bytes;
                 presence_active = Some(private.active_credit());
+
                 if bytes > maximum {
                     // Refuse the optional transition before preparing the original PBR
                     // target. Reuse the same active-pixel credit; the retiring preview's
@@ -4089,32 +4105,44 @@ impl Viewport3D {
                     target.presence = None;
                 }
             }
+
+            // Revalidate complete source dependencies before geometry/material preparation.
             #[cfg(any(test, feature = "test-harness"))]
             let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
             #[cfg(any(test, feature = "test-harness"))]
             let coarse_validation_start = coarse.as_ref().map(|_| std::time::Instant::now());
             let validation = super::pbr::validate_material_scene_source(&context, source.source(), Some(&source));
+
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
                 t.prepare_validation += start.elapsed();
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_validation_start) {
                 t.prepare_validation += start.elapsed();
             }
+
             validation?;
+
+            // An existing reveal failure is terminal for this preparation attempt.
             if let Some(error) = self.object_reveal.as_ref().and_then(|r| r.failure.as_ref()) {
                 return Err((error.clone()).into());
             }
+
             let reveal_frame = self.object_reveal.as_ref().filter(|r| r.request.enabled).and_then(|r| {
                 r.request.extent.as_ref().map(|extent| ObjectRevealFrame3D {
                     extent:   extent.clone(),
                     progress: r.progress,
                 })
             });
+
+            // Source samples must match the requested canonical target.
             if source.samples != requested.sample_count.value() {
                 return Err((PbrError3D::Association("source/target sample mismatch")).into());
             }
+
+            // Reuse needs a committed predecessor for this target and view revision.
             let committed_predecessor = slot_target
                 .filter(|_| matches!(intent, PbrSceneRequestIntent3D::Successor))
                 .and_then(|key| {
@@ -4124,16 +4152,20 @@ impl Viewport3D {
                         .filter(|old| old.target_key() == key && old.view_revision() == requested.view_revision)
                 })
                 .map(MaterialViewport3DTuple::source);
+
             #[cfg(not(target_arch = "wasm32"))]
             let mut origin = target.render_origin;
             #[cfg(target_arch = "wasm32")]
             let mut origin = target.browser_material_preparation.as_ref().expect("current browser preparation").origin;
+
+            // Prepare through the existing capacity owner and checked source capture.
             #[cfg_attr(not(any(test, feature = "test-harness")), allow(unused_mut))]
             let mut prepare = |origin| {
                 #[cfg(any(test, feature = "test-harness"))]
                 let raster_start = timing.as_ref().map(|_| std::time::Instant::now());
                 #[cfg(any(test, feature = "test-harness"))]
                 let coarse_raster_start = coarse.as_ref().map(|_| std::time::Instant::now());
+
                 let result = super::raster::prepare_material_scene_with_capacity(
                     &context,
                     source.source().clone(),
@@ -4151,10 +4183,12 @@ impl Viewport3D {
                     #[cfg(any(test, feature = "test-harness"))]
                     coarse.as_deref_mut(),
                 );
+
                 #[cfg(any(test, feature = "test-harness"))]
                 if let (Some(t), Some(start)) = (timing.as_deref_mut(), raster_start) {
                     t.raster.total += start.elapsed();
                 }
+
                 #[cfg(any(test, feature = "test-harness"))]
                 if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_raster_start) {
                     t.raster_total += start.elapsed();
@@ -4165,12 +4199,16 @@ impl Viewport3D {
                         .and_then(|v| v.checked_add(t.uv_shadow))
                         .and_then(|measured| t.raster_total.checked_sub(measured));
                 }
+
                 result
             };
+
+            // A browser continuation may already own the prepared material transaction.
             #[cfg(target_arch = "wasm32")]
             let saved = target.browser_material_preparation.as_mut().and_then(|pending| pending.prepared.take());
             #[cfg(not(target_arch = "wasm32"))]
             let saved = None;
+
             let mut prepared = if let Some(prepared) = saved {
                 prepared
             } else {
@@ -4181,17 +4219,21 @@ impl Viewport3D {
                         PbrError3D::Math(super::Math3DError::NonRepresentableRenderRelativeTranslation | super::Math3DError::NonRepresentableViewTransform,)
                     )
                 });
+
+                // Retry only representability refusals at the requested camera translation.
                 if retry && origin != requested.view.pose().translation() {
                     origin = requested.view.pose().translation();
                     #[cfg(target_arch = "wasm32")]
                     {
                         target.browser_material_preparation.as_mut().expect("current browser preparation").origin = origin;
                     }
+
                     prepare(origin)?
                 } else {
                     first?
                 }
             };
+
             // Source/geometry/material validation and all of their reservations
             // precede writes. The existing HDR owner performs its own complete
             // attachment/tone reservation before invoking this scene writer.
@@ -4199,6 +4241,7 @@ impl Viewport3D {
             if let Some(t) = timing.as_deref_mut() {
                 t.hdr_reused = target.hdr.is_some();
             }
+
             if target.hdr.is_none() {
                 #[cfg(any(test, feature = "test-harness"))]
                 let allocation_start = timing.as_ref().map(|_| std::time::Instant::now());
@@ -4211,17 +4254,20 @@ impl Viewport3D {
                     presence_active,
                     target.presence.as_ref().and_then(|p| p.gpu.as_ref()).map_or(0, |gpu| gpu.attachment_bytes),
                 );
+
                 #[cfg(target_arch = "wasm32")]
                 if matches!(&hdr, Err(super::gpu_preparation::PreparationError3D::Pending)) {
                     target.browser_material_preparation.as_mut().expect("current browser preparation").prepared = Some(prepared);
                     return Err(super::gpu_preparation::PreparationError3D::Pending);
                 }
+
                 target.hdr = Some(hdr.map_err(super::gpu_preparation::hdr_to_pbr)?);
                 #[cfg(any(test, feature = "test-harness"))]
                 if let (Some(t), Some(start)) = (timing.as_deref_mut(), allocation_start) {
                     t.hdr_allocation += start.elapsed();
                 }
             }
+
             // HAL374 is subordinate to lawful original PBR. Reserve canonical
             // HDR first, so private aggregate denial cannot consume its quota.
             let mut outline_gpu = None;
@@ -4241,15 +4287,19 @@ impl Viewport3D {
                     Err(error) => target.outline_failure = Some(error),
                 }
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             if timing.is_some() {
                 target.hdr.as_mut().expect("qualified HDR owner").time_next_render_for_test();
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             if coarse.is_some() {
                 // An unsuccessful detailed render may leave its record armed.
                 target.hdr.as_mut().expect("qualified HDR owner").take_render_timing_for_test();
             }
+
+            // HUD depth qualification is optional; refusal remains target-local.
             let hdr = target.hdr.as_mut().expect("qualified HDR owner");
             if wants_spatial_hud {
                 let depth_replaced = hdr.hud_depth().is_none();
@@ -4259,6 +4309,7 @@ impl Viewport3D {
                     }
                     hdr.qualify_hud_depth(&context, source.direct.is_some())
                 })();
+
                 match depth {
                     Ok(()) => {
                         target.spatial_hud_failure = None;
@@ -4269,6 +4320,8 @@ impl Viewport3D {
                     Err(error) => target.spatial_hud_failure = Some(error),
                 }
             }
+
+            // Seed Direct slots only when no reveal changes this rendering path.
             if slot_target.is_some() && reveal_frame.is_none() {
                 prepared.seed_direct_slots(
                     &context,
@@ -4276,10 +4329,13 @@ impl Viewport3D {
                     timing.as_deref_mut().map(|t| &mut t.raster),
                 );
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             let hdr_start = timing.as_ref().map(|_| std::time::Instant::now());
             #[cfg(any(test, feature = "test-harness"))]
             let coarse_hdr_start = coarse.as_ref().map(|_| std::time::Instant::now());
+
+            // Encode canonical work and optional Outline replay through the same HDR owner.
             let rendered = if let Some(completion) = prepared.encoder_completion() {
                 hdr.render_encoder_bound(&source.hdr, completion, |encoder, scene, depth, tone, bytes| {
                     prepared.encode_encoder_bound(encoder, scene, depth, tone, bytes);
@@ -4297,7 +4353,9 @@ impl Viewport3D {
                     }
                 })
             };
+
             rendered.map_err(super::gpu_preparation::hdr_to_pbr)?;
+
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), hdr_start) {
                 t.hdr_total += start.elapsed();
@@ -4308,16 +4366,22 @@ impl Viewport3D {
                     .take_render_timing_for_test()
                     .expect("enabled HDR timing");
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_hdr_start) {
                 t.hdr_total += start.elapsed();
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             let commit_start = timing.as_ref().map(|_| std::time::Instant::now());
             #[cfg(any(test, feature = "test-harness"))]
             let coarse_commit_start = coarse.as_ref().map(|_| std::time::Instant::now());
+
+            // Commit prepared material state only after the HDR render succeeds.
             prepared.commit(&mut target.material);
             target.render_origin = origin;
+
+            // Retain Outline state under this exact requested tuple and mount.
             if let (Some(gpu), Some(request), Some(key), Some(tuple)) = (outline_gpu, outline_request.as_ref(), outline_key, target.status.requested_material())
             {
                 target.outline = Some(OutlineTargetState {
@@ -4332,16 +4396,21 @@ impl Viewport3D {
                     notified: false,
                 });
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), commit_start) {
                 t.material_commit += start.elapsed();
             }
+
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_commit_start) {
                 t.material_commit += start.elapsed();
             }
+
             Ok(())
         })();
+
+        // Keep browser Pending separate from retained terminal preparation failure.
         let outcome = match result {
             Ok(()) => {
                 target.material_failure = None;
@@ -4363,13 +4432,17 @@ impl Viewport3D {
                         return Err(super::gpu_preparation::PreparationError3D::Pending);
                     }
                 };
+
                 if target.hdr.as_ref().is_some_and(|hdr| !hdr.is_live()) {
                     drop(target.material_capacity.take());
                 }
+
                 target.material_failure = Some(e.clone());
                 Err(super::gpu_preparation::hdr_refusal(e).into())
             }
         };
+
+        // Preview budget refusal retires its occurrence without replacing the PBR result.
         if let Some(error) = presence_refusal {
             if let Some(occurrence) = self.presence.as_mut() {
                 occurrence.failure = Some(error.into());
@@ -4377,10 +4450,12 @@ impl Viewport3D {
                     self.retired_presence_handle = Some(handle);
                 }
             }
+
             for target in self.targets.values_mut() {
                 target.presence = None;
             }
         }
+
         outcome
     }
 
