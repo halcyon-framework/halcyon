@@ -134,19 +134,28 @@ impl MipChainSource3D {
     pub(crate) fn complete(&self) -> bool {
         self.levels.last().is_some_and(|l| l.width == 1 && l.height == 1)
     }
+
     pub(crate) fn validate(&self) -> Result<(), PbrError3D> {
+        // Validate the complete producer record before the positive-Z shortcut.
         self.validate_structure()?;
+
+        // This entry admits normal chains only through the all-level BLUE bound.
         if self.role == MipRole3D::Normal && self.texels.chunks_exact(4).any(|x| x[2] < 128) {
             return Err(error("normal chain", "blue below128 in supplied level"));
         }
+
         Ok(())
     }
+
     fn validate_structure(&self) -> Result<(), PbrError3D> {
         self.validate_structure_cpu(&NormalCpuControl3D::synchronous())
             .map_err(NormalCpuFailure3D::synchronous)
     }
+
     pub(super) fn validate_structure_cpu(&self, control: &NormalCpuControl3D<'_>) -> Result<(), NormalCpuFailure3D> {
         control.checkpoint()?;
+
+        // Require original source, role, encoding and generator metadata before inspecting levels.
         let p = &self.provenance;
         if [
             p.image_identity,
@@ -167,13 +176,19 @@ impl MipChainSource3D {
         {
             return Err(error("chain provenance", "missing/inconsistent original role/encoding/UV/generator record").into());
         }
+
+        // The retained bytes must be the exact immutable producer output.
         if !Weak::ptr_eq(&p.derived, &Arc::downgrade(&self.texels)) {
             return Err(error("chain provenance", "bytes are not the exact captured producer derivation").into());
         }
+
+        // Start from the supplied nonzero base extent; later dimensions follow the recursive chain.
         let first = self.levels.first().ok_or(error("chain levels", "missing base level"))?;
         if first.width == 0 || first.height == 0 {
             return Err(error("chain extent", "zero extent").into());
         }
+
+        // Check each level's dimensions, contiguous offset and exact RGBA8 cost.
         let (mut w, mut h, mut at) = (first.width, first.height, 0u64);
         for (i, l) in self.levels.iter().enumerate() {
             control.checkpoint()?;
@@ -181,19 +196,28 @@ impl MipChainSource3D {
                 .checked_mul(u64::from(h))
                 .and_then(|x| x.checked_mul(4))
                 .ok_or(error("chain bytes", "extent overflow"))?;
+
             if l.width != w || l.height != h || l.offset != at || l.bytes != bytes {
                 return Err(error("chain levels", "wrong dimensions/offset/complete level bytes").into());
             }
+
             at = at.checked_add(bytes).ok_or(error("chain bytes", "sum overflow"))?;
+
+            // A terminal 1 x 1 level may appear only once.
             if i + 1 < self.levels.len() && w == 1 && h == 1 {
                 return Err(error("chain levels", "duplicate terminal level").into());
             }
+
             w = (w / 2).max(1);
             h = (h / 2).max(1);
         }
+
+        // Reject missing or trailing bytes and incomplete multi-level chains.
         if at != self.texels.len() as u64 || (self.levels.len() != 1 && !self.complete()) {
             return Err(error("chain levels", "partial/missing/trailing level content").into());
         }
+
+        // Compare the original role bytes in bounded, cancellable chunks.
         let base = self.level_bytes(0)?;
         let mut equal = p.original.len() == base.len();
         if equal {
@@ -205,11 +229,14 @@ impl MipChainSource3D {
                 }
             }
         }
+
         if !equal {
             return Err(error("chain original", "base bytes disagree with original role source").into());
         }
+
         Ok(())
     }
+
     pub(crate) fn level_bytes(&self, i: usize) -> Result<&[u8], PbrError3D> {
         let l = self.levels.get(i).ok_or(error("chain level", "level out of range"))?;
         let end = l
@@ -222,14 +249,17 @@ impl MipChainSource3D {
             .ok_or(error("chain bytes", "level outside source bytes"))
     }
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MipChainHandle3D(pub(super) ControlledResourceKey3D);
+
 struct ChainData3D {
     source:          Arc<MipChainSource3D>,
     gpu:             Mutex<Weak<MipGpu3D>>,
     negative_normal: bool,
     normal:          Option<Arc<VerifiedNormalDomain3D>>,
 }
+
 #[derive(Clone)]
 pub(crate) struct MipChainLease3D {
     pub(crate) source: Arc<MipChainSource3D>,
@@ -237,6 +267,7 @@ pub(crate) struct MipChainLease3D {
     data:              Arc<ChainData3D>,
     _ownership:        ControlledResourceLease3D,
 }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MipSamplerSource3D {
     pub(crate) identity:       u64,
@@ -249,12 +280,15 @@ pub(crate) struct MipSamplerSource3D {
     pub(crate) min:            MipMin3D,
     pub(crate) extent:         [u32; 2],
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MipSamplerHandle3D(pub(super) ControlledResourceKey3D);
+
 struct SamplerData3D {
     source: MipSamplerSource3D,
     gpu:    Mutex<Weak<MipSamplerGpu3D>>,
 }
+
 #[derive(Clone)]
 pub(crate) struct MipSamplerLease3D {
     pub(crate) source: MipSamplerSource3D,
@@ -262,6 +296,7 @@ pub(crate) struct MipSamplerLease3D {
     data:              Arc<SamplerData3D>,
     _ownership:        ControlledResourceLease3D,
 }
+
 pub(super) struct MipGpu3D {
     texture:          wgpu::Texture,
     view:             wgpu::TextureView,
@@ -273,14 +308,17 @@ pub(super) struct MipGpu3D {
     // actual generation through its Queue-safe last-use custody.
     _upload_capacity: DynamicStorageLease3D,
 }
+
 pub(super) struct MipSamplerGpu3D {
     sampler:   wgpu::Sampler,
     _source:   MipSamplerLease3D,
     _metadata: DynamicStorageLease3D,
 }
+
 pub(super) struct MipUpload3D {
     pub(super) gpu: Arc<MipGpu3D>,
 }
+
 impl MipUpload3D {
     pub(super) fn commit(self, queue: &wgpu::Queue) {
         self.gpu.uploaded.call_once(|| {
@@ -309,11 +347,13 @@ impl MipUpload3D {
         });
     }
 }
+
 impl Context3D {
     pub(crate) fn register_mip_chain(&self, source: MipChainSource3D, previous: Option<&MipChainHandle3D>) -> Result<MipChainHandle3D, PbrError3D> {
         source.validate()?;
         self.insert_mip_chain(source, previous, None)
     }
+
     fn insert_mip_chain(
         &self,
         source: MipChainSource3D,
@@ -322,6 +362,7 @@ impl Context3D {
     ) -> Result<MipChainHandle3D, PbrError3D> {
         self.insert_mip_chain_observed(source, previous, normal, None)
     }
+
     fn insert_mip_chain_observed(
         &self,
         source: MipChainSource3D,
@@ -329,6 +370,7 @@ impl Context3D {
         normal: Option<Arc<VerifiedNormalDomain3D>>,
         checked_negative_normal: Option<bool>,
     ) -> Result<MipChainHandle3D, PbrError3D> {
+        // Check the actual Device extent and policy limits before retaining a generation.
         let l = source.levels[0];
         if l.width > self.limits().hard.max_texture_dimension_2d || l.height > self.limits().hard.max_texture_dimension_2d {
             return Err(error("chain Device extent", "exceeds actual Device dimensions"));
@@ -340,6 +382,8 @@ impl Context3D {
             u64::from(self.limits().policy.max_texture_dimension_2d),
         )?;
         super::pbr::budget(self, super::PolicyBudget3D::TextureBytes, source.texels.len() as u64, self.limits().policy.max_texture_bytes)?;
+
+        // A successor keeps the original image and role; normal certificates may advance separately.
         if let Some(old) = previous {
             let old = self.lease_mip_chain(old)?;
             if old.source.provenance.image_identity != source.provenance.image_identity
@@ -349,10 +393,14 @@ impl Context3D {
             {
                 return Err(error("chain successor", "original image/role must persist and content revision advance"));
             }
+
+            // An unchanged content revision still requires the identical original normal source.
             if let Some(next) = &normal {
                 if source.provenance.content_revision == old.source.provenance.content_revision && !same_normal_source(&source, &old.source) {
                     return Err(error("normal successor", "changed original/chain behind unchanged content revision"));
                 }
+
+                // Reusing a certificate identity requires its own revision to advance.
                 if let Some(prior) = &old.data.normal {
                     if next.certificate.identity == prior.certificate.identity && next.certificate.revision <= prior.certificate.revision {
                         return Err(error("normal successor", "certificate revision must advance independently"));
@@ -360,6 +408,8 @@ impl Context3D {
                 }
             }
         }
+
+        // Charge retained texels, original bytes, level descriptors and verified normal metadata together.
         let bytes = (source.texels.len() as u64)
             .checked_add(source.provenance.original.len() as u64)
             .and_then(|b| b.checked_add((source.levels.len() as u64) * std::mem::size_of::<MipLevel3D>() as u64))
@@ -373,7 +423,10 @@ impl Context3D {
             })
             .and_then(|b| b.checked_add(normal.as_ref().map_or(0, |p| p.metadata_bytes)))
             .ok_or(error("chain bytes", "CPU descriptor overflow"))?;
+
+        // Reuse an observed BLUE classification when supplied; otherwise inspect the captured bytes.
         let negative_normal = checked_negative_normal.unwrap_or_else(|| source.role == MipRole3D::Normal && source.texels.chunks_exact(4).any(|p| p[2] < 128));
+
         Ok(MipChainHandle3D(self.register_controlled_source(
             ControlledResourceKind3D::MaterialMipChain,
             Arc::new(ChainData3D {
@@ -386,6 +439,7 @@ impl Context3D {
             previous.map(|p| &p.0),
         )?))
     }
+
     pub(crate) fn lease_mip_chain(&self, h: &MipChainHandle3D) -> Result<MipChainLease3D, PbrError3D> {
         let ownership = self.lease_controlled_source(&h.0, ControlledResourceKind3D::MaterialMipChain)?;
         let data = ownership.source::<ChainData3D>()?;
@@ -396,20 +450,27 @@ impl Context3D {
             _ownership: ownership,
         })
     }
+
     pub(crate) fn retire_mip_chain(&self, h: &MipChainHandle3D) -> Result<(), PbrError3D> {
         self.retire_controlled_source(&h.0, ControlledResourceKind3D::MaterialMipChain)?;
         Ok(())
     }
+
     pub(crate) fn register_mip_sampler(&self, source: MipSamplerSource3D, previous: Option<&MipSamplerHandle3D>) -> Result<MipSamplerHandle3D, PbrError3D> {
+        // Require authored sampler and image generations before accepting the descriptor.
         if [source.identity, source.revision, source.image_identity, source.image_revision].contains(&0) || source.extent.contains(&0) {
             return Err(error("sampler provenance", "missing authored policy/image generation"));
         }
+
+        // Sampler successors preserve identity and advance their policy revision.
         if let Some(old) = previous {
             let old = self.lease_mip_sampler(old)?;
             if source.identity != old.source.identity || source.revision <= old.source.revision {
                 return Err(error("sampler successor", "identity must persist and revision advance"));
             }
         }
+
+        // Retain the immutable descriptor under the existing controlled-resource owner.
         Ok(MipSamplerHandle3D(self.register_controlled_source(
             ControlledResourceKind3D::MaterialMipSampler,
             Arc::new(SamplerData3D {
@@ -420,6 +481,7 @@ impl Context3D {
             previous.map(|p| &p.0),
         )?))
     }
+
     pub(crate) fn lease_mip_sampler(&self, h: &MipSamplerHandle3D) -> Result<MipSamplerLease3D, PbrError3D> {
         let ownership = self.lease_controlled_source(&h.0, ControlledResourceKind3D::MaterialMipSampler)?;
         let data = ownership.source::<SamplerData3D>()?;
@@ -430,20 +492,27 @@ impl Context3D {
             _ownership: ownership,
         })
     }
+
     pub(crate) fn retire_mip_sampler(&self, h: &MipSamplerHandle3D) -> Result<(), PbrError3D> {
         self.retire_controlled_source(&h.0, ControlledResourceKind3D::MaterialMipSampler)?;
         Ok(())
     }
+
     pub(super) fn prepare_mip_chain(
         &self,
         source: &MipChainLease3D,
         upload: &mut PreparationUploadBudget3D,
     ) -> Result<(Arc<MipGpu3D>, Option<MipUpload3D>), PbrError3D> {
+        // Refuse a foreign Context before inspecting or materializing this generation.
         if !source._ownership.belongs_to(self) {
             return Err(super::Context3DError::ContextMismatch.into());
         }
+
+        // Check the captured source and serialize access to its weak GPU cache.
         source.check_normal_capture()?;
         let mut cache = source.data.gpu.lock().map_err(|_| PbrError3D::Lock("mip GPU generation"))?;
+
+        // Account logical residency and the complete row-aligned upload separately.
         let bytes = source.source.texels.len() as u64;
         let padded = source
             .source
@@ -458,17 +527,24 @@ impl Context3D {
                     .and_then(|n| sum.checked_add(n))
             })
             .ok_or(error("mip upload", "aligned source extent overflow"))?;
+
+        // Only an unfinished generation consumes this preparation's upload allowance.
         let pending = |gpu: Arc<MipGpu3D>, upload: &mut PreparationUploadBudget3D| -> Result<Option<MipUpload3D>, PbrError3D> {
             if gpu.uploaded.is_completed() {
                 return Ok(None);
             }
+
             upload.consume(padded)?;
             Ok(Some(MipUpload3D { gpu }))
         };
+
+        // A live cached generation keeps its own source and outstanding upload custody.
         if let Some(gpu) = cache.upgrade() {
             let upload = pending(gpu.clone(), upload)?;
             return Ok((gpu, upload));
         }
+
+        // Check the exact material format against the current Device before allocation.
         let gpu = self.gpu_resources()?;
         let base = source.source.levels[0];
         let format = source.source.role.gpu_format();
@@ -480,9 +556,13 @@ impl Context3D {
         {
             return Err(error("mip Device format", "exact filterable material format unsupported"));
         }
+
+        // Reserve texture, descriptor and aligned upload capacity before creating the texture.
         let charge = self.reserve_shadow_texture_bytes(bytes)?;
         let metadata = self.reserve_dynamic_storage(0, 0, 0, std::mem::size_of::<MipGpu3D>() as u64)?;
         let upload_capacity = self.reserve_dynamic_storage(0, 0, 0, padded)?;
+
+        // Allocate every supplied mip level in the original role's format.
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("R028 complete immutable role mip chain"),
             size: wgpu::Extent3d {
@@ -501,6 +581,8 @@ impl Context3D {
         let view = texture.create_view(&Default::default());
         #[cfg(test)]
         super::audit::record_gpu_texture();
+
+        // Retain the source and all charges with the new, initially unuploaded generation.
         let resident = Arc::new(MipGpu3D {
             texture,
             view,
@@ -510,21 +592,30 @@ impl Context3D {
             _metadata: metadata,
             _upload_capacity: upload_capacity,
         });
+
+        // Admit its pending upload before publishing the weak cache entry.
         let upload = pending(resident.clone(), upload)?;
         *cache = Arc::downgrade(&resident);
         Ok((resident, upload))
     }
+
     pub(super) fn prepare_mip_sampler(&self, source: &MipSamplerLease3D, chain: &MipChainLease3D) -> Result<Arc<MipSamplerGpu3D>, PbrError3D> {
+        // Both immutable resources must belong to this Context.
         if !source._ownership.belongs_to(self) || !chain._ownership.belongs_to(self) {
             return Err(super::Context3DError::ContextMismatch.into());
         }
+
         validate_pair(chain, source)?;
+
         // maxLOD depends on the chain's finite complete extent. The sampler
         // source is image-generation-bound, so all uses have that same extent.
         let mut cache = source.data.gpu.lock().map_err(|_| PbrError3D::Lock("V2 sampler generation"))?;
+
         if let Some(gpu) = cache.upgrade() {
             return Ok(gpu);
         }
+
+        // Lower the authored address and MAG choices independently of MIN.
         let s = source.source;
         let address = |x| match x {
             SamplerAddressMode::ClampToEdge => wgpu::AddressMode::ClampToEdge,
@@ -536,6 +627,8 @@ impl Context3D {
         } else {
             wgpu::FilterMode::Linear
         };
+
+        // Reserve sampler metadata before creating the exact source-selected descriptor.
         let gpu = self.gpu_resources()?;
         let metadata = self.reserve_dynamic_storage(0, 0, 0, std::mem::size_of::<MipSamplerGpu3D>() as u64)?;
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -563,56 +656,77 @@ impl Context3D {
             compare: None,
             ..Default::default()
         });
+
+        // Keep the sampler's source generation alive with its GPU descriptor.
         let resident = Arc::new(MipSamplerGpu3D {
             sampler,
             _source: source.clone(),
             _metadata: metadata,
         });
+
         *cache = Arc::downgrade(&resident);
         Ok(resident)
     }
 }
+
 pub(crate) fn validate_pair(t: &MipChainLease3D, s: &MipSamplerLease3D) -> Result<(), PbrError3D> {
+    // A certified normal chain keeps the exact sampler generation and policy it verified.
     t.check_normal_capture()?;
     if let Some(proof) = &t.data.normal {
         if proof.sampler.handle != s.handle || proof.sampler.source != s.source {
             return Err(error("normal sampler", "certified sampler generation/policy does not match"));
         }
     }
+
+    // The sampler must name this original image and content revision.
     if t.source.provenance.image_identity != s.source.image_identity || t.source.provenance.content_revision != s.source.image_revision {
         return Err(error("role source/sampler", "authored image/content generation mismatch"));
     }
+
+    // Its authored extent must match the captured base level.
     if s.source.extent != [t.source.levels[0].width, t.source.levels[0].height] {
         return Err(error("role source/sampler", "authored original extent mismatch"));
     }
+
+    // Mip-using MIN modes require the complete finite chain.
     if s.source.min.uses_mips() && !t.source.complete() {
         return Err(error("role sampler chain", "mip MIN requires every level"));
     }
+
     Ok(())
 }
 
 impl MipChainLease3D {
     fn check_normal_capture(&self) -> Result<(), PbrError3D> {
+        // The outward lease must still name the source retained by its resource owner.
         if !Arc::ptr_eq(&self.source, &self.data.source) {
             return Err(error("normal source", "lease source is not the captured resource referent"));
         }
+
+        // Negative-BLUE content requires the checked normal-domain capture.
         if self.data.negative_normal && self.data.normal.is_none() {
             return Err(error("normal source", "negative BLUE has no checked source capture"));
         }
+
         Ok(())
     }
+
     pub(crate) fn validate_normal_material(&self, sampler: &MipSamplerLease3D, scale: f32) -> Result<(), PbrError3D> {
         validate_pair(self, sampler)?;
+
         if let Some(proof) = &self.data.normal {
             if proof.certificate.normal_scale_bits != scale.to_bits() {
                 return Err(error("normal scale", "material bits differ from the certified original scale"));
             }
         }
+
         Ok(())
     }
+
     pub(crate) fn normal_domain_summary(&self) -> Option<NormalDomainSummary3D> {
         self.data.normal.as_ref().map(|p| p.summary)
     }
+
     #[cfg(test)]
     pub(crate) fn normal_cpu_record_for_test(&self) -> Option<([u8; 32], bool)> {
         self.data.normal.as_ref().map(|p| (p.certificate.digest, self.data.negative_normal))
