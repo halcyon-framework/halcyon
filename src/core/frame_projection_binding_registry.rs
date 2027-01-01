@@ -1,3 +1,12 @@
+//! Explicit per-host navigation projection bindings and guarded frame pulls.
+//!
+//! The application declares context sources and their testimony order. A pull
+//! reads navigation, overlay and focus from their separate owners and stores one
+//! resolved view in the named ScreenHost (SPEC-HAL-246/248).
+//!
+//! This boundary does not select visible roots, change visual surface order or
+//! supply renderer input. The registry stores bindings and epochs, not views.
+
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -21,46 +30,68 @@ use crate::{
     widgets::screen_host::ScreenHost,
 };
 
+/// Checked, non-reused identity of one installed binding version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FrameProjectionEpoch(u64);
 
 impl FrameProjectionEpoch {
+    /// Return the allocated epoch value; gaps carry no additional meaning.
     pub const fn get(self) -> u64 {
         self.0
     }
 }
 
+/// Explicit window and node address of one ScreenHost projection binding.
+///
+/// This address alone does not prove a live host or a particular retained mount.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ScreenHostProjectionKey {
+    /// Window whose explicit access must qualify the named host.
     pub window_id: WindowId,
-    pub node_id:   NodeId,
+
+    /// Node address to validate as the actual ScreenHost before use.
+    pub node_id: NodeId,
 }
 
 impl ScreenHostProjectionKey {
+    /// Construct an address without validating host residency or window membership.
     pub const fn new(window_id: WindowId, node_id: NodeId) -> Self {
         Self { window_id, node_id }
     }
 }
 
+/// One explicitly declared navigation-context source for a frame binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationProjectionSource {
+    /// A caller-named standalone source whose domain and compositor are validated.
     StandaloneOrchestrator {
+        /// Declared domain, required to match the enclosing binding.
         bound_domain_id: InteractionDomainId,
-        orchestrator:    NavigationSurfaceOrchestratorHandle,
+
+        /// Projection port whose owner must remain live for a pull.
+        orchestrator: NavigationSurfaceOrchestratorHandle,
     },
+
+    /// A root resolved through the explicitly supplied registry and domain router.
     RegisteredRoot(NavigationRootId),
 }
 
 impl NavigationProjectionSource {
+    /// Declare a standalone source without installing or validating a binding.
     pub fn standalone(bound_domain_id: InteractionDomainId, orchestrator: NavigationSurfaceOrchestratorHandle) -> Self {
         Self::StandaloneOrchestrator { bound_domain_id, orchestrator }
     }
 
+    /// Declare a registered-root source without selecting or looking up that root.
     pub const fn registered_root(root_id: NavigationRootId) -> Self {
         Self::RegisteredRoot(root_id)
     }
 }
 
+/// Desired context testimony for one ScreenHost in one interaction domain.
+///
+/// Source order is preserved during the guarded pull. It does not choose
+/// compositor visibility or z-order. An empty source list is valid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameProjectionBinding {
     interaction_domain_id: InteractionDomainId,
@@ -68,6 +99,9 @@ pub struct FrameProjectionBinding {
 }
 
 impl FrameProjectionBinding {
+    /// Construct a source declaration without installing or validating it.
+    ///
+    /// Registry admission checks the domain, window, compositor and live sources.
     pub fn new(interaction_domain_id: InteractionDomainId, navigation_sources: Vec<NavigationProjectionSource>) -> Self {
         Self {
             interaction_domain_id,
@@ -75,14 +109,17 @@ impl FrameProjectionBinding {
         }
     }
 
+    /// Return the binding's declared, lifecycle-immutable interaction domain.
     pub const fn interaction_domain_id(&self) -> InteractionDomainId {
         self.interaction_domain_id
     }
 
+    /// Borrow the source declarations in their original testimony order.
     pub fn navigation_sources(&self) -> &[NavigationProjectionSource] {
         &self.navigation_sources
     }
 
+    /// Test only explicit registered-root entries for the supplied root ID.
     pub fn references_root(&self, root_id: NavigationRootId) -> bool {
         self.navigation_sources
             .iter()
@@ -100,6 +137,10 @@ impl FrameProjectionBinding {
     }
 }
 
+/// Owned snapshot of one installed binding and its checked epoch.
+///
+/// Cloning this value neither installs a binding nor acquires another source
+/// participation claim. Keep the matching domain guard for a coherent pull.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionedFrameProjectionBinding {
     epoch:        FrameProjectionEpoch,
@@ -108,15 +149,21 @@ pub struct VersionedFrameProjectionBinding {
 }
 
 impl VersionedFrameProjectionBinding {
+    /// Return the installed version's checked epoch.
     pub const fn epoch(&self) -> FrameProjectionEpoch {
         self.epoch
     }
 
+    /// Borrow the exact source declaration associated with that epoch.
     pub const fn binding(&self) -> &FrameProjectionBinding {
         &self.binding
     }
 }
 
+/// Call-scoped, explicitly supplied authority bundle for binding validation.
+///
+/// The registry stores none of these references. Registered-root sources require
+/// both optional multiroot authorities; standalone-only bindings may omit them.
 #[derive(Clone, Copy)]
 pub struct FrameProjectionAuthorityAccess<'a> {
     interaction_domains:        &'a InteractionDomains,
@@ -127,6 +174,7 @@ pub struct FrameProjectionAuthorityAccess<'a> {
 }
 
 impl<'a> FrameProjectionAuthorityAccess<'a> {
+    /// Borrow the required authorities with registered-root access initially absent.
     pub const fn new(
         interaction_domains: &'a InteractionDomains,
         overlay_domain_coordinator: &'a OverlayDomainCoordinator,
@@ -141,6 +189,7 @@ impl<'a> FrameProjectionAuthorityAccess<'a> {
         }
     }
 
+    /// Add the explicit registry/router pair required for registered-root sources.
     pub const fn with_registered_roots(
         mut self,
         navigation_root_registry: &'a NavigationRootRegistry,
@@ -152,15 +201,31 @@ impl<'a> FrameProjectionAuthorityAccess<'a> {
     }
 }
 
+/// Call-scoped access to one window context and its actual owning widget tree.
+///
+/// This borrows existing storage; it does not allocate a tree per window. The
+/// captured compositor identity and, for retained hosts, concrete mount testimony
+/// are checked by binding admission and frame-pull validation.
 pub struct FrameProjectionWindowAccess<'a> {
-    pub window_id:             WindowId,
+    /// Explicit window context to match against the projection key.
+    pub window_id: WindowId,
+
+    /// Declared interaction domain to validate against the window authority.
     pub interaction_domain_id: InteractionDomainId,
-    compositor_identity:       CompositorIdentity,
-    pub widget_tree:           &'a mut WidgetTree,
-    retained_host:             Option<crate::core::widget_tree::WidgetMountToken>,
+
+    compositor_identity: CompositorIdentity,
+
+    /// Existing tree access used to qualify the host and replace or clear its view.
+    pub widget_tree: &'a mut WidgetTree,
+
+    retained_host: Option<crate::core::widget_tree::WidgetMountToken>,
 }
 
 impl<'a> FrameProjectionWindowAccess<'a> {
+    /// Capture compositor identity and borrow direct-consumer tree access.
+    ///
+    /// This constructor carries no retained-host mount testimony. Engine-attached
+    /// retained hosts use the engine's qualified access path instead.
     pub fn new(window_id: WindowId, interaction_domain_id: InteractionDomainId, compositor: &Compositor, widget_tree: &'a mut WidgetTree) -> Self {
         Self {
             window_id,
@@ -188,14 +253,26 @@ impl<'a> FrameProjectionWindowAccess<'a> {
     }
 }
 
+/// Explicit split access for one bounded runtime projection pull.
+///
+/// Construction only bundles these borrows. The pull validates their window,
+/// domain, compositor, host and authority relationships before publication.
 pub struct FrameProjectionRuntimeAccess<'a> {
-    pub bindings:    &'a mut FrameProjectionBindingRegistry,
+    /// Binding/epoch owner used for guarded lookup and final revalidation.
+    pub bindings: &'a mut FrameProjectionBindingRegistry,
+
+    /// Independent authority sources; no service is discovered globally.
     pub authorities: FrameProjectionAuthorityAccess<'a>,
-    pub compositor:  &'a Compositor,
-    pub window:      FrameProjectionWindowAccess<'a>,
+
+    /// Live compositor used for mapping and validation without mutation.
+    pub compositor: &'a Compositor,
+
+    /// Access to the actual host's window context and existing tree.
+    pub window: FrameProjectionWindowAccess<'a>,
 }
 
 impl<'a> FrameProjectionRuntimeAccess<'a> {
+    /// Bundle one pull's supplied accesses without validating or retaining them.
     pub fn new(
         bindings: &'a mut FrameProjectionBindingRegistry,
         authorities: FrameProjectionAuthorityAccess<'a>,
@@ -211,24 +288,52 @@ impl<'a> FrameProjectionRuntimeAccess<'a> {
     }
 }
 
+/// Logical completion of a guarded frame-projection pull.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameProjectionPullOutcome {
+    /// The bootstrap found no binding, so no frame pull was attempted.
     NoBinding,
-    Published { epoch: FrameProjectionEpoch },
+
+    /// The named host received one complete resolved view at this binding epoch.
+    Published {
+        /// Binding version used by the successful guarded publication.
+        epoch: FrameProjectionEpoch,
+    },
 }
 
+/// Explicit refusal or stale-bootstrap result from the frame pull.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameProjectionPullError {
+    /// The bootstrapped domain/epoch became stale; no current snapshot is published.
+    ///
+    /// This outcome does not clear a successor epoch's view or schedule a retry.
     RetryNextFrame,
+
+    /// Binding, window, source or host-lifecycle validation failed.
     Binding(FrameProjectionBindingError),
+
+    /// The domain transition or overlay authority refused its guarded operation.
     Overlay(OverlayDomainError),
+
+    /// The independent focus authority could not supply valid testimony.
     Focus(FocusAuthorityError),
+
+    /// A navigation source refused a complete committed context projection.
     Navigation(NavigationProjectionError),
+
+    /// A registered root's active-surface testimony disagrees with its admitted binding.
     RegisteredRootFocusMismatch {
-        root_id:   NavigationRootId,
+        /// Registered root whose explicit association was checked.
+        root_id: NavigationRootId,
+
+        /// Active surface returned by that root's navigation projection.
         projected: Option<crate::compositor::SurfaceId>,
-        bound:     crate::compositor::SurfaceId,
+
+        /// Navigation surface required by the admitted root/focus binding.
+        bound: crate::compositor::SurfaceId,
     },
+
+    /// Compositor identity or referenced-surface resolution failed.
     Compositor(FrameProjectionError),
 }
 
@@ -256,6 +361,18 @@ impl From<FrameProjectionError> for FrameProjectionPullError {
     }
 }
 
+/// Pull and publish one complete frame view for an explicitly bound ScreenHost.
+///
+/// Bootstraps only domain/epoch identity, then holds one domain token while
+/// validating every declared source and composing independent navigation, overlay
+/// and focus testimony. Success replaces the host's whole resolved view. The
+/// renderer continues to consume its separate compositor snapshot path.
+///
+/// A stale bootstrap returns [`FrameProjectionPullError::RetryNextFrame`] without
+/// clearing a successor view. Non-stale failures during source composition or
+/// compositor resolution clear the validated current host's view. A proven
+/// orphan is repaired through the registry and reported as a lifecycle error.
+/// No partial source set is published.
 pub fn pull_navigation_frame_projection(
     runtime: FrameProjectionRuntimeAccess<'_>,
     key: ScreenHostProjectionKey,
@@ -399,35 +516,88 @@ pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
     }
 }
 
+/// Binding admission, reservation, identity or lifecycle validation failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameProjectionBindingError {
+    /// The supplied guard belongs to a different overlay coordinator.
     GuardMismatch,
+
+    /// The guard's interaction domain differs from the required binding domain.
     GuardDomainMismatch {
+        /// Domain required by the binding or guarded operation.
         expected: InteractionDomainId,
-        actual:   InteractionDomainId,
+
+        /// Domain carried by the supplied transition token.
+        actual: InteractionDomainId,
     },
+
+    /// The projection key and supplied window access name different windows.
     WindowMismatch,
+
+    /// Supplied window/domain testimony does not match the binding or authority.
     WindowDomainMismatch,
+
+    /// The named window or its interaction-domain record is unavailable.
     UnknownWindowDomain(WindowId),
+
+    /// The key does not resolve to a live node in the supplied tree.
     MissingScreenHost(ScreenHostProjectionKey),
+
+    /// The node is not ScreenHost or fails the required retained-mount identity.
     WrongScreenHost(ScreenHostProjectionKey),
+
+    /// Orphan repair removed the binding, reverse indexes and participation claims.
+    ///
+    /// This reports a lifecycle breach after successful repair, not a refusal
+    /// that left the registry unchanged.
     MissingScreenHostInvalidated(ScreenHostProjectionKey),
+
+    /// The operation requires a binding that is absent for this key.
     UnknownBinding(ScreenHostProjectionKey),
+
+    /// The installed version no longer matches the preparation's expected epoch.
     StaleEpoch {
+        /// Epoch supplied by the caller's prior guarded observation.
         expected: FrameProjectionEpoch,
-        actual:   FrameProjectionEpoch,
+
+        /// Epoch currently installed for the key.
+        actual: FrameProjectionEpoch,
     },
+
+    /// An existing key cannot be moved to another interaction domain in place.
     BindingDomainImmutable,
+
+    /// Another prepared mutation already reserves this ScreenHost key.
     Busy(ScreenHostProjectionKey),
+
+    /// A registered-root source lacks its explicitly supplied registry.
     MissingNavigationRootRegistry,
+
+    /// A registered-root source lacks its explicitly supplied domain router.
     MissingNavigationDomainRouter,
+
+    /// The supplied root registry has no entry for the declared root.
     UnknownRoot(NavigationRootId),
+
+    /// The named orchestrator is no longer a live source.
     SourceUnavailable,
+
+    /// A standalone source's declared domain differs from its frame binding.
     StandaloneDomainMismatch,
+
+    /// A source or runtime compositor differs from captured window testimony.
     WrongCompositor,
+
+    /// Reverse-reference indexes disagree with the complete binding records.
     ReverseIndexMismatch,
+
+    /// A source-held participation reservation could not be prepared.
     Participation(FrameProjectionParticipationError),
+
+    /// A checked epoch or preparation identity cannot advance.
     Exhausted,
+
+    /// Registered-root domain or root/focus-association validation failed.
     Router(NavigationDomainRouterError),
 }
 
@@ -527,6 +697,11 @@ impl FrameProjectionBindingRegistryState {
     }
 }
 
+/// Application-owned binding, epoch and reverse-reference lifecycle registry.
+///
+/// Clones address the same records and reservation lanes. The registry is bound
+/// to the supplied overlay coordinator and stores neither widget references nor
+/// resolved views. ScreenHost remains the sole resolved-view sink.
 #[derive(Debug, Clone)]
 pub struct FrameProjectionBindingRegistry {
     coordinator_identity: u64,
@@ -542,6 +717,7 @@ fn allocate_projection_preparation_identity() -> Result<u64, FrameProjectionBind
 }
 
 impl FrameProjectionBindingRegistry {
+    /// Create an empty registry bound to the explicit coordinator's identity.
     pub fn new(coordinator: &OverlayDomainCoordinator) -> Self {
         Self {
             coordinator_identity: coordinator.identity(),
@@ -555,6 +731,10 @@ impl FrameProjectionBindingRegistry {
         }
     }
 
+    /// Bootstrap only a key's immutable domain and current epoch without a token.
+    ///
+    /// This does not expose binding contents or grant snapshot validity. Acquire
+    /// that domain's guard and revalidate through [`Self::binding_guarded`].
     pub fn guard_identity(&self, key: ScreenHostProjectionKey) -> Option<(InteractionDomainId, FrameProjectionEpoch)> {
         self.inner
             .borrow()
@@ -563,6 +743,11 @@ impl FrameProjectionBindingRegistry {
             .map(|versioned| (versioned.binding.interaction_domain_id, versioned.epoch))
     }
 
+    /// Validate and install a binding, or prepare and commit its replacement.
+    ///
+    /// Requires matching explicit authority/window access and the domain token.
+    /// The domain of an existing key is immutable. Success clears the old host
+    /// view and commits a fresh checked epoch, reverse indexes and source claims.
     pub fn install_or_replace(
         &self,
         authorities: FrameProjectionAuthorityAccess<'_>,
@@ -600,6 +785,10 @@ impl FrameProjectionBindingRegistry {
         Ok(epoch)
     }
 
+    /// Prepare and commit removal of an existing binding under its domain guard.
+    ///
+    /// Success clears the actual ScreenHost view and releases reverse references
+    /// and source claims. An absent key returns [`FrameProjectionBindingError::UnknownBinding`].
     pub fn remove(
         &self,
         mut window: FrameProjectionWindowAccess<'_>,
@@ -624,6 +813,12 @@ impl FrameProjectionBindingRegistry {
         Ok(())
     }
 
+    /// Reserve removal or replacement against one exact current binding epoch.
+    ///
+    /// Validates the host, reverse indexes and optional replacement, then reserves
+    /// participant changes and a replacement epoch. Committed binding records,
+    /// indexes and the host view remain unchanged until commit. Dropping the
+    /// preparation releases its reservations; allocated epochs are not reused.
     pub fn prepare_remove_or_replace_guarded(
         &self,
         authorities: FrameProjectionAuthorityAccess<'_>,
@@ -663,6 +858,17 @@ impl FrameProjectionBindingRegistry {
         self.reserve_prepared_mutation(key, expected_epoch, replacement, participant_changes, guard)
     }
 
+    /// Commit a matching prepared removal/replacement without another fallible phase.
+    ///
+    /// Clears the host view, installs or removes the binding, updates reverse
+    /// indexes and commits participant changes. Returns the new epoch for a
+    /// replacement, or `None` for removal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the registry, guard identity/generation, window identity/domain,
+    /// live host, installed epoch or reservation no longer matches preparation.
+    /// Supply the same qualified window access and held token used to prepare.
     pub fn commit_remove_or_replace_guarded(
         &self,
         window: &mut FrameProjectionWindowAccess<'_>,
@@ -698,6 +904,13 @@ impl FrameProjectionBindingRegistry {
         result_epoch
     }
 
+    /// Remove a binding whose missing or wrong-type ScreenHost was already proven.
+    ///
+    /// The caller must establish that orphan fact while holding this domain's
+    /// guard; this method has no tree access and cannot prove it independently.
+    /// Successful repair removes binding/index/participation state and returns
+    /// [`FrameProjectionBindingError::MissingScreenHostInvalidated`] as `Err`.
+    /// It performs no widget call and does not replace remove-before-destroy.
     pub fn invalidate_missing_screen_host(&self, key: ScreenHostProjectionKey, guard: &DomainTransitionGuardToken) -> Result<(), FrameProjectionBindingError> {
         let current = self
             .inner
@@ -721,6 +934,10 @@ impl FrameProjectionBindingRegistry {
         Err(FrameProjectionBindingError::MissingScreenHostInvalidated(key))
     }
 
+    /// Return owned keys referencing the root, checked against guarded records.
+    ///
+    /// Reverse-index disagreement is an error; no partial consumer set is returned.
+    /// Keep the domain token while preparing the complete lifecycle operation.
     pub fn root_consumers(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -743,6 +960,10 @@ impl FrameProjectionBindingRegistry {
         Ok(consumers)
     }
 
+    /// Return the domain's complete owned consumer-key snapshot under its token.
+    ///
+    /// Validates the reverse index against binding records without exposing a
+    /// live iterator that teardown could invalidate.
     pub fn domain_consumers(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -762,6 +983,10 @@ impl FrameProjectionBindingRegistry {
         Ok(consumers)
     }
 
+    /// Read an owned binding/version snapshot under the matching domain guard.
+    ///
+    /// A missing key returns `None`. A foreign coordinator or domain is refused.
+    /// Retain the token while using the snapshot in a coherent frame operation.
     pub fn binding_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -982,6 +1207,11 @@ impl FrameProjectionBindingRegistry {
     }
 }
 
+/// Single-use reservation for one binding's removal or replacement.
+///
+/// Dropping an uncommitted value releases only its own pending-key reservation
+/// and participant changes. The committed binding and host view stay unchanged;
+/// an epoch reserved for an abandoned replacement is not reused.
 #[derive(Debug)]
 pub struct PreparedFrameProjectionBindingMutation {
     registry:             FrameProjectionBindingRegistry,
@@ -996,6 +1226,7 @@ pub struct PreparedFrameProjectionBindingMutation {
 }
 
 impl PreparedFrameProjectionBindingMutation {
+    /// Return the exact ScreenHost key reserved by this preparation.
     pub const fn key(&self) -> ScreenHostProjectionKey {
         self.key
     }
