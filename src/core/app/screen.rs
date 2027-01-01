@@ -148,6 +148,7 @@ pub trait Screen {
             tree:        &mut *cx.tree,
             parent_node: cx.parent_node,
         };
+
         let _ = self.build(&mut legacy_cx);
     }
 
@@ -348,6 +349,7 @@ impl ScreenStack {
         if let Some(entry) = self.stack.last() {
             entry.local_commands.set_active(false);
         }
+
         self.stack.push(ScreenEntry::new(screen));
     }
 
@@ -357,6 +359,7 @@ impl ScreenStack {
     /// not performed by this raw operation.
     pub fn pop(&mut self) -> Option<Box<dyn Screen>> {
         let screen = self.stack.pop().map(|e| e.screen);
+
         if let Some(entry) = self.stack.last() {
             entry.local_commands.set_active(true);
         }
@@ -460,6 +463,7 @@ impl ModalStack {
         if let Some(entry) = self.stack.last() {
             entry.local_commands.set_active(false);
         }
+
         self.stack.push(ScreenEntry::new(modal));
     }
 
@@ -474,6 +478,7 @@ impl ModalStack {
     /// settlement; this method does not perform them.
     pub fn close_top(&mut self) -> Option<Box<dyn Screen>> {
         let screen = self.stack.pop().map(|e| e.screen);
+
         if let Some(entry) = self.stack.last() {
             entry.local_commands.set_active(true);
         }
