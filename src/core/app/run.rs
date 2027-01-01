@@ -1511,6 +1511,7 @@ impl App {
                 } else {
                     false
                 };
+
             // Winit's Web request_redraw defers to a browser animation frame.
             // A trusted touch release instead enters this same App frame now,
             // so only its admitted editor Tap can open the host keyboard.
@@ -1539,6 +1540,7 @@ impl App {
                         } else {
                             let state = interaction_domains.primary_state_mut();
                             let gate = EventRouter::relative_ingress_gate(state);
+
                             observe_raw_geometry_allocation(&mut widget_tree, app_root.active_root_node(), &raw, scale_factor);
                             input_fusion.process_raw_with_gesture_sessions(
                                 raw,
@@ -1551,6 +1553,7 @@ impl App {
                         }
                     }
                 }
+
                 ticker.notify_reason(FrameReason::Input);
                 true
             } else {
@@ -1558,6 +1561,7 @@ impl App {
             };
             #[cfg(not(target_arch = "wasm32"))]
             let browser_touch_frame = false;
+
             match event {
                 #[cfg(target_os = "ios")]
                 WinitEvent::Suspended => {
@@ -1573,6 +1577,7 @@ impl App {
                         &mut fused_events,
                         &mut deferred_scale_input,
                     );
+
                     if !ios_suspended {
                         renderer
                             .unregister_render_target(base_surface_id)
@@ -1581,6 +1586,7 @@ impl App {
                         ios_suspended = true;
                         tracing::info!(target: "halcyon::core::app", frame_number, "iOS suspended; primary target released");
                     }
+
                     animation_needed = false;
                     elwt.set_control_flow(ControlFlow::Wait);
                 }
@@ -1595,21 +1601,26 @@ impl App {
                     #[cfg(target_os = "ios")]
                     if ios_restore_target {
                         let size = window.inner_size();
+
                         if size.width == 0 || size.height == 0 {
                             pending_render = true;
                             return;
                         }
+
                         let surface = renderer.create_surface_for_window(window.clone());
                         renderer
                             .register_render_target(base_surface_id, surface, (size.width, size.height), scale_factor)
                             .expect("iOS resume must restore the primary render target");
+
                         ios_restore_target = false;
                         pending_resize = Some(size);
                         widget_tree.mark_paint_dirty(screen_host);
                         prev_scene_keys = None;
                         tracing::info!(target: "halcyon::core::app", frame_number, "iOS primary target restored");
                     }
+
                     pending_render = false;
+
                     if startup_frame {
                         ticker.notify_reason(FrameReason::Forced);
                         #[cfg(target_os = "linux")]
@@ -1617,16 +1628,19 @@ impl App {
                             linux_redraw_pending = true;
                         }
                     }
+
                     #[cfg(all(target_os = "macos", debug_assertions))]
                     if let Some(recorder) = engine_conformance.as_ref() {
                         recorder.set_frame(frame_number + 1);
                     }
+
                     // INV-LINUX-REDRAW-2: Skip compositor-injected RedrawRequested during burst
                     #[cfg(target_os = "linux")]
                     {
                         if in_resize_burst && !linux_redraw_pending {
                             return;
                         }
+
                         linux_redraw_pending = false;
                     }
 
@@ -1654,6 +1668,7 @@ impl App {
 
                         // SPEC-HAL-081B: Resize via render target registry
                         let resize_target_start = Instant::now();
+
                         if let Err(error) = renderer.resize_render_target(base_surface_id, (size.width, size.height)) {
                             tracing::error!(target: "halcyon::core::app", %error, "primary target resize failed");
                             app_root
@@ -1661,6 +1676,7 @@ impl App {
                                 .ui_scale
                                 .set_output(base_surface_id, UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
                         }
+
                         let resize_target_us = resize_target_start.elapsed().as_micros();
 
                         // INV-RSZ-002: Use renderer.scale_factor() to ensure same scale
@@ -1673,6 +1689,7 @@ impl App {
 
                         let compositor_start = Instant::now();
                         compositor.set_viewport(new_bounds);
+
                         // INV-RSZ-002: Update compositor surface bounds so compile_multi()
                         // derives correct per-target dimensions from snapshot.
                         compositor.set_surface_bounds(base_surface_id, new_bounds);
@@ -1690,12 +1707,14 @@ impl App {
                     }
 
                     let mut physical_size = primary_physical_size;
+
                     // INV-SCALE-001: Per-target scale factor from registry.
                     let mut scale = renderer.scale_factor(base_surface_id);
                     #[cfg(target_arch = "wasm32")]
                     let mut constraints = browser_input_constraints(physical_size, platform_density, scale, browser.visible_size);
                     #[cfg(not(target_arch = "wasm32"))]
                     let mut constraints = Constraints::loose(Size::new(physical_size.width as f32 / scale, physical_size.height as f32 / scale));
+
                     widget_tree.observe_geometry_allocation(app_root.active_root_node(), constraints, scale_factor);
 
                     // SPEC-HAL-041/042: Canonical frame timing
@@ -1711,10 +1730,12 @@ impl App {
                     let early_frame_roots = Some(super::window_views::admitted_window_roots(&app_root, &widget_tree));
                     #[cfg(target_arch = "wasm32")]
                     let early_frame_roots: Option<Vec<NodeId>> = None;
+
                     {
                         let _update_authority = UpdateAuthorityGuard::enter();
                         widget_tree.update_scroll_animations_in_roots(dt_secs, early_frame_roots.as_deref());
                     }
+
                     geometry_effect_checkpoint(
                         &mut widget_tree,
                         &mut event_router,
@@ -1756,6 +1777,7 @@ impl App {
                         session.update(dt_secs);
                         ticker.notify_reason(FrameReason::Animation);
                     }
+
                     interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
 
                     // Process input fusion
@@ -1764,13 +1786,16 @@ impl App {
                     {
                         fuse_deferred_raw_prefix(&mut deferred_scale_input, &mut fused_events, &mut input_fusion, &widget_tree, &mut interaction_domains, scale_factor);
                     }
+
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         let mut ordered: Vec<_> = runtime_child_windows.values_mut().collect();
                         ordered.sort_by_key(|child| child.window_id.0);
+
                         for child in ordered {
                             if let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) {
                                 view.router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
+
                                 if !view.geometry_pending && !app_root.context.window_views.has_native_metrics(child.window_id) {
                                     fuse_deferred_raw_prefix(
                                         &mut view.deferred_input,
@@ -1784,7 +1809,9 @@ impl App {
                             }
                         }
                     }
+
                     input_fusion.process_frame_with_gesture_sessions(&frame_time, &mut ticker, &mut fused_events);
+
                     // SPEC-HAL-101 Stage-4: Set frame time for caret blinking
                     event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
