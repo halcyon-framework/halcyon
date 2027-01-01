@@ -1750,6 +1750,7 @@ fn normal_mid_index(lo: NormalFraction3D, hi: NormalFraction3D, w: u32, linear: 
     let d = 2 * i128::from(lo.d) * i128::from(hi.d);
     if linear { (2 * n - d).div_euclid(2 * d) as i64 } else { n.div_euclid(d) as i64 }
 }
+
 fn normal_axis(
     grid: &[NormalFraction3D],
     state: usize,
@@ -1764,6 +1765,8 @@ fn normal_axis(
         hi:    zero,
         index: [0; 2],
     }; 4];
+
+    // An open region has one fixed addressed neighbor choice per level.
     if linear || state % 2 == 1 {
         let i = if linear { state } else { state / 2 };
         let lo = grid[i];
@@ -1775,6 +1778,8 @@ fn normal_axis(
         };
         return (out, 1);
     }
+
+    // At a nearest boundary, retain every distinct addressed tie outcome.
     let f = grid[state / 2];
     let mut choices = [[0i64; 2]; 2];
     let mut counts = [1usize; 2];
@@ -1790,8 +1795,11 @@ fn normal_axis(
                 counts[k] = 2;
             }
         }
+
         choices[k][..counts[k]].sort();
     }
+
+    // The same level uses the same tie choice in both slots.
     let mut count = 0;
     for a in 0..counts[0] {
         for b in 0..counts[1] {
@@ -1806,8 +1814,10 @@ fn normal_axis(
             count += 1;
         }
     }
+
     (out, count)
 }
+
 struct NormalByteIntervals3D {
     unscaled: [Interval; 256],
     scaled:   [Interval; 256],
@@ -1952,14 +1962,18 @@ fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD:
             .add(d[k].mul(tx).mul(ty))
     }))
 }
+
 fn normal_witness(w: NormalWitness3D) -> Result<[Interval; 3], PbrError3D> {
     if !w.lower.is_finite() || w.lower < (1.0f64 / 510.0).next_up() || w.direction.iter().any(|x| !x.is_finite()) {
         return Err(error("normal witness", "nonfinite witness or insufficient claimed lower bound"));
     }
+
+    // Scale by the largest finite component before enclosing the unit direction.
     let m = w.direction.into_iter().map(f64::abs).fold(0.0, f64::max);
     if m == 0.0 {
         return Err(error("normal witness", "zero direction"));
     }
+
     let v = w
         .direction
         .map(|x| Interval::point(x).div(Interval::point(m)).expect("positive witness magnitude"));
@@ -1968,21 +1982,28 @@ fn normal_witness(w: NormalWitness3D) -> Result<[Interval; 3], PbrError3D> {
         lo: squared.lo.max(0.0).sqrt().next_down(),
         hi: squared.hi.sqrt().next_up(),
     };
+
     if !length.finite() || length.lo <= 0.0 {
         return Err(error("normal witness", "unit interpretation not enclosed"));
     }
+
+    // Divide by the positive enclosed length and retain finite component bounds.
     let h = v.map(|x| x.div(length).expect("positive enclosed unit denominator"));
     if h.iter().any(|x| !x.finite()) {
         return Err(error("normal witness", "nonfinite unit enclosure"));
     }
+
     Ok(h)
 }
+
 fn normal_moment_bytes(source: &MipChainSource3D, work: &mut NormalWork3D) -> Result<(), NormalCpuFailure3D> {
+    // Check each supplied child against the previous stored level, including numeric alpha.
     for level in 1..source.levels.len() {
         let p = source.levels[level - 1];
         let c = source.levels[level];
         let parent = source.level_bytes(level - 1)?;
         let child = source.level_bytes(level)?;
+
         for y in 0..c.height {
             for x in 0..c.width {
                 let (pw, ph, cw, ch) = (u64::from(p.width), u64::from(p.height), u64::from(c.width), u64::from(c.height));
@@ -1990,6 +2011,8 @@ fn normal_moment_bytes(source: &MipChainSource3D, work: &mut NormalWork3D) -> Re
                 let x1 = (u64::from(x + 1) * pw).div_ceil(cw);
                 let y0 = u64::from(y) * ph / ch;
                 let y1 = (u64::from(y + 1) * ph).div_ceil(ch);
+
+                // Accumulate exact integer overlap weights across every contributing parent texel.
                 let mut sums = [0u128; 4];
                 for j in y0..y1 {
                     for i in x0..x1 {
@@ -2003,12 +2026,15 @@ fn normal_moment_bytes(source: &MipChainSource3D, work: &mut NormalWork3D) -> Re
                         }
                     }
                 }
+
+                // Apply nearest ties-to-even to the weighted mean in each stored channel.
                 let denominator = u128::from(pw) * u128::from(ph);
                 let offset = (y as usize * c.width as usize + x as usize) * 4;
                 for k in 0..4 {
                     let q = sums[k] / denominator;
                     let rem = sums[k] % denominator;
                     let byte = if 2 * rem > denominator || 2 * rem == denominator && q % 2 == 1 { q + 1 } else { q };
+
                     if u128::from(child[offset + k]) != byte {
                         return Err(error("normal first moments", "stored child is not the exact recursive area/ties-even result").into());
                     }
@@ -2016,12 +2042,16 @@ fn normal_moment_bytes(source: &MipChainSource3D, work: &mut NormalWork3D) -> Re
             }
         }
     }
+
     Ok(())
 }
+
 fn normal_box_bounds(leaf: NormalBox3D) -> Result<[[f64; 2]; 3], PbrError3D> {
     if leaf.depth > 20 || leaf.path >> (3 * u32::from(leaf.depth)) != 0 {
         return Err(error("normal subdivision", "invalid bounded Morton prefix"));
     }
+
+    // Decode the bounded Morton prefix into the three dyadic axis indices.
     let mut at = [0u32; 3];
     for d in (0..leaf.depth).rev() {
         let octant = (leaf.path >> (3 * u32::from(d))) & 7;
@@ -2029,9 +2059,11 @@ fn normal_box_bounds(leaf: NormalBox3D) -> Result<[[f64; 2]; 3], PbrError3D> {
             at[k] = 2 * at[k] + ((octant >> k) & 1) as u32;
         }
     }
+
     let den = f64::from(1u32 << leaf.depth);
     Ok(at.map(|x| [f64::from(x) / den, f64::from(x + 1) / den]))
 }
+
 fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bool, const REUSE_AXIS_WEIGHTS: bool>(
     source: &MipChainSource3D,
     policy: &MipSamplerSource3D,
@@ -2046,6 +2078,7 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
     summary: &mut NormalDomainSummary3D,
     work: &mut NormalWork3D,
 ) -> Result<(), NormalCpuFailure3D> {
+    // Use the supplied leaf's exact subdivision and current level-pair branch.
     let bounds = normal_box_bounds(leaf)?;
     let branch = NormalBranch3D {
         mag:    key.mag,
@@ -2054,16 +2087,21 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
         upper:  key.upper,
     };
     let fraction = |a: NormalFraction3D, b: NormalFraction3D, t: f64| a.interval().add(b.interval().sub(a.interval()).mul(Interval::point(t)));
+
     // Only the unrefined DEFAULT leaf receives endpoint facts. Exceptions,
     // including depth0 exceptions, retain the original evaluation below.
     let mut uv_corners: [Option<[[Interval; 3]; 2]>; 4] = [None; 4];
+
     // Separate lower/upper entries, even for equal levels. Both die with this
     // leaf; no reads occur until the original work and weight checks succeed.
     let mut lower_texels: Option<[[Interval; 3]; 4]> = None;
     let mut upper_texels: Option<[[Interval; 3]; 4]> = None;
+
     // Per level: x[endpoint0/1], y[endpoint0/1]. Never shared with another leaf.
     let mut lower_weights = [[None; 2]; 2];
     let mut upper_weights = [[None; 2]; 2];
+
+    // Visit all eight UV/LOD endpoints in the existing corner order.
     for i in 0..8 {
         work.take(1)?;
         let (u, v) = if let Some([us, vs]) = default_axes {
@@ -2072,6 +2110,8 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
             (fraction(x.lo, x.hi, bounds[0][i & 1]), fraction(y.lo, y.hi, bounds[1][(i >> 1) & 1]))
         };
         let rho = Interval::point(bounds[2][(i >> 2) & 1]);
+
+        // Evaluate both levels at the same UV before interpolating their LOD response.
         let [a, b] = if default_axes.is_some() {
             if let Some(corners) = uv_corners[i & 3] {
                 corners
@@ -2148,14 +2188,20 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
                 )?,
             ]
         };
+
+        // Enclose the shared-LOD response and its projection onto the supplied unit witness.
         let q = std::array::from_fn::<_, 3, _>(|k| a[k].mul(Interval::point(1.0).sub(rho)).add(b[k].mul(rho)));
         let projection = (0..3).fold(Interval::point(0.0), |sum, k| sum.add(h[k].mul(q[k])));
         if !projection.finite() || q.iter().any(|x| !x.finite()) || projection.lo < leaf.witness.lower {
             return Err(normal_cell_error(key, "real common-UV/LOD corner projection is not certified").into());
         }
+
+        // Accumulate only accepted corner enclosures.
         summary.minimum_projection = summary.minimum_projection.min(projection.lo);
         summary.maximum_interval_width = summary.maximum_interval_width.max(projection.hi - projection.lo);
     }
+
+    // Count a certified leaf only after all eight corners pass.
     summary.leaves = summary.leaves.checked_add(1).ok_or(error("normal coverage", "leaf count overflow"))?;
     Ok(())
 }
