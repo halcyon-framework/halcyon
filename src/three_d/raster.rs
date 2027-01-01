@@ -6211,18 +6211,27 @@ impl PackedUniforms {
         height: u32,
     ) -> Result<Self, HeadlessRaster3DError> {
         let abi = context.abi_layout();
+
+        // Validate model cardinality before sizing packet-aligned uniform arenas.
         validate_model(snapshot, model)?;
+
+        // Size at least one aligned slot even when the draw-packet sequence is empty.
         let packet_count = snapshot.draw_packets().len();
         let object_allocation_count = packet_count.max(1);
         let appearance_allocation_count = packet_count.max(1);
+
         let mut view_bytes = zeroed_uniform_bytes(abi.view_dynamic_stride(), "view", context.limits().hard.max_buffer_size)?;
         let object_size = checked_uniform_arena_size(abi.object_dynamic_stride(), object_allocation_count, context.limits().hard.max_buffer_size)?;
         let appearance_size = checked_uniform_arena_size(abi.appearance_dynamic_stride(), appearance_allocation_count, context.limits().hard.max_buffer_size)?;
+
+        // Charge retained dynamic storage separately from the appearance arena.
         let dynamic_storage_bytes = abi.view_dynamic_stride().checked_add(object_size).ok_or(Context3DError::ArithmeticOverflow {
             operation: "sizing retained 3D dynamic uniform storage",
         })?;
         validate_budget(PolicyBudget3D::DynamicStorageBytesPerTarget, dynamic_storage_bytes, context.limits().policy.max_dynamic_storage_bytes_per_target)?;
         validate_budget(PolicyBudget3D::DynamicUploadBytesPerFrame, dynamic_storage_bytes, context.limits().policy.max_dynamic_upload_bytes_per_frame)?;
+
+        // Allocate payload arenas and their packet-indexed staging collections.
         let mut object_bytes = zeroed_uniform_bytes(object_size, "object", context.limits().hard.max_buffer_size)?;
         let mut appearance_bytes = zeroed_uniform_bytes(appearance_size, "appearance", context.limits().hard.max_buffer_size)?;
         let mut object_offsets = Vec::new();
@@ -6231,6 +6240,8 @@ impl PackedUniforms {
         let mut object_scratch = Vec::new();
         let mut object_changed = Vec::new();
         let mut appearance_blocks = Vec::new();
+
+        // Reserve each packet-indexed collection before appending packed values.
         object_offsets
             .try_reserve_exact(packet_count)
             .map_err(|_| HeadlessRaster3DError::UniformStorageUnavailable {
@@ -6268,11 +6279,13 @@ impl PackedUniforms {
                 bytes: appearance_size,
             })?;
 
+        // Pack the view relative to the supplied render origin.
         let matrices = view.prepared_matrices(render_origin, width, height)?;
         let camera = view.pose().translation().render_relative_to(render_origin)?;
         let view_block = ViewBlockBytes::new(matrices.view_projection().columns(), [camera.x(), camera.y(), camera.z()]);
         view_bytes[..VIEW_BLOCK_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&view_block));
 
+        // Pack object and appearance blocks in immutable model order.
         for (index, placement) in model.placements().iter().copied().enumerate() {
             let transform = placement.checked_transform(render_origin)?;
             let normal = transform.normal_to_world().columns();
@@ -6285,12 +6298,16 @@ impl PackedUniforms {
                 ],
             );
             let appearance_block = AppearanceBlockBytes::new(DEFAULT_COLOR_FACTOR);
+
+            // Resolve aligned offsets before copying the fixed-size blocks.
             let object_offset = checked_dynamic_offset(abi.object_dynamic_stride(), index)?;
             let appearance_offset = checked_dynamic_offset(abi.appearance_dynamic_stride(), index)?;
             let object_start = object_offset as usize;
             let appearance_start = appearance_offset as usize;
             object_bytes[object_start..object_start + OBJECT_BLOCK_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&object_block));
             appearance_bytes[appearance_start..appearance_start + APPEARANCE_BLOCK_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&appearance_block));
+
+            // Retain offsets, proof values and scratch state in the same packet order.
             object_offsets.push(object_offset);
             appearance_offsets.push(appearance_offset);
             object_blocks.push(object_block);
@@ -6299,6 +6316,7 @@ impl PackedUniforms {
             appearance_blocks.push(appearance_block);
         }
 
+        // Retain the packed values and offsets used by subsequent dynamic comparisons.
         let proof = UniformPackingProof {
             view:               view_block,
             objects:            object_blocks,
@@ -6306,6 +6324,7 @@ impl PackedUniforms {
             object_offsets:     object_offsets.clone(),
             appearance_offsets: appearance_offsets.clone(),
         };
+
         Ok(Self {
             view_bytes,
             object_bytes,
@@ -6329,10 +6348,14 @@ impl PackedUniforms {
         width: u32,
         height: u32,
     ) -> Result<u64, HeadlessRaster3DError> {
+        // Validate the complete model before staging replacement dynamic values.
         validate_model(snapshot, model)?;
+
         let matrices = view.prepared_matrices(render_origin, width, height)?;
         let camera = view.pose().translation().render_relative_to(render_origin)?;
         let view_block = ViewBlockBytes::new(matrices.view_projection().columns(), [camera.x(), camera.y(), camera.z()]);
+
+        // Stage transforms and change flags before rewriting retained uniform bytes.
         for (index, placement) in model.placements().iter().copied().enumerate() {
             let transform = placement.checked_transform(render_origin)?;
             let normal = transform.normal_to_world().columns();
@@ -6348,6 +6371,7 @@ impl PackedUniforms {
             self.object_changed[index] = bytemuck::bytes_of(&object_block) != bytemuck::bytes_of(&self.proof.objects[index]);
         }
 
+        // Count only changed fixed-size blocks against this frame's upload budget.
         let view_changed = bytemuck::bytes_of(&view_block) != bytemuck::bytes_of(&self.proof.view);
         let mut upload_bytes = if view_changed { VIEW_BLOCK_SIZE } else { 0 };
         for changed in &self.object_changed {
@@ -6357,21 +6381,27 @@ impl PackedUniforms {
                 })?;
             }
         }
+
         validate_budget(PolicyBudget3D::DynamicUploadBytesPerFrame, upload_bytes, context.limits().policy.max_dynamic_upload_bytes_per_frame)?;
 
+        // Publish accepted view changes into the retained payload and proof.
         self.view_changed = view_changed;
         if view_changed {
             self.view_bytes[..VIEW_BLOCK_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&view_block));
             self.proof.view = view_block;
         }
+
+        // Copy changed object blocks using their retained packet offsets.
         for (index, object_block) in self.object_scratch.iter().copied().enumerate() {
             if !self.object_changed[index] {
                 continue;
             }
+
             let object_start = self.object_offsets[index] as usize;
             self.object_bytes[object_start..object_start + OBJECT_BLOCK_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&object_block));
             self.proof.objects[index] = object_block;
         }
+
         Ok(upload_bytes)
     }
 
@@ -6395,6 +6425,7 @@ impl PackedUniforms {
     }
 
     fn retained_cpu_staging_bytes(&self) -> Result<u64, Context3DError> {
+        // Account payload arrays by their retained element sizes.
         let mut bytes = 0_u64;
         for (count, element_size) in [
             (self.view_bytes.len(), std::mem::size_of::<u8>()),
@@ -6410,10 +6441,14 @@ impl PackedUniforms {
         ] {
             bytes = checked_accumulate_payload_bytes(bytes, count, element_size)?;
         }
+
+        // Account packed change flags separately from byte and block arrays.
         let changed_flag_bytes = self.object_changed.len().checked_add(7).ok_or(Context3DError::ArithmeticOverflow {
             operation: "sizing retained 3D object change flags",
         })? / 8;
         bytes = checked_accumulate_payload_bytes(bytes, changed_flag_bytes, 1)?;
+
+        // Include the retained view proof after the variable-sized staging arrays.
         bytes = bytes
             .checked_add(u64::try_from(std::mem::size_of::<ViewBlockBytes>()).map_err(|_| Context3DError::ArithmeticOverflow {
                 operation: "representing retained 3D view proof bytes",
@@ -6421,6 +6456,7 @@ impl PackedUniforms {
             .ok_or(Context3DError::ArithmeticOverflow {
                 operation: "counting retained 3D CPU staging bytes",
             })?;
+
         Ok(bytes)
     }
 }
@@ -6680,6 +6716,7 @@ struct UniformBindings {
 
 impl UniformBindings {
     fn new(gpu: &GpuState3D, packed: &PackedUniforms, appearance_resources: &[Option<AppearanceTextureGpuLease>]) -> Result<Self, Context3DError> {
+        // Create mutable view/object arenas and the immutable appearance arena.
         let view_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label:    Some("Halcyon 3D View Uniform Arena"),
             contents: &packed.view_bytes,
@@ -6695,6 +6732,8 @@ impl UniformBindings {
             contents: &packed.appearance_bytes,
             usage:    wgpu::BufferUsages::UNIFORM,
         });
+
+        // Bind the fixed-size view and object blocks through their canonical layouts.
         let view = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("Halcyon 3D View Bind Group"),
             layout:  &gpu.layouts.view,
@@ -6719,10 +6758,14 @@ impl UniformBindings {
                 }),
             }],
         });
+
+        // Reserve one appearance binding for each resolved resource entry.
         let mut appearances = Vec::new();
         appearances
             .try_reserve_exact(appearance_resources.len())
             .map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
+
+        // Use the context fallback only for entries without a retained texture lease.
         for resource in appearance_resources {
             let (texture_view, sampler) = match resource {
                 Some(resource) => (resource.texture_view(), resource.sampler()),
@@ -6751,11 +6794,13 @@ impl UniformBindings {
                 ],
             }));
         }
+
         #[cfg(test)]
         {
             super::audit::record_gpu_buffers(3);
             super::audit::record_dynamic_resources(2, 2);
         }
+
         Ok(Self {
             view,
             object,
@@ -6773,10 +6818,13 @@ impl UniformBindings {
         if packed.view_changed {
             gpu.queue.write_buffer(&self.view_buffer, 0, &packed.view_bytes[..VIEW_BLOCK_SIZE as usize]);
         }
+
+        // Upload changed objects at their retained dynamic offsets.
         for (index, changed) in packed.object_changed.iter().copied().enumerate() {
             if !changed {
                 continue;
             }
+
             let object_start = packed.object_offsets[index] as usize;
             gpu.queue.write_buffer(
                 &self.object_buffer,
