@@ -2342,13 +2342,18 @@ fn fuse_deferred_raw_prefix(
     }
 }
 
+// App-owned browser session, pending paste and viewport/focus continuation state.
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Default)]
 struct AppBrowserEditor {
-    session:              Option<BrowserTextSession>,
-    pending_paste:        Option<crate::core::event_router::browser_paste::BrowserPaste>,
-    visible_size:         Option<Size>,
-    geometry_pending:     bool,
+    session:       Option<BrowserTextSession>,
+    pending_paste: Option<crate::core::event_router::browser_paste::BrowserPaste>,
+
+    // Viewport observations reenter the existing geometry path.
+    visible_size:     Option<Size>,
+    geometry_pending: bool,
+
+    // Records whether retirement should restore focus from the proxy to the canvas.
     restore_canvas_focus: bool,
 }
 
@@ -2357,12 +2362,16 @@ impl AppBrowserEditor {
     fn retire_session(&mut self, #[cfg(target_arch = "wasm32")] browser_text: Option<&crate::platform::web::BrowserTextBridge>) {
         #[cfg(target_arch = "wasm32")]
         if let Some(text) = browser_text {
+            // Remember proxy focus before retirement removes its DOM element.
             let restore_focus = self.restore_canvas_focus && text.has_proxy_focus();
             text.retire();
+
             if restore_focus {
                 text.restore_canvas_focus();
             }
         }
+
+        // Clear App ownership and retain the geometry update after viewport removal.
         self.session = None;
         self.geometry_pending |= self.visible_size.take().is_some();
         self.restore_canvas_focus = false;

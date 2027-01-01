@@ -16,6 +16,7 @@ use winit::platform::web::WindowExtWebSys;
 
 pub(crate) use crate::core::event_router::browser_text::BrowserTextReport;
 
+// Own each installed callback together with its eventual removal target.
 pub(super) struct Listener {
     target:   EventTarget,
     kind:     &'static str,
@@ -27,6 +28,7 @@ impl Listener {
     pub(super) fn install(target: &EventTarget, kind: &'static str, capture: bool, callback: impl FnMut(Event) + 'static) -> Result<Self, JsValue> {
         let callback = Closure::wrap(Box::new(callback) as Box<dyn FnMut(Event)>);
         target.add_event_listener_with_callback_and_bool(kind, callback.as_ref().unchecked_ref(), capture)?;
+
         Ok(Self {
             target: target.clone(),
             kind,
@@ -84,6 +86,8 @@ impl Proxy {
     fn project(&self, projection: &BrowserTextProjection) {
         self.projected_selection.set(projection.selection);
         self.refused_clipboard_cursor.set(None);
+
+        // Refresh the host value only when the engine projection differs.
         let changed = self.value().as_deref() != Some(projection.value.as_str());
         if changed {
             if let Some(input) = self.element.dyn_ref::<web_sys::HtmlInputElement>() {
@@ -92,6 +96,8 @@ impl Proxy {
                 area.set_value(&projection.value);
             }
         }
+
+        // Preserve anchor/head direction even when the projected value is unchanged.
         if changed || self.selection() != Some(projection.selection) {
             let _ = self.set_selection(projection.selection);
         }
@@ -109,12 +115,15 @@ impl Proxy {
     }
 
     fn restore_after_refused_clipboard_write(&self) -> bool {
+        // Undo the temporary cursor collapse only while the host still retains it.
         let Some(cursor) = self.refused_clipboard_cursor.take() else {
             return false;
         };
+
         if self.selection() != Some((cursor, cursor)) {
             return false;
         }
+
         let _ = self.set_selection(self.projected_selection.get());
         true
     }
@@ -122,6 +131,7 @@ impl Proxy {
 
 impl Drop for Proxy {
     fn drop(&mut self) {
+        // Remove callbacks before clearing transport text and detaching the element.
         self._listeners.clear();
         let _ = js_sys::Reflect::set(self.element.as_ref(), &JsValue::from_str("value"), &JsValue::from_str(""));
         self.element.remove();
@@ -135,16 +145,21 @@ enum CanvasFocusRestore {
     Requested,
 }
 
+// One canvas owns the proxy, listener lifetimes and deferred focus restoration.
 struct BrowserTextState {
-    choice:               Option<super::choice_picker::BrowserChoiceBridge>,
-    canvas:               HtmlCanvasElement,
-    window:               winit::window::WindowId,
-    handler:              Weak<RefCell<Option<Handler>>>,
+    choice:  Option<super::choice_picker::BrowserChoiceBridge>,
+    canvas:  HtmlCanvasElement,
+    window:  winit::window::WindowId,
+    handler: Weak<RefCell<Option<Handler>>>,
+
+    // Mutable activation, projection and focus state remain bound to this canvas.
     trusted_up:           RefCell<Option<PointerEvent>>,
     proxy:                RefCell<Option<Proxy>>,
     projecting:           Cell<bool>,
     canvas_focus_restore: Cell<CanvasFocusRestore>,
-    listeners:            RefCell<Vec<Listener>>,
+
+    // Registration handles keep scoped callbacks alive until this state is dropped.
+    listeners: RefCell<Vec<Listener>>,
 }
 
 #[derive(Clone)]
@@ -168,6 +183,8 @@ impl BrowserTextBridge {
             canvas_focus_restore: Cell::new(CanvasFocusRestore::Immediate),
             listeners: RefCell::new(Vec::new()),
         });
+
+        // Retain only the trusted touch terminal currently dispatching on this canvas.
         let weak = Rc::downgrade(&state);
         let touch = Listener::install(state.canvas.as_ref(), "pointerup", true, move |event| {
             if let Some(state) = weak.upgrade()
@@ -180,6 +197,8 @@ impl BrowserTextBridge {
             }
         })?;
         state.listeners.borrow_mut().push(touch);
+
+        // Canvas Copy and Cut share the existing qualified clipboard transport.
         for kind in ["copy", "cut"] {
             let weak = Rc::downgrade(&state);
             state
@@ -191,6 +210,8 @@ impl BrowserTextBridge {
                     }
                 })?);
         }
+
+        // Viewport observations feed the existing choice and text bridges.
         if let Some(viewport) = state
             .canvas
             .owner_document()
@@ -203,17 +224,21 @@ impl BrowserTextBridge {
                     let Some(state) = weak.upgrade() else {
                         return;
                     };
+
                     if let Some(choice) = &state.choice {
                         choice.geometry_changed();
                     }
+
                     if state.proxy.borrow().is_none() {
                         return;
                     }
+
                     let bridge = Self(state);
                     bridge.report(BrowserTextReport::Viewport(bridge.visible_canvas_size()));
                 })?);
             }
         }
+
         Ok(Self(state))
     }
 
@@ -222,16 +247,20 @@ impl BrowserTextBridge {
     }
 
     fn dispatch(&self, event: AppLoopEvent) {
+        // Refuse a retired or already borrowed handler before entering App dispatch.
         let Some(handler) = self.0.handler.upgrade() else {
             return;
         };
+
         let Ok(mut handler) = handler.try_borrow_mut() else {
             return;
         };
+
         self.begin_dispatch();
         if let Some(handler) = handler.as_mut() {
             handler(event, None);
         }
+
         // Canvas focus can synchronously dispatch a winit event back to App.
         drop(handler);
         self.finish_dispatch();
@@ -241,6 +270,7 @@ impl BrowserTextBridge {
         self.0.canvas_focus_restore.set(CanvasFocusRestore::Reporting);
     }
 
+    // Complete the report before executing a requested canvas focus change.
     pub(super) fn finish_dispatch(&self) {
         if let CanvasFocusRestore::Requested = self.0.canvas_focus_restore.replace(CanvasFocusRestore::Immediate) {
             let _ = self.0.canvas.focus();
@@ -271,6 +301,8 @@ impl BrowserTextBridge {
         } else {
             &self.0.canvas
         };
+
+        // Admit the uncanceled trusted event from the currently focused transport element.
         event.is_trusted()
             && event.cancelable()
             && !event.default_prevented()
@@ -304,16 +336,20 @@ impl BrowserTextBridge {
     }
 
     pub(crate) fn activate(&self, window: winit::window::WindowId, contact: u64, projection: &BrowserTextProjection) -> bool {
+        // Consume a matching trusted touch terminal before requesting proxy focus.
         if !self.trusted_touch_up(window, contact) {
             return false;
         }
+
         self.0.trusted_up.borrow_mut().take();
         let result = (|| {
+            // Replace an absent or differently typed proxy before applying the projection.
             if self.0.proxy.borrow().as_ref().is_none_or(|proxy| proxy.kind != projection.kind) {
                 self.retire();
                 let proxy = self.make_proxy(projection.kind).ok()?;
                 self.0.proxy.replace(Some(proxy));
             }
+
             self.project(projection);
             let element = self.0.proxy.borrow().as_ref()?.element.clone();
             let options = web_sys::FocusOptions::new();
@@ -321,13 +357,17 @@ impl BrowserTextBridge {
             element.focus_with_options(&options).ok()?;
             self.has_proxy_focus().then_some(())
         })();
+
+        // Retire any transport left by an unsuccessful activation.
         if result.is_none() {
             self.retire();
         }
+
         result.is_some()
     }
 
     pub(crate) fn project(&self, projection: &BrowserTextProjection) {
+        // Engine projection does not overwrite the host during active composition.
         if !projection.composing {
             self.0.projecting.set(true);
             if let Some(proxy) = self.0.proxy.borrow().as_ref() {
@@ -366,15 +406,21 @@ impl BrowserTextBridge {
         let element = document
             .create_element(if kind == BrowserTextKind::Multiline { "textarea" } else { "input" })?
             .dyn_into::<HtmlElement>()?;
+
+        // Set password semantics before installing the shared proxy configuration.
         if kind == BrowserTextKind::Password {
             element.set_attribute("type", "password")?;
         }
+
+        // Keep transport outside canvas hit/paint geometry and the autofill path.
         element.set_attribute("tabindex", "-1")?;
         element.set_attribute("aria-hidden", "true")?;
         element.set_attribute("autocomplete", "off")?;
         element.set_attribute("autocapitalize", "off")?;
         element.set_attribute("spellcheck", "false")?;
         element.set_attribute("style", "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;font-size:16px;padding:0;border:0;")?;
+
+        // Own all proxy listeners before attaching the configured element.
         let mut listeners = Vec::new();
         for name in [
             "beforeinput",
@@ -397,11 +443,14 @@ impl BrowserTextBridge {
                 }
             })?);
         }
+
+        // Attach only after all callback registrations have succeeded.
         self.0
             .canvas
             .parent_node()
             .ok_or_else(|| JsValue::from_str("Canvas is detached"))?
             .append_child(&element)?;
+
         Ok(Proxy {
             element,
             kind,
@@ -412,15 +461,20 @@ impl BrowserTextBridge {
     }
 
     fn proxy_event(&self, name: &str, event: Event) {
+        // Programmatic projection and untrusted DOM events do not enter App input.
         if self.0.projecting.get() || !event.is_trusted() {
             return;
         }
+
+        // Copy and Cut use their separate qualified clipboard transfer path.
         if matches!(name, "copy" | "cut") {
             let target = self.0.proxy.borrow().as_ref().map(|proxy| proxy.element.clone());
             if let Some(target) = target
                 && event.target().as_ref() == Some(target.as_ref())
             {
                 self.clipboard_write_event(&event, true);
+
+                // After App returns, collapse only the still-current declined proxy selection.
                 if !event.default_prevented()
                     && let Some(proxy) = self.0.proxy.borrow().as_ref()
                     && proxy.element == target
@@ -430,19 +484,23 @@ impl BrowserTextBridge {
             }
             return;
         }
+
         let report = {
             let proxy = self.0.proxy.borrow();
             let Some(proxy) = proxy.as_ref() else {
                 return;
             };
+
             if event.target().as_ref() != Some(proxy.element.as_ref()) {
                 return;
             }
+
             // setSelectionRange queues a select event. Restore the last
             // engine projection without feeding the temporary gap to App.
             if name != "blur" && proxy.restore_after_refused_clipboard_write() && name == "select" {
                 return;
             }
+
             match name {
                 "beforeinput" => {
                     let Some(input) = event.dyn_ref::<web_sys::InputEvent>() else {
@@ -490,9 +548,12 @@ impl BrowserTextBridge {
                     let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
                         return;
                     };
+
+                    // Composition and physical-key admission remain with the existing mapper.
                     let Some((raw, shortcut_text)) = physical_key(key, name == "keydown") else {
                         return;
                     };
+
                     let character = key.key();
                     let clipboard_shortcut = (key.ctrl_key() || key.meta_key())
                         && (character.eq_ignore_ascii_case("v")
@@ -506,9 +567,11 @@ impl BrowserTextBridge {
                     let Ok(event) = event.dyn_into::<web_sys::ClipboardEvent>() else {
                         return;
                     };
+
                     let Some(handler) = self.0.handler.upgrade() else {
                         return;
                     };
+
                     if let Ok(mut handler) = handler.try_borrow_mut()
                         && let Some(handler) = handler.as_mut()
                     {
@@ -520,6 +583,8 @@ impl BrowserTextBridge {
                 _ => return,
             }
         };
+
+        // Release the proxy borrow before reporting can reenter App or focus handling.
         self.report(report);
     }
 }
