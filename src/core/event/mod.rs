@@ -263,11 +263,13 @@ impl SessionQualifiedInput {
     }
 
     pub(crate) fn emitted(event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>) -> Self {
+        // Allocate an emission ordinal from the shared press; input without a press keeps zero.
         let ordinal = press.as_ref().map_or(0, |press| {
             let next = press.next_emission.get().checked_add(1).expect("INV-ABSOLUTE-PRESS-EMISSION-NONREUSE");
             press.next_emission.set(next);
             next
         });
+
         Self {
             event: Rc::new(event),
             press,
@@ -313,10 +315,14 @@ impl SessionQualifiedInput {
 
     pub(crate) fn finish_delivery(&self, consumed: bool) {
         if let Some(press) = &self.press {
+            // Clones share this watermark, so an already finished emission has no further effect.
             if self.ordinal <= press.delivered.get() {
                 return;
             }
+
             press.delivered.set(press.delivered.get().max(self.ordinal));
+
+            // Eligibility changes only for a consumed press-start event.
             if consumed && matches!(self.event(), FusedInputEvent::PointerDown { .. } | FusedInputEvent::TouchDown { .. }) {
                 press.eligible.set(false);
             }
