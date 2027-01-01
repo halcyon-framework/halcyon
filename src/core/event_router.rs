@@ -3198,9 +3198,14 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         scoped_scroll_retirement: bool,
     ) {
-        if pointer_id == PointerId::MOUSE && let Some(owner) = domain_state.native_geometry.as_mut() {
+        // Cancel native geometry before considering the relative lease's terminal path.
+        if pointer_id == PointerId::MOUSE
+            && let Some(owner) = domain_state.native_geometry.as_mut()
+        {
             owner.cancel(domain_state.gesture_registry.session_id(pointer_id));
         }
+
+        // A matching relative lease owns its complete terminal cleanup.
         if domain_state
             .relative_pointer_authority
             .as_ref()
@@ -3215,8 +3220,10 @@ impl EventRouter {
             self.terminate_relative_pointer(Some(tree), domain_state, RelativePointerExit::Cancelled(relative_reason), self.relative_window_facts.get());
             return;
         }
+
         tracing::info!("SPEC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?}", pointer_id.0, reason);
 
+        // Qualify callback lineage before retaining the original capture and touch owners.
         let callbacks_live = domain_state
             .gesture_registry
             .physical_press(pointer_id)
@@ -3231,12 +3238,15 @@ impl EventRouter {
             .touch_scroll_source()
             .filter(|source| source.press.pointer == pointer_id)
             .and(domain_state.scroll_capture_owner);
+
         let stale_touch_scroll = touch_scroll_owner.is_some()
             && !domain_state
                 .gesture_registry
                 .touch_scroll_mounts(pointer_id)
                 .first()
                 .is_some_and(|(_, mount)| mount.is_live());
+
+        // Discard scroll intents within the caller's existing retirement scope.
         if let Some(owner) = touch_scroll_owner.filter(|_| callbacks_live) {
             if scoped_scroll_retirement {
                 if let Some(area) = tree.find_node_by_widget_id(owner) {
@@ -3246,6 +3256,8 @@ impl EventRouter {
                 tree.discard_pending_scroll_intents();
             }
         }
+
+        // Record capture invalidation for a protected press from this tree.
         if callbacks_live
             && domain_state
                 .gesture_registry
@@ -3257,6 +3269,7 @@ impl EventRouter {
             }
         }
 
+        // Remove this pointer's tree protection before draining pending commits.
         for (pointer, _, watch) in domain_state.gesture_registry.geometry_watches() {
             if pointer == pointer_id {
                 tree.geometry_protected_owners.remove(&watch.owner);
@@ -3279,10 +3292,12 @@ impl EventRouter {
         // Use the original live candidates and skip a stale touch-scroll owner.
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
+
         for (widget_id, kind) in &candidates_to_cancel {
             if !callbacks_live || (stale_touch_scroll && Some(*widget_id) == touch_scroll_owner) {
                 continue;
             }
+
             if let Some(node_id) = tree.find_node_by_widget_id(*widget_id) {
                 if let Some(node) = tree.node_mut(node_id) {
                     let mut cx = crate::core::widget::EventContext::new(
@@ -3297,6 +3312,7 @@ impl EventRouter {
                         domain_state.keyboard_mode,
                     );
                     cx.set_touch_gesture_press(touch_press);
+
                     // SPEC-HAL-128 INV-GS9 delivers cancellation to the eligible candidate without a veto result.
                     node.widget.on_gesture_cancel(&mut cx, *kind);
                     tracing::debug!("SPEC-HAL-128 Stage 8: on_gesture_cancel called for {:?} (kind {:?}, reason {:?})", widget_id.0, kind, reason);
@@ -3313,6 +3329,7 @@ impl EventRouter {
         if pointer_id == PointerId::MOUSE {
             domain_state.pointer_capture.release();
         }
+
         domain_state.end_touch_scroll(pointer_id);
 
         // INV-PC5: Capture-only owners also need terminal rollback, without a
