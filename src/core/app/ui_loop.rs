@@ -629,7 +629,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         //     and notify EventRouter to clean up gesture/capture state.
         //
         // SPEC-HAL-151: Single widget tree belongs to PRIMARY window.
-        // This dedicated loop owns the primary tree; retained per-window trees belong to App::run.
+        // This dedicated loop serves the primary host; native App attachments use
+        // disjoint ScreenHost subtrees in one shared WidgetTree.
         debug_assert!(
             interaction_domains.active_window() == Some(WindowId::PRIMARY) || interaction_domains.active_window().is_none(),
             "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
@@ -688,7 +689,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         //     After rebuild, modals have their mounted_nodes set.
         //     Sync the scope stack to match current modal stack.
         //
-        // This dedicated loop synchronizes focus scopes for its primary tree/domain.
+        // This dedicated loop synchronizes focus scopes for the primary host/domain.
         debug_assert!(
             interaction_domains.active_window() == Some(WindowId::PRIMARY) || interaction_domains.active_window().is_none(),
             "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
