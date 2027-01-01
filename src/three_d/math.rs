@@ -1147,19 +1147,26 @@ struct NormalizedDirection {
 
 impl NormalizedDirection {
     fn try_from(direction: DVec3) -> Result<Self, Math3DError> {
+        // Scale by the largest component before measuring direction length.
         let maximum_component = maximum_absolute_component(direction);
+
         if !maximum_component.is_finite() || maximum_component <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let scaled = direction / maximum_component;
         let scaled_length = scaled.length();
+
         if !scaled_length.is_finite() || scaled_length <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let unit = scaled / scaled_length;
+
         if !unit.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         Ok(Self {
             unit,
             maximum_component,
@@ -1171,10 +1178,14 @@ impl NormalizedDirection {
         if !distance.is_finite() || distance < 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // Recover the original ray parameter in the existing division order.
         let parameter = (distance / self.scaled_length) / self.maximum_component;
+
         if !parameter.is_finite() || (distance > 0.0 && parameter == 0.0) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         Ok(parameter)
     }
 }
@@ -1184,19 +1195,26 @@ fn maximum_absolute_component(vector: DVec3) -> f64 {
 }
 
 fn normalized_for_intersection(vector: DVec3, invalid: Math3DError) -> Result<DVec3, Math3DError> {
+    // Normalize only after bounding the component scale and derived length.
     let maximum_component = maximum_absolute_component(vector);
+
     if !maximum_component.is_finite() || maximum_component <= 0.0 {
         return Err(invalid);
     }
+
     let scaled = vector / maximum_component;
     let length = scaled.length();
+
     if !length.is_finite() || length <= 0.0 {
         return Err(invalid);
     }
+
     let normalized = scaled / length;
+
     if !normalized.is_finite() {
         return Err(invalid);
     }
+
     Ok(normalized)
 }
 
@@ -1212,11 +1230,15 @@ impl ArithmeticRay {
         if !parameter.is_finite() || parameter < 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // Canonicalize signed zero before restoring world-distance units.
         let parameter = if parameter == 0.0 { 0.0 } else { parameter };
         let world_distance = parameter * self.world_units_per_parameter;
+
         if !world_distance.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         Ok(RayHit3 {
             ray_parameter: parameter,
             world_distance,
@@ -1224,31 +1246,46 @@ impl ArithmeticRay {
     }
 
     fn intersect_plane(self, point: DVec3, normal: DVec3) -> Result<Option<RayHit3>, Math3DError> {
+        // Normalize both operands before testing the plane denominator.
         let direction = NormalizedDirection::try_from(self.direction)?;
         let normal = normalized_for_intersection(normal, Math3DError::DegeneratePlane)?;
         let denominator = direction.unit.dot(normal);
+
         if !denominator.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // A denominator inside the existing roundoff bound is treated as parallel.
         if denominator.abs() <= INTERSECTION_ROUNDOFF {
             return Ok(None);
         }
+
         let offset = point - self.origin;
+
         if !offset.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let numerator = offset.dot(normal);
+
         if !numerator.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // Bound the offset dot product together with the original point/origin terms.
         let numerator_error = dot_roundoff_bound(offset, normal) + dot_roundoff_bound(point, normal) + dot_roundoff_bound(self.origin, normal);
+
         if !numerator_error.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let signed_numerator = numerator * denominator.signum();
+
         if signed_numerator < -numerator_error {
             return Ok(None);
         }
+
+        // Clamp an origin-plane hit within the admitted error before parameter conversion.
         let unit_distance = if signed_numerator <= numerator_error {
             0.0
         } else {
@@ -1258,7 +1295,9 @@ impl ArithmeticRay {
             }
             distance
         };
+
         let parameter = direction.parameter_for_unit_distance(unit_distance)?;
+
         self.hit(parameter).map(Some)
     }
 
@@ -1266,15 +1305,21 @@ impl ArithmeticRay {
         if !radius.is_finite() || radius <= 0.0 {
             return Err(Math3DError::InvalidSphereRadius);
         }
+
+        // Scale the sphere geometry independently of the normalized ray direction.
         let direction = NormalizedDirection::try_from(self.direction)?;
         let origin_to_center = self.origin - center;
+
         if !origin_to_center.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let geometry_scale = maximum_absolute_component(origin_to_center).max(radius);
+
         if !geometry_scale.is_finite() || geometry_scale <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let scaled_offset = origin_to_center / geometry_scale;
         let scaled_radius = radius / geometry_scale;
         let a = direction.unit.dot(direction.unit);
@@ -1283,13 +1328,19 @@ impl ArithmeticRay {
         let half_b_squared = half_b * half_b;
         let a_times_c = a * c;
         let discriminant = half_b_squared - a_times_c;
+
         if !(a.is_finite() && a > 0.0 && half_b.is_finite() && c.is_finite() && discriminant.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // Reject a negative discriminant only outside its existing scaled error bound.
         let discriminant_error = INTERSECTION_ROUNDOFF * (half_b_squared.abs() + a_times_c.abs());
+
         if discriminant < -discriminant_error {
             return Ok(None);
         }
+
+        // Use the signed-q roots while retaining the repeated-root case.
         let root = discriminant.max(0.0).sqrt();
         let q = -half_b - root.copysign(half_b);
         let (first, second) = if q == 0.0 {
@@ -1298,9 +1349,12 @@ impl ArithmeticRay {
         } else {
             (q / a, c / q)
         };
+
         if !(first.is_finite() && second.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // Choose the nearest forward root, including an exit from inside the sphere.
         let near = first.min(second);
         let far = first.max(second);
         let parameter = if near >= 0.0 {
@@ -1310,11 +1364,16 @@ impl ArithmeticRay {
         } else {
             return Ok(None);
         };
+
+        // Restore geometry units and then the original ray parameter.
         let unit_distance = parameter * geometry_scale;
+
         if !unit_distance.is_finite() || (parameter > 0.0 && unit_distance == 0.0) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let parameter = direction.parameter_for_unit_distance(unit_distance)?;
+
         self.hit(parameter).map(Some)
     }
 
@@ -1323,13 +1382,17 @@ impl ArithmeticRay {
             return Err(Math3DError::InvalidAabb);
         }
 
+        // Intersect each slab with the forward interval starting at the ray origin.
         let mut entry = 0.0_f64;
         let mut exit = f64::INFINITY;
+
         for axis in 0..3 {
             let origin = self.origin[axis];
             let direction = self.direction[axis];
             let axis_min = min[axis];
             let axis_max = max[axis];
+
+            // A parallel ray must already lie inside this axis's slab.
             if direction == 0.0 {
                 if origin < axis_min || origin > axis_max {
                     return Ok(None);
@@ -1339,14 +1402,18 @@ impl ArithmeticRay {
 
             let mut first = (axis_min - origin) / direction;
             let mut second = (axis_max - origin) / direction;
+
             if !(first.is_finite() && second.is_finite()) {
                 return Err(Math3DError::ArithmeticOverflow);
             }
+
             if first > second {
                 std::mem::swap(&mut first, &mut second);
             }
+
             entry = entry.max(first);
             exit = exit.min(second);
+
             if exit < entry {
                 return Ok(None);
             }
@@ -1355,22 +1422,29 @@ impl ArithmeticRay {
         if !exit.is_finite() || exit < 0.0 {
             return Ok(None);
         }
+
         let entry = self.hit(entry.max(0.0))?;
         let exit = self.hit(exit)?;
+
         Ok(Some(RayIntervalHit3 { entry, exit }))
     }
 
     fn intersect_triangle(self, a: DVec3, b: DVec3, c: DVec3) -> Result<Option<TriangleHit3>, Math3DError> {
+        // Derive finite original edges before scaling the triangle arithmetic.
         let direction = NormalizedDirection::try_from(self.direction)?;
         let edge_ab = b - a;
         let edge_ac = c - a;
+
         if !(edge_ab.is_finite() && edge_ac.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let geometry_scale = maximum_absolute_component(edge_ab).max(maximum_absolute_component(edge_ac));
+
         if !geometry_scale.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         if geometry_scale <= 0.0 {
             return Ok(None);
         }
@@ -1381,40 +1455,55 @@ impl ArithmeticRay {
         let edge_ac_length = edge_ac.length();
         let geometric_normal = edge_ab.cross(edge_ac);
         let normal_length = geometric_normal.length();
+
         if !(edge_ab_length.is_finite() && edge_ac_length.is_finite() && normal_length.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // Reject geometric degeneracy using the existing operand-scaled bound.
         let degeneracy_bound = INTERSECTION_ROUNDOFF * edge_ab_length * edge_ac_length;
+
         if normal_length <= degeneracy_bound {
             return Ok(None);
         }
 
         let p = direction.unit.cross(edge_ac);
         let determinant = edge_ab.dot(p);
+
         if !determinant.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // A determinant within its arithmetic error is treated as parallel.
         let determinant_error = (INTERSECTION_ROUNDOFF * normal_length).max(dot_roundoff_bound(edge_ab, p));
+
         if determinant.abs() <= determinant_error {
             return Ok(None);
         }
 
         let inverse_determinant = determinant.recip();
         let from_a = (self.origin - a) / geometry_scale;
+
         if !from_a.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
 
+        // Retain argument-ordered barycentric numerators before classifying the hit.
         let u_numerator = from_a.dot(p);
+
         if !u_numerator.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let q = from_a.cross(edge_ab);
         let v_numerator = direction.unit.dot(q);
+
         if !v_numerator.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let w_numerator = determinant - u_numerator - v_numerator;
+
         if !w_numerator.is_finite() {
             return Err(Math3DError::ArithmeticOverflow);
         }
@@ -1422,23 +1511,32 @@ impl ArithmeticRay {
         let u_error = dot_roundoff_bound(from_a, p);
         let v_error = dot_roundoff_bound(direction.unit, q);
         let w_error = determinant_error + u_error + v_error + INTERSECTION_ROUNDOFF * (determinant.abs() + u_numerator.abs() + v_numerator.abs());
+
         if !(u_error.is_finite() && v_error.is_finite() && w_error.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
+        // Apply the same determinant orientation to all three edge bounds.
         let orientation = determinant.signum();
+
         if u_numerator * orientation < -u_error || v_numerator * orientation < -v_error || w_numerator * orientation < -w_error {
             return Ok(None);
         }
 
+        // Check the forward distance separately from triangle membership.
         let distance_numerator = edge_ac.dot(q);
         let distance_error = dot_roundoff_bound(edge_ac, q);
+
         if !(distance_numerator.is_finite() && distance_error.is_finite()) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let signed_distance_numerator = distance_numerator * orientation;
+
         if signed_distance_numerator < -distance_error {
             return Ok(None);
         }
+
         let scaled_unit_distance = if signed_distance_numerator <= distance_error {
             0.0
         } else {
@@ -1448,21 +1546,27 @@ impl ArithmeticRay {
             }
             distance
         };
+
         let unit_distance = scaled_unit_distance * geometry_scale;
+
         if !unit_distance.is_finite() || (scaled_unit_distance > 0.0 && unit_distance == 0.0) {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         let parameter = direction.parameter_for_unit_distance(unit_distance)?;
 
+        // Normalize clamped barycentric weights without changing argument order.
         let mut barycentric = [
             (w_numerator * inverse_determinant).max(0.0),
             (u_numerator * inverse_determinant).max(0.0),
             (v_numerator * inverse_determinant).max(0.0),
         ];
         let barycentric_sum = barycentric.iter().sum::<f64>();
+
         if !barycentric_sum.is_finite() || barycentric_sum <= 0.0 {
             return Err(Math3DError::ArithmeticOverflow);
         }
+
         for coordinate in &mut barycentric {
             *coordinate /= barycentric_sum;
         }
