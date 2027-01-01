@@ -6107,9 +6107,13 @@ impl EventRouter {
         mut captured_app: Option<(&CapturedAppKeyTarget, &mut CapturedAppKeyOutcome)>,
     ) {
         self.retire_hidden_focus(tree, domain_state, Some(&mut *text_engine));
+
+        // Observe keyboard availability at this original KeyDown boundary.
         if matches!(&event, FusedInputEvent::KeyDown { .. }) {
             crate::core::widget_availability::observe_keyboard_boundary(tree, domain_state, &event, false);
         }
+
+        // Derive touch identity; other input retains the existing synthetic mouse identity.
         let (input_pointer_id, input_pointer_type) = match &event {
             FusedInputEvent::TouchDown { pointer_id, .. }
             | FusedInputEvent::TouchMove { pointer_id, .. }
@@ -6117,18 +6121,29 @@ impl EventRouter {
             | FusedInputEvent::TouchCancel { pointer_id, .. } => (*pointer_id, PointerType::Touch),
             _ => (PointerId::MOUSE, PointerType::Mouse),
         };
+
+        // Validate absolute lineage before retiring stale touch scroll.
         Self::assert_absolute_input_lineage(&event, qualified_press.is_some(), domain_state);
         self.retire_stale_touch_scroll(tree, domain_state);
+
+        // A qualified TouchDown interrupts kinetic scrolling before further routing.
         if touch_motion.is_some() && matches!(&event, FusedInputEvent::TouchDown { .. }) {
             domain_state.interrupt_kinetic_scroll();
         }
+
+        // Completed qualified touch presses cannot route again.
         if input_pointer_type == PointerType::Touch && qualified_press.as_ref().is_some_and(|press| press.state.get() == PhysicalPressState::Completed) {
             return;
         }
+
+        // An active physical touch press cannot be replaced by an unqualified event.
         if input_pointer_type == PointerType::Touch && qualified_press.is_none() && domain_state.gesture_registry.physical_press(input_pointer_id).is_some() {
             return;
         }
+
+        // Validate relative ownership, capture and the winning session before using its binding.
         let claimed_relative_event = Self::claims_relative_event(&event, domain_state);
+
         if let Some(binding) = domain_state
             .relative_pointer_authority
             .as_ref()
@@ -6142,6 +6157,8 @@ impl EventRouter {
                 && domain_state.pointer_capture.button == Some(binding.pointer_button());
             let session_valid = domain_state.gesture_registry.committed_gesture(binding.pointer_id()) == Some(binding.winning_candidate_id())
                 && domain_state.gesture_registry.session_id(binding.pointer_id()) == Some(binding.gesture_session_id());
+
+            // Cancel stale relative ownership before considering another route for this event.
             if !owner_mounted || !capture_valid || !session_valid {
                 let reason = if owner_mounted {
                     RelativePointerCancellationReason::CaptureLost
@@ -6149,15 +6166,23 @@ impl EventRouter {
                     RelativePointerCancellationReason::OwnerUnmounted
                 };
                 self.cancel_active_relative_with_tree(tree, domain_state, reason, None);
+
+                // A claimed relative event ends here; unrelated input may continue.
                 if claimed_relative_event {
                     return;
                 }
             }
+
+            // A foreign-window PointerUp or DragEnd cannot terminate this binding.
             if event.window_id() != binding.window_id() && matches!(event, FusedInputEvent::PointerUp { .. } | FusedInputEvent::DragEnd { .. }) {
                 return;
             }
         }
+
+        // Revalidate ordinary capture before rechecking the captured App recipient.
         self.validate_capture_target(tree, input_pointer_id, domain_state);
+
+        // The qualified App path must retain its root, owner, domain and window.
         if captured_app
             .as_ref()
             .is_some_and(|(target, _)| root.is_none_or(|root| !target.is_current(tree, domain_state, &event, root)))
