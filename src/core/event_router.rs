@@ -5772,6 +5772,7 @@ impl EventRouter {
         target: &CapturedAppKeyTarget,
         facts: Option<RelativePointerWindowFacts>,
     ) -> CapturedAppKeyOutcome {
+        // Require facts from this event's focused window and interaction domain.
         if facts.is_some_and(|facts| {
             facts.window_id != event.event().window_id()
                 || facts.focused_window_id != Some(facts.window_id)
@@ -5779,8 +5780,12 @@ impl EventRouter {
         }) {
             return CapturedAppKeyOutcome::NotEligible;
         }
+
+        // Install this invocation's facts while retaining the enclosing routing context.
         let previous = self.relative_window_facts.replace(facts);
         let outcome = self.route_session_input_event_inner(tree, event, Some(root), text_engine, animation, domain_state, binding_registry, Some(target));
+
+        // Restore the enclosing facts before returning this invocation's outcome.
         self.relative_window_facts.set(previous);
         outcome
     }
@@ -5800,49 +5805,68 @@ impl EventRouter {
         {
             self.touch_keyboard_activation = None;
         }
+
+        // Qualify the original session envelope before registering or routing this delivery.
         if !self.prepare_session_input(tree, &event, domain_state) {
             return CapturedAppKeyOutcome::NotEligible;
         }
+
+        // Retire platform-hosted choice state at its existing input boundary.
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if matches!(event.event(), FusedInputEvent::PointerDown { .. } | FusedInputEvent::KeyDown { .. } | FusedInputEvent::FocusChanged { focused: false, .. })
             || matches!(event.event(), FusedInputEvent::TouchDown { .. }) && event.touch_motion().is_some_and(|motion| motion.first_contact)
         {
             self.retire_host_choice_window(event.event().window_id());
         }
+
+        // A live capture keeps its original press; otherwise consider this Down for registration.
         if let (Some(press), FusedInputEvent::PointerDown { click_count, pos, .. } | FusedInputEvent::TouchDown { click_count, pos, .. }) =
             (&event.press, event.event())
         {
             let captured = self.validate_capture_target(tree, press.pointer, domain_state);
             let protected_hit = tree.hit_test_for_routing_in_root(pos.x, pos.y, root).is_some_and(|(hit, _)| {
                 self.build_event_path(tree, hit.widget_id).iter().any(|owner| {
-                    tree.find_node_by_widget_id(*owner)
-                        .and_then(|id| tree.node(id))
-                        .is_some_and(|node| node.widget.absolute_drag_geometry_dependency().is_some()
-                            || (press.native_down.is_some()
-                                && node.widget.as_any().is::<crate::core::composition::WindowRegion>()))
+                    tree.find_node_by_widget_id(*owner).and_then(|id| tree.node(id)).is_some_and(|node| {
+                        node.widget.absolute_drag_geometry_dependency().is_some()
+                            || (press.native_down.is_some() && node.widget.as_any().is::<crate::core::composition::WindowRegion>())
+                    })
                 })
             });
+
             // A reservation cannot replace a live captured press. Deliver the
             // additional button event through the existing captured-target route.
             if captured.is_none() && (*click_count == 1 || protected_hit) {
+                // Cancel the prior pointer session before installing a replacement press.
                 if domain_state.gesture_registry.session_id(press.pointer).is_some() {
                     self.cancel_pointer_session_with_tree(tree, press.pointer, CancellationReason::SystemCancel, domain_state);
                 }
+
+                // Registration must still admit this same original press.
                 if !domain_state.gesture_registry.install_physical_press(press.clone()) {
                     return CapturedAppKeyOutcome::NotEligible;
                 }
             }
         }
+
+        // Remember watch owners so post-routing cleanup can identify retired protection.
         let previous_owners: Vec<_> = domain_state
             .gesture_registry
             .geometry_watches()
             .into_iter()
             .map(|(_, _, watch)| watch.owner)
             .collect();
-        if domain_state.native_geometry.as_mut().is_some_and(|owner| !owner.observe_input(&event, &mut domain_state.gesture_registry)) {
+
+        // Let native geometry observe this qualified envelope before ordinary routing.
+        if domain_state
+            .native_geometry
+            .as_mut()
+            .is_some_and(|owner| !owner.observe_input(&event, &mut domain_state.gesture_registry))
+        {
             self.cancel_pointer_session_with_tree(tree, PointerId::MOUSE, CancellationReason::SystemCancel, domain_state);
             return CapturedAppKeyOutcome::NotEligible;
         }
+
+        // Keep the captured-key outcome local to this one ordinary routing invocation.
         let mut outcome = CapturedAppKeyOutcome::NotEligible;
         self.route_input_event_impl(
             tree,
@@ -5856,6 +5880,8 @@ impl EventRouter {
             event.touch_motion(),
             captured_target.map(|target| (target, &mut outcome)),
         );
+
+        // Remove protection only for watch owners absent after routing.
         let current_owners: Vec<_> = domain_state
             .gesture_registry
             .geometry_watches()
@@ -5867,12 +5893,15 @@ impl EventRouter {
                 tree.geometry_protected_owners.remove(&owner);
             }
         }
+
+        // Finish delivery before clearing eligibility for an unprotected PointerDown.
         event.finish_delivery(false);
         if let Some(press) = &event.press {
             if matches!(event.event(), FusedInputEvent::PointerDown { .. }) && !press.has_protected_lineage() {
                 press.eligible.set(false);
             }
         }
+
         outcome
     }
 
