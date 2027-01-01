@@ -122,6 +122,7 @@ pub(crate) struct CapturedAppKeyTarget {
 
 impl CapturedAppKeyTarget {
     fn current_owner(tree: &WidgetTree, state: &InteractionDomainState, event: &FusedInputEvent, root: NodeId) -> Option<TreeWidgetId> {
+        // Only unreserved KeyDown input can enter captured modifier fallthrough.
         let FusedInputEvent::KeyDown {
             key_code,
             modifiers,
@@ -131,24 +132,33 @@ impl CapturedAppKeyTarget {
         else {
             return None;
         };
+
+        // Ctrl/Alt/Meta commands require Capture and exclude Escape or bare modifier edges.
         if !(modifiers.ctrl || modifiers.alt || modifiers.meta)
             || matches!(key_code, KeyCode::Escape | KeyCode::Control | KeyCode::Shift | KeyCode::Alt | KeyCode::Meta)
             || state.keyboard_mode != KeyboardAuthorityMode::Capture
         {
             return None;
         }
+
+        // The focused owner must be eligible, non-physical and in the visible input branch.
         let owner = state.focus_manager.focused()?;
         let node = tree.find_node_by_widget_id(owner)?;
         let widget = &tree.node(node)?.widget;
+
         (widget.capture_eligible() && !widget.physical_keyboard_capture() && tree.is_descendant_of_node(owner, root) && tree.focus_branch_visible(node))
             .then_some(owner)
     }
 
     pub(crate) fn qualify(tree: &WidgetTree, state: &InteractionDomainState, input: &crate::core::event::SessionQualifiedInput, root: NodeId) -> Option<Self> {
+        // Registered global shortcuts retain their earlier routing authority.
         if input.registered_global_shortcut().is_some() {
             return None;
         }
+
         let owner = Self::current_owner(tree, state, input.event(), root)?;
+
+        // Retain concrete owner/root mounts with this event's domain and window.
         Some(Self {
             owner: tree.concrete_mount(owner)?,
             input_root: tree.concrete_mount(tree.node(root)?.id)?,
@@ -159,6 +169,7 @@ impl CapturedAppKeyTarget {
     }
 
     pub(crate) fn is_current(&self, tree: &WidgetTree, state: &InteractionDomainState, event: &FusedInputEvent, root: NodeId) -> bool {
+        // Revalidate both concrete mounts and the same domain/window before resolving the owner.
         self.root == root
             && self.domain == state.focus_manager.interaction_domain_id()
             && self.window == event.window_id()
