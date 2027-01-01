@@ -82,6 +82,7 @@ impl OccurrenceId {
         assert_ne!(value, 0);
         Self(value)
     }
+
     #[cfg(debug_assertions)]
     pub(crate) fn qualify(self, key: SceneNodeKey) -> SceneNodeKey {
         key.for_occurrence(self.0)
@@ -161,6 +162,7 @@ pub(crate) fn admit_paint_values(
         if depth > limits.depth {
             return Err(PresentationFailure::RefusedBudget);
         }
+
         for node in nodes {
             charge.add(PresentationCharge {
                 nodes: 1,
@@ -169,14 +171,17 @@ pub(crate) fn admit_paint_values(
                 edges: 1,
                 ..Default::default()
             })?;
+
             if !charge.within(limits) {
                 return Err(PresentationFailure::RefusedBudget);
             }
+
             match node {
                 SceneNode::RetainedFragment(fragment) => {
                     if fragment.paint_translation != (0.0, 0.0) {
                         return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SourceProducer));
                     }
+
                     charge.add(PresentationCharge {
                         cpu_bytes: 2 * std::mem::size_of::<usize>(),
                         ..Default::default()
@@ -187,6 +192,7 @@ pub(crate) fn admit_paint_values(
                     if clip.rounded.is_some() {
                         return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SoftMask));
                     }
+
                     valid_rect(clip.rect)?;
                     charge.add(PresentationCharge {
                         cpu_bytes: (clip.children.capacity() - clip.children.len()) * std::mem::size_of::<SceneNode>(),
@@ -204,6 +210,7 @@ pub(crate) fn admit_paint_values(
                     valid_color(rect.fill_color)?;
                     valid_color(rect.border_color)?;
                     valid_z(rect.z_index)?;
+
                     if !rect.radius.is_finite() || rect.radius < 0.0 || !rect.border_width.is_finite() || rect.border_width < 0.0 {
                         return Err(PresentationFailure::RefusedSource);
                     }
@@ -212,6 +219,7 @@ pub(crate) fn admit_paint_values(
                     valid_rect(rect.rect)?;
                     valid_color(rect.color)?;
                     valid_z(rect.z_index)?;
+
                     if !rect.radius.is_finite() || rect.radius < 0.0 {
                         return Err(PresentationFailure::RefusedSource);
                     }
@@ -219,6 +227,7 @@ pub(crate) fn admit_paint_values(
                 SceneNode::RoundedRectCorners(rect) => {
                     valid_color(rect.color)?;
                     valid_z(rect.z_index)?;
+
                     if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) {
                         return Err(PresentationFailure::RefusedSource);
                     }
@@ -227,6 +236,7 @@ pub(crate) fn admit_paint_values(
                     valid_color(rect.fill_color)?;
                     valid_color(rect.border_color)?;
                     valid_z(rect.z_index)?;
+
                     if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) || !rect.border_width.is_finite() || rect.border_width < 0.0 {
                         return Err(PresentationFailure::RefusedSource);
                     }
@@ -234,13 +244,16 @@ pub(crate) fn admit_paint_values(
                 SceneNode::Text(text) => {
                     valid_color(text.color)?;
                     valid_z(text.z_index)?;
+
                     if !text.position.x.is_finite() || !text.position.y.is_finite() || !text.font_size.is_finite() || text.font_size <= 0.0 {
                         return Err(PresentationFailure::RefusedSource);
                     }
+
                     // The supported producer profile has no selection/caret cues.
                     if !text.backgrounds.is_empty() {
                         return Err(PresentationFailure::RefusedCue);
                     }
+
                     *has_text = true;
                     charge.add(PresentationCharge {
                         cpu_bytes: text.text.capacity(),
@@ -262,20 +275,26 @@ pub(crate) fn admit_paint_values(
                 }
             }
         }
+
         Ok(())
     }
+
+    // Charge complete paint values before accounting for their required font generation.
     let mut charge = PresentationCharge::default();
     let mut has_text = false;
     visit(nodes, 1, &mut charge, &mut has_text, limits)?;
+
     if has_text {
         charge.font_bytes = font
             .ok_or(PresentationFailure::PendingCapability(PendingPresentationCapability::TextGeneration))?
             .retained_bytes();
         charge.cpu_bytes = charge.cpu_bytes.checked_add(charge.font_bytes).ok_or(PresentationFailure::RefusedBudget)?;
     }
+
     if !charge.within(limits) {
         return Err(PresentationFailure::RefusedBudget);
     }
+
     Ok(charge)
 }
 
@@ -339,16 +358,20 @@ fn project_nodes(
     ordinal: &mut u64,
 ) -> Result<Arc<[SceneNode]>, PresentationFailure> {
     let mut projected = Vec::with_capacity(source.len());
+
     for node in source {
+        // Qualify paint keys in the occurrence namespace without creating semantic identities.
         let key = node
             .key()
             .map_or_else(|| SceneNodeKey::anonymous_occurrence(occurrence.0, *ordinal), |key| key.for_occurrence(occurrence.0));
         *ordinal = ordinal.checked_add(1).ok_or(PresentationFailure::RefusedBudget)?;
+
         let value = match node {
             SceneNode::RetainedFragment(fragment) => {
                 if fragment.paint_translation != (0.0, 0.0) {
                     return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SourceProducer));
                 }
+
                 SceneNode::RetainedFragment(RetainedFragmentNode {
                     children:               project_nodes(&fragment.children, occurrence, role, translation, ordinal)?,
                     control_subtree_member: None,
@@ -360,10 +383,13 @@ fn project_nodes(
                 if clip.rounded.is_some() {
                     return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SoftMask));
                 }
+
                 let mut clip = clip.clone();
+
                 if role == SourceRole::Historical {
                     clip.rect = translate_rect(clip.rect, translation)?;
                 }
+
                 clip.children = project_nodes(&clip.children, occurrence, role, translation, ordinal)?.to_vec();
                 clip.key = Some(key);
                 SceneNode::Clip(clip)
@@ -390,11 +416,14 @@ fn project_nodes(
                 if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) {
                     return Err(PresentationFailure::RefusedSource);
                 }
+
                 let mut rect = rect.clone();
                 rect.rect = translate_rect(rect.rect, translation)?;
+
                 if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) {
                     return Err(PresentationFailure::RefusedCoverage);
                 }
+
                 rect.key = Some(key);
                 SceneNode::RoundedRectCorners(rect)
             }
@@ -402,11 +431,14 @@ fn project_nodes(
                 if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) || !rect.border_width.is_finite() || rect.border_width < 0.0 {
                     return Err(PresentationFailure::RefusedSource);
                 }
+
                 let mut rect = rect.clone();
                 rect.rect = translate_rect(rect.rect, translation)?;
+
                 if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) {
                     return Err(PresentationFailure::RefusedCoverage);
                 }
+
                 rect.key = Some(key);
                 SceneNode::BorderRectCorners(rect)
             }
@@ -414,9 +446,11 @@ fn project_nodes(
                 let mut text = text.clone();
                 text.position.x += translation.x;
                 text.position.y += translation.y;
+
                 if !text.position.x.is_finite() || !text.position.y.is_finite() {
                     return Err(PresentationFailure::RefusedCoverage);
                 }
+
                 text.key = Some(key);
                 SceneNode::Text(text)
             }
@@ -433,8 +467,10 @@ fn project_nodes(
                 return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SourceProducer));
             }
         };
+
         projected.push(value);
     }
+
     Ok(projected.into())
 }
 
@@ -463,6 +499,7 @@ pub(crate) fn paint_values_equal(a: &[SceneNode], b: &[SceneNode]) -> bool {
             _ => None,
         }
     }
+
     fn border(node: &SceneNode) -> Option<(RectF, crate::core::scene::Color, crate::core::scene::Color, f32, [f32; 4], Option<SceneNodeKey>, u32)> {
         match node {
             SceneNode::BorderRect(n) => Some((n.rect, n.fill_color, n.border_color, n.border_width, [n.radius; 4], n.key, n.z_index)),
@@ -470,6 +507,7 @@ pub(crate) fn paint_values_equal(a: &[SceneNode], b: &[SceneNode]) -> bool {
             _ => None,
         }
     }
+
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| match (a, b) {
             _ if fill(a).is_some() && fill(b).is_some() => fill(a) == fill(b),
