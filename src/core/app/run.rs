@@ -247,11 +247,15 @@ impl App {
         use crate::platform::window::{Window, create_app_event_loop};
         use std::sync::Arc;
 
+        // Reject unsupported configuration before creating a loop or window.
         if !super::window_chrome::configuration_supported(&self.config.window_chrome, self.config.window_geometry) {
             on_startup_error(AppStartupError::WindowChrome(WindowChromeError::UnsupportedRuntime));
             return;
         }
+
         let event_loop = create_app_event_loop();
+
+        // macOS creates its hidden window from Init on the active event loop.
         #[cfg(target_os = "macos")]
         {
             use winit::event::{Event, StartCause};
@@ -275,6 +279,7 @@ impl App {
                             &app.config.window_chrome,
                             app.config.window_geometry,
                         );
+
                         match pollster::block_on(app.create_event_handler(screen, Arc::new(window.winit_window), event_loop_proxy.clone(), window.scale_factor))
                         {
                             Ok(handler) => event_handler = Some(handler),
@@ -285,6 +290,8 @@ impl App {
                             }
                         }
                     }
+
+                    // Dispatch only after the real startup handler has been installed.
                     if let Some(handler) = event_handler.as_mut() {
                         handler(AppLoopEvent::from_native(event), Some(active));
                     } else {
@@ -293,6 +300,7 @@ impl App {
                 })
                 .unwrap();
         }
+
         #[cfg(not(target_os = "macos"))]
         {
             #[cfg(target_arch = "wasm32")]
@@ -312,10 +320,13 @@ impl App {
                 #[cfg(target_arch = "wasm32")]
                 Some(self.config.web_context_menu_enabled),
             );
+
             #[cfg(not(target_arch = "wasm32"))]
             let platform_density = window_obj.scale_factor;
             let window = Arc::new(window_obj.winit_window);
             let event_loop_proxy = crate::platform::window::AppWakeProxy::new(event_loop.create_proxy());
+
+            // Web waits for its actual primary viewport before renderer admission.
             #[cfg(target_arch = "wasm32")]
             let mut browser_loop = crate::platform::web::BrowserAppLoop::start(event_loop, window.id());
             #[cfg(target_arch = "wasm32")]
@@ -342,15 +353,20 @@ impl App {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     drop(event_loop);
+
                     on_startup_error(error);
                     return;
                 }
             };
+
+            // Successful admission releases the unused error callback before handler installation.
             drop(on_startup_error);
+
             #[cfg(target_arch = "wasm32")]
             if browser_loop.install(browser_window.as_ref(), choice_overlay, event_handler).is_err() {
                 tracing::error!(target: "halcyon::core::app", "Browser input listener installation failed; App runtime not activated");
             }
+
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let mut event_handler = event_handler;
