@@ -20,16 +20,20 @@ fn error(field: &'static str, cause: &'static str) -> PbrError3D {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Presence3D(pub(crate) u8);
+
 impl Presence3D {
     pub(crate) fn direct(self) -> bool {
         self.0 & 1 != 0
     }
+
     pub(crate) fn environment(self) -> bool {
         self.0 & 2 != 0
     }
+
     pub(crate) fn gi(self) -> bool {
         self.0 & 4 != 0
     }
+
     pub(crate) fn indirect(self) -> bool {
         self.0 & 6 != 0
     }
@@ -900,16 +904,21 @@ impl IndirectSource3D {
     }
 
     pub(crate) fn block(&self, index: usize) -> IndirectBlock112 {
+        // Zero reserved components before writing the selected E/G header.
         let mut block = IndirectBlock112::zeroed();
         block.header = [u32::from(self.environment.is_some()), u32::from(self.gi.is_some()), 0, 0];
+
+        // Copy only this packet's original WORLD lobe RGB values.
         if let Some(g) = self.gi.as_ref().and_then(|v| v.get(index)).and_then(|g| g.as_ref()) {
             for (dst, rgb) in block.lobes.iter_mut().zip(g.source.lobes) {
                 dst[..3].copy_from_slice(&rgb);
             }
         }
+
         block
     }
 }
+
 fn same_arc_option<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
     match (a, b) {
         (None, None) => true,
@@ -929,13 +938,19 @@ const _: [(); 112] = [(); std::mem::size_of::<IndirectBlock112>()];
 pub(crate) fn shader_source(profile: Presence3D) -> String {
     shader_source_with_material(profile, super::pbr::PBR_WGSL)
 }
+
 pub(super) fn shader_source_with_material(profile: Presence3D, material: &str) -> String {
+    // Start from the fixed material evaluator, optionally including direct lighting.
     let mut source = if profile.direct() {
         super::direct_shadow::shader_source_with_material(material)
     } else {
         material.split("@fragment fn pbr_fragment").next().expect("fixed R024 prefix").to_string()
     };
+
+    // Append the shared per-draw indirect block before its evaluator.
     source.push_str("\nstruct Indirect112 {header:vec4<u32>,lobes:array<vec4<f32>,6>}\n@group(3) @binding(6) var<uniform> indirect:Indirect112;\n");
+
+    // Only E variants declare the environment textures and sampler.
     if profile.environment() {
         source.push_str(
             r#"
@@ -946,12 +961,18 @@ pub(super) fn shader_source_with_material(profile: Presence3D, material: &str) -
 "#,
         );
     }
+
+    // Build the guarded view-dependent indirect evaluator.
     source.push_str("fn indirect_color(s:Surface,N:vec3<f32>,Vraw:vec3<f32>)->vec3<f32>{\nlet vm=max(max(abs(Vraw.x),abs(Vraw.y)),abs(Vraw.z));if vm<=0.0{return vec3(0.0);}\nlet V=unit_nonzero(Vraw);let nv=clamp(dot(N,V),0.0,1.0);if nv<=0.0{return vec3(0.0);}\nlet f0=(1.0-s.metallic)*vec3(0.04)+s.metallic*s.base;let t=1.0-nv;let t2=t*t;let Fview=f0+(vec3(1.0)-f0)*(t2*t2*t);\n");
+
+    // Select source-owned WORLD lobes or the explicit absent-G contribution.
     if profile.gi() {
         source.push_str("let Girr=N.x*N.x*indirect.lobes[select(0u,1u,N.x<0.0)].xyz+N.y*N.y*indirect.lobes[select(2u,3u,N.y<0.0)].xyz+N.z*N.z*indirect.lobes[select(4u,5u,N.z<0.0)].xyz;\n");
     } else {
         source.push_str("let Girr=vec3(0.0);\n");
     }
+
+    // Select the fixed environment/LUT evaluator or absent-E values.
     if profile.environment() {
         source.push_str(r#"
 let Eenv=textureSampleLevel(environment_diffuse,environment_sampler,N,0.0).rgb;
@@ -965,14 +986,22 @@ let Espec=filtered*(f0*AB.x+vec3(AB.y));
     } else {
         source.push_str("let Eenv=vec3(0.0);let Espec=vec3(0.0);\n");
     }
+
+    // AO attenuates the diffuse sum while specular remains independent.
     source.push_str("return s.ao*(1.0-s.metallic)*s.base*(vec3(1.0)-Fview)*(Eenv+Girr)/3.141592653589793+Espec;\n}\n");
+
+    // Assemble one fragment entry with the selected direct contribution.
     source.push_str("@fragment fn indirect_fragment(i:FragmentIn,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{\nlet s=surface(i);if material.role_mode.y==1u&&s.alpha<material.mr_ao_cutoff.w{discard;}\nlet f=frame(i,s.normal_sample,front);\n");
+
     if profile.direct() {
         source.push_str("let direct_rgb=direct_color(i,s,f.N,geometric_normal(i,front));\n");
     } else {
         source.push_str("let direct_rgb=vec3(0.0);\n");
     }
+
+    // Compose direct light, emission and indirect light once.
     source.push_str("return vec4(direct_rgb+s.emission+indirect_color(s,f.N,view.camera_relative-i.position),1.0);\n}\n");
+
     source
 }
 
