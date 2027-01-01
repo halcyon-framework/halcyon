@@ -7204,6 +7204,8 @@ fn publish_framework_appearance(tree: &mut WidgetTree, cache: &mut RetainedScene
     if previous == next {
         return;
     }
+
+    // Invalidate only owners whose appearance differs between the two snapshots.
     let mut owners: Vec<_> = previous.into_iter().chain(next).flat_map(FrameworkAppearanceSnapshot::owners).collect();
     owners.sort_unstable_by_key(|owner| owner.0);
     owners.dedup();
@@ -7214,6 +7216,7 @@ fn publish_framework_appearance(tree: &mut WidgetTree, cache: &mut RetainedScene
             }
         }
     }
+
     cache.appearance = next.cloned();
 }
 
@@ -7261,9 +7264,13 @@ fn append_root_transient(
         RootTransient::Drag(drag) => Some(drag.source_widget),
         RootTransient::Tooltip(_, owner) => owner,
     };
+
+    // Reject stale owners and keep ownerless transients outside modal composition.
     if owner.is_some_and(|owner| tree.find_by_id(owner).is_none()) || tree.has_modal_composition_for(root) && owner.is_none() {
         return;
     }
+
+    // Paint locally before assigning the fragment's existing modal band.
     let mut local = SceneBuilder::with_scale_factor(scale_factor);
     {
         let mut cx = PaintContext::new_with_overlay_output(
@@ -7302,6 +7309,7 @@ fn append_root_transient(
             RootTransient::Tooltip(tooltip, _) => crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(&mut cx, tooltip.anchor, &tooltip.content),
         }
     }
+
     builder.push_modal_fragment(Arc::from(local.build().root), owner.and_then(|owner| tree.modal_band(owner)));
 }
 
@@ -7344,6 +7352,7 @@ struct RetainedPaintEnvironment<'a> {
 impl RetainedPaintEnvironment<'_> {
     fn build_fragment(&mut self, node_id: NodeId) -> Option<RetainedWidgetScene> {
         let node = self.tree.node(node_id)?;
+
         if !self.tree.participates_in_frame(node_id)
             || !anchored_popover::branch_visible(self.tree, node_id)
             || !self.tree.composite_presentation_visible(node_id)
@@ -7358,12 +7367,15 @@ impl RetainedPaintEnvironment<'_> {
         let window_popup = window_popup_visible(node);
         let empty_combo_popup = window_popup && standalone_combo_window_popup_visible(node);
         let cached = self.cache.entries.get(&widget_id).cloned();
+
+        // Reuse cached composition only while this node has no composition dirtiness.
         if !node.dirty_composition {
             if let Some(cached) = cached {
                 return Some(cached);
             }
         }
 
+        // Keep local paint when only descendant composition needs rebuilding.
         let repaint_local = node.dirty_paint || cached.is_none();
         let painted = if repaint_local {
             self.paint_local_fragments(node_id)?
@@ -7379,6 +7391,7 @@ impl RetainedPaintEnvironment<'_> {
                 key_widget_map:                          cached.own_key_widget_map.clone(),
             }
         };
+
         let local = painted.local;
         let overlay = painted.overlay;
         let overlay_eligibility = painted.overlay_eligibility;
@@ -7387,6 +7400,7 @@ impl RetainedPaintEnvironment<'_> {
         #[cfg(debug_assertions)]
         let own_key_widget_map = painted.key_widget_map;
 
+        // Snapshot child scopes before recursively composing their fragments.
         let (abs_rect, children, spec088_clip, clip_bounds, clip_rounded, scroll_offset) = {
             let node = self.tree.node(node_id)?;
             (
@@ -7408,30 +7422,38 @@ impl RetainedPaintEnvironment<'_> {
         #[cfg(debug_assertions)]
         let mut key_widget_map = own_key_widget_map.clone();
 
+        // Child content receives structural clip, widget clip and scroll scopes
+        // after this owner's local face has already entered the builder.
         if let Some(source) = spec088_clip {
             builder.begin_clip(source, None);
         }
+
         let absolute_clip = clip_bounds.map(|clip_rect| RectF::new(abs_rect.x + clip_rect.x, abs_rect.y + clip_rect.y, clip_rect.width, clip_rect.height));
         if let Some(abs_clip) = absolute_clip {
             #[cfg(debug_assertions)]
             if std::env::var("HALCYON_DEBUG_CLIPS").is_ok() {
                 paint_clip_debug_outline(&mut builder, abs_clip);
             }
+
             builder.begin_clip(abs_clip, clip_rounded.map(Into::into));
         }
+
         if let Some(offset) = scroll_offset {
             builder.begin_scroll(offset);
         }
 
+        // Recompose children with their original tab-preview, modal-band and subtree membership.
         for (child_id, member) in children {
             if let Some(child_rect) = self.tree.get_absolute_paint_rect(child_id) {
                 if child_rect.width <= 0.0 && child_rect.height <= 0.0 {
                     continue;
                 }
             }
+
             if let Some(child) = self.build_fragment(child_id) {
                 let preview = self.tree.document_tab_close_pose(child_id);
                 let band = self.tree.node(child_id).and_then(|node| self.tree.modal_root_band(node.id));
+
                 if let Some((translation, lifted)) = preview {
                     debug_assert!(band.is_none() && child.main_affordances.is_empty() && child.window_popups.is_empty());
                     builder.push_document_tab_fragment(child.composed.clone(), member, translation, lifted);
@@ -7446,40 +7468,56 @@ impl RetainedPaintEnvironment<'_> {
                 } else {
                     builder.push_control_subtree_fragment(child.composed.clone(), member);
                 }
+
+                // Affordances retain their declaring scope or carry the enclosing scopes outward.
                 for export in child.main_affordances {
                     if export.member.scope == widget_id {
                         builder.push_control_subtree_fragment(export.nodes, Some(export.member));
                     } else {
                         let mut scoped = SceneBuilder::with_scale_factor(self.scale_factor);
+                        // Escaped affordances carry structural clip, widget clip and scroll
+                        // in the same order as ordinary descendant composition.
                         if let Some(source) = spec088_clip {
                             scoped.begin_clip(source, None);
                         }
+
                         if let Some(clip) = absolute_clip {
                             scoped.begin_clip(clip, clip_rounded.map(Into::into));
                         }
+
                         if let Some(offset) = scroll_offset {
                             scoped.begin_scroll(offset);
                         }
+
                         scoped.push_retained_fragment(export.nodes);
+
+                        // Reverse the opened scopes before freezing this escaped fragment;
+                        // the built fragment carries those scopes explicitly.
                         if scroll_offset.is_some() {
                             scoped.end_scroll();
                         }
+
                         if absolute_clip.is_some() {
                             scoped.end_clip();
                         }
+
                         if spec088_clip.is_some() {
                             scoped.end_clip();
                         }
+
                         main_affordances.push(MainAffordanceExport {
                             member: export.member,
                             nodes:  Arc::from(scoped.build().root),
                         });
                     }
                 }
+
+                // A tab-close preview omits the child's ordinary hit and tooltip data.
                 if preview.is_none() {
                     overlay_hit_regions.extend(child.overlay_hit_regions);
                     tooltip_triggers.extend(child.tooltip_triggers.iter().cloned());
                 }
+
                 // A window contribution never inherits content clip/scroll scopes.
                 window_popups.extend(child.window_popups);
                 #[cfg(debug_assertions)]
@@ -7487,15 +7525,21 @@ impl RetainedPaintEnvironment<'_> {
             }
         }
 
+        // Close descendant scopes in reverse order before exporting this owner's overlay:
+        // scroll, widget clip, then structural clip.
         if scroll_offset.is_some() {
             builder.end_scroll();
         }
+
         if clip_bounds.is_some() {
             builder.end_clip();
         }
+
         if spec088_clip.is_some() {
             builder.end_clip();
         }
+
+        // Route the overlay to its window, declared affordance or ordinary local scope.
         if window_popup && (!overlay.is_empty() || empty_combo_popup) {
             window_popups.push(WindowPopup {
                 owner: widget_id,
@@ -7515,6 +7559,7 @@ impl RetainedPaintEnvironment<'_> {
             builder.push_control_subtree_fragment(overlay.clone(), member);
         }
 
+        // Cache composed content and its original overlay, hit and tooltip ownership together.
         let composed = Arc::<[SceneNode]>::from(builder.build().root);
         let retained = RetainedWidgetScene {
             local,
@@ -7535,19 +7580,23 @@ impl RetainedPaintEnvironment<'_> {
         self.cache.entries.insert(widget_id, retained.clone());
         self.cleaned_nodes.push(node_id);
         self.recomposed_fragments += 1;
+
         Some(retained)
     }
 
     fn paint_local_fragments(&mut self, node_id: NodeId) -> Option<PaintedLocalFragments> {
+        // Read layout geometry and the current visual projection separately.
         let node = self.tree.node(node_id)?;
         let widget_id = node.id;
         let abs_rect = self.tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
         let visual_rect = self.interpolated_rects.get(&widget_id).copied().unwrap_or(abs_rect);
         let children = self.tree.children(node_id);
 
+        // Local Paint collects its own hits, tooltip triggers and admitted-image dependencies.
         let mut local_builder = SceneBuilder::with_scale_factor(self.scale_factor);
         let mut local_overlay_hit_regions = Vec::new();
         let mut local_tooltip_triggers = Vec::new();
+
         {
             let mut cx = PaintContext::new_with_overlay_output(
                 self.tree,
@@ -7569,24 +7618,30 @@ impl RetainedPaintEnvironment<'_> {
             cx.set_appearance_snapshot(self.appearance);
             cx.set_button_sdf_material(self.cache.sdf_paint_inputs.as_ref().and_then(|inputs| inputs.get(&widget_id)));
             cx.scene.set_current_painting_widget(widget_id.0);
+
             resize_profiler::inc_local_paint();
             node.widget.paint(&mut cx, visual_rect, &children);
             cx.paint_focus_indicator_for(widget_id, visual_rect);
             cx.scene.clear_current_painting_widget();
         }
+
         #[cfg(feature = "inspector")]
         // SPEC-HAL-426 INV-426-REALIZATION sees completed local paint only.
         self.tree
             .observe_inspector_node(node_id, || crate::core::inspector::InspectorObservation::LocalPaint { rect: visual_rect });
+
+        // With the local PaintContext borrow ended, freeze its scene and image dependencies.
         let mut image_dependencies = local_builder.take_admitted_image_dependencies();
         let local_scene = local_builder.build();
         #[cfg(debug_assertions)]
         let mut own_key_widget_map = local_scene.key_widget_map().clone();
         let local = Arc::<[SceneNode]>::from(local_scene.root);
 
+        // Overlay Paint keeps absolute geometry and separate transient-output collectors.
         let mut overlay_builder = SceneBuilder::with_scale_factor(self.scale_factor);
         let mut overlay_hit_regions = Vec::new();
         let mut overlay_tooltip_triggers = Vec::new();
+
         {
             let mut cx = PaintContext::new_with_overlay_output(
                 self.tree,
@@ -7606,19 +7661,25 @@ impl RetainedPaintEnvironment<'_> {
             cx.set_current_node(node_id);
             cx.set_appearance_snapshot(self.appearance);
             cx.scene.set_current_painting_widget(widget_id.0);
+
             node.widget.paint_overlay(&mut cx, abs_rect, widget_id);
             cx.scene.clear_current_painting_widget();
         }
+
+        // Collect both image-dependency sets before replacing this owner's retained index.
         image_dependencies.extend(overlay_builder.take_admitted_image_dependencies());
         self.cache.replace_image_dependencies(widget_id, image_dependencies);
+
         let overlay_scene = overlay_builder.build();
         #[cfg(debug_assertions)]
         merge_retained_key_widget_map(&mut own_key_widget_map, overlay_scene.key_widget_map());
         let overlay = Arc::<[SceneNode]>::from(overlay_scene.root);
         let overlay_eligibility = MainAffordanceEligibility::capture(&overlay, !overlay_hit_regions.is_empty(), !overlay_tooltip_triggers.is_empty());
 
+        // Preserve both local and overlay input-side metadata in the retained result.
         local_overlay_hit_regions.extend(overlay_hit_regions);
         local_tooltip_triggers.extend(overlay_tooltip_triggers);
+
         Some(PaintedLocalFragments {
             local,
             overlay,
