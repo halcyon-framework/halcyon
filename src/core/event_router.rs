@@ -1521,6 +1521,7 @@ impl EventRouter {
 
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard = self.clipboard_ptr();
+
         // End the complete host context and Widget borrow before child lookup.
         let (mut handled, mut request, mut effects) = {
             let Some(node) = tree.node_mut(node_id) else {
@@ -1595,6 +1596,7 @@ impl EventRouter {
                 {
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Capture;
                     domain_state.focus_manager.restore_navigation_cue(tree.concrete_mount(widget_id));
+
                     let entry = self.invoke_composite_lifecycle(tree, widget_id, CompositeLifecycle::CaptureEnter, domain_state, text_engine_ptr, false, true);
                     effects.keyboard_capture_requested = false;
                     self.continuous_frames_requested = true;
@@ -1773,6 +1775,7 @@ impl EventRouter {
                 self.current_phase.get() == Some(InputPipelinePhase::Routing),
                 "INV-079-NO-CAPTURE-OUTSIDE-ROUTING: capture request outside Routing phase"
             );
+
             // INV-PC1: Explicit capture request from widget
             let mode = effects.capture_mode;
 
@@ -1829,6 +1832,7 @@ impl EventRouter {
                 if pointer_id == PointerId::MOUSE {
                     domain_state.pointer_capture.release();
                 }
+
                 self.restore_hidden_cursor_for_widget(widget_id);
             }
         }
@@ -1873,6 +1877,7 @@ impl EventRouter {
                 // Widget requested direct Capture entry on click.
                 // Only honour if the widget is capture_eligible.
                 let eligible = tree.node(node_id).map_or(false, |n| n.widget.capture_eligible());
+
                 if eligible {
                     domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
                     // Notify widget it entered Capture
@@ -1886,8 +1891,9 @@ impl EventRouter {
             if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                 domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
                 self.invoke_composite_lifecycle(tree, widget_id, CompositeLifecycle::CaptureLeave, domain_state, text_engine_ptr, false, false);
-                // SPEC-HAL-328 §15: framework guarantees a continuous
-                // frame on mode transition.
+
+                // SPEC-HAL-328 §15: request the next admitted repaint
+                // for this mode transition.
                 self.continuous_frames_requested = true;
             }
         }
@@ -1954,6 +1960,7 @@ impl EventRouter {
             let region = tree
                 .node(node_id)
                 .and_then(|node| node.widget.as_any().downcast_ref::<crate::core::composition::WindowRegion>());
+
             let cursor = if let Some(region) = region {
                 if domain_state
                     .native_geometry
@@ -1967,6 +1974,7 @@ impl EventRouter {
             } else {
                 cursor
             };
+
             self.record_cursor_request(widget_id, cursor, domain_state);
         }
 
@@ -1974,6 +1982,7 @@ impl EventRouter {
             tree.mark_paint_dirty(node_id);
         }
 
+        // Settle a deferred relative release after the other dispatch effects.
         if let Some(exit) = relative_release {
             self.terminate_relative_pointer(Some(tree), domain_state, exit, self.relative_window_facts.get());
         }
