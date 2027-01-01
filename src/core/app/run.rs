@@ -1021,10 +1021,12 @@ impl App {
                     return;
                 }
             };
+
             #[cfg(not(target_arch = "wasm32"))]
             let AppLoopEvent::Native(event) = input else {
                 unreachable!("native App event");
             };
+
             let Some(elwt) = active else {
                 return;
             };
@@ -1057,24 +1059,29 @@ impl App {
             };
             #[cfg(not(target_arch = "wasm32"))]
             let projected_touch_time: Option<Instant> = None;
+
             #[cfg(target_arch = "wasm32")]
             if matches!(&event, WinitEvent::WindowEvent { window_id, event: WinitWindowEvent::Focused(false) } if *window_id == window.id()) {
                 if browser_text.as_ref().is_some_and(|text| text.has_proxy_focus()) && browser.session.is_some() {
                     // A canvas-to-proxy transition remains inside this window.
                     return;
                 }
+
                 if browser_text.as_ref().and_then(|text| text.choice()).is_some_and(|choice| choice.has_focus()) {
                     return;
                 }
+
                 if let Some(text) = &browser_text {
                     text.retire();
                 }
+
                 browser.session = None;
                 browser.geometry_pending |= browser.visible_size.take().is_some();
                 browser.restore_canvas_focus = false;
                 browser.pending_paste = None;
                 deferred_scale_input.retain(|input| matches!(input, DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_)));
             }
+
             #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
             if matches!(&event, WinitEvent::WindowEvent {
                     window_id,
@@ -1090,6 +1097,7 @@ impl App {
                 #[cfg(target_os = "ios")]
                 ios_choice.retain(None);
             }
+
             // Winit may deliver queued callbacks after stop was requested.
             // A consumed (now empty) role must not admit another UI frame.
             #[cfg(target_arch = "wasm32")]
@@ -1098,19 +1106,24 @@ impl App {
             {
                 navigation.retire();
             }
+
             #[cfg(not(target_arch = "wasm32"))]
             if matches!(event, WinitEvent::LoopExiting) {
                 cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
+
                 if let Some(mut staging) = retained_scene_cache.sdf_material_staging.take() {
                     // End retained scene custody while the staging and registrar are live.
                     drop(std::mem::take(&mut retained_scene_cache));
                     staging.retire_at_native_exit(&mut renderer);
                 }
+
                 return;
             }
+
             if elwt.exiting() {
                 return;
             }
+
             // INV-333-QUIT-NO-RENDER-DEPENDENCY: a previously queued redraw
             // can precede the unit wake. Settle the published lifecycle role
             // at native ingress, including UserEvent, before any frame or
@@ -1118,9 +1131,11 @@ impl App {
             if app_root.take_standard_quit_request() {
                 app_root.context.request_exit();
             }
+
             if app_root.context.exit_requested() {
                 cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
                 tracing::info!(target: "halcyon::native_quit", "HAL333_QUIT native_ingress_exit");
+
                 #[cfg(not(target_arch = "wasm32"))]
                 if !super::window_views::shutdown_native_window_views(
                     &mut app_root,
@@ -1142,6 +1157,7 @@ impl App {
                 ) {
                     return;
                 }
+
                 exit_primary_native_app(
                     elwt,
                     window.as_ref(),
@@ -1153,49 +1169,69 @@ impl App {
                     engine_conformance.as_ref(),
                     "application_shutdown",
                 );
+
                 return;
             }
+
             if let Some(waiting) = suspended_app_compile.as_ref() {
                 // Retire a pacing deadline while this frame waits for a JS
                 // Promise; only its one-shot event may resume the frame.
                 elwt.set_control_flow(ControlFlow::Wait);
+
                 let completed = matches!(&event, WinitEvent::UserEvent(())) && waiting.identity.take_completion_notice();
+
                 if completed {
                     let mut waiting = suspended_app_compile.take().unwrap();
+
                     #[cfg(target_arch = "wasm32")]
                     let compatible = window.inner_size() == primary_physical_size && window.scale_factor() as f32 == platform_density;
                     #[cfg(not(target_arch = "wasm32"))]
                     let compatible = {
+                        // Recheck each captured target basis against current native and renderer observations.
                         let mut compatible = true;
+
                         for basis in &waiting.attempt.native_bases {
                             if !app_root.context.window_views.native_frame_basis_current(*basis)
                                 || !super::window_views::native_renderer_basis_matches(&renderer, basis.surface, basis.metrics, basis.scale)
                             {
                                 compatible = false;
                             }
+
                             if basis.window == WindowId::PRIMARY {
                                 let observed = super::window_views::NativeTargetMetrics::observe(window.as_ref());
+
                                 if observed != basis.metrics {
                                     compatible = false;
-                                    app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, observed.size, observed.density);
+                                    app_root
+                                        .context
+                                        .window_views
+                                        .observe_native_metrics(WindowId::PRIMARY, observed.size, observed.density);
                                     pending_resize = Some(observed.size);
                                     pending_platform_density = Some(observed.density);
                                 }
-                            } else if let Some(child) = runtime_child_windows.values_mut().find(|child| child.window_id == basis.window
-                                && child.surface_id == basis.surface && child.retained.as_ref().is_some_and(|view| view.closing.is_none()))
-                            {
+                            } else if let Some(child) = runtime_child_windows.values_mut().find(|child| {
+                                child.window_id == basis.window
+                                    && child.surface_id == basis.surface
+                                    && child.retained.as_ref().is_some_and(|view| view.closing.is_none())
+                            }) {
                                 let observed = super::window_views::NativeTargetMetrics::observe(&child.window);
+
                                 if observed != basis.metrics {
                                     compatible = false;
                                     child.retained.as_mut().expect("current retained target").geometry_pending = true;
-                                    app_root.context.window_views.observe_native_metrics(child.window_id, observed.size, observed.density);
+                                    app_root
+                                        .context
+                                        .window_views
+                                        .observe_native_metrics(child.window_id, observed.size, observed.density);
                                 }
                             } else {
                                 compatible = false;
                             }
                         }
+
                         compatible
                     };
+
                     if !compatible {
                         renderer.cancel_pending_preparation(&waiting.identity);
                         pending_render = true;
@@ -1205,8 +1241,10 @@ impl App {
                         // belong to the subsequent ordinary admission.
                         return;
                     }
+
                     let resumed = renderer.resume_sdf_compile(&waiting.identity);
                     waiting.attempt.check_compile_outcome(&resumed, primary_startup_complete, base_surface_id);
+
                     match resumed {
                         Ok(crate::renderer::RendererCompileOutcome::Ready(frame)) => {
                             let completed = finish_compiled_app_attempt(
@@ -1221,6 +1259,7 @@ impl App {
                                 &mut app_root.context,
                                 &mut runtime_child_windows,
                             );
+
                             if waiting.attempt.should_present && completed {
                                 ticker.mark_rendered(waiting.attempt.render_time);
                                 frame_number += 1;
@@ -1239,7 +1278,9 @@ impl App {
                             );
                         }
                     }
+
                     required_text_faults.emit_diagnostics();
+
                     if let Some(recorder) = waiting.attempt.recorder {
                         #[cfg(feature = "test-harness")]
                         let mut recorder = recorder;
@@ -1249,8 +1290,10 @@ impl App {
                             observer.publish(recorder.finish());
                         }
                     }
+
                     return;
                 }
+
                 if matches!(
                     &event,
                     WinitEvent::AboutToWait
@@ -1264,10 +1307,12 @@ impl App {
                     // pending. A completion wake, not a pacing tick, resumes it.
                     return;
                 }
+
                 // Any real input/dependency/lifecycle event supersedes the
                 // frozen attempt before ordinary processing mutates state.
                 cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
             }
+
             // Default to Wait, but resize burst on Linux uses WaitUntil
             #[cfg(not(target_os = "linux"))]
             {
@@ -1298,6 +1343,7 @@ impl App {
             #[cfg(target_os = "ios")]
             if ios_suspended {
                 elwt.set_control_flow(ControlFlow::Wait);
+
                 if matches!(
                     &event,
                     WinitEvent::AboutToWait
@@ -1316,6 +1362,7 @@ impl App {
             };
             let startup_frame =
                 (!primary_startup_complete || primary_inactive) && matches!(&event, WinitEvent::AboutToWait) && (pending_render || pending_resize.is_some());
+
             // Logical continuation shares the existing App/display-rate pacer,
             // including while first output is pending. It is not Forced Paint.
             #[cfg(target_os = "linux")]
@@ -1326,6 +1373,7 @@ impl App {
                 && matches!(&event, WinitEvent::AboutToWait)
                 && app_root.context.local_commands.has_work(None)
                 && continuous_frame_pacer.take_due(Instant::now(), true);
+
             #[cfg(target_arch = "wasm32")]
             let redraw_frame = primary_startup_complete
                 && matches!(
