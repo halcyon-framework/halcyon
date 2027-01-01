@@ -4777,6 +4777,7 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
     ) -> bool {
         self.retire_hidden_focus(tree, domain_state, None);
+
         // Rebuild focus chain (respects active scope)
         domain_state.focus_manager.rebuild_focus_chain(tree, root);
 
@@ -4796,7 +4797,9 @@ impl EventRouter {
         let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) else {
             return false;
         };
+
         let focused_rect = tree.get_absolute_paint_rect(focused_node_id).unwrap_or_default();
+
         // SPEC-HAL-328 §8.1: edge-based directional filtering. A candidate
         // qualifies only if its leading edge in the search direction lies on
         // the far side of the focused widget's trailing edge.
@@ -4807,6 +4810,7 @@ impl EventRouter {
         let focused_center_x = focused_rect.x + focused_rect.width / 2.0;
         let focused_center_y = focused_rect.y + focused_rect.height / 2.0;
 
+        // Collect directional candidates from the current scope-local focus chain.
         let mut candidates: Vec<(TreeWidgetId, f32, f32, usize)> = Vec::new();
 
         for (idx, &candidate_id) in domain_state.focus_manager.focus_chain().iter().enumerate() {
@@ -4817,6 +4821,7 @@ impl EventRouter {
             let Some(node_id) = tree.find_node_by_widget_id(candidate_id) else {
                 continue;
             };
+
             let rect = tree.get_absolute_paint_rect(node_id).unwrap_or_default();
             let cand_left = rect.x;
             let cand_right = rect.x + rect.width;
@@ -4825,6 +4830,7 @@ impl EventRouter {
             let center_x = rect.x + rect.width / 2.0;
             let center_y = rect.y + rect.height / 2.0;
 
+            // Filter by facing edges before ranking centers.
             let in_direction = match direction {
                 Direction::Up => cand_bottom <= focused_top,
                 Direction::Down => cand_top >= focused_bottom,
@@ -4837,10 +4843,12 @@ impl EventRouter {
             }
         }
 
+        // No geometric candidate means no directional replacement.
         if candidates.is_empty() {
             return false;
         }
 
+        // Rank centers by travel, perpendicular distance and DFS order using the existing tie bands.
         candidates.sort_by(|a, b| {
             let (_, ax, ay, a_idx) = *a;
             let (_, bx, by, b_idx) = *b;
@@ -4850,12 +4858,15 @@ impl EventRouter {
                     // Primary: travel distance (y, minimize)
                     let travel_a = (ay - focused_center_y).abs();
                     let travel_b = (by - focused_center_y).abs();
+
                     if (travel_a - travel_b).abs() > 1.0 {
                         return travel_a.partial_cmp(&travel_b).unwrap();
                     }
+
                     // Tiebreaker: perpendicular distance (x, minimize)
                     let perp_a = (ax - focused_center_x).abs();
                     let perp_b = (bx - focused_center_x).abs();
+
                     if (perp_a - perp_b).abs() > 1.0 {
                         return perp_a.partial_cmp(&perp_b).unwrap();
                     }
@@ -4864,17 +4875,21 @@ impl EventRouter {
                     // Primary: travel distance (x, minimize)
                     let travel_a = (ax - focused_center_x).abs();
                     let travel_b = (bx - focused_center_x).abs();
+
                     if (travel_a - travel_b).abs() > 1.0 {
                         return travel_a.partial_cmp(&travel_b).unwrap();
                     }
+
                     // Tiebreaker: perpendicular distance (y, minimize)
                     let perp_a = (ay - focused_center_y).abs();
                     let perp_b = (by - focused_center_y).abs();
+
                     if (perp_a - perp_b).abs() > 1.0 {
                         return perp_a.partial_cmp(&perp_b).unwrap();
                     }
                 }
             }
+
             // Final tiebreaker: DFS order
             a_idx.cmp(&b_idx)
         });
