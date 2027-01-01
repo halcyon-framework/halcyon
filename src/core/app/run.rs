@@ -3524,6 +3524,7 @@ impl App {
                         } else {
                             runtime_child_windows.get(&window_id).map(|child| child.surface_id)
                         };
+
                         if let Some(surface_id) = surface_id {
                             pending_render = true;
                             ticker.notify_reason(FrameReason::Forced);
@@ -3532,12 +3533,14 @@ impl App {
                             return;
                         }
                     }
+
                     if runtime_child_windows.contains_key(&window_id) {
                         #[cfg(not(target_arch = "wasm32"))]
                         if runtime_child_windows.get(&window_id).is_some_and(|child| child.retained.is_some()) {
                             cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
                             let child = runtime_child_windows.get_mut(&window_id).expect("owned native window");
                             let native_source = crate::core::event::native_geometry::native_pointer_sample(elwt, window_id, child.window_id);
+
                             super::window_views::receive_retained_window_event(
                                 child,
                                 &win_event,
@@ -3550,8 +3553,10 @@ impl App {
                                 &mut compositor,
                                 &mut fused_events,
                             );
+
                             pending_render = true;
                             ticker.notify_reason(FrameReason::Input);
+
                             if child.retained.as_ref().is_some_and(|view| view.closing.is_none()) {
                                 child.window.request_redraw();
                             } else {
@@ -3560,6 +3565,7 @@ impl App {
 
                             return;
                         }
+
                         pending_render = true;
                         ticker.notify_reason(FrameReason::Input);
                         let mut response = None::<crate::core::signal_bus::SignalPayload>;
@@ -3577,18 +3583,23 @@ impl App {
                                     child.scale_factor =
                                         crate::utils::coords::effective_scale_factor(child.platform_density, app_root.context.ui_scale.admitted().get())
                                             .expect("child DPI cannot represent admitted App UI scale");
+
                                     if let Some((x, y)) = child.physical_cursor_pos {
                                         child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(x, y, child.scale_factor.into());
                                     }
+
                                     child.action_regions.clear();
                                     child.hovered_action = None;
                                     child.armed_action = None;
                                     child
                                         .window
                                         .set_cursor(crate::core::event::cursor_to_winit(crate::core::event::CursorIcon::Default));
+
                                     renderer.set_target_scale_factor(child.surface_id, child.scale_factor, false);
+
                                     let size = child.window.inner_size();
                                     child.physical_size = size;
+
                                     if let Err(error) = renderer.resize_render_target(child.surface_id, (size.width, size.height)) {
                                         tracing::error!(target: "halcyon::core::app", %error, "child target DPI resize failed");
                                         app_root
@@ -3596,6 +3607,7 @@ impl App {
                                             .ui_scale
                                             .set_output(child.surface_id, UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
                                     }
+
                                     let logical_w = size.width as f32 / child.scale_factor;
                                     let logical_h = size.height as f32 / child.scale_factor;
                                     compositor.set_surface_bounds(child.surface_id, RectF::new(0.0, 0.0, logical_w, logical_h));
@@ -3607,6 +3619,7 @@ impl App {
                                 if size.width > 0 && size.height > 0 {
                                     if let Some(child) = runtime_child_windows.get_mut(&window_id) {
                                         child.physical_size = size;
+
                                         if let Err(error) = renderer.resize_render_target(child.surface_id, (size.width, size.height)) {
                                             tracing::error!(target: "halcyon::core::app", %error, "child target resize failed");
                                             app_root
@@ -3614,8 +3627,10 @@ impl App {
                                                 .ui_scale
                                                 .set_output(child.surface_id, UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
                                         }
+
                                         let logical_w = size.width as f32 / child.scale_factor;
                                         let logical_h = size.height as f32 / child.scale_factor;
+
                                         child.action_regions.clear();
                                         child.hovered_action = None;
                                         child.armed_action = None;
@@ -3628,9 +3643,11 @@ impl App {
                                     }
                                 } else if let Some(child) = runtime_child_windows.get_mut(&window_id) {
                                     child.physical_size = size;
+
                                     if let Err(error) = renderer.resize_render_target(child.surface_id, (size.width, size.height)) {
                                         tracing::error!(target: "halcyon::core::app", %error, "child target suspension failed");
                                     }
+
                                     child.action_regions.clear();
                                     child.hovered_action = None;
                                     child.armed_action = None;
@@ -3678,12 +3695,14 @@ impl App {
                                     child.physical_cursor_pos = Some((position.x, position.y));
                                     child.last_cursor_pos =
                                         crate::utils::coords::physical_xy_to_logical_point(position.x, position.y, child.scale_factor.into());
+
                                     let hovered_action = child
                                         .action_regions
                                         .iter()
                                         .rev()
                                         .find(|region| region.rect.contains(child.last_cursor_pos))
                                         .map(|region| region.action);
+
                                     if child.hovered_action != hovered_action {
                                         child.hovered_action = hovered_action;
                                         let cursor = if hovered_action.is_some() {
@@ -3691,6 +3710,7 @@ impl App {
                                         } else {
                                             crate::core::event::CursorIcon::Default
                                         };
+
                                         child.window.set_cursor(crate::core::event::cursor_to_winit(cursor));
                                         child.window.request_redraw();
                                         window.request_redraw();
@@ -3717,6 +3737,7 @@ impl App {
                                             .rev()
                                             .find(|region| region.rect.contains(child.last_cursor_pos))
                                             .map(|region| region.action);
+
                                         match state {
                                             winit::event::ElementState::Pressed => {
                                                 child.armed_action = current_action;
@@ -3727,10 +3748,12 @@ impl App {
                                             }
                                             winit::event::ElementState::Released => {
                                                 let armed_action = child.armed_action.take();
+
                                                 if armed_action.is_some() {
                                                     child.window.request_redraw();
                                                     window.request_redraw();
                                                 }
+
                                                 match (armed_action, current_action) {
                                                     (Some(ChildWindowAction::Cancel), Some(ChildWindowAction::Cancel)) => {
                                                         response = Some(crate::core::signal_bus::SignalPayload::DialogCancel);
@@ -3756,17 +3779,20 @@ impl App {
                         if let Some(payload) = response {
                             if let Some(child) = runtime_child_windows.remove(&window_id) {
                                 app_root.context.ui_scale.remove_target(child.surface_id);
+
                                 app_root.context.signal_bus.enqueue(crate::core::signal_bus::SignalEnvelope::window_to_window(
                                     child.window_id,
                                     child.parent_window_id,
                                     crate::core::signal_bus::SignalKind::Response,
                                     payload,
                                 ));
+
                                 lifecycle.borrow_mut().begin_window_teardown(child.window_id);
                                 lifecycle.borrow_mut().finalize_window_teardown(child.window_id);
                                 compositor.destroy_surface(child.surface_id);
                                 required_text_faults.retire(child.surface_id);
                                 let _ = renderer.unregister_render_target(child.surface_id);
+
                                 window.request_redraw();
                             }
                         }
@@ -3777,12 +3803,14 @@ impl App {
                     if window_id != window.id() {
                         return;
                     }
+
                     if let WinitWindowEvent::ThemeChanged(scheme) = &win_event {
                         if window_id == window.id() && app_root.context.observe_system_color_scheme((*scheme).into()) {
                             pending_render = true;
                             ticker.notify_reason(FrameReason::Forced);
                             window.request_redraw();
                         }
+
                         return;
                     }
 
@@ -3793,6 +3821,7 @@ impl App {
                         {
                             primary_os_focused = *focused;
                         }
+
                         if *focused {
                             #[cfg(target_os = "macos")]
                             {
@@ -3835,9 +3864,11 @@ impl App {
                         {
                             browser.geometry_pending = true;
                         }
+
                         ticker.notify_reason(FrameReason::Forced);
                         window.request_redraw();
                     }
+
                     #[cfg(not(target_arch = "wasm32"))]
                     if matches!(&win_event, WinitWindowEvent::Moved(_) | WinitWindowEvent::Resized(_) | WinitWindowEvent::ScaleFactorChanged { .. }) {
                         event_router.observe_native_geometry_basis(&mut widget_tree, interaction_domains.primary_state_mut(), window.as_ref());
@@ -3857,6 +3888,7 @@ impl App {
                         current_modifiers = modifier_keys
                             .update_key(crate::platform::window::convert_physical_key(event.physical_key), event.state == winit::event::ElementState::Pressed);
                     }
+
                     if matches!(&win_event, WinitWindowEvent::Focused(false)) {
                         modifier_keys.clear();
                         current_modifiers = Modifiers::default();
@@ -3884,10 +3916,12 @@ impl App {
                     // Handle cursor movement
                     let native_source = crate::core::event::native_geometry::native_pointer_sample(elwt, window_id, WindowId::PRIMARY);
                     let previous_physical_cursor = last_physical_cursor_pos;
+
                     if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
                         last_physical_cursor_pos = Some((position.x, position.y));
                         resize_profiler::inc_mouse_move_event();
                         let new_pos = (position.x as f32 / scale_factor, position.y as f32 / scale_factor);
+
                         for halcyon_event in convert_window_event_at(
                             &win_event,
                             WindowId::PRIMARY,
@@ -3906,7 +3940,9 @@ impl App {
                                     pending_render = true;
                                     continue;
                                 }
+
                                 let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
+
                                 observe_raw_geometry_allocation(&mut widget_tree, app_root.active_root_node(), &raw, scale_factor);
                                 input_fusion.process_raw_with_native_geometry(
                                     raw,
@@ -3919,6 +3955,7 @@ impl App {
                                 );
                             }
                         }
+
                         last_cursor_pos = new_pos;
                         ticker.notify_reason(FrameReason::Input);
                         pending_render = true;
@@ -3953,6 +3990,7 @@ impl App {
                                         window.request_redraw();
                                     }
                                 }
+
                                 if (scale_geometry_pending || pending_resize.is_some() || pending_platform_density.is_some()
                                     || !deferred_scale_input.is_empty())
                                     && !native_raw_bypasses_geometry(&raw, interaction_domains.primary_state())
@@ -3962,7 +4000,9 @@ impl App {
                                     pending_render = true;
                                     continue;
                                 }
+
                                 let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
+
                                 observe_raw_geometry_allocation(&mut widget_tree, app_root.active_root_node(), &raw, scale_factor);
                                 input_fusion.process_raw_with_native_geometry(
                                     raw,
@@ -3973,6 +4013,7 @@ impl App {
                                     native_source.clone(),
                                     &mut fused_events,
                                 );
+
                                 ticker.notify_reason(FrameReason::Input);
                                 pending_render = true;
 
@@ -3992,6 +4033,7 @@ impl App {
                             if let Some(recorder) = engine_conformance.as_ref() {
                                 recorder.record("engine_trigger", serde_json::json!({"trigger": "window_close"}));
                             }
+
                             #[cfg(not(target_arch = "wasm32"))]
                             {
                                 app_root.context.request_exit();
@@ -4027,6 +4069,7 @@ impl App {
                             {
                                 browser.geometry_pending = true;
                             }
+
                             ticker.notify_reason(FrameReason::Forced);
 
                             // Linux: detect resize burst and enable frame pacing
@@ -4038,6 +4081,7 @@ impl App {
                                 } else {
                                     false
                                 };
+
                                 last_resize_time = Some(now);
 
                                 if entering_burst && !in_resize_burst {
