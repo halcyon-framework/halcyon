@@ -196,10 +196,13 @@ pub(super) fn paint(
                     cx.scene.push_icon(check, rect.x + 5.0, top + 5.0, 14.0, theme.colors.typography.primary, z + 3);
                 }
             } else {
+                // Equal-depth rounded candidate faces batch after rectangular fills.
+                // Keep the accepted cue above that independent transient surface.
                 cx.scene
-                    .push_rect(RectF::new(rect.x + 2.0, top + 4.0, style.cue_width, ROW_HEIGHT - 8.0), theme.colors.typography.secondary, z + 3, None);
+                    .push_rect(RectF::new(rect.x + 2.0, top + 4.0, style.cue_width, ROW_HEIGHT - 8.0), theme.colors.typography.secondary, z + 4, None);
             }
         }
+
         let ink = if item.is_none() {
             theme.disabled_control_ink()
         } else if id == candidate || style.accepted_primary && id == accepted {

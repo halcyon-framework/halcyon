@@ -253,6 +253,41 @@ impl Fixture {
         }
         caption.position
     }
+
+    fn assert_current_cue(&self) {
+        use crate::core::scene::SceneNode;
+
+        let accepted = self.combo().selected_option().expect("the accepted identity remains qualified");
+        let row = self.combo().snapshot.items.iter().position(|(id, _)| *id == accepted).unwrap();
+        let popup = self.popup();
+        let trigger = self.tree.get_absolute_paint_rect(self.combo).unwrap();
+        let top = trigger.y + popup.rows.y + choice_rows::row_offset(&self.combo().snapshot, popup.first_row, row);
+        let expected = RectF::new(trigger.x + popup.rows.x + 2.0, top + 4.0, 3.0, ROW_HEIGHT - 8.0);
+        let overlay = self.retained.overlay_fragment(self.tree.node(self.combo).unwrap().id).unwrap();
+        let mut nodes = Vec::new();
+        paint_leaves(&overlay, &mut nodes);
+
+        let cue = nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Rect(face) if face.rect == expected && face.color == self.theme.colors.typography.secondary.into() => Some(face),
+                _ => None,
+            })
+            .expect("one current-value bar stays on the accepted row");
+
+        for node in nodes {
+            let face = match node {
+                SceneNode::Rect(face) => Some((face.rect, face.color.a, face.z_index)),
+                SceneNode::RoundedRect(face) => Some((face.rect, face.color.a, face.z_index)),
+                _ => None,
+            };
+
+            if let Some((rect, _, layer)) = face.filter(|(rect, alpha, _)| *alpha > 0.0 && rect.width > cue.rect.width && rect.contains(cue.rect.center())) {
+                assert!(cue.z_index > layer, "current cue {expected:?} at {} must stay above covering face {rect:?} at {layer}", cue.z_index);
+            }
+        }
+    }
+
     fn frame(&mut self) {
         crate::core::app::test_begin_frame_layout_tracking();
         // Input and presentation advance one fixture clock. Account for the
@@ -445,6 +480,7 @@ fn hal201_menu_routed_current_candidate_inert_press_touch_and_commit_share_rows(
         let mut f = Fixture::new(theme);
         f.open();
         assert_eq!(f.tree.get_rect(f.combo).unwrap().size(), Size::new(230.0, 26.0));
+        f.assert_current_cue();
         let popup = f.popup();
         assert_eq!(popup.rows, RectF::new(0.0, 29.0, 230.0, 182.0));
         let owner = f.tree.node(f.combo).unwrap().id;
@@ -462,6 +498,7 @@ fn hal201_menu_routed_current_candidate_inert_press_touch_and_commit_share_rows(
         assert_eq!(f.combo().highlighted_id, Some(OptionId::from_raw(2)));
         assert_eq!(f.combo().selected_option(), Some(OptionId::from_raw(1)));
         assert_eq!(f.sync(OptionId::from_raw(1)).unwrap().outcome, CompositeEditOutcome::Unchanged);
+        f.assert_current_cue();
         assert!(f.combo().is_popup_visible(), "equal model projection cannot dismiss pointer navigation");
         assert_eq!(f.assert_trigger_ink(), caption_origin, "browsing never moves the accepted caption");
         let overlay = f.retained.overlay_fragment(owner).unwrap();
@@ -507,6 +544,23 @@ fn hal201_menu_routed_current_candidate_inert_press_touch_and_commit_share_rows(
                 && face.color == f.theme.colors.list.row_selected.into())),
             "accepted face survives independent pointer highlight"
         );
+
+        for point in [f.point(1), trigger.center(), Point::new(220.0, 380.0), other] {
+            f.now += Duration::from_millis(30);
+            f.raw(RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time:      f.now,
+                position:  point,
+                device:    PointerDevice::Mouse,
+                delta:     (0.0, 0.0),
+            });
+            f.frame();
+
+            assert!(f.combo().is_popup_visible());
+            assert_eq!(f.combo().selected_option(), Some(OptionId::from_raw(1)));
+            assert!(f.commits.borrow().is_empty());
+            f.assert_current_cue();
+        }
 
         for (caption, detail) in [
             ("Flow control", "FIC"),
