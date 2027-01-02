@@ -364,6 +364,7 @@ features = [
     "Event",
     "EventTarget",
     "FocusEvent",
+    "FocusOptions",
     "HtmlCanvasElement",
     "HtmlElement",
     "HtmlImageElement",

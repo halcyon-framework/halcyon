@@ -177,8 +177,11 @@ impl PointerHandler {
                 if prevent_default.get() && (pointer_type != "touch" || on_canvas) {
                     // prevent text selection
                     event.prevent_default();
-                    // but still focus element
-                    let _ = canvas.focus();
+
+                    // Focus transport must not reveal the canvas through its ancestors.
+                    let options = web_sys::FocusOptions::new();
+                    options.set_prevent_scroll(true);
+                    let _ = canvas.focus_with_options(&options);
                 }
 
                 let modifiers = event::mouse_modifiers(&event);
@@ -244,8 +247,11 @@ impl PointerHandler {
                     if prevent_default.get() {
                         // prevent text selection
                         event.prevent_default();
-                        // but still focus element
-                        let _ = canvas.focus();
+
+                        // Focus transport must not reveal the canvas through its ancestors.
+                        let options = web_sys::FocusOptions::new();
+                        options.set_prevent_scroll(true);
+                        let _ = canvas.focus_with_options(&options);
                     }
 
                     button_handler(

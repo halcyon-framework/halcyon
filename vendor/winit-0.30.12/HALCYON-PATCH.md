@@ -55,6 +55,13 @@ variants and ordering are unchanged. The dispatch-scoped read does not
 consume input. No operating-system drag or new event stream is started by
 this transport. This revision is a local HAL-424 investigation and is not published.
 
+The current local 0.30.15 correction requests `preventScroll` when the existing
+pointer-press and chorded-button handlers acquire canvas focus. Their existing
+conditions and event order remain unchanged, including touch-over-overlay
+activation, pointer capture and independent context-menu policy. The direct
+Web `web-sys` dependency declares `FocusOptions`; focus errors retain the
+existing best-effort behavior without falling back to scrolling focus.
+
 Applications using Halcyon's windowing types import them from
 `halcyon::winit`. Upstream winit types have a separate identity on WebAssembly
 and on macOS in this investigation.
