@@ -261,8 +261,9 @@ Application intents settle after routing. Palette changes do not reconstruct a
 sheet. Sheet navigation retires its live controls and timer; authored drafts stay
 in the shared model. There is no network, persistence or equipment command.
 
-PI-2151's Low field starts focused, and ordinary Capture selects its `1.80`.
-This is independent of the selected FI-2102 row. Live process values are
+Numeric fields initially request no focus. A real click uses ordinary Capture
+and selects the number, including PI-2151 Low's `1.80`. This is independent of
+the selected FI-2102 row. Live process values are
 read-only. Properties, Alarms and History have separate inspector content;
 the property filter hides unmatched rows. A stale inspector command cannot
 edit a newly selected or removed point. Other sheets retain their real

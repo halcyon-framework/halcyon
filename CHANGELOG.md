@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Leave Control Room point-table numeric editors unfocused at startup while retaining select-all on explicit entry.
 - Keep the accepted current-choice bar visible independently of pointer and keyboard candidates in stock ComboBox popups, including table cells.
 - Keep pointer-originated browser canvas focus scroll-neutral so the first embedded click or drag retains its original geometry.
 - Let the browser Control Room start on a chosen sheet and palette, report fresh first presentation or errors, synchronize live palette and sheet observations, and supply its canonical Screen to a caller-owned App through the same factory as its ordinary web entry.

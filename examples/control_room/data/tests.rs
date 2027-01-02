@@ -303,9 +303,18 @@ fn control_room_text_cell_source_keeps_exact_subject_drafts_and_round_tripping_n
     assert_eq!(source.text_cell_editor(row, column).unwrap().text, "410.00");
     assert_eq!(shared.lock().unwrap().selected_point, Some(PointId(6)));
     let start = source.text_cell_editor(RowId::from_raw(11), columns[&PointColumn::Low]).unwrap();
-    assert!(start.initial_focus && start.select_all_on_capture);
+    assert!(!start.initial_focus && start.select_all_on_capture);
     assert_eq!(start.text, "1.80");
     assert!(!source.text_cell_editor(row, column).unwrap().initial_focus);
+
+    for &row in source.row_ids() {
+        for kind in [PointColumn::Low, PointColumn::High, PointColumn::Setpoint] {
+            if let Some(offer) = source.text_cell_editor(row, columns[&kind]) {
+                assert!(!offer.initial_focus, "numeric offer {row:?} must wait for explicit entry");
+                assert!(offer.select_all_on_capture, "numeric offer {row:?} retains ordinary capture selection");
+            }
+        }
+    }
 
     for raw in ["420", "4e", "3."] {
         assert!(source.edit_text_cell(row, column, TextCellEdit::Change(raw.into())));

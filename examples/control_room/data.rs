@@ -279,7 +279,7 @@ impl DataSource for PointSource {
                 halcyon::core::theme::ControlValidationState::Neutral
             },
             pending:               model.numeric_pending_for_point(point, property),
-            initial_focus:         model.page == super::model::Page::Console && point.id == PointId(11) && field == PointField::Low,
+            initial_focus:         false,
         })
     }
 
