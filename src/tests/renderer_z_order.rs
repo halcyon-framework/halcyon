@@ -12,6 +12,8 @@ mod modal_composition;
 mod path_gradient;
 #[cfg(target_os = "macos")]
 mod rounded_clips;
+#[cfg(target_os = "macos")]
+mod scroll_content;
 mod shared_surfaces;
 mod textfield_motion_metal;
 #[cfg(target_os = "macos")]

@@ -465,3 +465,13 @@ overlay publishes the rail for normal scrollbar interaction. Paint and
 retained hit projection use the same rail, ancestor scroll and clip.
 
 ---
+
+## 19. Scroll content and chrome effective order (2027-01-02)
+
+**Status: Binding correction under Primary's delegated technical authority.** This section makes §16's existing requirement that ScrollArea chrome appears above clipped ordinary content executable in the presence of HAL-359 closed subtrees. It changes no scroll-domain, viewport, geometry, gutter or input policy.
+
+**INV-110-CONTENT-BAND.** The canonical scene-composition owner shall enclose the current ScrollArea content root's MAIN contribution in one engine-owned control-subtree prefix at LAYER_CONTENT, using that ScrollArea's current TreeWidgetId and member ordinal0. Preserve every existing explicit child declaration and nested prefix inside it. The owner's own face, focus and post-child scrollbar output remain outside its content prefix and retain their original local Z. Enclosing ancestor prefixes remain. Apply the same rule to fresh and retained traversal, including reused child fragments, without repainting or changing child keys, resources or identities. An empty standalone area fabricates no content. This ordinary behavior has no configuration switch and does not depend on current scrollbar visibility.
+
+**INV-110-ORDER-ONLY.** Preserve inherited clip/rounded-clip/scroll structure, exactly-once translation and ordinary retained sidecar ownership. MAIN prefixes do not capture global overlays or window-popup contributions. Menus and tooltips keep their existing owner, scope and order. The correction must not alter content constraints or measurement, viewport/container/track/thumb/hit geometry, fade/reveal, wheel routing, capture or focus. Do not achieve chrome precedence by clipping away content, adding padding, changing underlay placement, inflating scalar Z or creating another render target.
+
+**REQ-110-CONTENT-ORDER-PROOF.** Use real mounted ScrollArea and nested ordinary underlay content with overlapping opaque fill. Actual compositor-to-GPU execution must show the thumb above that content in both palettes, preserve ordinary overlay precedence, and give equivalent fresh and retained results with unchanged geometry and retained child identity. The real Control Room consumer remains an integration acceptance boundary.

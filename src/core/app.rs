@@ -28,6 +28,7 @@ use crate::{
         navigation_orchestrator::{IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, SceneKeyAllocator},
         overlay_domain_coordinator::OverlayDomainCoordinator,
         overlay_root::OverlayRoot,
+        paint::PaintSink,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard},
         relative_pointer::RelativePointerCancellationReason,
         scene::{RecycledSceneStorage, SceneBuilder, SceneFrame, SceneGraph, SceneNode, SceneSwapchain},
@@ -7458,6 +7459,12 @@ impl RetainedPaintEnvironment<'_> {
             }
 
             if let Some(child) = self.build_fragment(child_id) {
+                // HAL110: preserve explicit child intervals inside the owner's content band.
+                let content_member = self.tree.scroll_area_content_member(node_id, child_id);
+                if let Some(member) = content_member {
+                    builder.begin_control_subtree_member(member);
+                }
+
                 let preview = self.tree.document_tab_close_pose(child_id);
                 let band = self.tree.node(child_id).and_then(|node| self.tree.modal_root_band(node.id));
 
@@ -7496,7 +7503,15 @@ impl RetainedPaintEnvironment<'_> {
                             scoped.begin_scroll(offset);
                         }
 
+                        if let Some(member) = content_member {
+                            scoped.begin_control_subtree_member(member);
+                        }
+
                         scoped.push_retained_fragment(export.nodes);
+
+                        if content_member.is_some() {
+                            scoped.end_control_subtree_member();
+                        }
 
                         // Reverse the opened scopes before freezing this escaped fragment;
                         // the built fragment carries those scopes explicitly.
@@ -7527,6 +7542,10 @@ impl RetainedPaintEnvironment<'_> {
 
                 // A window contribution never inherits content clip/scroll scopes.
                 window_popups.extend(child.window_popups);
+                if content_member.is_some() {
+                    builder.end_control_subtree_member();
+                }
+
                 #[cfg(debug_assertions)]
                 merge_retained_key_widget_map(&mut key_widget_map, &child.key_widget_map);
             }
@@ -8472,6 +8491,12 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, outp
             }
         }
 
+        // HAL110: this outer prefix leaves every explicit child declaration intact.
+        let content_member = cx.tree.scroll_area_content_member(node_id, child_id);
+        if let Some(member) = content_member {
+            cx.scene.begin_control_subtree_member(member);
+        }
+
         // Capture the closing tab through the same sink in a temporary scene.
         if let Some((translation, lifted)) = cx.tree.document_tab_close_pose(child_id) {
             let enclosing = std::mem::replace(&mut **output.borrow_mut(), SceneBuilder::with_scale_factor(cx.scale_factor));
@@ -8490,6 +8515,10 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, outp
             if member.is_some() {
                 cx.scene.end_control_subtree_member();
             }
+        }
+
+        if content_member.is_some() {
+            cx.scene.end_control_subtree_member();
         }
     }
 

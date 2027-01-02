@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Keep ScrollArea thumbs above nested ordinary content surfaces in fresh and retained scenes without changing scrollbar geometry or input.
 - Leave Control Room point-table numeric editors unfocused at startup while retaining select-all on explicit entry.
 - Keep the accepted current-choice bar visible independently of pointer and keyboard candidates in stock ComboBox popups, including table cells.
 - Keep pointer-originated browser canvas focus scroll-neutral so the first embedded click or drag retains its original geometry.

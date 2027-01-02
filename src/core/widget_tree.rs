@@ -3145,6 +3145,21 @@ impl WidgetTree {
                 .all(|&(id, mount)| current.contains(&id) && self.node(id).is_some_and(|n| n.id == mount && n.parent == Some(host)))
     }
 
+    /// HAL110: the current wired content stays below its ScrollArea's own chrome.
+    pub(crate) fn scroll_area_content_member(&self, host: NodeId, child: NodeId) -> Option<ControlSubtreeMember> {
+        let node = self.node(host)?;
+        let area = node.widget.as_any().downcast_ref::<ScrollArea>()?;
+        if area.sealed_wired_content()? != child || self.node(child)?.parent != Some(host) {
+            return None;
+        }
+
+        Some(ControlSubtreeMember {
+            scope:        node.id,
+            z_index:      LAYER_CONTENT,
+            member_index: 0,
+        })
+    }
+
     pub(crate) fn control_subtree_children(&self, host: NodeId) -> Vec<(NodeId, Option<ControlSubtreeMember>)> {
         if let Some(order) = self.control_subtree_orders.get(&host) {
             let ControlSubtreePlacement::Main { z_index } = order.placement;
