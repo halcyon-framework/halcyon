@@ -465,7 +465,7 @@ Adopted Dark role references are shown unless Light is named. Board-only variant
 
 - W-13. A placeholder is not a value and disappears on input. Use the actual owner's resolved role. Ordinary writable desktop fields use the adopted secondary placeholder treatment, while disabled, read-only and explicit appearances keep their paths.
 - W-14. The Regular caret is 1×15 in primary ink. Caret and selection share the actual editor mark axis under HAL-012, preserving baseline correction, lawful shaped endpoints and terminal allowance. Neither mark moves the text.
-- W-15. Numeric values are right-aligned at the actual value role, normally weight 500. Editable units and prefixes use passive TextAffixes outside the document, selection and history. Scalar row readouts use a measured unit slot of at least 44 plus a 6 gap after a present value under HAL-350. Absent units reserve nothing unless with_unit_column() is explicit. Required units need readable contrast.
+- W-15. Numeric values are right-aligned at the actual value role, normally weight 500. Editable units and prefixes use passive TextAffixes outside the document, selection and history. Ordinary scalar row readouts align the complete measured value-plus-unit reading to the same trailing content edge as unitless text under HAL-350 §17. Explicit with_unit_column() retains its separate measured column contract. Required units need readable contrast.
 - W-16. SpinBox: value and editor right-aligned beside one trailing stepper, 16 px wide, band fill, strong left rule, two halves with 7×4 arrows. Typing stays available.
 - W-17. Search and filter fields have a leading search icon and a placeholder naming what is searched ("Find asset", "Filter points").
 - W-18. Read-only values SHOULD be shown as readouts (section 13), not as disabled fields. The dashed-underline read-only field is for a value that is editable elsewhere or locked.
@@ -576,7 +576,7 @@ Use a Gauge for a prominent reading, a LinearGauge for compact comparisons and a
 
 ### 11.10 Action bars
 
-- F-21. Keep the 40 px action bar at the foot of the pane or dialog, with a top seam. Show pending counts at the leading edge and group actions at the trailing edge, secondary before primary. The permit form uses Cancel followed by Save permit.
+- F-21. Keep the 40 px action bar at the foot of the pane or dialog, with a top seam. Show pending counts at the leading edge and group actions at the trailing edge, secondary before primary. The permit form uses Cancel followed by Save permit. Apply horizontal content inset once: an action row inside already inset form/dialog content adds no second side inset; an edge-to-edge pane action bar owns its single inset and aligns with the neighboring form controls.
 
 ---
 
@@ -601,7 +601,7 @@ Use a Gauge for a prominent reading, a LinearGauge for compact comparisons and a
 ## 13. Readouts and telemetry
 
 - R-1. Read-only measurements are readouts, not disabled inputs.
-- R-2. A keyed scalar row has a 22 px Regular minimum, one bottom seam, secondary key and weight-500 value on a common baseline. Its present unit slot is at least 44 plus a 6 gap after a value. with_unit_column() explicitly retains the slot for unitless row values. Required units use contrast-qualified ink.
+- R-2. A keyed scalar row has a 22 px Regular minimum, one bottom seam, secondary key and weight-500 value on a common baseline. Ordinary value-plus-unit readings share the trailing content edge with unitless text. Explicit with_unit_column() retains the measured unit slot of at least44 plus the existing6 gap and preserves the slot for unitless row values. Required units use contrast-qualified ink.
 - R-3. Headline readouts use a 12–13 label with channel square, identity and readable limit below, and a 30/32 or 20/24 weight-500 value. A separate 12 px unit shares its baseline and remains legible.
 - R-4. Normal readouts are neutral. Only out-of-limit values take a solid fill, with the triangle and, in lists, the priority badge.
 - R-5. Four-up readout rows share baselines and unit slots.

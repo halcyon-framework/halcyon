@@ -172,7 +172,7 @@ fn left(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Action
             rows.add_sized("Remarks", 54.0, widget(area).capture())
         });
     }
-    let footer = compose::commands(tree, outer);
+    let footer = compose::commands(tree, outer, 12.0);
     ui::button(tree, footer, "Cancel", actions, Command::Revert(Group::Permit));
     ui::tone(tree, footer, "Save permit", ButtonTone::Primary, actions, Command::Apply(Group::Permit));
 }

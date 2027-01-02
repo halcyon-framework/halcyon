@@ -203,7 +203,7 @@ fn grouping(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Ac
         rows.number(&mut fields, "Target", "density.target", 58.5, 0.0, 100.0, 1, "", "bar");
         rows.number(&mut fields, "Rate", "density.rate", 2.0, 0.1, 10.0, 1, "", "bar/min");
     }
-    let commands = compose::commands(tree, controls);
+    let commands = compose::commands(tree, controls, 12.0);
     ui::tone(tree, commands, "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
 }
 

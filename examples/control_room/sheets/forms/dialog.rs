@@ -156,7 +156,7 @@ pub(super) fn mount(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, acti
             FlexParams::fixed(18.0),
         );
     }
-    let footer = compose::commands(tree, body);
+    let footer = compose::commands(tree, body, 0.0);
     ui::button(
         tree,
         footer,

@@ -115,7 +115,7 @@ pub(super) fn mount(tree: &mut WidgetTree, pages: &[NodeId], shared: &Shared, ac
                 }
             )
         });
-        let footer = compose::commands(tree, outer);
+        let footer = compose::commands(tree, outer, 12.0);
         ui::button(tree, footer, "Revert", actions, Command::Revert(Group::Plan));
         ui::tone(tree, footer, "Save plan", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Plan));
     }
@@ -155,7 +155,7 @@ pub(super) fn mount(tree: &mut WidgetTree, pages: &[NodeId], shared: &Shared, ac
             group: Group::Plan,
         };
         fields.area(tree, pane, "plan.evaluation", "", 160.0);
-        let footer = compose::commands(tree, outer);
+        let footer = compose::commands(tree, outer, 12.0);
         ui::button(tree, footer, "Revert", actions, Command::Revert(Group::Plan));
         ui::tone(tree, footer, "Save plan", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Plan));
     }

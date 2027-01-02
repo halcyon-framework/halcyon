@@ -143,7 +143,7 @@ fn grouped(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Act
         super::super::data::mount_events(tree, history, shared);
     }
 
-    let footer = compose::commands(tree, frame);
+    let footer = compose::commands(tree, frame, 12.0);
     let pending = compose::put(tree, footer, halcyon::widgets::label::Label::new("").with_size(12.0), FlexParams::new(1.0, 1.0, 1.0));
     f.ui.dynamic(pending, |model| format!("{} pending changes", model.pending(Group::Loop)));
     ui::button(tree, footer, "Revert", actions, Command::Revert(Group::Loop));

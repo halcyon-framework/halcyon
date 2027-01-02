@@ -89,7 +89,7 @@ pub(super) fn pump(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actio
         let row = compose::row(tree, labels, FlexParams::new(1.0, 1.0, 1.0), 0.0);
         ui::muted(tree, row, caption);
     }
-    let footer = compose::commands(tree, pump);
+    let footer = compose::commands(tree, pump, 12.0);
     ui::tone(tree, footer, "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::Apply(Group::Density));
 
     let mut previous = control;

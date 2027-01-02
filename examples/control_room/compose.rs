@@ -80,7 +80,7 @@ pub(super) fn body(tree: &mut WidgetTree, parent: NodeId) -> NodeId {
     scroll(tree, parent, FlexParams::new(1.0, 1.0, 1.0), Size::zero(), Flex::column().with_align_items(Alignment::Stretch))
 }
 
-pub(super) fn commands(tree: &mut WidgetTree, parent: NodeId) -> NodeId {
+pub(super) fn commands(tree: &mut WidgetTree, parent: NodeId, horizontal_inset: f32) -> NodeId {
     flow(
         tree,
         parent,
@@ -88,7 +88,7 @@ pub(super) fn commands(tree: &mut WidgetTree, parent: NodeId) -> NodeId {
             .with_spacing(8.0)
             .with_align_items(Alignment::Center)
             .with_justify_content(Justification::End)
-            .with_padding(inset(12.0, 7.0)),
+            .with_padding(inset(horizontal_inset, 7.0)),
         FlexParams::fixed(40.0),
     )
 }

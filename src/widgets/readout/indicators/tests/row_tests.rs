@@ -91,12 +91,14 @@ fn value_readout_row_shared_numeric_direction_unit_slot_and_key_clipping() {
                     let rect = RectF::new(13.25, 7.5, width, 22.0);
                     let nodes = paint_at(&reading, &theme, &mut text, rect, Some(theme.colors.surfaces.level1));
                     if width == 0.0 {
+                        assert!(text_nodes(&nodes).is_empty());
                         continue;
                     }
                     let emitted = text_nodes(&nodes);
                     let unit = emitted.iter().find(|run| run.text == "kPa").unwrap();
                     assert_eq!(unit.color, theme.colors.typography.secondary.into());
-                    assert!((unit.position.x - (rect.right() - 44.0_f32.min(width))).abs() < 0.001);
+                    let ur = text.shape_bound_text(&unit.text, unit.font_size, unit.binding.as_ref().unwrap()).unwrap();
+                    assert!((unit.position.x - (rect.right() - (ur.width + 6.0).min(width))).abs() < 0.001);
                     let all_clips = clips(&nodes);
                     assert!(
                         all_clips
@@ -108,7 +110,6 @@ fn value_readout_row_shared_numeric_direction_unit_slot_and_key_clipping() {
                         let marker = emitted.iter().find(|run| matches!(run.text.as_str(), "▲ " | "▼ "));
                         assert_eq!(format!("{}{}", marker.map_or("", |run| run.text.as_str()), value.text), caption);
                         let vr = text.shape_bound_text(&value.text, value.font_size, value.binding.as_ref().unwrap()).unwrap();
-                        let ur = text.shape_bound_text(&unit.text, unit.font_size, unit.binding.as_ref().unwrap()).unwrap();
                         assert!(((value.position.y + vr.ascent) - (unit.position.y + ur.ascent)).abs() < 0.001);
                         let fill = faces(&nodes)
                             .into_iter()
@@ -224,26 +225,91 @@ fn value_presentation_selected_cell_semantic_fill_and_glyph_order() {
 fn value_readout_row_natural_extent_units_empty_and_refused_key() {
     let mut text = FontManagerTextEngine::new();
     let icons = crate::core::icons::builtin_registry();
+    let cases = [
+        ("—", "", None, false),
+        ("0.0012", "m³/h", Some("Output"), false),
+        ("Available", "", Some("Standby"), false),
+        ("2.38", "bar", Some("Lube oil pressure"), false),
+        ("2026-12-28 · Pass", "", Some("Last standby test"), false),
+        ("12.50", "bar", Some("Setpoint"), false),
+        ("12:54:08", "", Some("Last update"), false),
+        ("18.20", "kilonewton metres per second", Some("Measured load"), false),
+        ("2.38", "bar", None, true),
+        ("Available", "", None, true),
+        ("18.20", "kilonewton metres per second", None, true),
+    ];
+    let mut measurements = 0;
     for mut theme in [Theme::dark(), Theme::light()] {
-        theme.typography.font_size = 15.0;
-        for (value, unit, key) in [("—", "", None), ("0.0012", "m³/h", Some("Output")), ("Available", "", Some("Standby"))] {
+        let font_size = 15.0;
+        theme.typography.font_size = font_size;
+        for (value, unit, key, column) in cases {
             let mut display = ValueReadout::new(value, unit).unwrap().with_row();
             if let Some(key) = key {
                 display = display.with_row_caption(key).unwrap();
             }
+            if column {
+                display = display.with_unit_column();
+            }
+
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(display), None, 0);
             let mut harness = RetainedSceneTestHarness::new_at_scale(1.5);
             harness.frame(&mut tree, root, Constraints::new(0.0, f32::INFINITY, 0.0, f32::INFINITY), &theme, &mut text, &icons);
-            let rect = tree.get_rect(root).unwrap();
-            let measured = theme.ui_text(15.0, DesktopFont::Medium).shape(&mut text, value);
-            assert!(rect.width >= measured.width + 12.0);
-            if !unit.is_empty() {
-                assert!(rect.width >= measured.width + 12.0 + 6.0 + 44.0);
+            let natural = tree.get_rect(root).unwrap();
+            let measured = theme.ui_text(font_size, DesktopFont::Medium).shape(&mut text, value);
+            assert!(natural.width >= measured.width + 12.0);
+            let unit_width = if unit.is_empty() {
+                0.0
+            } else {
+                theme.ui_body((font_size - 1.0).max(10.0)).shape(&mut text, unit).width
+            };
+            let slot = if column {
+                unit_width.max(44.0)
+            } else if unit.is_empty() {
+                0.0
+            } else {
+                unit_width + 6.0
+            };
+            let gap = if slot > 0.0 { 6.0 } else { 0.0 };
+            assert!(natural.width >= measured.width + 12.0 + gap + slot);
+            assert!(natural.height >= 22.0);
+            let display = tree.node(root).unwrap().widget().as_any().downcast_ref::<ValueReadout>().unwrap();
+            assert_eq!(display.unit(), unit);
+
+            let rect = RectF::new(13.25, 7.5, 512.5, 28.0);
+            let nodes = paint_at(display, &theme, &mut text, rect, None);
+            let emitted = text_nodes(&nodes);
+            let value_node = emitted.iter().find(|run| run.text == value).unwrap();
+            let vr = text
+                .shape_bound_text(&value_node.text, value_node.font_size, value_node.binding.as_ref().unwrap())
+                .unwrap();
+            let value_end = value_node.position.x + vr.width;
+            assert!((value_end - (rect.right() - slot - gap - 6.0)).abs() < 0.001);
+            let unit_node = emitted.iter().find(|run| run.text == unit);
+            let trailing = if unit.is_empty() {
+                assert!(unit_node.is_none(), "a reserved empty column emits no unit");
+                value_end
+            } else {
+                let node = unit_node.unwrap();
+                let run = text.shape_bound_text(&node.text, node.font_size, node.binding.as_ref().unwrap()).unwrap();
+                assert!((node.position.x - (rect.right() - slot)).abs() < 0.001);
+                assert!((value_node.position.y + vr.ascent - node.position.y - run.ascent).abs() < 0.001);
+                node.position.x + run.width
+            };
+            if !column {
+                assert!((trailing - (rect.right() - 6.0)).abs() < 0.001, "{value}/{unit}: full reading must share the trailing edge");
+                measurements += 1;
+                eprintln!(
+                    "value_readout_row_ dark={} font={font_size} value={value:?} unit={unit:?} unit_advance={unit_width} trailing={trailing} edge={}",
+                    theme.is_dark(),
+                    rect.right() - 6.0
+                );
             }
-            assert!(rect.height >= 22.0);
-            assert_eq!(tree.node(root).unwrap().widget().as_any().downcast_ref::<ValueReadout>().unwrap().unit(), unit);
+            if unit == "kilonewton metres per second" {
+                assert!(unit_width > 44.0, "this unit must exercise real slot expansion");
+            }
         }
     }
+    assert_eq!(measurements, 16);
     assert!(matches!(ValueReadout::new("7.0", "V").unwrap().with_row_caption("bad\u{2028}key"), Err(ReadoutContentError::Text)));
 }

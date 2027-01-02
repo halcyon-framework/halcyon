@@ -3,7 +3,7 @@
 use super::*;
 
 impl ValueReadout {
-    /// Use body-sized trailing value and a separate, at least 44px unit slot.
+    /// Use a body-sized trailing reading with a separately measured optional unit.
     /// The existing three large sizes remain unchanged without this option.
     ///
     /// ```
@@ -68,7 +68,11 @@ impl ValueReadout {
 
     fn row_unit_slot(&self, runs: &ValueReadoutRuns, available_width: f32) -> (f32, f32) {
         let present = self.unit_column || runs.unit.is_some();
-        let width = if present { runs.unit.as_ref().map_or(44.0, |run| run.run.width.max(44.0)) } else { 0.0 };
+        let width = if self.unit_column {
+            runs.unit.as_ref().map_or(44.0, |run| run.run.width.max(44.0))
+        } else {
+            runs.unit.as_ref().map_or(0.0, |run| run.run.width + 6.0)
+        };
         let width = width.min(available_width);
         let gap = if present && runs.value.is_some() { 6.0_f32.min((available_width - width).max(0.0)) } else { 0.0 };
         (width, gap)

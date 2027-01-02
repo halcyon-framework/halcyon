@@ -392,7 +392,7 @@ fn table(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &Actio
             .expect("live point filter count");
         }
     }));
-    let footer = compose::commands(tree, table);
+    let footer = compose::commands(tree, table, 12.0);
     let pending = compose::put(tree, footer, halcyon::widgets::label::Label::new("").with_size(12.0), FlexParams::new(1.0, 1.0, 1.0));
     ui.dynamic(pending, |model| {
         format!(
@@ -456,7 +456,7 @@ fn inspector(tree: &mut WidgetTree, parent: NodeId, shared: &Shared, actions: &A
     })
     .expect("inspector filter hint");
     super::super::inspector::mount_body(tree, pane, shared, actions, fields.ui);
-    let footer = compose::commands(tree, pane);
+    let footer = compose::commands(tree, pane, 12.0);
     ui::button(tree, footer, "Reset", actions, Command::RevertPoints);
     ui::tone(tree, footer, "Apply", halcyon::core::appearance::ButtonTone::Primary, actions, Command::ApplyPoints);
 }
